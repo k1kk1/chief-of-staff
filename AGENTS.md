@@ -72,10 +72,10 @@
 
 | 段階 | 実行方法（コマンド・置き場所・渡し方） |
 | --- | --- |
-| テスト | 予定：差分確認 `python3 -m unittest tests.<対象モジュール>` 全件はバッチ後段 未確認（実装なし） docs チケットは対象外 |
+| テスト | 予定：差分確認 `PYTHONPATH=src python3 -m unittest tests.<対象モジュール>` 全件はバッチ後段 未確認（実装なし） docs チケットは対象外 |
 | バージョン更新 | コード：予定 `src/ai_companion/__init__.py` の `__version__` 未確認 設計資料：各ファイル冒頭の「版」と更新日 |
 | 統合確認（確認コマンド＝ハーネス：単体テスト＋型チェック＋ビルドを1コマンドで） | 予定：`./scripts/check.sh`（`compileall`＋`unittest discover` 型チェックはなし）未確認（P1 で作成） docs チケットは関連文書との同期確認で代替 |
-| 届ける（届け方：成果物の作成・置き場所・渡し方） | 予定：リポジトリの作業ツリーをそのまま渡し `python3 -m ai_companion <command>` で実行 未確認 docs チケットはコミット済みの `docs/` |
+| 届ける（届け方：成果物の作成・置き場所・渡し方） | 予定：リポジトリの作業ツリーをそのまま渡し `PYTHONPATH=src python3 -m ai_companion <command>` で実行 未確認 docs チケットはコミット済みの `docs/` |
 | 動作確認（UI E2E・エミュレーター・代替確認の方法。実機確認は求めない） | 予定：匿名化したログのサンプル（`tests/fixtures/`）と一時 DB で CLI を実行 UI 確認はなし（MVP に GUI なし） 未確認 |
 
 ## 恒久ルールの追加

@@ -1,15 +1,15 @@
 # AIDD-006：P1 雛形（init・ストア・アダプタ・取込・status）
 
-- Status：BACKLOG
+- Status：IN_PROGRESS
 - Type：feature
 - 重さ：normal
 - Manager：Claude Code（Opus 5.5）
 - Implementer / Reviewer（別の担当）：aidd_dev_mid / aidd_reviewer
-- 関連する仕様 / 依存するチケット：`docs/ai-companion-detailed-design-v1.0.md` §4〜§7・§11・§14 依存：AIDD-004・AIDD-005
+- 関連する仕様 / 依存するチケット：`docs/ai-companion-detailed-design-v1.0.md` §4〜§8.1・§11〜§14（秘匿化 §8.1 と replay §7.4 は P1 の範囲 補足規則は §7.5） 依存：AIDD-004・AIDD-005
 - 目的 / 現状と期待する動作：詳細設計 §14 の順で 2種類のログを取り込み status で件数が見える CLI を作る
 - 引き継ぎ（AIDD-005 より）：許可リスト（キー名・列挙値・組込みツール名・親キー）を P1 の資材として `tests/fixtures/` 生成器と共に保全（R2-02）/ 検証器は生成プレースホルダ族を除外し `file://` 検査を PATH 系キーに限る（R2-04）
 - 非対象：圧縮・レビュー・知識管理・配布（P2 以降）
-- 変更可のファイル / 変更禁止のファイル：変更可：`pyproject.toml` `scripts/check.sh` `src/ai_companion/` `tests/` / 変更禁止：`docs/`
+- 変更可のファイル / 変更禁止のファイル：変更可：`pyproject.toml` `scripts/check.sh` `scripts/fixtures/`（変換器と検証器） `src/ai_companion/` `tests/` / 変更禁止：`docs/`
 - 受け入れ条件：
   - AT-01〜05 の P1 部分が通る
   - AT-12 の取込部分（無変更で LLM 呼出なし）が通る
@@ -47,6 +47,7 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-19 | 起票 → BACKLOG | Manager | オーナーが修正プランの着手を指示 |
+| 2026-11-19 | BACKLOG → READY → IN_PROGRESS | aidd_dev_mid | AIDD-005 完了 詳細設計 v1.1 は再レビュー中のため差分で追従 |
 
 ## 完了判定
 

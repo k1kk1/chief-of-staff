@@ -1,11 +1,13 @@
 # ai-companion 詳細設計書
 
 > **文書ID**：AC-DD-001  
-> **版**：v1.0（詳細設計・提案版）  
+> **版**：v1.1（詳細設計・提案版）  
 > **作成日**：2026-11-19  
-> **上位文書**：`ai-companion-requirements-v1.3.md`（正本）→ `ai-companion-basic-design-v1.0.md` → `ai-companion-design-rationale-v1.3.md`  
+> **更新日**：2026-11-19  
+> **変更の要約**：v1.1 は P0 の実機確認（`docs/research/p0-findings.md` v0.2）を §3〜§8・§10〜§15 へ反映 §15 に OD-08・OD-09・DD-05〜08 を追加 上位文書との表記（「正本」・OD-03・AT-12〜14 のフェーズ）を整合 独立レビュー 1 周目の指摘を反映（project の判定と隔離・再処理・秘匿化・世代判定・kind 別の必須キー・終了コード）   ファイル名は参照維持のため -v1.0.md のまま（中身の版は v1.1）
+> **上位文書**：`ai-companion-requirements-v1.3.md`（資料全体の最上位）→ `ai-companion-basic-design-v1.0.md` → `ai-companion-design-rationale-v1.3.md`（付録Aの内容の正本）  
 > **決定区分**：技術選定はオーナー一任（2026-11-19）により Manager が選定 それ以外の数値・形式・規則は**設計提案** P0 の実機検証と各フェーズの受け入れテストで確定  
-> **表記**：「確認済み」は 2026-11-19 に開発機（macOS）で確認した事実 「要検証」は未確認のため確定仕様として扱わない
+> **表記**：「確認済み」は 2026-11-19 に開発機（macOS）で確認した事実 「要検証」は未確認または推定のため確定仕様として扱わない
 
 ---
 
@@ -37,6 +39,7 @@
 - 上位文書の「確定方針」を変更しない
 - 基本設計のコンポーネント C01〜C10 と処理フロー F-01〜F-07 をモジュールと CLI へ割り当てる（§4・§11）
 - Hermes Agent のコード・プロンプトは参照・複製しない 本書のプロンプト骨子は上位文書の要件から独自に作成
+- Hermes の参考ロジックの記録（要件 §7.1：参考 URL・コミット／抽象化した仕様／本書での設計判断／検証ケース）は P2 の着手前に `docs/research/` へ残す 本書のレビューと Curator の規則はこの記録の作成前の独自案
 
 ## 2. 技術選定
 
@@ -60,56 +63,200 @@
 
 要検証
 
-- Pi の Python と SQLite の版 FTS5 の有無（P0）
+- Pi の Python と SQLite の版 FTS5 の有無（P0 の残り オーナーの環境操作が必要 確認手順は `docs/research/p0-findings.md` §9）
 
 ## 3. 観測対象について確認した事実
 
-**herdr は状態の通知源 会話内容の正本は各エージェントの JSONL ログ（基本設計 §2.4 と一致）**
+**herdr は状態の通知源 会話内容の正本は各エージェントの JSONL ログ（基本設計 §2.4 と一致） P0 の確認：統合未導入の機では `agent list`/`get` にセッション ID が出ない（0/4）導入後と events での出方は未確認 両ログとも ID と cwd を持つ**
+
+出典：`docs/research/p0-findings.md`（v0.2）の §3〜§6 開発機（macOS）で 2026-11-19 に読み取りのみで確認 標本は Codex 1 ファイル・Claude Code 12 ファイル
 
 ### 3.1 herdr 0.9.5（確認済み）
 
 - `herdr api schema --json` の `protocol`：22 `schema_version`：1
 - スキーマの種類：`request`・`success_response`・`error_response`・`event`・`subscription_event`
-- `event` のイベント名
+- `event` のイベント名（26 種）
   - ワークスペース：`workspace_created`・`workspace_updated`・`workspace_metadata_updated`・`workspace_closed`・`workspace_renamed`・`workspace_moved`・`workspace_reordered`・`workspace_focused`
   - ワークツリー：`worktree_created`・`worktree_opened`・`worktree_removed`
   - タブ：`tab_created`・`tab_closed`・`tab_renamed`・`tab_moved`・`tab_focused`
   - ペイン：`pane_created`・`pane_closed`・`pane_updated`・`pane_focused`・`pane_moved`・`pane_output_changed`・`pane_exited`・`pane_agent_detected`・`pane_agent_status_changed`
   - その他：`layout_updated`
-- エージェントの状態の値：`idle`・`working`・`blocked`・`done`・`unknown`
-- `subscription_event`：`pane.output_matched`・`pane.agent_status_changed`・`pane.scroll_changed`
+- `request` のメソッド（102 種）のうちイベントと照会に関わるもの
+  - 購読：`events.subscribe`・`events.wait`
+  - 照会：`agent.list`・`agent.get`・`agent.read`・`agent.explain`・`agent.wait`・`session.snapshot`・`pane.list`・`pane.get`・`pane.process_info`
+  - エージェント側からの報告：`pane.report_agent`・`pane.report_agent_session`・`pane.release_agent`
+  - プラグイン：`plugin.link`・`plugin.list`・`plugin.enable`・`plugin.action.*`・`plugin.log.list`
+- 購読の種類（`events.subscribe` の `type`）：27 種 ドット表記（例 `pane.exited`）
+  - 引数なし 24 種：`workspace.{created,updated,metadata_updated,renamed,moved,reordered,closed,focused}`・`worktree.{created,opened,removed}`・`tab.{created,closed,focused,renamed,moved}`・`pane.{created,closed,updated,focused,moved,exited,agent_detected}`・`layout.updated`
+  - 引数あり 3 種（`subscription_event` として届く）：`pane.agent_status_changed`（`pane_id` 必須）・`pane.output_matched`（`pane_id`・`source`・`match` 必須）・`pane.scroll_changed`（`pane_id` 必須）
+  - `pane_output_changed` は購読できない（実機でも `invalid_request`）`events.wait` の条件としては指定できる
+- エージェントの状態の値：`idle`・`working`・`blocked`・`done`・`unknown`（エージェントからの報告で使える値は `done` を除く 4 種）
 - `herdr agent` のサブコマンド：`list`・`get`・`read`・`send-keys`・`prompt`・`rename`・`focus`・`wait`・`attach`・`start`・`explain`
+- `herdr` の CLI にイベント購読のコマンドはない（購読はソケットだけ）
 
-要検証（P0）
+イベントの `data` の項目（スキーマ）
 
-- 各イベントが実際に発火する条件と含まれる項目（特に `pane_agent_status_changed`・`pane_exited`）
-- `herdr agent list`/`get` が返す項目（ネイティブのセッション ID・cwd の有無）
-- プラグインからイベントを受ける方法
-- Pi 上の herdr の版
+- `pane_exited`・`pane_closed`・`pane_focused`：`type`・`pane_id`・`workspace_id` だけ（終了コードや終了理由を持つイベントはない）
+- `pane_agent_detected`：`pane_id`・`workspace_id` が必須 `agent`・`final_status`・`released` は任意
+- `pane_agent_status_changed`：`pane_id`・`workspace_id`・`agent_status` が必須 `agent`・`display_agent`・`state_labels`・`title` は任意
+- `pane_created`・`pane_updated`：`pane`（PaneInfo）を持つ（PaneInfo の任意項目に `agent`・`agent_session`・`cwd`・`foreground_cwd` などがある）
+
+照会（4 ペインで確認）
+
+- `herdr agent list`：`result.type` は `agent_list` 要素は `result.agents[]` `herdr agent get <pane>`：`result.type` は `agent_info` で `result.agent` は list の要素と同じ項目
+- 4 ペインすべてにある項目：`agent`・`agent_status`・`cwd`・`focused`・`foreground_cwd`・`pane_id`・`revision`・`state_change_seq`・`tab_id`・`terminal_id`・`terminal_title`・`terminal_title_stripped`・`tokens`・`workspace_id`
+- cwd：`cwd` と `foreground_cwd` が 4/4
+- ネイティブのセッション ID：`agent_session` は `agent list`・`get` の 4 ペインすべてで無く `pane_updated` の `pane` でも 0/169（スキーマには定義がある herdr 統合が claude・codex とも未導入の機）導入後の出方と events での出方は未確認
+- `tokens`：文字列の辞書 表示用の値で作業内容が入り得るため収集しない
+- `herdr agent explain <pane> --json`：画面の検出規則の評価結果 セッション ID と cwd は含まず `evidence.region_preview` に画面の文字列が入るため記録しない
+- `herdr api snapshot`：`workspaces`・`tabs`・`panes`・`layouts`・`agents` を 1 回で返す
+- この機の状態判定は画面の検出規則による
+
+イベントの実発火（受動観測 420 秒 読み取りのみ）
+
+- 方法：ローカルの Unix ソケットへ接続し `agent.list` と `events.subscribe` だけを送信 引数なし 24 種と `pane.agent_status_changed`（4 ペイン分）を購読 記録はイベント名・キー名・列挙値だけ
+- 発火した 4 種
+  - `pane_updated` 169 件：中央値 1.6 秒間隔 毎分 15〜40 件
+  - `workspace_metadata_updated` 34 件
+  - `pane.agent_status_changed` 10 件：`working` 5・`idle` 2・`blocked` 2・`unknown` 1 `done` は観測なし
+  - `pane_agent_detected` 2 件：0.2 秒差 1 件は `released` が真で `final_status` が `idle` 同じペインでエージェントが Codex から Claude Code へ入れ替わった
+- 観測できなかったもの（ペインやタブの作成・終了を伴い 読み取りだけでは起こせない）：`pane_exited`・`pane_closed`・`pane_created`・`pane_moved`・`pane_focused`・`tab_*`・`workspace_created`・`workspace_closed`・`workspace_renamed`・`worktree_*`・`layout_updated`・状態 `done`
+- 接続直後の過去イベントの再送は見られなかった
+- `pane.agent_status_changed` は購読時に `pane_id` が必須（省略は `invalid_request`）全ペイン一括の購読はできない
+- 受信の形：購読の応答 `{"id":…,"result":{"type":"subscription_started"}}` の後は 1 行 1 イベント `{"event":…,"data":…}` 通常のイベントの `event` は `pane_updated` 形式 `subscription_event` の `event` はドット表記 1 リクエスト 1 接続で購読の接続は保持
+- 失敗の形：`{"id":…,"error":{"code":…,"message":…}}`（未知の購読の種類も `invalid_request`）
+
+イベントを受ける経路
+
+| 経路 | 仕組み | 常駐 | 状態 |
+|---|---|---|---|
+| ソケット購読 | Unix ソケットへ接続し `events.subscribe` を送る | 必要（接続を保持） | 確認済み（420 秒） |
+| ソケットの 1 回待ち | `events.wait`（`match_event`・`timeout_ms`） | 不要 | スキーマだけ 要検証 |
+| プラグインの event hook | `herdr-plugin.toml` の `[[events]]`（`on`・`command` の配列・`platforms`） | 不要（推定） | スキーマとバイナリ内の文字列だけ 要検証 |
+| CLI の待機 | `herdr agent wait`・`herdr pane wait-output` | 呼出中のみ | 対象ペインの指定が要り合図には不向き 要検証 |
+| ポーリング | `herdr agent list`・`herdr api snapshot` | 不要 | 確認済み |
+
+プラグインの event hook（要検証）
+
+- インストール済みのプラグイン 7 件は `[[events]]` を持たない
+- `on` に指定できる名前の一覧はスキーマにない 未知のイベント名は登録時の警告になる（`plugin.list` の `warnings`）
+- 推定：バイナリ内に 26 種のドット表記のイベント名の表（`pane.agent_status_changed`・`pane.output_changed` を含む）があり hook 名の検証表と読める
+- 推定：実行時の環境変数にイベント名と JSON が渡る（バイナリ内の文字列 `HERDR_PLUGIN_EVENT`・`HERDR_PLUGIN_EVENT_JSON`）
+- 登録は `herdr plugin link` で herdr の設定を変更するため未実施
+
+ペインとログの対応づけ
+
+- `agent_session`（`source`・`agent`・`kind`・`value`）はスキーマ上 AgentInfo（`agent list`・`get` の要素）と PaneInfo（`pane_created`・`pane_updated` の `pane`）にある 実測は `agent list`・`get` が 0/4 `pane_updated` の `pane` が 0/169
+- オーナーのメモ（`~/src/herdr-plugins/docs/herdr-api.md`）はセッション ID が `pane.get`・`agent.list` に出ず イベント（`events.subscribe`）の `AgentSessionInfo` にだけ現れると記す スキーマ 0.9.5 は `agent_session` を AgentInfo と PaneInfo に定義 どちらの出方も統合未導入の機では確認できていない
+- オーナーの Claude Code 設定にある herdr 向けフック 5 件は表示用メタデータの報告だけでセッション ID を報告しない
+- 補助手段の実測
+  - `cwd`・`foreground_cwd`：4/4 で取得
+  - `terminal_title_stripped` が Claude Code ログの `aiTitle`・`customTitle`・`agentName` のいずれかと一致：Claude Code の 4 ペイン中 3 ペイン
+  - `herdr pane process-info --pane <id>`：前面プロセスの `pid`・`argv`・`cmdline`・`cwd` を返す セッション ID は argv に出ない
+  - `lsof`：Claude Code のプロセスは JSONL を開いたままにしない（0/4）ためファイルの特定に使えない
+- ペイン ID は永続キーにならない：同じペイン ID のエージェントが Codex から Claude Code へ入れ替わった
+
+要検証（P0 の残り）
+
+- 未観測のイベントの実発火（`pane_exited`・`pane_closed`・`pane_created` ほか）：隔離した名前付きセッションでペインを作成・終了して購読する必要があり オーナーの承認が必要
+- プラグインの event hook の実発火と `on` の許容名
+- `events.wait` の挙動
+- 統合導入後の `agent_session` の中身（`kind` が `id` か `path` か）推定：導入するとセッション ID が入る（OD-09）
+- 公式資料（plugins・socket-api・integrations）との照合（ネットワークを使わない方針のため未実施）
+- Pi 上の herdr の版（オーナーの環境操作が必要）
 
 利用方針
 
-- 使う：`herdr agent list`/`get`（読み取り） `pane_agent_status_changed`・`pane_exited`・`pane_closed`（処理開始の合図）
+- 使う：`herdr agent list`/`get`（読み取り）の `cwd`・`pane_id`・`agent`・`agent_status`（補助情報 §7.1）
+- 合図（処理開始の早期化）：`pane.agent_status_changed`（ペイン別の購読）と `pane.agent_detected` を軸にする
+  - `pane_updated` は頻度が高く（毎分 15〜40 件）使う場合は間引きが要る
+  - `pane.exited`・`pane.closed` は終了理由を持たず 実発火は未確認（要検証）
+- P1 の発見と取込は herdr のイベントなしで成立する（補助情報は `agent list` の読み取りで足りる）
 - 使わない：`send-keys`・`prompt`・`start` など開発セッションを操作するサブコマンド（要件 §8.1）
+- 収集しない：`tokens`・`agent explain` の画面の文字列
 
 ### 3.2 Codex のログ（確認済み 1ファイル）
 
-- 置き場所：`~/.codex/sessions/YYYY/MM/DD/rollout-<日時>-<ID>.jsonl`
-- レコードの最上位の項目：`ordinal`・`payload`・`timestamp`・`type`
-- 確認した `type`（`payload.type`）
-  - `response_item`（`message`・`reasoning`・`function_call`・`function_call_output`・`custom_tool_call`・`custom_tool_call_output`・`additional_tools`）
-  - `event_msg`（`task_started`・`task_complete`・`item_completed`・`token_count`・`thread_settings_applied`）
-  - `turn_context`・`world_state`・`token_usage_record`
+- 標本：codex-cli 0.169.0 の 1 ファイル（232 行 解析失敗 0 末尾は改行）他の `rollout-*.jsonl` は開発機にない
+- 置き場所：`~/.codex/sessions/YYYY/MM/DD/rollout-<日時>-<UUID>.jsonl` ファイル名の日時とディレクトリの日付は現地時間（開発機は +9 時間）レコードの `timestamp` は UTC
+- レコードの最上位の項目：`ordinal`・`payload`・`timestamp`・`type`（`metadata` は `response_item` の全 98 件だけ）
+  - `ordinal` は 0 から連続する行番号に当たる値 §7.3 のイベント ID に使う `ordinal`（1 行内の連番）とは別物
+- 確認した `type`（`payload.type`）：18 種
+  - `session_meta`（`payload.type` なし ファイルの先頭 1 件）・`turn_context`・`world_state`・`token_usage_record`
+  - `event_msg`（`task_started`・`task_complete`・`turn_aborted`・`item_completed`・`token_count`・`thread_settings_applied`）
+  - `response_item`（`message`・`reasoning`・`function_call`・`function_call_output`・`custom_tool_call`・`custom_tool_call_output`・`additional_tools`・`configuration_update`）
+- セッション ID：`session_meta.payload.id`（`session_id` と同値）ファイル名末尾の UUID と一致（DD-03）
+- cwd：先頭の `session_meta.payload.cwd` ほか `turn_context.payload.cwd`・`thread_settings_applied` の `payload.thread_settings.cwd`・`world_state` の `payload.state.environments.environments.local.cwd` にあり いずれも素の絶対パス ファイル内の異なる値は 1 種
+  - `item_completed` の `payload.item.cwd`（コマンドごと 27/27）だけは `file://` URI の形 他の cwd と比べる前に `file://` を外す
+- 属性：`session_meta.payload` の `cli_version`・`originator`・`source`・`model_provider`・`git.branch`・`git.commit_hash`・`git.repository_url` `turn_context.payload` の `model`・`effort`・`approval_policy`・`sandbox_policy.type`（取り込む項目は §7.2 の許可リストだけ）
+- 取り込まないもの：アカウント系の ID（`creator_account_id`・`creator_user_id`）と長大な指示文（`session_meta` の `base_instructions.text`・`turn_context` の `collaboration_mode.settings.developer_instructions`・`world_state` の `agents_md.text`・`host_skills.body`）
+- ターン：`task_started` から `task_complete` まで 中断は `turn_aborted`（`payload.reason` は `interrupted`）で `task_complete` が無い `payload.turn_id` が `task_started`・`turn_context`・`task_complete`・`turn_aborted`・`token_usage_record`・`item_completed` にある
+- `response_item/message` の役割（`payload.role`）
+  - `developer` 7 件：注入（権限・スキル一覧・ツール一覧など）
+  - `assistant` 7 件：`payload.phase` は `commentary` 5・`final_answer` 2
+  - `user` 4 件：人の発話は 2 件（`payload.internal_chat_message_metadata_passthrough.content_item_metadata[].provenance.type` が `user`）ほか 2 件は同じ項目が `agents_md`・`harness` の注入
+- ツール呼出：`custom_tool_call`（`payload.name` は `exec` だけ `payload.input` は文字列）・`function_call`（`payload.arguments` は JSON 文字列）`payload.call_id` で出力と対になる（19 呼出中 18 が対 1 件は出力なし）
+- 終了コード：`item_completed` の `payload.item`（`type` が `CommandExecution`）の `exit_code`（整数）と `status`（`completed`・`failed`）27 件で `exit_code` は 0 が 24・1 が 1・127 が 1・128 が 1 `failed` は 0 以外の 3 件と一致
+  - `custom_tool_call_output` に数値の終了コードはない（`payload.output[]` は `type` と `text` の部品 2〜5 個）
+  - `payload.item.id` は `payload.call_id` と一致せず（0/27）`custom_tool_call` と出力の間に `CommandExecution` が並ぶ 1 件が 10 呼出・3 件が 3 呼出・4 件が 2 呼出（`custom_tool_call` 15 呼出）
+  - 15 呼出中 3 呼出に 0 以外を含み うち 2 呼出は 0 と 0 以外の混在 最後の 1 件が 0 以外なのは 1 呼出だけ（最後の 1 件だけを使うと 3 呼出中 2 呼出の失敗が見えない）
+- 使用量：`event_msg/token_count`（20 件）と `token_usage_record`（21 件）の 2 系統が併存（`token_usage_record` は `payload.session_id`・`payload.turn_id`・`payload.response_id` を持つ）
+- 思考：`reasoning` は `encrypted_content` と `summary` で平文の思考はない
+- `item_completed` の `item.type`：`Reasoning`・`CommandExecution`・`AgentMessage`・`UserMessage`・`Extension`
 
-要検証：他の種別の有無 版による変化 ファイル名の ID とネイティブ ID の対応
+要検証
 
-### 3.3 Claude Code のログ（確認済み 1ファイル）
+- 他の種別の有無と版による変化（標本が 1 ファイル・1 版）
+- 再開（resume）・分岐・サブエージェント（`spawn_agent`）・圧縮時のログの形と そのときの ID の変化
+- `session_meta.payload.history_mode`（値は `paginated`）の意味
+- `session_meta.payload.id` と `session_id` が異なるケース
+- 書きかけの行・切り詰め・世代交代の実例（観測されなかった）
+- Pi 上のログの置き場所・版・形式（オーナーの環境操作が必要）
 
-- 置き場所：`~/.claude/projects/<cwd をハイフン化した名前>/<sessionId>.jsonl`
+### 3.3 Claude Code のログ（確認済み 12 ファイル）
+
+- 標本：12 ファイル（セッション 5・サブエージェント 7 3 プロジェクト 3,772 レコード 約 14.6 MB 解析失敗 0 全ファイルの末尾は改行）コマンドの版 2.1.311 ログ内の `version` は 2.1.311・2.1.325・2.1.326（同じファイルの中でも変わる）
+- 置き場所
+  - セッション：`~/.claude/projects/<cwd を符号化した名前>/<sessionId>.jsonl`（符号化：cwd の英数字以外を `-` へ置換 3/3 で一致）
+  - サブエージェント：`<プロジェクト>/<sessionId>/subagents/agent-<hex>.jsonl`（全レコードの `isSidechain` が真 `agentId` はファイル名の `<hex>` と一致）と同名の `.meta.json`
+  - 大きな出力の本体：`<プロジェクト>/<sessionId>/tool-results/<id>.txt`
+  - JSONL でないもの：`memory/*.md`・`bridge-pointer.json`・`<sessionId>/custom-title.json`・`<sessionId>/ccr-tip.json`
 - 主な項目：`type`・`uuid`・`parentUuid`・`sessionId`・`cwd`・`gitBranch`・`timestamp`・`message`・`toolUseResult`・`isSidechain`・`version`
-- 確認した `type`：`assistant`・`user`・`attachment`・`system`・`api-request`・`api-request-blob`・`mode`・`permission-mode`・`atis-latch`・`last-prompt`
+- 確認した `type`：21 種
+  - `assistant`・`user`・`attachment`・`system`・`api-request`・`api-request-blob`・`mode`・`permission-mode`・`atis-latch`・`last-prompt`
+  - `queue-operation`・`file-history-snapshot`・`bridge-session`・`agent-name`・`custom-title`・`relocated`・`ai-title`・`tools-used`・`api-request-shape`・`file-history-delta`・`cost-state`（P0 で追加確認した 11 種）
+- セッション ID：`sessionId` ファイル名の UUID と一致（5/5）サブエージェントの `sessionId` は親セッションの ID で 親ディレクトリ名と一致（7/7）（DD-03）
+- `timestamp`：`assistant`・`user`・`system`・`attachment`・`queue-operation`・`api-request`・`api-request-shape`・`file-history-delta` の 8 種は常にあり 残る 13 種には無い（`events.occurred_at` は NULL 可 §6.1）
+- cwd：レコードごとに `cwd` があり セッションの途中で変わる（セッション 5 ファイル中 4 ファイルで 2〜4 種 サブエージェントは各 1 種）
+  - プロジェクトのディレクトリ名は起動時の cwd の符号化
+  - ホームで起動したセッションは `cwd` を持つ 734 件中 462 件がホーム以外のディレクトリ（3 種 最多は 426 件）（DD-05）
+- `assistant`：`message.content[]` は 1 レコードに 1 ブロック（`text`・`thinking`・`tool_use`）最上位の `apiBlockIndex` が 0 から付く 同じ `message.id` が複数レコードにまたがり（913 レコードで 438 種 最大 8 レコード）`message.usage` は同じ `message.id` の全レコードで同一（複数レコードの 322 グループすべて）`message.stop_reason` は `tool_use` と `end_turn`
+- `user`：`message.content` は文字列または部品の配列（`tool_result`・`text`・`image`）人の発話の判定に使う項目は `isSidechain`・`isMeta`・`origin.kind`（`human`・`peer`）
+- `system`：`subtype` は `stop_hook_summary`・`turn_duration`（`durationMs`・`messageCount`）・`local_command`・`bridge_status`・`away_summary`・`informational`・`compact_boundary` `level` は `suggestion`・`info`・`notice`・`warning` で `error` は 0 件
+- 終了コード：数値の終了コード欄はない `message.content[].type` が `tool_result` で `message.content[].is_error` が真 本文（`message.content[].content`）が `Exit code N` で始まるものが Bash の失敗（23 件）このとき最上位の `toolUseResult` は文字列 `toolUseResult` の型は辞書・文字列・配列に分かれる
+  - `message.content[].is_error`（`tool_result` 459 件）：偽 260・真 30・欄なし 169 真の内訳は Bash の `Exit code N` 23・`Agent` 呼出のエラー 6・MCP ツールのエラー 1 欄なしの 169 件の内訳は未確認
+  - `toolUseResult.returnCodeInterpretation`（4 件 値は `No matches found`）：0 以外でも失敗でない Bash がある
+  - `message.content[].tool_use_id`（`tool_result`）と `message.content[].id`（`tool_use`）が一致（すべて同じファイル内で対応）
+- 大きな出力：`tool_result` の本文が `<persisted-output>` の形（先頭のプレビューと側ファイル `tool-results/<id>.txt` のパス）`toolUseResult.persistedOutputPath`・`persistedOutputSize` も併記
 
-要検証：サブエージェントのログの置き場所 他の種別の有無 版による変化
+要検証
+
+- API エラー・失敗の記録形式（`system` の `level` が `error` のもの `isApiErrorMessage` を持つ `assistant` はいずれも 0 件）
+- `message.content[].is_error` が欄なしの 169 件の内訳（どのツールか）
+- `queue-operation` の待機中の発話（`enqueue`・`remove`・`popAll`）が `user` のレコードに現れるか（現れない発話は取り込めない）
+- `apiBlockIndex` が 0 のレコードがすべての `message.id` にあるか
+- プロジェクト名の符号化（`.`・`_`・空白を含むパス）
+- 書きかけの行・切り詰め・世代交代の実例（観測されなかった）
+- 再開・分岐・圧縮・`relocated` のときの `sessionId` とファイルの変化（同じ `sessionId` が複数ファイルに現れると events が二重になりうる）
+- 他の種別の有無と版による変化
+- Pi 上のログの置き場所・版・形式（オーナーの環境操作が必要）
+
+### 3.4 両ログに共通の確認事項（確認済み）
+
+- 行の最大は Claude Code が 375,291 バイト Codex が 38,080 バイト（§7.3 の 1 回の読み取り上限 8 MiB に収まる）
+- ハーネスが注入したメッセージがログに混ざる（Codex の `developer` と `user` の `harness`・`agents_md` Claude Code の `isMeta`）学習の対象にしない
+- 同じ内容が複数の種別に重複する（Codex：`item_completed` と `message`・`token_count` と `token_usage_record` Claude Code：`queue-operation`・`last-prompt`・`api-request-blob`）取り込みで二重に数えない 重複の範囲の確認は要検証（§7.2）
+- 書きかけの行・切り詰め・世代交代は観測されなかった（AT-05 のサンプルは合成 §13.1）
 
 ---
 
@@ -120,7 +267,8 @@
 ```text
 ai-companion/
 ├── pyproject.toml              # パッケージ情報のみ（依存なし）
-├── scripts/check.sh            # ハーネス：compileall + unittest
+├── scripts/check.sh            # ハーネス：PYTHONPATH=src を付けて compileall + unittest discover
+├── scripts/fixtures/           # fixture の変換器と検証器（§13.1・§14）
 ├── src/ai_companion/
 │   ├── __init__.py             # __version__
 │   ├── __main__.py             # python3 -m ai_companion
@@ -128,19 +276,20 @@ ai-companion/
 │   ├── config.py               # 設定の読込と検証
 │   ├── store/
 │   │   ├── db.py               # 接続・PRAGMA・トランザクション・ロック
-│   │   ├── schema.sql          # §6 の DDL
+│   │   ├── schema.sql          # §6 の DDL（`search_index` は P2 の移行で作成）
 │   │   └── migrate.py          # schema_version による移行
 │   ├── trigger/                # C01
 │   │   ├── reconcile.py        # 定期照合（F-01）
 │   │   └── herdr.py            # herdr CLI の読み取りと合図の登録
 │   ├── adapters/               # C02
-│   │   ├── base.py             # Adapter の契約
+│   │   ├── base.py             # Adapter の契約（§7.2 バッチ内で状態を持つ変換）
 │   │   ├── codex.py
 │   │   └── claude_code.py
 │   ├── ingest.py               # C03 増分取込（F-02）
+│   ├── replay.py               # 再処理（§7.4）
 │   ├── normalize/              # C04
-│   │   ├── events.py           # 共通イベントの型
-│   │   └── redact.py           # 秘匿化
+│   │   ├── events.py           # 共通イベントの型と kind 別の必須キー
+│   │   └── redact.py           # 秘匿化（P1 から 保存前に必ず適用）
 │   ├── compress/               # C05（F-03）
 │   │   ├── mask.py
 │   │   ├── template.py         # Drain 型の集約
@@ -166,7 +315,7 @@ ai-companion/
 
 モジュール間の規則
 
-- DB への書き込みは `store/db.py` の書き込み用トランザクション経由だけ
+- DB への書き込みは `store/db.py` の書き込み用トランザクション経由だけ（`hint` の追記は ロックを取らない専用の短いトランザクション §7.3）
 - `review/` は DB へ直接書かない 戻り値を `orchestrator.py` が検証後に保存
 - `adapters/` は意味の評価をしない（形式の変換だけ）
 - `distribute/` は承認済みの知識だけを読む
@@ -175,13 +324,15 @@ ai-companion/
 
 **設定・DB・配布物を1つのホームディレクトリへ集約 環境変数 `AI_COMPANION_HOME` で変更可能**
 
-既定：`~/.ai-companion/`
+既定：`~/.ai-companion/`（以降の記述は `$AI_COMPANION_HOME` で統一）
 
 ```text
-~/.ai-companion/
+$AI_COMPANION_HOME/
 ├── config.toml
 ├── companion.sqlite3
 ├── lock                       # 書き手のロックファイル
+├── redact.key                 # 秘匿化の HMAC 鍵（`init` が作成 権限 0600 §8.1）
+├── logs/<日付>.log            # 実行ログ（§12.2）
 ├── projection/<project_id>/   # 配布物（§9）
 └── backups/
 ```
@@ -195,18 +346,23 @@ nice = 10                       # 学習ジョブの優先度（DR-07）
 
 [[projects]]
 id = "ai-companion"
-paths = ["~/src/ai-companion"]  # この配下の cwd を本プロジェクトとみなす
+paths = ["~/src/ai-companion"]  # この配下の cwd を本プロジェクトとみなす（`~` 展開・正規化・パス要素単位の前方一致 §7.1）
 scope = "project"               # project / global の共有可否は承認時に判定
 
 [sources.codex]
 enabled = true
 root = "~/.codex/sessions"
-glob = "**/rollout-*.jsonl"
+globs = ["**/rollout-*.jsonl"]
 
 [sources.claude_code]
 enabled = true
 root = "~/.claude/projects"
-glob = "*/*.jsonl"
+globs = ["*/*.jsonl", "*/*/subagents/agent-*.jsonl"]   # セッションとサブエージェント（§7.1）
+
+[ingest]
+max_read_bytes = 8388608        # 1 回の取込で読む上限（8 MiB）`ingest --max-bytes` で上書き
+max_line_bytes = 4194304        # 1 行の上限 超える行は quarantine（oversize）仮置き
+max_body_bytes = 4096           # P1：本文を切り詰める上限（P2 でマスクに置換 §7.3）仮置き
 
 [herdr]
 enabled = true
@@ -231,7 +387,9 @@ stale_days = 90                 # 仮置き Hermes の既定値を模倣しな�
 検証の規則
 
 - `projects.paths` が1つもない場合は起動を拒否（終了コード 2）
-- 許可パスの外のログはセッションに紐付けず `unresolved` として隔離（BD-12）
+- 同じ正規化パスを複数の定義が持つ場合は設定エラー（終了コード 2）`project` の `id` の重複も同様
+- `ingest.max_line_bytes` が `ingest.max_read_bytes` を超える場合は設定エラー（終了コード 2）
+- 許可 project に解決できないソースは取り込まず `quarantine`（`unresolved_project`）へ隔離（要件 D-03・BD-12 §7.1）
 - `provider = "none"` のとき `review` は LLM を呼ばずにジョブを保留
 
 ---
@@ -251,11 +409,11 @@ stale_days = 90                 # 仮置き Hermes の既定値を模倣しな�
 
 ```sql
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
--- schema_version を保持
+-- schema_version と projects_hash（設定の projects の指紋 §7.1 の再評価に使用）を保持
 
 CREATE TABLE projects (
   project_id   TEXT PRIMARY KEY,
-  paths_json   TEXT NOT NULL,
+  paths_json   TEXT NOT NULL,                   -- 正規化済みの絶対パスの配列（§7.1）
   scope        TEXT NOT NULL CHECK (scope IN ('project','global')),
   created_at   TEXT NOT NULL
 );
@@ -263,9 +421,9 @@ CREATE TABLE projects (
 CREATE TABLE sessions (
   session_id        TEXT PRIMARY KEY,           -- 'sess:' + sha256(agent_kind|native_id)[:16]
   agent_kind        TEXT NOT NULL CHECK (agent_kind IN ('codex','claude_code')),
-  native_session_id TEXT,                       -- 取れない場合は NULL（仮 ID）
-  project_id        TEXT REFERENCES projects,   -- NULL は unresolved
-  cwd               TEXT,
+  native_session_id TEXT NOT NULL,              -- §7.1（取得できないソースは取り込まない）
+  project_id        TEXT NOT NULL REFERENCES projects,  -- 最初に解決できた cwd で確定し 以後変えない（DD-05）
+  cwd               TEXT,                       -- project の確定に使った cwd
   status            TEXT NOT NULL DEFAULT 'active'
                     CHECK (status IN ('active','idle','ended','unknown')),
   herdr_pane_id     TEXT,                       -- 補助情報 永続キーにしない
@@ -278,7 +436,7 @@ CREATE TABLE log_sources (
   source_id      TEXT PRIMARY KEY,              -- 'src:' + sha256(agent_kind|path)[:16]
   agent_kind     TEXT NOT NULL,
   path           TEXT NOT NULL UNIQUE,
-  session_id     TEXT REFERENCES sessions,
+  session_id     TEXT REFERENCES sessions,      -- 解決前（quarantined）は NULL
   format_version TEXT,
   availability   TEXT NOT NULL DEFAULT 'discovered'
                  CHECK (availability IN ('discovered','active','missing','rotated','reconciled','quarantined'))
@@ -287,10 +445,12 @@ CREATE TABLE log_sources (
 CREATE TABLE watermarks (
   source_id          TEXT NOT NULL REFERENCES log_sources,
   generation         INTEGER NOT NULL,
-  dev_ino            TEXT NOT NULL,             -- st_dev:st_ino
-  head_hash          TEXT NOT NULL,             -- 先頭 4096 バイトの sha256
+  ino                TEXT NOT NULL,             -- st_ino 世代の判定に使う
+  dev                TEXT,                      -- st_dev 補助 判定に使わない
+  head_len           INTEGER NOT NULL,          -- min(4096, committed_offset)
+  head_hash          TEXT NOT NULL,             -- 先頭 head_len バイトの sha256
   committed_offset   INTEGER NOT NULL,          -- 完全な行の末尾のバイト位置
-  parser_version     TEXT NOT NULL,
+  parser_version     TEXT NOT NULL,             -- この世代の events を作ったパーサの版（§7.4）
   updated_at         TEXT NOT NULL,
   PRIMARY KEY (source_id, generation)
 );
@@ -302,35 +462,49 @@ CREATE TABLE events (
   generation     INTEGER NOT NULL,
   byte_start     INTEGER NOT NULL,
   byte_end       INTEGER NOT NULL,
-  kind           TEXT NOT NULL,                 -- §7.2
-  occurred_at    TEXT,
-  safe_payload   TEXT NOT NULL,                 -- JSON 秘匿化・マスク済み
+  kind           TEXT NOT NULL,                 -- §7.2（未知の種別は events に入れず quarantine へ）
+  occurred_at    TEXT,                          -- UTC の ISO 8601（例 2026-11-19T01:02:03.456Z）ログに無ければ NULL
+  safe_payload   TEXT NOT NULL,                 -- JSON §7.2 の必須キー 秘匿化済み P1 は本文を切り詰め済み P2 はマスク済み
   redaction_hits INTEGER NOT NULL DEFAULT 0,
   schema_version TEXT NOT NULL,
   parser_version TEXT NOT NULL
 );
 CREATE INDEX events_session ON events (session_id, byte_start);
 
-CREATE TABLE hints (                            -- herdr などからの合図
+CREATE TABLE hints (                            -- herdr などからの合図（追記専用 ロック対象外 §7.3）
   hint_id     INTEGER PRIMARY KEY,
   origin      TEXT NOT NULL,                    -- 'herdr' / 'schedule' / 'manual'
-  name        TEXT NOT NULL,                    -- 例 pane_agent_status_changed
+  name        TEXT NOT NULL,                    -- 購読名のドット表記 例 pane.agent_status_changed（§11）
   detail      TEXT,                             -- JSON
   received_at TEXT NOT NULL,
   consumed_at TEXT
 );
 
 CREATE TABLE quarantine (
-  item_id    INTEGER PRIMARY KEY,
-  source_id  TEXT REFERENCES log_sources,
-  generation INTEGER,
-  byte_start INTEGER,
-  byte_end   INTEGER,
-  reason     TEXT NOT NULL,                     -- unknown_format / parse_error / unresolved_project など
-  safe_meta  TEXT,                              -- 本文を含めない
-  created_at TEXT NOT NULL
+  item_id     INTEGER PRIMARY KEY,
+  item_key    TEXT NOT NULL UNIQUE,             -- 'q:' + sha256(source_id|generation|byte_start|byte_end|reason)[:16] 同じ項目を再投入しない（ソース単位の隔離は generation・byte_start・byte_end を空にして作る）
+  source_id   TEXT REFERENCES log_sources,
+  generation  INTEGER,
+  byte_start  INTEGER,                          -- ソース単位の隔離（unresolved_project）は NULL
+  byte_end    INTEGER,                          -- ソース単位の隔離は 走査した位置（§7.1）
+  reason      TEXT NOT NULL,                    -- unknown_format / parse_error / unresolved_project / oversize / orphan_exec / redaction_overflow
+  safe_meta   TEXT,                             -- JSON 本文とパスを含めない（種別名・欠落したキー名・件数など）
+  created_at  TEXT NOT NULL,
+  resolved_at TEXT                              -- 再評価で解消した時刻 NULL は未解消（§7.4）
+);
+
+CREATE TABLE ingest_stats (                     -- 保存しないレコードの件数（§7.2）
+  source_id      TEXT NOT NULL REFERENCES log_sources,
+  generation     INTEGER NOT NULL,
+  parser_version TEXT NOT NULL,
+  name           TEXT NOT NULL,                 -- 元のレコードの種別名（例 response_item/reasoning・queue-operation）
+  count          INTEGER NOT NULL,
+  PRIMARY KEY (source_id, generation, parser_version, name)
 );
 ```
+
+- 隔離の理由：`unknown_format`（未知の種別・必須項目の欠落）・`parse_error`（解析できない行）・`unresolved_project`（許可 project に解決できないソース）・`oversize`（上限超の行）・`orphan_exec`（対応先の無い `CommandExecution`）・`redaction_overflow`（検出が多いイベント §8.1）
+- `events` は変更も削除もしない（不変）`ingest_stats`・`quarantine` は §7.3 の確定トランザクションで `watermarks` と同時に更新する
 
 ### 6.2 圧縮・レビュー
 
@@ -397,6 +571,7 @@ FTS5 の注記
 - 日本語の分かち書きがないため `trigram` を採用 3文字未満の語は検索できない
 - 索引へ入れるのは秘匿化済みの本文だけ（基本設計 §3.2）
 - BM25 の順位は `bm25(search_index)` を使用
+- `search_index` は P2 の移行（`migrate.py`）で作成する（FTS5 の有無が未確認の環境（Pi）でも P1 を動かすため P1 の DB には作らない）
 
 ### 6.3 知識
 
@@ -487,86 +662,189 @@ CREATE TABLE projections (
 
 ### 7.1 発見と照合（`discover`）
 
-1. 設定の `sources.*.root` 配下を `glob` で列挙
+**許可 project に解決できないソースは取り込まない（要件 D-03・BD-12）**
+
+1. 設定の `sources.*.root` 配下を `globs` の各パターンで列挙
+   - Claude Code は 2 パターン：セッション `*/*.jsonl` とサブエージェント `*/*/subagents/agent-*.jsonl`
+   - JSONL でないファイル（`.meta.json`・`tool-results/*.txt`・`memory/*.md` など）は列挙しない
 2. 各ファイルを `log_sources` と照合し 新しいものを `discovered` で登録
-3. セッションの対応付け
-   - Codex：ファイル名の末尾の ID をネイティブ ID の候補とする（要検証）
-   - Claude Code：レコードの `sessionId` をネイティブ ID とする
-   - cwd：Codex は `turn_context` などの項目（要検証） Claude Code はレコードの `cwd`
-4. cwd を `projects.paths` と前方一致で照合 一致なしは `project_id = NULL`（unresolved）
+3. `discovered` と `quarantined`（`unresolved_project`）のソースを先頭から走査して セッションと project を決める
+   - 走査は完全な行だけを順に読み 解析できない行は飛ばす
+   - ネイティブのセッション ID：最初に値を持つレコードの値（Codex：`session_meta.payload.id` Claude Code：`sessionId`）無ければファイル名の UUID（サブエージェントは親ディレクトリ名）どちらも取れなければ `quarantine`（`unknown_format` `safe_meta` に欠落した項目名）
+   - cwd の取り出し：Codex は `session_meta.payload.cwd`・`turn_context.payload.cwd`・`thread_settings_applied` の `payload.thread_settings.cwd`・`world_state` の `payload.state.environments.environments.local.cwd`（素の絶対パス）と `item_completed` の `payload.item.cwd`（`file://` URI は `file://` を外す）Claude Code はレコードの `cwd`
+   - project：cwd を持つレコードの cwd を順に `projects.paths` と照合し 最初に解決できた cwd で `sessions.project_id` と `sessions.cwd` を確定する 以後変えない（DD-05）同じネイティブ ID のセッションが既にあるときは その project を維持する
+   - 解決できたソース：`sessions` を作成または更新し `log_sources.session_id` を設定して `active` にする
+   - 解決できないソース（どの cwd も許可 project に一致しない・cwd を持つレコードがない）：取り込まず `log_sources.availability = 'quarantined'` と `quarantine`（`unresolved_project` `safe_meta` に走査したレコード数と cwd の種類数だけ パスは入れない）へ記録する
+   - 再評価：次回の `discover` で行う 走査の位置を `quarantine.byte_end` に残し 前回より後ろだけを走査する 設定の `projects` が変わったとき（`meta.projects_hash`）は先頭から
+   - 基本設計 §3.3 の仮 ID は 両ログに ID があるため（P0 で確認）P1 では発行しない
+   - 時刻：Codex のファイル名の日時とディレクトリの日付は現地時間 レコードの `timestamp` は UTC
+4. project の照合規則
+   - `projects.paths` は `~` を展開し 絶対パスへ正規化（末尾の `/`・`.`・`..` を整理）して扱う
+   - パス要素単位の前方一致（`/a/b` は `/a/bc` に一致しない）複数の project に一致するときは最長一致
+   - 同じ正規化パスを複数の定義が持つ場合は設定エラー（終了コード 2）
 5. herdr が有効なら `herdr agent list` を読み取り `herdr_pane_id` を補助情報として記録（失敗しても続行）
-6. サイズ・`dev_ino`・`head_hash` が前回と同じソースは取込対象から除外
+   - `agent list` は `cwd` を返す 統合未導入の機ではセッション ID を返さない（§3.1）ため 対応づけは `cwd` を手がかりにした補助 ペイン ID は永続キーにしない
+   - herdr の `agent` 値を `agent_kind` へ対応づける（開発機の `agent list` は `claude` を確認 `codex` は未確認）
+   - `cwd` が一致するペインが1つだけのときに `herdr_pane_id` を記録 ペインのエージェントが入れ替わったら旧セッションの `herdr_pane_id` を消す
+   - `herdr` 呼出は 10 秒でタイムアウト
+6. サイズが `committed_offset` と同じで `ino`・`head_hash` も前回と同じソースは取込対象から除外
 
 ### 7.2 アダプタの変換規則
 
-**アダプタは1行（1レコード）を0個以上の共通イベントへ変換 未知の種別は `unknown` として件数だけ記録し 黙って捨てない（NFR-09）**
+**アダプタは完全な行を順に受け取り 0 個以上の共通イベントと隔離項目へ変換 状態は 1 回の取込バッチ内だけで持つ 未知の種別と必須項目の欠落は `quarantine`（`unknown_format`）へ記録し 黙って捨てない（NFR-09）**
+
+アダプタの契約
+
+- 入力：1 バッチ分の完全な行（バイト位置つきの解析済み JSON）を順に
+- 出力：共通イベント・隔離項目・保存しないレコードの件数
+- 状態：バッチの開始で初期化し バッチをまたいで持ち越さない（状態を要するのは Codex の終了コードの対応づけだけ）
+- 同じバイト範囲を同じ `parser_version` と同じバッチ境界で処理した結果は同じ（決定的）
+- 意味の評価はしない（形式の変換だけ）
+- 「保存しない（件数だけ）」：`events` へ書かず `ingest_stats` に 元のレコードの種別名ごとの件数を加算する
 
 共通イベントの `kind`
 
 | kind | 意味 |
 |---|---|
-| `user_message` | ユーザーの発話 |
+| `user_message` | ユーザー（人）の発話 ハーネスが注入したメッセージは含まない |
 | `assistant_message` | エージェントの応答本文 |
 | `tool_call` | ツールの呼出（名前と引数の要約） |
 | `tool_result` | ツールの結果（終了コード・出力） |
 | `error` | エージェント側のエラー |
-| `turn_start` / `turn_end` | 作業単位の開始と完了 |
-| `session_meta` | cwd・モデルなどの属性 |
-| `usage` | トークン量（計測用 学習には使わない） |
-| `unknown` | 未知の種別（件数と種別名だけ） |
+| `turn_start` / `turn_end` | 作業単位の開始と完了（中断を含む） |
+| `session_meta` | cwd・モデルなどの属性（許可リストの項目だけ） |
+| `usage` | トークン量（計測用 学習には使わない 同じ使用量を二重に数えない DD-07） |
+
+`safe_payload` の共通キー（全 kind）
+
+- `cwd`：そのレコードの cwd（`file://` は外す）P2 の digest 作成前に project を再判定する（DD-05）
+- `sidechain`：Claude Code の `isSidechain` Codex は false
+- `uuid`：Claude Code のレコードの `uuid` Codex は null
+- `turn_id`：Codex の `payload.turn_id` Claude Code は null
+- 取れない場合は キーを欠落させず null を置く
+
+kind 別の必須キー（共通キーに加えて）
+
+| kind | 必須キー | 備考 |
+|---|---|---|
+| `user_message` | `text`・`final` | `final` は常に false `text` は秘匿化後 `max_body_bytes` まで（切り詰めたときは `truncated` が true） |
+| `assistant_message` | `text`・`final` | `final`：最終応答なら true（Codex：`payload.phase` が `final_answer` Claude Code：`message.stop_reason` が `end_turn` 要検証） |
+| `tool_call` | `name`・`call_id`・`args_summary` | `args_summary`：引数の要約（秘匿化後 200 文字まで 実行コマンドを持つ呼出はそのコマンド） |
+| `tool_result` | `call_id`・`outcome`・`exit_codes`・`ref` | `exit_code`・`body`・`truncated`・`statuses`・`durations_ms` は任意 `body`：切り詰め済みの本文（P2 はマスク済みの要約ビュー）`ref`：§8.2 の形 |
+| `turn_start` / `turn_end` | `turn_id`・`reason`・`duration_ms` | `reason` は `turn_end` だけ（`completed`・`interrupted`）`duration_ms` は取れる場合だけ 取れないものは null |
+| `usage` | `tokens`・`message_id` | `tokens`：ログの使用量の数値項目だけの辞書 `message_id`：Claude Code の `message.id` Codex の `payload.response_id`（要検証） |
+| `session_meta` | 下の許可リストの項目 | 許可リスト以外は取り込まない |
+| `error` | `text` | 未観測（要検証） |
+
+- 必須キーのうち 変換の元になる項目が無いもの（`tool_call` の `name`・`call_id` `tool_result` の `call_id` `usage` の数値項目 本文を持つ kind の `text` など）は欠落として `quarantine`（`unknown_format` `safe_meta` に種別名と欠落したキー名）へ回す null を許すキー（共通キー・`turn_id`・`reason`・`duration_ms`・`message_id`）は対象外
+- `occurred_at`：レコードの `timestamp` を UTC の ISO 8601（`YYYY-MM-DDTHH:MM:SS.mmmZ`）で保存 `timestamp` が無いレコード（Claude Code の 13 種）や解析できない値は NULL
+
+`session_meta` の許可リスト（取り込む項目はここだけで定める）
+
+| 元のレコード | 取り出す項目（`safe_payload` のキー） |
+|---|---|
+| Codex `session_meta` の `payload` | `cwd`・`cli_version`・`originator`・`source`・`model_provider`・`git_branch`（`git.branch`） |
+| Codex `turn_context` の `payload` | `cwd`・`model`・`effort`・`approval_policy`・`sandbox_policy_type`（`sandbox_policy.type`） |
+| Codex `world_state` の `payload.state` | `cwd`（`environments.environments.local.cwd`） |
+| Codex `thread_settings_applied` の `payload` | `cwd`（`thread_settings.cwd`） |
+| Claude Code | なし（`ai-title`・`custom-title`・`agent-name`・`relocated` は候補 現行は件数だけ） |
+
+- 上記以外は取り込まない（`git.commit_hash`・`git.repository_url`・アカウント系の ID（`creator_account_id`・`creator_user_id`）・長大な指示文（`base_instructions.text`・`collaboration_mode.settings.developer_instructions`・`agents_md.text`・`host_skills.body`）を含む）
 
 Codex（`type` / `payload.type`）
 
 | 元のレコード | kind |
 |---|---|
-| `response_item` / `message`（role=user） | `user_message` |
+| `session_meta` | `session_meta`（許可リスト） |
+| `response_item` / `message`（role=user で `provenance.type` が `user` 人の発話の条件は注記） | `user_message` |
+| `response_item` / `message`（role=user で `provenance.type` が `user` 以外：`agents_md`・`harness` など） | 保存しない（注入 件数だけ） |
+| `response_item` / `message`（role=developer） | 保存しない（注入 件数だけ） |
 | `response_item` / `message`（role=assistant） | `assistant_message` |
 | `response_item` / `function_call`・`custom_tool_call` | `tool_call` |
-| `response_item` / `function_call_output`・`custom_tool_call_output` | `tool_result` |
+| `response_item` / `function_call_output`・`custom_tool_call_output` | `tool_result`（`custom_tool_call_output` には 同じバッチ内の `CommandExecution` から `exit_codes` を付ける DD-06） |
+| `event_msg` / `item_completed`（`item.type` が `CommandExecution`） | 単独のイベントにしない `tool_result` の `exit_codes` の供給源（位置で `custom_tool_call` と対応づける `item.id` と `call_id` は一致しない）対応先の無いものは `quarantine`（`orphan_exec` `safe_meta` に `exit_code`・`status`） |
+| `event_msg` / `item_completed`（`Reasoning`・`AgentMessage`・`UserMessage`・`Extension`） | 保存しない（他の種別と重複 件数だけ） |
 | `response_item` / `reasoning` | 保存しない（件数だけ） |
 | `event_msg` / `task_started` | `turn_start` |
-| `event_msg` / `task_complete` | `turn_end` |
-| `event_msg` / `token_count`・`token_usage_record` | `usage` |
-| `turn_context`・`world_state`・`event_msg` / `thread_settings_applied` | `session_meta` |
-| `event_msg` / `item_completed`・`response_item` / `additional_tools` | 保存しない（件数だけ） |
-| 上記以外 | `unknown` |
+| `event_msg` / `task_complete` | `turn_end`（`reason` は `completed`） |
+| `event_msg` / `turn_aborted` | `turn_end`（`reason` は `payload.reason` の `interrupted` `task_complete` は無い） |
+| `token_usage_record` | `usage` |
+| `event_msg` / `token_count` | 保存しない（`token_usage_record` と同じ使用量 件数だけ DD-07） |
+| `turn_context`・`world_state`・`event_msg` / `thread_settings_applied` | `session_meta`（許可リスト） |
+| `response_item` / `additional_tools`・`configuration_update` | 保存しない（件数だけ） |
+| 上記以外・必須キーの欠落 | `quarantine`（`unknown_format` `safe_meta` に種別名 欠落時はキー名も） |
 
 Claude Code（`type`）
 
 | 元のレコード | kind |
 |---|---|
-| `user`（`message.content` が文字列またはテキスト） | `user_message` |
-| `user`（`content` に `tool_result` を含む） | `tool_result` |
-| `assistant`（テキスト部分） | `assistant_message` |
-| `assistant`（`tool_use` 部分） | `tool_call` |
-| `system` | `session_meta` または `error`（`level`・`subtype` で判定 要検証） |
-| `attachment`・`api-request`・`api-request-blob`・`mode`・`permission-mode`・`atis-latch`・`last-prompt` | 保存しない（件数だけ） |
-| 上記以外 | `unknown` |
+| `user`（`message.content` が文字列またはテキストで 人の発話の条件（注記）を満たす） | `user_message` |
+| `user`（`message.content[]` に `tool_result` を含む） | `tool_result` |
+| `user`（中断の印（固定文言）） | `turn_end`（`reason` は `interrupted`） |
+| `user`（上記以外：`isMeta` が真・サブエージェントの初回プロンプト・`origin.kind` が `human` 以外・タグで始まる本文） | 保存しない（注入・ラッパー 件数だけ） |
+| `assistant`（`text`） | `assistant_message` |
+| `assistant`（`tool_use`） | `tool_call` |
+| `assistant`（`thinking`） | 保存しない（件数だけ） |
+| `assistant`（`apiBlockIndex` が 0 のレコードの `message.usage`） | `usage`（DD-07） |
+| `system`（`subtype` が `turn_duration`） | `turn_end`（`reason` は `completed` `duration_ms` は `durationMs`） |
+| `system`（`subtype` が `compact_boundary`） | 保存しない（圧縮の境界として件数） |
+| `system`（`level` が `error`） | `error`（未観測 要検証） |
+| `system`（上記以外） | 保存しない（件数だけ） |
+| `attachment`・`api-request`・`mode`・`permission-mode`・`atis-latch` | 保存しない（件数だけ） |
+| `api-request-blob`・`queue-operation`・`last-prompt` | 保存しない（会話内容の複製とみられる 暫定 重複の範囲は要検証） |
+| `file-history-snapshot`・`bridge-session`・`agent-name`・`custom-title`・`relocated`・`ai-title`・`tools-used`・`api-request-shape`・`file-history-delta`・`cost-state` | 保存しない（P0 で追加確認した 11 種 暫定 不要かどうかは要検証） |
+| 上記以外・必須キーの欠落 | `quarantine`（`unknown_format` `safe_meta` に種別名 欠落時はキー名も） |
 
 注記
 
-- 上表は 2026-11-19 に各1ファイルで確認した種別だけに基づく 網羅性は P0 のサンプル収集で確認
-- `isSidechain = true` の Claude Code レコードはサブエージェントの作業として同じセッションに含め `safe_payload.sidechain = true` を付与
+- 上表は Codex 1 ファイル（18 種）と Claude Code 12 ファイル（21 種）で観測した種別に基づく 網羅ではない（要検証 OD-03）
+- 人の発話（Codex）：`payload.role` が `user` で `payload.internal_chat_message_metadata_passthrough.content_item_metadata[].provenance.type` が `user`（配列に複数の要素があるときの扱いは要検証）
+- 人の発話（Claude Code）：`isSidechain` が偽 かつ `isMeta` が真でない かつ `origin.kind` が `human` かつ 本文がタグ（`<local-command-*>`・`<command-name>`・`<command-message>`・`<bash-input>` など）で始まらない 画像だけの発話（`human` 88 件のうち 2 件）は `text` を空文字にして取り込む
+- 中断：Codex の `turn_aborted` と Claude Code の中断の印（固定文言の `user`）は どちらも `turn_end`（`reason` は `interrupted`）にする 固定文言の判定に使う文字列は実ログから確定する（要検証）
+- 終了コード（Codex）：`custom_tool_call` を未完了として保持し 以降の `CommandExecution` を順にその呼出へ付け 同じ `call_id` の `custom_tool_call_output` で `tool_result` を作って閉じる（DD-06）
+  - `exit_codes`：付いた `CommandExecution` の `payload.item.exit_code` を順に並べた配列（`statuses`・`durations_ms` も同じ順）
+  - `exit_code`：0 以外があれば最初の 0 以外 すべて 0 なら 0 `exit_codes` が空なら null
+  - `outcome`：0 以外を含めば `failed` すべて 0 なら `success` `exit_codes` が空（取込の境界をまたぐ・対応する `CommandExecution` が無い・`function_call_output`）は `unknown`
+  - 出力のない呼出（`tool_result` が無い）は digest の作成時に `outcome` を `unknown` として扱う
+  - バッチの終わりに出力が来ていない呼出へ付けた `CommandExecution` は `orphan_exec` として隔離する（次のバッチの `tool_result` は `unknown`）
+  - 本文は `payload.output[]` の `text` 部品とする `CommandExecution` の `aggregated_output` との関係は要検証
+- 終了コード（Claude Code）：数値の欄はなく `message.content[].is_error` と本文で判定する
+  - `is_error` が真で 本文（`message.content[].content`）が `Exit code N` で始まる：`exit_codes` は `[N]` `exit_code` は N `outcome` は `failed`
+  - `is_error` が真で `Exit code N` で始まらない（`Agent` 呼出・MCP ツールのエラー）：`exit_codes` は空 `outcome` は `failed`
+  - `is_error` が偽：`exit_codes` は空 `outcome` は `success`
+  - `is_error` が欄なし（169 件 内訳は要検証）：`outcome` は `unknown`
+  - 失敗の判定に本文の文字列だけを使わない 最上位の `toolUseResult` は型が辞書・文字列・配列に分かれるため 終了コードの取得に使わない
+- 使用量：Codex は `token_usage_record` から作る Claude Code は `apiBlockIndex` が 0 のレコードからだけ作る（同じ `message.id` の全レコードで `usage` は同一 確認済み 各 `message.id` に 0 のレコードがあるかは要検証）集計は `message_id` ごとに 1 件へまとめる
+- `isSidechain` が真の Claude Code レコード（サブエージェントのファイル）は同じセッションに含め `sidechain` を true にする
 - 思考過程（`reasoning`・`thinking`）は保存しない
+- 同じ内容を持つ種別は 1 系統だけ取り込む（Codex：`item_completed` と `message`・`token_count` と `token_usage_record`）Claude Code の `queue-operation`・`last-prompt`・`api-request-blob` は会話内容の複製とみなして保存しない（暫定）`queue-operation` の待機中の発話が `user` に現れるかは要検証（現れない発話は取り込めない）
+- `ai-title`・`custom-title`・`agent-name`・`relocated` は `session_meta` の候補（現行は件数だけ）`bridge-session` のアカウント・組織の ID は取り込まない
+- スキル利用の記録（`assistant` の `attributionSkill`・`attachment` の `skill_mention`）の取り込みは DD-04（現行の表は `attachment` を保存しない）
+- 大きな出力（Claude Code）：`tool_result` の本文が `<persisted-output>` の形のとき 先頭のプレビューだけが本文 全文は `tool-results/<id>.txt` にある 読むかどうかは DD-08（読まない場合はプレビューだけでマスク・Triage する）
 
 ### 7.3 増分取込（`ingest`）
+
+対象：`active` のソース（`unresolved_project` で隔離中のソースは対象外）`watermarks.parser_version` が現行と異なる世代は `ingest` では処理しない（`run` が先に再取込 §7.4）
 
 世代の判定（基本設計 F-02 の 1）
 
 - 次のいずれかで新しい世代
-  - `dev_ino` が変わった
-  - `head_hash` が変わった
+  - `ino` が変わった（`dev` は補助で 判定に使わない）
+  - 先頭 `head_len` バイトの sha256 が `head_hash` と異なる（`head_len = min(4096, committed_offset)` 4 KiB 未満のファイルへの追記は同じ世代）
   - ファイルサイズが `committed_offset` より小さい
 - 新しい世代は `committed_offset = 0` から読む 旧世代の行は残す
 
 読み取り
 
-1. `committed_offset` へ移動して末尾まで読む（1回の上限：設定値 既定 8 MiB）
+1. `committed_offset` へ移動して最大 `ingest.max_read_bytes`（既定 8 MiB `--max-bytes` で上書き）まで読む
 2. 最後の改行より後ろのバイトは書きかけとして扱い 位置を進めない（AT-05）
-3. 行ごとに JSON として解析
+3. 行の長さが `ingest.max_line_bytes` を超える場合は 解析せず `quarantine`（`oversize` 位置とバイト数だけ）へ記録して位置を進める（改行がまだ無い行は書きかけとして進めない）
+4. 行ごとに JSON として解析
    - 解析失敗：`quarantine`（`parse_error`）へ記録して位置は進める
    - 書きかけと区別するため 改行で終わる行だけを解析対象にする
-4. アダプタで共通イベントへ変換 → 秘匿化（§8.1） → マスキング（§8.2）
+5. アダプタで共通イベントへ変換（§7.2）→ 秘匿化（§8.1）→ 本文の切り詰め
+   - P1：本文を `ingest.max_body_bytes` で切り詰める（UTF-8 の文字境界 `truncated` を true にする）原ログへの参照は `events` の `source_id`・`generation`・`byte_start`・`byte_end` で常に保持
+   - P2：`tool_result` の本文をマスキング（§8.2）に置き換える
 
 イベント ID
 
@@ -576,43 +854,86 @@ Claude Code（`type`）
 確定（BD-03）
 
 1. `BEGIN IMMEDIATE`
-2. `INSERT OR IGNORE INTO events`
-3. `watermarks` の `committed_offset` を更新
-4. `COMMIT`（失敗時は両方を戻す）
+2. `INSERT INTO events … ON CONFLICT(event_id) DO NOTHING`
+3. `INSERT INTO quarantine … ON CONFLICT(item_key) DO NOTHING`（ソース単位の隔離は走査位置の更新）
+4. `ingest_stats` に件数を加算（`ON CONFLICT … DO UPDATE SET count = count + excluded.count`）
+5. `sessions`・`log_sources` の更新（`session_id`・`format_version`・`availability`・`last_seen_at`）
+6. `watermarks` の `committed_offset`・`head_len`・`head_hash`・`parser_version`・`updated_at` を更新
+7. `COMMIT`（失敗時はすべて戻す）
+
+- `event_id`・`item_key` の重複は無視する それ以外の制約違反（NOT NULL・CHECK・外部キー）は例外とし ロールバックして終了コード 1（位置は進めない）
 
 書き手の整列
 
-- 書き込みを行うコマンドは開始時に `~/.ai-companion/lock` へ `fcntl.flock(LOCK_EX | LOCK_NB)`
+- 書き込みを行うコマンドは開始時に `$AI_COMPANION_HOME/lock` へ `fcntl.flock(LOCK_EX | LOCK_NB)`（`hint` を除く）
 - 取得できなければ終了コード 3 で終了（スケジューラの重複起動を無害化）
+- `hint` はロックを取らず `hints` へ追記だけを行う（短いトランザクション `busy_timeout` 内で待つ 他の表は更新しない）
 - LLM の呼出中はロックを持たない（§10.2）
 
+### 7.4 再処理（`replay`）
+
+**生ログから取込を見直す 既存の `events` は変更も削除もしない（不変）位置と世代は進めない（新しい追記は `ingest` の役割）**
+
+`replay --source ID [--from-generation N]`
+
+1. 隔離項目の再評価：対象ソースの `quarantine` のうち `resolved_at` が NULL のものを 現行のパーサと設定で再評価する
+   - `unresolved_project`：`discover` と同じ判定（§7.1）解決できたらソースを `active` にして取込の対象にする
+   - それ以外：該当するバイト範囲を再読して変換する 変換できたら `events` を追加する
+   - 変換または解決できた項目に `resolved_at` を設定する できなければ未解消のまま
+2. 再取込：`watermarks.parser_version` が現行の `parser_version` と異なるときだけ 対象の世代の先頭から `committed_offset` までを現行のパーサで再処理し `events` を追加する（`event_id` に `parser_version` が入るため 旧い `events` は残る）終えたら `watermarks.parser_version` を現行へ更新する
+3. 後続の処理（`triage` ほか）は 世代ごとに `watermarks.parser_version` と一致する `parser_version` の `events` だけを読む
+   - `ingest` は `watermarks.parser_version` が現行と異なる世代を処理しない（`status` に件数を表示）`run` は `ingest` の前に その世代の再取込（2）を行う
+   - 同じ `parser_version` での `replay` は `events` を増やさない
+
 ---
+
+
+### 7.5 P1 の補足規則（独立レビュー 2 周目）
+
+- `orphan_exec`：取込の境界で生じる正常系のため `quarantine` には積まず `ingest_stats` の種別として件数だけ記録（§7.2 の「隔離」を置換）
+- 解消の記録：`discover` がソースを解決したら 対応する `quarantine(unresolved_project)` に `resolved_at` を設定 `status` は未解消だけを数える
+- 設定から project を外した場合：次の `discover` で該当ソースを `unresolved_project` へ戻し取込を止める `projects` 表の行は削除しない
+- `availability`：世代交代後も `active` を維持 `rotated`・`missing` は表示用で取込対象の判定に使わない
+- `replay` の再取込：1世代を1トランザクションで処理（中断時は全体が戻り `ingest_stats` の二重加算を防ぐ）
+- 秘匿化の規則を変えたら `parser_version` を上げる（`redaction_version` は `parser_version` に含める）`status` のイベント数は現行の `parser_version` だけを数える 旧版の削除手段は P5 までに用意
+- 巨大行：窓内に改行が無く窓長が `max_line_bytes` 以上の行は `oversize` として次の改行まで読み飛ばす
+- `file://` の cwd は百分率エンコードを復号してから照合（大文字小文字と symlink の正規化はしない）
+- Codex の並行呼出（未観測）：`CommandExecution` は最後に開いた呼出へ付ける
+- 中断の印は人の発話の判定より先に評価する
+- 1ソースの例外で他ソースの取込を止めない 最後に終了コード 1 を返す
+- Claude Code の `call_id`：`tool_call` は `message.content[].id` `tool_result` は `tool_use_id`
+- `discover` は cwd の抽出のため許可外のログも先頭から走査する（本文は保存しない 要件 D-03 との緊張は承知のうえ 保存の対象は許可 project のみ）
 
 ## 8. 圧縮・Triage の詳細（F-03）
 
 ### 8.1 秘匿化（Stage 0）
 
-**二次ストアへの保存前と LLM への送信前の2回 同じ規則で実行（要件 §6.2）**
+**二次ストアへの保存前と LLM への送信前の2回 同じ規則で実行（要件 §6.2）P1 から実装し 保存前に必ず適用する（AT-06 の合否は P2）**
 
 検出する種類（正規表現 規則表は `redact.py` に定義 版は `redaction_version`）
 
 - 秘密鍵の PEM ブロック
 - `Authorization:` ヘッダの値
-- 既知の形式のトークン（例：`sk-`・`ghp_`・`github_pat_`・`xox?-`・`AKIA` で始まるもの）
+- 既知の形式のトークン（例：`sk-`・`ghp_`・`github_pat_`・`xox[a-z]-`（`xoxb-`・`xoxp-` など）・`AKIA` で始まるもの）
 - JWT（`eyJ` で始まる3部構成）
+- URL に埋め込まれた資格情報（`scheme://user:password@host` の `user:password`）
 - `api_key`・`secret`・`token`・`password` などの名前に続く代入値
 - メールアドレス
 
-置換：`[REDACTED:<種類>:<sha256 の先頭8文字>]`（同じ値の出現を追跡できるが元へは戻せない）
+置換：`[REDACTED:<種類>:<HMAC-SHA256 の先頭8文字>]`（同じ値の出現を追跡できるが元へは戻せない）
+
+- 鍵：`init` が作る `$AI_COMPANION_HOME/redact.key`（乱数 32 バイト 権限 0600）DB とは別のファイル
+- ハッシュだけにしない理由：短い値や推測しやすい値が 8 文字の接頭辞から総当たりで復元されるのを防ぐ（鍵がなければ照合できない）
+- 鍵を失った場合は新しい鍵を作る（過去のタグとの照合ができなくなるだけ）
 
 検出時の扱い
 
 - `events.redaction_hits` に件数を記録
-- 1イベントの検出が多い場合（既定 20 件超）はイベントを `quarantine` へ回し LLM 送信の対象外
+- 1イベントの検出が多い場合（既定 20 件超）はイベントを保存せず `quarantine`（`redaction_overflow` `safe_meta` に件数だけ）へ回し LLM 送信の対象外
 
-### 8.2 観測マスキング（Stage 1）
+### 8.2 観測マスキング（Stage 1 P2 で実装）
 
-**長い `tool_result` の本文を要約ビューへ置換 判断に要る情報と原ログへの参照は必ず残す（FR-39・DR-08）**
+**長い `tool_result` の本文を要約ビューへ置換 判断に要る情報と原ログへの参照は必ず残す（FR-39・DR-08）P1 はマスキングを実装せず 本文を `ingest.max_body_bytes` で切り詰める（§7.3）**
 
 対象：`tool_result` で次のいずれか
 
@@ -657,6 +978,11 @@ Claude Code（`type`）
 
 **頻度だけで捨てない 単発でも重要なシグナルは保護（FR-41・AT-17）**
 
+前提（DD-05 P2 の digest 作成前に必須）
+
+- イベント単位の cwd（`safe_payload.cwd`）で project を再判定する（cwd を持たない種別は直前の cwd を引き継ぐ 方法は P2 で確定）
+- セッションの project（§7.1）と異なる project または許可外に解決される cwd のイベントを含むセッション（project をまたぐセッション）は 再判定を実装するまで digest 化しない（`triage_reasons` に `skipped` と `cross_project` を記録）
+
 区切り（Triage の単位）
 
 - Codex：`turn_start` 〜 `turn_end`
@@ -689,7 +1015,7 @@ Claude Code（`type`）
 |---|---|
 | `goal` | 区切りの最初の `user_message`（秘匿化済み 500 文字まで） |
 | `attempts` | `tool_call` の名前とコマンドの要約（最大 10 件） |
-| `outcome` | 最後の `tool_result` と `turn_end` から `success` / `failed` / `unknown` |
+| `outcome` | 最後の `tool_result` と `turn_end` から `success` / `failed` / `unknown`（`tool_result` が無い呼出と `reason` が `interrupted` の区切りは `unknown`） |
 | `key_correction` | `user_correction` に該当した発話（500 文字まで） |
 | `failures` | `error_signature` と件数 |
 | `reusable_learning` | 空（LLM が候補として作る） |
@@ -704,7 +1030,7 @@ Claude Code（`type`）
 
 **ai-companion の管理領域へ配布物を作り 各エージェントの標準の読込位置には初回の明示セットアップでリンクだけを置く（FR-30〜33・BD-11）**
 
-配布物（`~/.ai-companion/projection/<project_id>/`）
+配布物（`$AI_COMPANION_HOME/projection/<project_id>/`）
 
 ```text
 <project_id>/
@@ -754,7 +1080,7 @@ Claude Code（`type`）
 3. 入力の組み立て：digest と 関連する既存知識の要点（FTS で上位5件 各300文字まで）を秘匿化してから送信
 4. LLM を呼出（ロックなし）
 5. 出力を検証（§10.3）
-6. ロックを取り 候補を `INSERT OR IGNORE` ジョブを `completed` にしてコミット
+6. ロックを取り 候補を `INSERT INTO knowledge_proposals … ON CONFLICT(proposal_id) DO NOTHING` で保存し ジョブを `completed` にしてコミット（`proposal_id` 以外の制約違反は例外とし ロールバックして終了コード 1 ジョブは `completed` にしない）
 7. 失敗時：`attempt` を増やし `next_attempt_at` = 現在 + 2^attempt 分 5回で `quarantined`
 
 無変更時：対象ジョブが0件なら Provider を初期化せずに終了（AT-12）
@@ -834,7 +1160,10 @@ MVP の設定：すべての候補が人間の承認待ち（基本設計 F-05 �
 - `curate` コマンドで候補の一覧だけを表示（変更しない）
 - 古い：`last_used_at` が `stale_days` より前 または 未使用で作成から `stale_days` 経過
 - 重複：同じスコープでスキル名か FTS の上位一致
-- 利用の記録：Claude Code のレコードにある `attributionSkill` の利用可否を P0 で確認（Codex は要検証）
+- 利用の記録（DD-04）
+  - Claude Code：3 経路で確認済み（`assistant` の `attributionSkill`・`Skill` の `tool_use`・`attachment` の `skill_mention`）slash コマンド起点の 4 経路目は推定（要検証）`skill_listing` は一覧であって利用の記録ではない
+  - Codex：明示的な記録なし SKILL.md の読み取りコマンド（`item_completed` の `parsed_cmd[]`）からの推定になる（精度は要検証）
+  - `safe_payload` に載せる項目は未決
 
 ---
 
@@ -842,23 +1171,28 @@ MVP の設定：すべての候補が人間の承認待ち（基本設計 F-05 �
 
 **`python3 -m ai_companion <command>` スケジューラからは `run` だけを呼ぶ**
 
-| コマンド | 対応 | 書込 | LLM |
-|---|---|---|---|
-| `init` | DB と設定の雛形を作成 | する | なし |
-| `discover` | F-01 | する | なし |
-| `ingest [--source ID] [--max-bytes N]` | F-02 | する | なし |
-| `triage` | F-03 | する | なし |
-| `review [--limit N]` | F-04 | する | あり |
-| `run` | discover → ingest → triage → review を順に実行 | する | 条件付き |
-| `hint <name> [--pane ID] [--detail JSON]` | herdr などの合図を `hints` へ登録 | する | なし |
-| `proposals` / `approve` / `reject` / `rollback` / `revoke` | F-05 | する | なし |
-| `curate` | F-06 | しない | なし |
-| `project [--project ID] [--agent KIND]` | F-07 | する | なし |
-| `setup --project ID --agent KIND` | 初回の導入（確認あり） | する | なし |
-| `status [--project ID]` | C10 | しない | なし |
-| `search <query> [--project ID]` | FTS5 検索（FR-42） | しない | なし |
-| `replay --source ID [--from-generation N]` | 再処理 | する | なし |
-| `backup` / `restore <file>` | §12.3 | する | なし |
+実行方法
+
+- パッケージをインストールした環境：`python3 -m ai_companion <command>`
+- インストールしない開発中：リポジトリの直下で `PYTHONPATH=src python3 -m ai_companion <command>`（`scripts/check.sh` も同じ設定で実行）
+
+| コマンド | 対応 | 書込 | LLM | フェーズ |
+|---|---|---|---|---|
+| `init` | DB・設定の雛形・秘匿化の鍵（`redact.key`）を作成 | する | なし | P1 |
+| `discover` | F-01 | する | なし | P1 |
+| `ingest [--source ID] [--max-bytes N]` | F-02 | する | なし | P1 |
+| `triage` | F-03 | する | なし | P2 |
+| `review [--limit N]` | F-04 | する | あり | P2 |
+| `run` | discover → ingest → triage → review を順に実行（`parser_version` が異なる世代は `ingest` の前に再取込 §7.4） | する | 条件付き | P1（取込まで）・P2（全体） |
+| `hint <name> [--pane ID] [--detail JSON]` | herdr などの合図を `hints` へ追記（ロック対象外 §7.3） | 追記のみ | なし | P1 |
+| `proposals` / `approve` / `reject` / `rollback` / `revoke` | F-05 | する | なし | P3 |
+| `curate` | F-06 | しない | なし | P3 |
+| `project [--project ID] [--agent KIND]` | F-07 | する | なし | P4 |
+| `setup --project ID --agent KIND` | 初回の導入（確認あり） | する | なし | P4 |
+| `status [--project ID]` | C10（項目は §12.1） | しない | なし | P1 |
+| `search <query> [--project ID]` | FTS5 検索（FR-42） | しない | なし | P2 |
+| `replay --source ID [--from-generation N]` | 再処理（§7.4） | する | なし | P1 |
+| `backup` / `restore <file>` | §12.3 | する | なし | P5 |
 
 終了コード
 
@@ -874,31 +1208,42 @@ MVP の設定：すべての候補が人間の承認待ち（基本設計 F-05 �
 
 - macOS：`launchd` で 15 分ごとに `nice -n 10 python3 -m ai_companion run`
 - Pi：`systemd` のタイマーか `cron` で同じコマンド
-- herdr：プラグインの仕組みを P0 で確認後 `pane_agent_status_changed`（`done`・`idle`）と `pane_exited` で `hint` を呼び その後 `run` を起動
+- herdr：合図は最適化（P1 の発見と取込は herdr のイベントなしで成立）受け方は §3.1 の経路から選び 受けた合図を `hint` で登録して `run` を起動
+  - ソケット購読（確認済み）：Unix ソケットへ `events.subscribe` を送る 購読名はドット表記 `pane.agent_status_changed` は `pane_id` 必須のためペインごとに購読し 新しいペインは `pane.created`・`pane.agent_detected` で追加 接続の保持が必要で §2 の「常駐なし」の例外になるため採否は OD-02 で判断
+  - プラグインの event hook（常駐不要と推定 実発火は要検証）：`herdr-plugin.toml` の `[[events]]` に `on` と `command` を登録 登録は `herdr plugin link` で herdr の設定を変更するため P0 では未実施
+  - 軸にする合図：`pane.agent_status_changed`（`idle` など）と `pane.agent_detected` `pane_updated` は毎分 15〜40 件で間引きが要る `done` は P0 の観測で未発火 `pane.exited`・`pane.closed` は終了理由を持たず実発火も未確認（要検証）
+  - `hint` の `name`：購読名のドット表記で記録（受信の `event` が `pane_agent_detected` 形式の場合は `pane.agent_detected`）`hint` はロックを取らず `hints` へ追記だけを行う（§7.3）
 
 ## 12. 運用・診断
 
 ### 12.1 status の表示項目
 
-- ソースの件数（状態別） unresolved のセッション数
-- 最終取込時刻 未処理バイト数 隔離件数（理由別）
-- digest 数 ジョブ数（状態別） 次の再試行時刻
-- 当日と累計のトークン量 予算の残り
-- 承認待ちの候補数 公開中の知識リビジョン
-- 配布物の状態とハッシュ 最終適用時刻
+P1 で表示する項目
+
+- ソースの件数（状態別） 隔離中のソース数（`unresolved_project`）
+- セッション数（project 別） イベント数（`kind` 別）
+- 最終取込時刻 未処理バイト数（ファイルサイズと `committed_offset` の差の合計）
+- 隔離件数（理由別 未解消のみ） 保存しなかった件数（`ingest_stats` の種別別）
+- `parser_version` が現行と異なる世代の数（再取込が要るもの §7.4）
+
+後のフェーズで追加する項目
+
+- P2：digest 数 ジョブ数（状態別） 次の再試行時刻 当日と累計のトークン量 予算の残り
+- P3：承認待ちの候補数 公開中の知識リビジョン
+- P4：配布物の状態とハッシュ 最終適用時刻
 
 本文は表示しない（ID・件数・時刻だけ 基本設計 §9）
 
 ### 12.2 記録
 
-- 実行ログ：`~/.ai-companion/logs/<日付>.log`（ID と件数だけ 本文とフルパスは残さない）
+- 実行ログ：`$AI_COMPANION_HOME/logs/<日付>.log`（ID と件数だけ 本文とフルパスは残さない）
 - 計測：`audit_metrics` へジョブごとに記録（FR-38）
 
 ### 12.3 バックアップと復元
 
 - `backup`：SQLite のオンラインバックアップ API で `backups/companion-<日時>.sqlite3` を作成 設定と `projection/current` の manifest も同梱
 - `restore`：DB を置換後に `project` を全プロジェクト分再実行
-- DB 消失時：`replay` で生ログから events・digests を再構築（承認履歴はバックアップから復元 基本設計 §7.3）
+- DB 消失時：バックアップから復元 無ければ `discover`・`ingest` で生ログから events を再構築し `triage` で digests を再作成（承認履歴はバックアップから復元 基本設計 §7.3）`replay` は残っている DB の取込を見直すもの（§7.4）
 
 ---
 
@@ -916,34 +1261,66 @@ MVP の設定：すべての候補が人間の承認待ち（基本設計 F-05 �
 | `claude_correction_once.jsonl` | 1回だけの重要な訂正 |
 | `partial_line.jsonl` | 末尾が書きかけ |
 | `rotated/`（2世代） | 切り詰めと再作成 |
-| `unknown_format.jsonl` | 未知の種別・壊れた行 |
+| `unknown_format.jsonl` | 未知の種別・壊れた JSON・既知の種別で必須の項目を欠く行（各 1 件） |
 | `secrets.jsonl` | ダミーの鍵・トークン・メール |
-| `long_build_success.jsonl` | 成功ビルドの長大な反復出力 |
+| `long_build_success.jsonl` | 成功ビルドの長大な反復出力（Codex：`aggregated_output` の反復 Claude Code：`<persisted-output>` の形の本文 両方の形で用意） |
 | `mixed_errors.jsonl` | 定型のエラーと異なる重大な例外 |
 | `chitchat.jsonl` | 学習価値のない雑談 |
+| `claude_cwd_change.jsonl` | ホームで起動 → 許可 project の cwd へ移動 → 別の project の cwd へ移動（DD-05） |
+| `codex_multi_command.jsonl` | 1 呼出に CommandExecution が 3 件（0・1・0）出力のない呼出と 呼出のない CommandExecution を各 1 件（DD-06） |
+| `interrupted.jsonl` | 中断（Codex：`turn_aborted` で `task_complete` なし Claude Code：中断の印を持つ `user` と `tool_result`）どちらも `turn_end`（`reason` は `interrupted`）になること |
 
-作り方：P0 で実ログの構造だけを写し 本文は手書きの架空の内容へ置換（実ログの本文は入れない）
+作り方（`docs/research/p0-findings.md` §7 に従う）
+
+- 許可リスト方式（既定は置換）：残すと決めたキー名・列挙値・ツール名・数値だけを残し それ以外の文字列と辞書キーは置換する 構造（キー名・型・入れ子・順序）と値の形式（UUID・ID の接頭辞と桁数・時刻の書式・`file://`）は写す 本文は手書きの架空の短文にする（実ログの本文は入れない）
+- 変換後の自動検証：構造と形式の一致・許可リスト外の文字列の残存 0・拒否リスト語（ユーザー名・パスの各要素・プロジェクト名など）の残存 0・秘匿情報の走査（パス・メール・URL・既知のトークン形式・元の UUID と ID）の残存 0・非 ASCII の残存 0（派生ファイルのみ）
+- 完全な非残存の保証ではない（許可リストの語に固有名が混ざる場合など）ため 人の目視で実物の痕跡がないことを確認してから `tests/fixtures/` へ置く 新しい種別・キー・値を観測したら 許可リストへの追加を人が判断する
+- 許可リストは 13 ファイル（2 日分）の観測から作るため 未観測のキーや値は置換される サンプルに必要なキーが欠けないかは P1 で確認する
+- 実ログの原本と中間ファイルは `tests/fixtures/`・リポジトリ・チケットに置かない
+- `partial_line.jsonl`・`rotated/` は合成（実ログで書きかけ・切り詰め・世代交代は観測されなかった）
+- `discover` のテストでは 一時ディレクトリへ実際の命名で複製して使う（Codex：`YYYY/MM/DD/rollout-<日時>-<偽 UUID>.jsonl` Claude Code：`<符号化した偽 cwd>/<偽 sessionId>.jsonl` とサブエージェントの `<偽 sessionId>/subagents/agent-<偽 hex>.jsonl`）許可外の cwd のサンプルは テストで cwd だけを書き換えたコピーを作る
+- 変換器と検証器は P1 のテスト資材として `scripts/fixtures/` に置く（§14 の 3）
 
 ### 13.2 受け入れテストとの対応
 
 | AT | テスト | フェーズ |
 |---|---|---|
-| AT-01・02 | `test_discover`：Codex・Claude Code のサンプルが同じスキーマで登録 | P1 |
-| AT-03 | `test_ingest_idempotent`：3回取込でイベント数が不変 | P1 |
-| AT-04 | `test_ingest_catchup`：取込後に追記 → 再実行で回収 | P1 |
-| AT-05 | `test_ingest_partial_rotate`：書きかけ・切り詰め・未知形式 | P1 |
+| AT-01・02 | `test_discover`：Codex・Claude Code のサンプルが同じスキーマで登録 許可 project に一致しない cwd のソースは取り込まず `unresolved_project` で隔離（設定を直して再評価すると解消） herdr で直接起動した実セッションでの確認は手動（AT-11 と同様） | P1 |
+| AT-03 | `test_ingest_idempotent`：3回取込でイベント数が不変（4 KiB 未満のファイルを含む） | P1 |
+| AT-04 | `test_ingest_catchup`：取込後に追記 → 再実行で回収（4 KiB 未満のファイルへの追記でも新しい世代にならない） | P1 |
+| AT-05 | `test_ingest_partial_rotate`：書きかけ・切り詰め・未知形式・上限超の行（期待値は下の表） | P1 |
 | AT-06 | `test_redact`：DB の本文と LLM 入力に平文が残らない | P2 |
 | AT-07 | `test_triage_chitchat`：候補0件 | P2 |
 | AT-08 | `test_review_fake_provider`：根拠付きスキル候補 | P2 |
 | AT-09・10 | `test_approval_versions`：承認だけ公開 巻き戻し | P3 |
 | AT-11 | `test_projection`：配布物に承認済みだけ（新規セッションでの読込は手動で確認） | P4 |
 | AT-12 | `test_run_noop`：無変更で Provider の呼出0回 | P1（取込）・P2（全体） |
-| AT-13 | Hermes なしの環境でハーネス全体が通る（依存に Hermes がないこと） | P1〜P4 |
-| AT-14 | `test_scope_isolation`：他プロジェクトの知識が配布されない | P3・P4 |
-| AT-15 | `test_mask_long_success` | P2 |
+| AT-13 | Hermes なしの環境でハーネス全体が通る（依存に Hermes がないこと） | P1（収集）・P4（全体） |
+| AT-14 | `test_scope_isolation`：他プロジェクトの知識が配布されない | P3（知識側）・P4（配布側） |
+| AT-15 | `test_mask_long_success`：マスク後もコマンド・終了コード・原文参照（ref）を保持 Claude Code は数値の終了コードが無いため outcome と Exit code N の N で確認する（§7.2） | P2 |
 | AT-16 | `test_template_protected` | P2 |
 | AT-17 | `test_triage_single_correction` | P2 |
 | AT-18 | `bench_compression.py`：3条件の比較（無圧縮・マスクのみ・マスク＋テンプレート＋Triage） | P2 |
+
+AT-12・13・14 のフェーズの括弧は 要件 §10・基本設計 §10.2 の範囲（AT-12：取込部分と全体 AT-13：収集部分と学習・配布の全体 AT-14：知識側と配布側）
+
+AT-05 の期待値（P1 `test_ingest_partial_rotate`）
+
+| サンプル | 期待する結果 |
+|---|---|
+| `partial_line.jsonl`（末尾が改行なし） | 1 回目：改行で終わる行までを取り込み `committed_offset` は最後の改行の直後 書きかけの行の `events`・`quarantine` は 0 件 改行を追記して再実行：その行が 1 回だけ取り込まれる |
+| `rotated/`（世代 1 を切り詰め 世代 2 を別内容で再作成） | `generation` が 1 増え 世代 2 は `committed_offset = 0` から読む 世代 1 の `events` は残り 件数は変わらない `watermarks` は 2 行 |
+| `unknown_format.jsonl`（未知の種別・壊れた JSON・必須項目の欠落が各 1 件） | `quarantine` が 3 件（`unknown_format` で `safe_meta` に種別名・`parse_error`・`unknown_format` で `safe_meta` に欠落したキー名）既知の行の分だけ `events` が増える 位置は 3 行とも進む |
+| 上限超の行（テストで `max_line_bytes` を小さくして作る） | `quarantine`（`oversize`）が 1 件 本文は保存しない 位置は進む |
+| 全サンプルを 3 回取込 | 2 回目以降は `events`・`quarantine`・`ingest_stats` の件数が変わらない |
+
+P1 の追加の試験
+
+- `test_session_project`（DD-05）：最初に解決できた cwd で `sessions.project_id`・`cwd` が確定し以後変わらない 解決前の cwd のレコードも取り込まれ `safe_payload.cwd` が残る `/p` と `/p-x` は一致しない `projects` を直して再評価すると `unresolved_project` が `resolved_at` つきで解消する
+- `test_codex_exit_codes`（DD-06）：`exit_codes=[0,1,0]`・`exit_code=1`・`outcome=failed` `--max-bytes` で呼出の途中に分割すると `orphan_exec` の件数が `ingest_stats` に記録され `outcome=unknown` 出力のない呼出は `tool_result` を作らない
+- `test_replay`：`parser_version` を上げて `replay` すると旧 events は残り新 events が追加され `watermarks.parser_version` が更新される `quarantine(unknown_format)` が解消する 同じ版の再実行は件数不変
+
+P1 では 秘匿化（§8.1）の単体テストで 保存前に必ず適用されることを確認する（AT-06 の合否は P2）
 
 LLM を使うテスト：`provider = "fake"`（固定の応答を返す）で実行 実際の提供元は手動確認
 
@@ -953,26 +1330,49 @@ LLM を使うテスト：`provider = "fake"`（固定の応答を返す）で実
 
 **最初の成果物は「2種類のログを取り込み status で件数が見える CLI」**
 
-1. 雛形：`pyproject.toml`・`scripts/check.sh`・`cli.py`・`config.py`・`init`
-2. ストア：`schema.sql`・`db.py`（PRAGMA・ロック・トランザクション）
-3. アダプタ：Codex と Claude Code（§7.2）と最小のサンプル
-4. 取込：世代判定・書きかけ行・イベント ID・一括確定（§7.3）
-5. 照合と表示：`discover`・`status`・`run`（取込まで）
+1. 雛形：`pyproject.toml`・`scripts/check.sh`（`PYTHONPATH=src` を付けて `compileall` と `unittest discover` §11）・`cli.py`・`config.py`（`[ingest]` の検証と project パスの検証 §5.1）・`init`（DB・設定の雛形・`redact.key`）
+2. ストア：`schema.sql`（§6.2 の `search_index` は含めない）・`db.py`（PRAGMA・ロック・トランザクション・`hint` の追記専用の経路）・`migrate.py`
+3. テスト資材：fixture の変換器と検証器（`scripts/fixtures/` §13.1）と最小のサンプル
+4. 秘匿化：`redact.py`（§8.1）と単体テスト（保存前に必ず適用 AT-06 の合否は P2）
+5. アダプタ：Codex と Claude Code（§7.2 バッチ内で状態を持つ変換と kind 別の必須キー）
+6. 取込と再処理：世代判定（`ino`・`head_len`）・書きかけ行・上限超の行・イベント ID・一括確定（§7.3）と `replay`（§7.4）
+7. 照合と表示：`discover`（project の解決と隔離 §7.1）・`status`（§12.1 の P1 の項目）・`run`（取込まで）
 
-各段の受け入れ：§13.2 の P1 の行
+各段の受け入れ：§13.2 の P1 の行（AT-05 の期待値を含む）
 
 ## 15. 未決事項と要検証
 
-| ID | 事項 | 本書の仮置き | 確定の時期 |
-|---|---|---|---|
-| OD-01 | 実行場所 | どちらでも動く構成（§2） | P0 |
-| OD-02 | herdr のイベントの実発火とプラグインの受け方 | 合図だけに使用（§3.1・§11） | P0 |
-| OD-03 | Codex・Claude Code のログの網羅的な種別 | §7.2 の変換表 | P0 |
-| OD-04 | LLM の提供元と予算 | Provider アダプタ `none`・`fake` を先に実装 | P2 |
-| OD-05 | 知識の表現 | SQLite の版付きテーブル（§6.3） | P3 |
-| OD-06 | 配布の導入先 | §9 の予定 | P4 |
-| OD-07 | 保持期間とバックアップの間隔 | 手動の `backup` | P0・P5 |
-| DD-01 | Triage の重みと閾値 | §8.4 の仮置き | P2 の固定コーパス |
-| DD-02 | マスクの上限（行数・バイト数） | 40 行・4,096 バイト | P2 |
-| DD-03 | Codex のファイル名の ID とネイティブ ID の一致 | 一致すると仮定 | P0 |
-| DD-04 | スキル利用の記録（`attributionSkill` など） | Claude Code だけ候補 | P0 |
+**P0 の確認結果（`docs/research/p0-findings.md`）と独立レビュー 1 周目の判断を反映 状態：未決＝P0 の確認結果なし 一部確認済み＝P0 で一部を確認し 残りは要検証 確認済み＝P0 で確認（残りの注意を含む）仮決定＝P1 の実装に使う仮の決定（Manager の判断 確定は記載の時期）提案＝P0 の結果から追加した論点**
+
+| ID | 事項 | 状態 | 本書の仮置き | 確定の時期 |
+|---|---|---|---|---|
+| OD-01 | 実行場所 | 未決 | どちらでも動く構成（§2）Pi は未確認（オーナーの環境操作が必要） | P0 |
+| OD-02 | herdr のイベントの実発火とプラグインの受け方 | 一部確認済み | 合図だけに使用し P1 では使わない（§3.1・§11）確認済み：購読名（ドット表記）・イベントの項目・4 種の実発火・`agent list`/`get` は `cwd` あり セッション ID は統合未導入の機では出ない（0/4 `pane_updated` の `pane` は 0/169）導入後と events での出方は未確認 残り：`pane.exited` ほかの実発火・プラグインの event hook・`events.wait`・Pi の版 ソケット購読は常駐が必要で §2 の「常駐なし」と両立しない | P0（残りはオーナーの承認が要る実機操作） |
+| OD-03 | Codex・Claude Code の JSONL 形式と原ログ保持 | 一部確認済み | fixture（匿名化サンプル §13.1）で固定 変換表は §7.2 原ログは複製せず参照（`ref`）だけ保持（§6）確認済み：Claude Code 21 種（12 ファイル）Codex 18 種（1 ファイル）残り：Codex の追加標本（別日・別プロジェクト・再開・サブエージェント・中断・失敗コマンド）・版による変化・Pi 上のログ | P0 |
+| OD-04 | LLM の提供元と予算 | 未決 | Provider アダプタ `none`・`fake` を先に実装 | P2 |
+| OD-05 | 知識の表現 | 未決 | SQLite の版付きテーブル（§6.3） | P3 |
+| OD-06 | 配布の導入先 | 未決 | §9 の予定 | P4 |
+| OD-07 | 保持期間とバックアップの間隔 | 未決 | 手動の `backup` | P0・P5 |
+| OD-08 | 既存 `~/src/` の配置 | 未決 | 移動せず参照で連携（cwd とパスの参照で紐付け §5.1・§7.1） | P0 |
+| OD-09 | herdr 統合（`herdr integration install`）の導入可否 | 提案 | 導入しない（設計は `agent_session` に依存しない）導入するとセッション ID の補助が得られる（推定）が `~/.claude`・`~/.codex` のフック設定が変わる（オーナーの承認が必要） | オーナーの判断 |
+| DD-01 | Triage の重みと閾値 | 未決 | §8.4 の仮置き | P2 の固定コーパス |
+| DD-02 | マスクの上限（行数・バイト数） | 未決 | 40 行・4,096 バイト | P2 |
+| DD-03 | ログのファイル名の ID とネイティブ ID の一致 | 確認済み | 一致（Codex 1 ファイル・Claude Code 5/5・サブエージェント 7/7）ネイティブ ID は最初に値を持つレコードから取り 無ければファイル名の UUID（§7.1）残り：再開・分岐で ID が変わるか・Codex のサブエージェントの ID・`id` と `session_id` が異なるケース | P0（残りは追加標本） |
+| DD-04 | スキル利用の記録（`attributionSkill` など） | 一部確認済み | Claude Code だけ候補（妥当）確認済み：Claude Code は 3 経路（slash コマンド起点の 4 経路目は推定）Codex は明示的な記録なし（SKILL.md の読み取りコマンドからの推定 精度は要検証）残り：`safe_payload` に載せる項目の決定（§7.2・§10.6） | P3（Curator の実装前） |
+| DD-05 | Claude Code のセッションの cwd が途中で変わる場合の project 判定 | 仮決定 | P1：セッションの project は 最初に解決できた cwd で確定し 以後変えない（§7.1）イベントごとの cwd は `safe_payload.cwd` に保持 P2 の digest 作成前に イベント単位の cwd で project を再判定する（必須 cwd を持たない種別は直前の cwd を引き継ぐ 方法は P2 で確定）project をまたぐセッションは 再判定の実装まで digest 化しない（§8.4）確認済み：セッション 5 ファイル中 4 ファイルで 2〜4 種の cwd ホームで起動したセッションは `cwd` を持つ 734 件中 462 件がホーム以外のディレクトリ（3 種 最多は 426 件） | P1 は仮決定 確定は P2 の digest 作成前 |
+| DD-06 | 終了コードの抽出規則 | 仮決定 | P1：`tool_result` に `exit_codes`（順）を持ち `exit_code` は 0 以外があれば最初の 0 以外・すべて 0 なら 0 `outcome` は 0 以外を含めば `failed`・すべて 0 なら `success`・取込の境界をまたぐ／対応なし／出力なしは `unknown` 孤立した `CommandExecution` は `quarantine`（`orphan_exec`）アダプタは 1 回の取込バッチ内で状態を持つ（§7.2）確認済み：1 呼出あたりの `CommandExecution` は 1 件が 10 呼出・3 件が 3 呼出・4 件が 2 呼出 15 呼出中 3 呼出に 0 以外を含み うち 2 呼出は 0 と 0 以外の混在 最後の 1 件が 0 以外なのは 1 呼出だけ（最後の 1 件だけでは 3 呼出中 2 呼出の失敗が見えない）Claude Code：`message.content[].is_error` と `Exit code N` | P1 は仮決定 確定は P1 のアダプタの実装後（追加標本で確認） |
+| DD-07 | 使用量の重複排除 | 仮決定 | Codex：`token_usage_record` から `usage` を作り `token_count` は件数だけ Claude Code：`apiBlockIndex` が 0 のレコードからだけ `usage` を作る（無状態）集計は `message_id` ごとに 1 件（同じ `message.id` の全レコードで `usage` は同一 確認済み 各 `message.id` に 0 のレコードがあるかは要検証） | P1 のアダプタ |
+| DD-08 | 大きな出力の側ファイル（`tool-results/*.txt`）を読むか | 仮決定 | 読まない（`<persisted-output>` のプレビューだけでマスク・Triage） | P2 |
+| DD-09 | Hermes 参考ロジックの記録（要件 §7.1・P0 の「仕様化」） | 未決 | 未実施 本書は参照せず要件から独自に作成（§1） | P2 の着手前 |
+| DD-10 | 基本設計 §3.3 の仮 ID | 仮決定 | P1 は発行しない（両ログに ID があるため）ID が取れないソースは quarantine（unknown_format） | Pi・追加エージェントの標本の後 |
+
+確認結果の詳細と未確認の操作：`docs/research/p0-findings.md`（Pi の確認手順は §9）
+
+独立レビュー 1 周目の指摘のうち P2・P3 の着手前に対応するもの（指摘の本文は `tickets/aidd/AIDD-004.md` の「独立レビューと修正の履歴」）
+
+- m11：P2/P3 着手前に対応
+- m12：P2/P3 着手前に対応
+- m13：P2/P3 着手前に対応
+- m14：P2/P3 着手前に対応
+- m15：P2/P3 着手前に対応
+- m17：P2/P3 着手前に対応
