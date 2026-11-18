@@ -7,6 +7,7 @@
 - Implementer / Reviewer（別の担当）：aidd_dev_mid / aidd_reviewer
 - 関連する仕様 / 依存するチケット：`docs/ai-companion-detailed-design-v1.0.md` §4〜§7・§11・§14 依存：AIDD-004・AIDD-005
 - 目的 / 現状と期待する動作：詳細設計 §14 の順で 2種類のログを取り込み status で件数が見える CLI を作る
+- 引き継ぎ（AIDD-005 より）：許可リスト（キー名・列挙値・組込みツール名・親キー）を P1 の資材として `tests/fixtures/` 生成器と共に保全（R2-02）/ 検証器は生成プレースホルダ族を除外し `file://` 検査を PATH 系キーに限る（R2-04）
 - 非対象：圧縮・レビュー・知識管理・配布（P2 以降）
 - 変更可のファイル / 変更禁止のファイル：変更可：`pyproject.toml` `scripts/check.sh` `src/ai_companion/` `tests/` / 変更禁止：`docs/`
 - 受け入れ条件：
