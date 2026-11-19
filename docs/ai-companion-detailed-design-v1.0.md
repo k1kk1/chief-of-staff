@@ -487,7 +487,7 @@ CREATE TABLE quarantine (
   generation  INTEGER,
   byte_start  INTEGER,                          -- ソース単位の隔離（unresolved_project）は NULL
   byte_end    INTEGER,                          -- ソース単位の隔離は 走査した位置（§7.1）
-  reason      TEXT NOT NULL,                    -- unknown_format / parse_error / unresolved_project / oversize / orphan_exec / redaction_overflow
+  reason      TEXT NOT NULL,                    -- unknown_format / parse_error / unresolved_project / oversize / redaction_overflow
   safe_meta   TEXT,                             -- JSON 本文とパスを含めない（種別名・欠落したキー名・件数など）
   created_at  TEXT NOT NULL,
   resolved_at TEXT                              -- 再評価で解消した時刻 NULL は未解消（§7.4）
@@ -503,7 +503,7 @@ CREATE TABLE ingest_stats (                     -- 保存しないレコード�
 );
 ```
 
-- 隔離の理由：`unknown_format`（未知の種別・必須項目の欠落）・`parse_error`（解析できない行）・`unresolved_project`（許可 project に解決できないソース）・`oversize`（上限超の行）・`orphan_exec`（対応先の無い `CommandExecution`）・`redaction_overflow`（検出が多いイベント §8.1）
+- 隔離の理由：`unknown_format`（未知の種別・必須項目の欠落）・`parse_error`（解析できない行）・`unresolved_project`（許可 project に解決できないソース）・`oversize`（上限超の行）・`redaction_overflow`（検出が多いイベント §8.1）
 - `events` は変更も削除もしない（不変）`ingest_stats`・`quarantine` は §7.3 の確定トランザクションで `watermarks` と同時に更新する
 
 ### 6.2 圧縮・レビュー
@@ -762,7 +762,7 @@ Codex（`type` / `payload.type`）
 | `response_item` / `message`（role=assistant） | `assistant_message` |
 | `response_item` / `function_call`・`custom_tool_call` | `tool_call` |
 | `response_item` / `function_call_output`・`custom_tool_call_output` | `tool_result`（`custom_tool_call_output` には 同じバッチ内の `CommandExecution` から `exit_codes` を付ける DD-06） |
-| `event_msg` / `item_completed`（`item.type` が `CommandExecution`） | 単独のイベントにしない `tool_result` の `exit_codes` の供給源（位置で `custom_tool_call` と対応づける `item.id` と `call_id` は一致しない）対応先の無いものは `quarantine`（`orphan_exec` `safe_meta` に `exit_code`・`status`） |
+| `event_msg` / `item_completed`（`item.type` が `CommandExecution`） | 単独のイベントにしない `tool_result` の `exit_codes` の供給源（位置で `custom_tool_call` と対応づける `item.id` と `call_id` は一致しない）対応先の無いものは `ingest_stats` の `orphan_exec` に件数だけ記録（§7.5） |
 | `event_msg` / `item_completed`（`Reasoning`・`AgentMessage`・`UserMessage`・`Extension`） | 保存しない（他の種別と重複 件数だけ） |
 | `response_item` / `reasoning` | 保存しない（件数だけ） |
 | `event_msg` / `task_started` | `turn_start` |
@@ -806,7 +806,7 @@ Claude Code（`type`）
   - `exit_code`：0 以外があれば最初の 0 以外 すべて 0 なら 0 `exit_codes` が空なら null
   - `outcome`：0 以外を含めば `failed` すべて 0 なら `success` `exit_codes` が空（取込の境界をまたぐ・対応する `CommandExecution` が無い・`function_call_output`）は `unknown`
   - 出力のない呼出（`tool_result` が無い）は digest の作成時に `outcome` を `unknown` として扱う
-  - バッチの終わりに出力が来ていない呼出へ付けた `CommandExecution` は `orphan_exec` として隔離する（次のバッチの `tool_result` は `unknown`）
+  - バッチの終わりに出力が来ていない呼出へ付けた `CommandExecution` は `orphan_exec` として `ingest_stats` に件数だけ記録する（§7.5）（次のバッチの `tool_result` は `unknown`）
   - 本文は `payload.output[]` の `text` 部品とする `CommandExecution` の `aggregated_output` との関係は要検証
 - 終了コード（Claude Code）：数値の欄はなく `message.content[].is_error` と本文で判定する
   - `is_error` が真で 本文（`message.content[].content`）が `Exit code N` で始まる：`exit_codes` は `[N]` `exit_code` は N `outcome` は `failed`
@@ -890,7 +890,7 @@ Claude Code（`type`）
 
 ### 7.5 P1 の補足規則（独立レビュー 2 周目）
 
-- `orphan_exec`：取込の境界で生じる正常系のため `quarantine` には積まず `ingest_stats` の種別として件数だけ記録（§7.2 の「隔離」を置換）
+- `orphan_exec`：取込の境界で生じる正常系のため `quarantine` には積まず `ingest_stats` の種別として件数だけ記録
 - 解消の記録：`discover` がソースを解決したら 対応する `quarantine(unresolved_project)` に `resolved_at` を設定 `status` は未解消だけを数える
 - 設定から project を外した場合：次の `discover` で該当ソースを `unresolved_project` へ戻し取込を止める `projects` 表の行は削除しない
 - `availability`：世代交代後も `active` を維持 `rotated`・`missing` は表示用で取込対象の判定に使わない
@@ -1360,7 +1360,7 @@ LLM を使うテスト：`provider = "fake"`（固定の応答を返す）で実
 | DD-03 | ログのファイル名の ID とネイティブ ID の一致 | 確認済み | 一致（Codex 1 ファイル・Claude Code 5/5・サブエージェント 7/7）ネイティブ ID は最初に値を持つレコードから取り 無ければファイル名の UUID（§7.1）残り：再開・分岐で ID が変わるか・Codex のサブエージェントの ID・`id` と `session_id` が異なるケース | P0（残りは追加標本） |
 | DD-04 | スキル利用の記録（`attributionSkill` など） | 一部確認済み | Claude Code だけ候補（妥当）確認済み：Claude Code は 3 経路（slash コマンド起点の 4 経路目は推定）Codex は明示的な記録なし（SKILL.md の読み取りコマンドからの推定 精度は要検証）残り：`safe_payload` に載せる項目の決定（§7.2・§10.6） | P3（Curator の実装前） |
 | DD-05 | Claude Code のセッションの cwd が途中で変わる場合の project 判定 | 仮決定 | P1：セッションの project は 最初に解決できた cwd で確定し 以後変えない（§7.1）イベントごとの cwd は `safe_payload.cwd` に保持 P2 の digest 作成前に イベント単位の cwd で project を再判定する（必須 cwd を持たない種別は直前の cwd を引き継ぐ 方法は P2 で確定）project をまたぐセッションは 再判定の実装まで digest 化しない（§8.4）確認済み：セッション 5 ファイル中 4 ファイルで 2〜4 種の cwd ホームで起動したセッションは `cwd` を持つ 734 件中 462 件がホーム以外のディレクトリ（3 種 最多は 426 件） | P1 は仮決定 確定は P2 の digest 作成前 |
-| DD-06 | 終了コードの抽出規則 | 仮決定 | P1：`tool_result` に `exit_codes`（順）を持ち `exit_code` は 0 以外があれば最初の 0 以外・すべて 0 なら 0 `outcome` は 0 以外を含めば `failed`・すべて 0 なら `success`・取込の境界をまたぐ／対応なし／出力なしは `unknown` 孤立した `CommandExecution` は `quarantine`（`orphan_exec`）アダプタは 1 回の取込バッチ内で状態を持つ（§7.2）確認済み：1 呼出あたりの `CommandExecution` は 1 件が 10 呼出・3 件が 3 呼出・4 件が 2 呼出 15 呼出中 3 呼出に 0 以外を含み うち 2 呼出は 0 と 0 以外の混在 最後の 1 件が 0 以外なのは 1 呼出だけ（最後の 1 件だけでは 3 呼出中 2 呼出の失敗が見えない）Claude Code：`message.content[].is_error` と `Exit code N` | P1 は仮決定 確定は P1 のアダプタの実装後（追加標本で確認） |
+| DD-06 | 終了コードの抽出規則 | 仮決定 | P1：`tool_result` に `exit_codes`（順）を持ち `exit_code` は 0 以外があれば最初の 0 以外・すべて 0 なら 0 `outcome` は 0 以外を含めば `failed`・すべて 0 なら `success`・取込の境界をまたぐ／対応なし／出力なしは `unknown` 孤立した `CommandExecution` は `ingest_stats` の `orphan_exec` に件数だけ記録（§7.5） | P1 は仮決定 確定は P1 のアダプタの実装後（追加標本で確認） |
 | DD-07 | 使用量の重複排除 | 仮決定 | Codex：`token_usage_record` から `usage` を作り `token_count` は件数だけ Claude Code：`apiBlockIndex` が 0 のレコードからだけ `usage` を作る（無状態）集計は `message_id` ごとに 1 件（同じ `message.id` の全レコードで `usage` は同一 確認済み 各 `message.id` に 0 のレコードがあるかは要検証） | P1 のアダプタ |
 | DD-08 | 大きな出力の側ファイル（`tool-results/*.txt`）を読むか | 仮決定 | 読まない（`<persisted-output>` のプレビューだけでマスク・Triage） | P2 |
 | DD-09 | Hermes 参考ロジックの記録（要件 §7.1・P0 の「仕様化」） | 未決 | 未実施 本書は参照せず要件から独自に作成（§1） | P2 の着手前 |

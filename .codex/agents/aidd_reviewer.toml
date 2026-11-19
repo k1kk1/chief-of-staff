@@ -1,7 +1,7 @@
 name = "aidd_reviewer"
 description = "実装者から独立したレビューと再レビュー"
 model = "gpt-6-luna"
-model_reasoning_effort = "max"
+model_reasoning_effort = "medium"
 developer_instructions = """
 このプロジェクトの担当サブエージェント
 AGENTS.md と指定されたタスクの指示を読む

@@ -2,7 +2,7 @@
 name: aidd_reviewer
 description: 実装者から独立したレビューと再レビュー（AIDD）
 model: claude-sonnet-5-5
-effort: max
+effort: medium
 tools: Read, Grep, Glob, Bash
 ---
 

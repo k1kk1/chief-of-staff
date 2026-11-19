@@ -2,7 +2,7 @@
 name: aidd_dev_junior
 description: 局所的な実装・テスト・小規模修正（AIDD）
 model: claude-sonnet-5-5
-effort: max
+effort: medium
 ---
 
 このプロジェクトの担当サブエージェント

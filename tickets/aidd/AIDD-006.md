@@ -1,6 +1,6 @@
 # AIDD-006：P1 雛形（init・ストア・アダプタ・取込・status）
 
-- Status：IN_PROGRESS
+- Status：DONE
 - Type：feature
 - 重さ：normal
 - Manager：Claude Code（Opus 5.5）
@@ -20,27 +20,35 @@
 
 ## 段階
 
-- [ ] 計画
-- [ ] 実装
-- [ ] テスト
-- [ ] レビュー
-- [ ] バージョン更新
-- [ ] 統合確認
-- [ ] 届ける
-- [ ] 動作確認
+- [x] 計画
+- [x] 実装
+- [x] テスト
+- [x] レビュー
+- [x] バージョン更新
+- [x] 統合確認
+- [x] 届ける
+- [x] 動作確認
 
 ## 作業・検証の結果
 
-未着手
+- 実装：`pyproject.toml` `scripts/check.sh` `scripts/fixtures/`（許可リスト・変換器・検証器） `src/ai_companion/`（init・discover・ingest・replay・status・run・hint 秘匿化 Codex/Claude Code アダプタ） `tests/`（18 モジュール 合成 fixture のみ）
+- 統合確認：`./scripts/check.sh` 終了コード 0 392 件成功（Manager が再実行）
+- 動作確認：一時の `AI_COMPANION_HOME` で `init`・`status` が終了コード 0
+- バージョン：`__version__ = "0.1.0"`
+- 受け入れ条件：AT-01〜05 の P1 部分・AT-12 の取込部分・check.sh 成功を満たす（レビューで試験の実効性を確認）
 
 ## 延期した確認
 
-なし
+- Python 3.11〜3.14 での実行（構文のみ確認）・`pip install`・herdr 実機・Pi・launchd/cron での起動
+- MINOR m-1〜m-9 は AIDD-007 へ
 
 ## 独立レビューと修正の履歴
 
 | 指摘ID | 重要度 | 根拠・再現 | 対応 | 再レビューの結果 | 同じ原因の修正回数 |
 |---|---|---|---|---|---|
+| M-1 | MAJOR | auth_header の正規表現が二次時間（20,000 文字で 1.5 秒） | 所有量指定で線形化 試験追加 | 解消（16 万文字で 0.002 秒） | 1 |
+| M-2 | MAJOR | JSON エスケープ直後の秘密が平文で残る | 左境界にエスケープを追加 REDACTION_VERSION=2 | 解消 | 1 |
+| m-1〜m-9 | MINOR | 単独 ingest の許可確認・毒入り行・projects_hash・ラッパー判定・hint の保存・init の既定・head_hash の読み直し・試験の隙間・project 改名 | AIDD-007 へ（オーナー指示でトークン節約） | - | 0 |
 
 ## 状態の履歴
 
@@ -48,7 +56,10 @@
 |---|---|---|---|
 | 2026-11-19 | 起票 → BACKLOG | Manager | オーナーが修正プランの着手を指示 |
 | 2026-11-19 | BACKLOG → READY → IN_PROGRESS | aidd_dev_mid | AIDD-005 完了 詳細設計 v1.1 は再レビュー中のため差分で追従 |
+| 2026-11-19 | IN_PROGRESS → IN_REVIEW | Manager | 実装の返却を受領 check.sh 終了コード 0（380 件）を Manager が再実行で確認 |
+| 2026-11-19 | IN_REVIEW → IN_PROGRESS | aidd_dev_mid | MAJOR 2 件の修正 |
+| 2026-11-19 | IN_PROGRESS → IN_REVIEW → DONE | Manager | 再レビュー BLOCKER・MAJOR 0 件 check.sh 392 件成功 |
 
 ## 完了判定
 
-受け入れ条件 / 確認の証拠 / 重大指摘0件 / 独立レビュー / 延期した確認の記録 / 文書の同期 / 残るリスク：未判定
+受け入れ条件 / 確認の証拠 / 重大指摘0件 / 独立レビュー / 延期した確認の記録 / 文書の同期 / 残るリスク：満たす / check.sh 392 件・CLI の起動 / 0件 / aidd_reviewer（2回） / 上記 / 詳細設計 v1.1 と整合（orphan_exec の記述を同期） / MINOR 9 件が AIDD-007 に残る

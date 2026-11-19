@@ -1,0 +1,350 @@
+"""引数解析とコマンドの振り分け（詳細設計 §11）。python3 -m ai_companion <command>
+
+P1 のコマンド：init / discover / ingest / run（取込まで）/ hint / status / replay
+終了コード：0 成功（処理対象なしを含む）/ 1 想定外のエラー / 2 設定の誤り / 3 他のプロセスがロック中 / 4 予算超過（P2）
+run は取込まで LLM を呼ばない（Provider を初期化しない）。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import secrets
+import sys
+import traceback
+from typing import Callable
+
+from . import __version__
+from .config import CONFIG_TEMPLATE, ConfigError, Paths, load_config, resolve_paths
+from .diagnostics import UnknownProject, collect_status, render_status, write_run_log
+from .ingest import IngestReport, eligible_sources, run_ingest
+from .normalize.redact import Redactor, load_key
+from .replay import SourceNotFound, reingest_stale, replay_source
+from .store.db import LockBusy, WriterLock, append_hint, connect
+from .store.migrate import SchemaError, current_version, ensure_schema
+from .trigger.reconcile import discover
+
+EXIT_OK, EXIT_ERROR, EXIT_CONFIG, EXIT_LOCKED, EXIT_BUDGET = 0, 1, 2, 3, 4
+
+KEY_BYTES = 32
+HERDR_PREFIXES = ("workspace", "worktree", "tab", "pane", "layout")
+
+
+# --- 共通の準備 -----------------------------------------------------------------------------------
+
+def _positive_int(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"整数でない: {text!r}") from None
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"1 以上でなければならない: {value}")
+    return value
+
+
+def _require_home(paths: Paths) -> None:
+    if not paths.home.is_dir():
+        raise ConfigError("ホームディレクトリが無い（先に init を実行する）")
+
+
+def _open_db(paths: Paths, *, query_only: bool = False):
+    if not paths.db.exists():
+        raise ConfigError("DB が無い（先に init を実行する）")
+    conn = connect(paths.db, query_only=query_only, create=False)
+    try:
+        if query_only:
+            if current_version(conn) is None:
+                raise ConfigError("DB が初期化されていない（先に init を実行する）")
+        else:
+            ensure_schema(conn)
+    except BaseException:
+        conn.close()
+        raise
+    return conn
+
+
+def _redactor(paths: Paths) -> Redactor:
+    try:
+        return Redactor(load_key(paths.redact_key))
+    except FileNotFoundError:
+        raise ConfigError("redact.key が無い（先に init を実行する）") from None
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from None
+
+
+def _fields(report: object, names: tuple[str, ...]) -> dict:
+    return {name: getattr(report, name) for name in names}
+
+
+def _print_kv(label: str, fields: dict) -> None:
+    print(f"{label}: " + " ".join(f"{k}={v}" for k, v in fields.items()))
+
+
+DISCOVER_FIELDS = ("found", "new", "resolved", "unresolved", "no_id", "reverted", "missing", "restored", "herdr")
+
+
+def _ingest_fields(report: IngestReport) -> dict:
+    return {
+        "sources": len(report.sources),
+        "events": report.total("events"),
+        "quarantined": report.total("quarantined"),
+        "not_stored": report.total("stats"),
+        "bytes": report.total("bytes"),
+        "stale": report.count_status("stale"),
+        "missing": report.count_status("missing"),
+        "no_progress": report.count_status("no_progress"),
+        "errors": report.errors,
+    }
+
+
+REPLAY_FIELDS = (
+    "quarantine_checked", "quarantine_resolved", "sources_resolved", "generations_reingested",
+    "generations_skipped", "events_added",
+)
+
+
+# --- init ----------------------------------------------------------------------------------------------
+
+def cmd_init(args: argparse.Namespace) -> int:
+    paths = resolve_paths()
+    state: dict[str, str] = {}
+    if not paths.home.exists():
+        paths.home.mkdir(parents=True, mode=0o700)
+        state["home"] = "created"
+    for sub in (paths.logs, paths.projection, paths.backups):
+        sub.mkdir(parents=True, exist_ok=True)
+
+    with WriterLock(paths.lock):
+        if paths.config.exists():
+            state["config"] = "kept"
+        else:  # 既存の設定は上書きしない
+            fd = os.open(paths.config, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(CONFIG_TEMPLATE)
+            state["config"] = "created"
+        cfg = load_config(paths.config)
+
+        state["redact_key"] = _ensure_key(paths)
+
+        existed = paths.db.exists()
+        conn = connect(paths.db)
+        try:
+            version, action = ensure_schema(conn)
+        finally:
+            conn.close()
+        state["db"] = "kept" if existed and action == "current" else ("migrated" if action == "migrated" else "created")
+        state["schema_version"] = str(version)
+
+    print("init: " + " ".join(f"{k}={v}" for k, v in state.items()) + f" projects={len(cfg.projects)}")
+    print("次の手順：config.toml の [[projects]] を確認し discover → ingest（または run）を実行する")
+    write_run_log(paths, cfg.timezone, "init", state, EXIT_OK)
+    return EXIT_OK
+
+
+def _ensure_key(paths: Paths) -> str:
+    """redact.key（乱数 32 バイト 権限 0600）を作る。既にあれば作り直さない（過去のタグと照合できなくなるため）。"""
+    if paths.redact_key.exists():
+        mode = paths.redact_key.stat().st_mode & 0o777
+        if mode & 0o077:
+            os.chmod(paths.redact_key, 0o600)
+        try:
+            load_key(paths.redact_key)
+        except ValueError as exc:  # 短すぎる鍵は作り直さず 利用者に知らせる（過去のタグと照合できなくなるため）
+            raise ConfigError(f"{exc}（redact.key を確認する）") from None
+        return "kept"
+    fd = os.open(paths.redact_key, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(secrets.token_bytes(KEY_BYTES))
+    return "created"
+
+
+# --- discover・ingest・run・replay ---------------------------------------------------------------------------
+
+def cmd_discover(args: argparse.Namespace) -> int:
+    paths = resolve_paths()
+    _require_home(paths)
+    cfg = load_config(paths.config)
+    with WriterLock(paths.lock):
+        conn = _open_db(paths)
+        try:
+            report = discover(conn, cfg)
+        finally:
+            conn.close()
+    fields = _fields(report, DISCOVER_FIELDS)
+    _print_kv("discover", fields)
+    code = EXIT_ERROR if report.errors else EXIT_OK
+    write_run_log(paths, cfg.timezone, "discover", fields, code)
+    return code
+
+
+def cmd_ingest(args: argparse.Namespace) -> int:
+    paths = resolve_paths()
+    _require_home(paths)
+    cfg = load_config(paths.config)
+    redactor = _redactor(paths)
+    with WriterLock(paths.lock):
+        conn = _open_db(paths)
+        try:
+            if args.source and not eligible_sources(conn, cfg, args.source):
+                raise ConfigError(f"取込の対象に無いソース: {args.source}")
+            report = run_ingest(conn, cfg, redactor, source_id=args.source, max_bytes=args.max_bytes)
+        finally:
+            conn.close()
+    fields = _ingest_fields(report)
+    _print_kv("ingest", fields)
+    code = EXIT_ERROR if report.errors else EXIT_OK
+    write_run_log(paths, cfg.timezone, "ingest", fields, code)
+    return code
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    """discover → （parser_version が異なる世代の再取込）→ ingest。P1 は取込まで 提供元（Provider）は初期化しない。"""
+    paths = resolve_paths()
+    _require_home(paths)
+    cfg = load_config(paths.config)
+    redactor = _redactor(paths)
+    with WriterLock(paths.lock):
+        conn = _open_db(paths)
+        try:
+            found = discover(conn, cfg)
+            reingest = reingest_stale(conn, cfg, redactor)
+            ingested = run_ingest(conn, cfg, redactor)
+        finally:
+            conn.close()
+    discover_fields = _fields(found, DISCOVER_FIELDS)
+    ingest_fields = _ingest_fields(ingested)
+    _print_kv("discover", discover_fields)
+    if reingest.generations_reingested or reingest.generations_skipped:
+        _print_kv("reingest", _fields(reingest, ("generations_reingested", "generations_skipped", "events_added")))
+    _print_kv("ingest", ingest_fields)
+    code = EXIT_ERROR if (found.errors or ingested.errors) else EXIT_OK
+    write_run_log(paths, cfg.timezone, "run", {**discover_fields, **ingest_fields,
+                                                "reingested": reingest.generations_reingested}, code)
+    return code
+
+
+def cmd_replay(args: argparse.Namespace) -> int:
+    paths = resolve_paths()
+    _require_home(paths)
+    cfg = load_config(paths.config)
+    redactor = _redactor(paths)
+    with WriterLock(paths.lock):
+        conn = _open_db(paths)
+        try:
+            report = replay_source(conn, cfg, redactor, args.source, args.from_generation)
+        finally:
+            conn.close()
+    fields = _fields(report, REPLAY_FIELDS)
+    _print_kv("replay", fields)
+    write_run_log(paths, cfg.timezone, "replay", fields, EXIT_OK)
+    return EXIT_OK
+
+
+# --- hint・status -------------------------------------------------------------------------------------------
+
+def normalize_hint_name(name: str) -> str:
+    """購読名のドット表記で記録する（受信の event が pane_agent_detected 形式なら pane.agent_detected）。"""
+    if "." not in name:
+        for prefix in HERDR_PREFIXES:
+            if name.startswith(prefix + "_"):
+                return prefix + "." + name[len(prefix) + 1:]
+    return name
+
+
+def cmd_hint(args: argparse.Namespace) -> int:
+    paths = resolve_paths()
+    if not paths.db.exists():
+        raise ConfigError("DB が無い（先に init を実行する）")
+    detail: dict | None = None
+    if args.detail is not None:
+        try:
+            detail = json.loads(args.detail)
+        except ValueError:
+            raise ConfigError("--detail は JSON でなければならない") from None
+        if not isinstance(detail, dict):
+            raise ConfigError("--detail は JSON のオブジェクトでなければならない")
+    if args.pane:
+        detail = {**(detail or {}), "pane_id": args.pane}
+    name = normalize_hint_name(args.name)
+    origin = "herdr" if name.split(".", 1)[0] in HERDR_PREFIXES else "manual"
+    hint_id = append_hint(paths.db, origin, name, detail)  # ロックを取らない 追記だけ
+    print(f"hint: id={hint_id} origin={origin} name={name}")
+    return EXIT_OK
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    paths = resolve_paths()
+    _require_home(paths)
+    cfg = load_config(paths.config)
+    conn = _open_db(paths, query_only=True)
+    try:
+        data = collect_status(conn, cfg, args.project)
+    finally:
+        conn.close()
+    print(render_status(data))
+    return EXIT_OK
+
+
+# --- 引数解析 --------------------------------------------------------------------------------------------------
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="ai_companion", description="Codex / Claude Code のログを取り込む（P1：取込まで）")
+    parser.add_argument("--version", action="version", version=f"ai_companion {__version__}")
+    sub = parser.add_subparsers(dest="command", required=True, metavar="<command>")
+
+    p = sub.add_parser("init", help="DB・設定の雛形・秘匿化の鍵（redact.key）を作成する")
+    p.set_defaults(func=cmd_init)
+
+    p = sub.add_parser("discover", help="ログを発見し セッションと project を解決する（許可外は隔離）")
+    p.set_defaults(func=cmd_discover)
+
+    p = sub.add_parser("ingest", help="増分取込")
+    p.add_argument("--source", metavar="ID", help="取り込むソース ID（既定は全件）")
+    p.add_argument("--max-bytes", type=_positive_int, metavar="N", help="1 回で読む上限バイト数（既定は設定の max_read_bytes）")
+    p.set_defaults(func=cmd_ingest)
+
+    p = sub.add_parser("run", help="discover → ingest を順に実行する（P1：取込まで LLM は呼ばない）")
+    p.set_defaults(func=cmd_run)
+
+    p = sub.add_parser("hint", help="herdr などの合図を hints へ追記する（ロックを取らない）")
+    p.add_argument("name", help="購読名（ドット表記 例 pane.agent_status_changed）")
+    p.add_argument("--pane", metavar="ID", help="ペイン ID")
+    p.add_argument("--detail", metavar="JSON", help="詳細（JSON のオブジェクト）")
+    p.set_defaults(func=cmd_hint)
+
+    p = sub.add_parser("status", help="取込の状況を表示する（本文は表示しない）")
+    p.add_argument("--project", metavar="ID", help="project で絞り込む")
+    p.set_defaults(func=cmd_status)
+
+    p = sub.add_parser("replay", help="生ログから取込を見直す（既存の events は残る）")
+    p.add_argument("--source", required=True, metavar="ID", help="ソース ID")
+    p.add_argument("--from-generation", type=_positive_int, metavar="N", help="この世代以降だけ")
+    p.set_defaults(func=cmd_replay)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    func: Callable[[argparse.Namespace], int] = args.func
+    try:
+        return func(args)
+    except ConfigError as exc:
+        print(f"設定の誤り: {exc}", file=sys.stderr)
+        return EXIT_CONFIG
+    except (SourceNotFound, UnknownProject) as exc:
+        print(f"指定が見つからない: {exc}", file=sys.stderr)
+        return EXIT_CONFIG
+    except LockBusy:
+        print("他のプロセスがロック中のため今回は実行しない", file=sys.stderr)
+        return EXIT_LOCKED
+    except SchemaError as exc:
+        print(f"DB のスキーマ: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+    except Exception as exc:  # noqa: BLE001 想定外
+        print(f"想定外のエラー: {type(exc).__name__}", file=sys.stderr)
+        if os.environ.get("AI_COMPANION_DEBUG"):
+            traceback.print_exc()
+        return EXIT_ERROR

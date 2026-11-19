@@ -1,0 +1,92 @@
+"""schema_version による移行（詳細設計 §4・§6）。
+
+schema_version 1：schema.sql の全体（search_index を除く）。search_index は P2 の移行（version 2）で作成する。
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+from typing import Callable, Mapping
+
+from .db import write_transaction
+
+SCHEMA_VERSION = 1
+
+# バージョン → 1 つ前のバージョンから上げる関数。P1 は空（P2 で search_index を作る移行を追加する）。
+MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {}
+
+SCHEMA_PATH = Path(__file__).with_name("schema.sql")
+
+
+class SchemaError(Exception):
+    """DB のスキーマがこのコードより新しい・壊れているなど（終了コード 1）。"""
+
+
+def iter_statements(sql_text: str):
+    """SQL の文字列を 1 文ずつに分ける（トランザクション内で executescript の暗黙の COMMIT を避けるため）。"""
+    buf = ""
+    for line in sql_text.splitlines(keepends=True):
+        buf += line
+        if sqlite3.complete_statement(buf):
+            stmt = buf.strip()
+            buf = ""
+            if stmt:
+                yield stmt
+    if buf.strip():
+        yield buf.strip()
+
+
+def current_version(conn: sqlite3.Connection) -> int | None:
+    """meta.schema_version。meta が無い（未初期化）なら None。"""
+    has_meta = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'"
+    ).fetchone()
+    if not has_meta:
+        return None
+    row = conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
+    if row is None:
+        raise SchemaError("meta に schema_version が無い")
+    try:
+        return int(row["value"])
+    except ValueError:
+        raise SchemaError(f"schema_version が整数でない: {row['value']!r}") from None
+
+
+def ensure_schema(
+    conn: sqlite3.Connection,
+    *,
+    target: int = SCHEMA_VERSION,
+    migrations: Mapping[int, Callable[[sqlite3.Connection], None]] | None = None,
+) -> tuple[int, str]:
+    """未初期化なら schema.sql で作成 古ければ移行する。戻り値は (version, 'created' | 'migrated' | 'current')。"""
+    migrations = MIGRATIONS if migrations is None else migrations
+    version = current_version(conn)
+    if version is None:
+        with write_transaction(conn):
+            for stmt in iter_statements(SCHEMA_PATH.read_text(encoding="utf-8")):
+                conn.execute(stmt)
+            conn.execute("INSERT INTO meta (key, value) VALUES ('schema_version', '1')")
+            version = 1
+            for step in range(version + 1, target + 1):
+                _apply(conn, step, migrations)
+                version = step
+        return version, "created"
+
+    if version > target:
+        raise SchemaError(f"DB の schema_version（{version}）がこのコードの版（{target}）より新しい")
+    if version == target:
+        return version, "current"
+    with write_transaction(conn):
+        for step in range(version + 1, target + 1):
+            _apply(conn, step, migrations)
+            version = step
+    return version, "migrated"
+
+
+def _apply(conn: sqlite3.Connection, step: int, migrations: Mapping[int, Callable[[sqlite3.Connection], None]]) -> None:
+    fn = migrations.get(step)
+    if fn is None:
+        raise SchemaError(f"schema_version {step} への移行が定義されていない")
+    fn(conn)
+    conn.execute("UPDATE meta SET value = ? WHERE key = 'schema_version'", (str(step),))
