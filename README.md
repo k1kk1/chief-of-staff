@@ -1,18 +1,47 @@
-# ai-companion — AIエージェント向け設計資料
+# ai-companion
 
-このZIPはCodex / Claude Code等へ設計を引き継ぐための**Markdownのみ**のパッケージです。HTML版・会話記録・確認用画像は含みません。
+Codex / Claude Code の開発ログを取り込み、学習候補の元になるイベントを作る短命 CLI です（P1：取込まで）。製品・システム仕様は `docs/` の Markdown を参照してください。
 
-## 参照順序
+## 実行方法
 
-1. `docs/ai-companion-requirements-v1.3.md` — 目的、確定方針、要件、受け入れ基準。**最上位の基準**。
-2. `docs/ai-companion-basic-design-v1.0.md` — コンポーネント、データ・処理・状態の基本設計。
-3. `docs/ai-companion-design-rationale-v1.3.md` — 設計判断の背景・トレードオフ。**必要な判断理由を確認する際に参照**。
+Python 3.11 以上が必要です。標準ライブラリだけで動作します。リポジトリのルートで、次のコマンドを実行します。
 
-`Design Rationale` は要件定義書の付録Aにも収録されています。両方を毎回全文読み込む必要はありません。
+```sh
+PYTHONPATH=src python3 -m ai_companion --help
+PYTHONPATH=src python3 -m ai_companion init
+```
+
+`init` は既定で `~/.ai-companion/` に DB・設定ファイル・秘匿化キーを作成します。生成された `config.toml` を開き、取り込みを許可するプロジェクトの `[[projects]]` のコメントを外して、`id` と `paths` を実際のプロジェクトに合わせます。許可する project が未設定の間は `discover` と `ingest` は実行できません。
+
+```toml
+[[projects]]
+id = "my-project"
+paths = ["~/src/my-project"]
+scope = "project"
+```
+
+設定後、ログの発見と増分取込を実行します。`run` は両方を順に実行します。
+
+```sh
+PYTHONPATH=src python3 -m ai_companion discover
+PYTHONPATH=src python3 -m ai_companion ingest
+# または
+PYTHONPATH=src python3 -m ai_companion run
+PYTHONPATH=src python3 -m ai_companion status
+```
+
+開発用の統合確認は `./scripts/check.sh` です。
+
+## 仕様書の参照順序
+
+1. [`docs/ai-companion-requirements-v1.3.md`](docs/ai-companion-requirements-v1.3.md) — 目的、確定方針、要件、受け入れ基準。最上位の基準です。
+2. [`docs/ai-companion-basic-design-v1.0.md`](docs/ai-companion-basic-design-v1.0.md) — コンポーネント、データ・処理・状態の基本設計です。
+3. [`docs/ai-companion-detailed-design-v1.0.md`](docs/ai-companion-detailed-design-v1.0.md) — 実装構成、CLI、データベースなどの詳細設計です。ファイル名は参照互換性のため `v1.0` のままですが、本文の版は v1.1 です。
+4. [`docs/ai-companion-design-rationale-v1.3.md`](docs/ai-companion-design-rationale-v1.3.md) — 設計判断の背景とトレードオフです。要件定義書の付録Aにも収録され、付録の正本はこの文書です。
 
 ## 引き継ぎ時の注意
 
-- Hermes Agentは**実行時依存先ではありません**。その処理ロジック・設計思想を参考に独立実装し、コードやプロンプトのコピー・機械的移植は行いません。
-- 本資料は**設計提案を含みます**。「確定方針」「推奨案」「要検証」を区別してください。
-- herdrイベント、各ログ形式、実行環境等の未検証事項は、実機確認前に確定した仕様として扱わないでください。
-- 詳細設計・実装では、上位要件との整合性とDesign Rationaleで示された検証観点を確認してください。
+- Hermes Agent は実行時依存先ではありません。処理ロジック・設計思想を参考に独立実装し、コードやプロンプトのコピー・機械的移植は行いません。
+- 資料の「確定方針」「推奨案」「要検証」を区別してください。推奨案や未検証事項を確定仕様として扱わないでください。
+- herdr イベント、ログ形式、実行環境等は、実機確認前に確定仕様として扱わないでください。
+- 詳細設計・実装では、上位要件との整合性と Design Rationale の検証観点を確認してください。
