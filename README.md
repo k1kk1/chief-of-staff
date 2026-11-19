@@ -39,6 +39,13 @@ PYTHONPATH=src python3 -m ai_companion status
 3. [`docs/ai-companion-detailed-design-v1.0.md`](docs/ai-companion-detailed-design-v1.0.md) — 実装構成、CLI、データベースなどの詳細設計です。ファイル名は参照互換性のため `v1.0` のままですが、本文の版は v1.1 です。
 4. [`docs/ai-companion-design-rationale-v1.3.md`](docs/ai-companion-design-rationale-v1.3.md) — 設計判断の背景とトレードオフです。要件定義書の付録Aにも収録され、付録の正本はこの文書です。
 
+| 文書 | ファイル名の版 | 本文の版 |
+|---|---:|---:|
+| 要件定義書 | v1.3 | v1.3 |
+| 基本設計書 | v1.0 | v1.0 |
+| 詳細設計書 | v1.0 | v1.1 |
+| Design Rationale | v1.3 | v1.3 |
+
 ## 引き継ぎ時の注意
 
 - Hermes Agent は実行時依存先ではありません。処理ロジック・設計思想を参考に独立実装し、コードやプロンプトのコピー・機械的移植は行いません。
