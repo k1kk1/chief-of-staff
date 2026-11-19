@@ -1,10 +1,10 @@
 # AIDD-008：README に実行方法を追加
 
-- Status：IN_PROGRESS
+- Status：DONE
 - Type：docs
 - 重さ：light
 - Manager：/root
-- Implementer / Reviewer（別の担当）：docs_light / Manager
+- Implementer / Reviewer（別の担当）：docs_light / aidd_reviewer
 - 関連する仕様 / 依存するチケット：`AGENTS.md` の「段階の実行方法」・詳細設計 §5・§11〜§14 / AIDD-006・007
 - 目的 / 現状と期待する動作：README が設計資料パッケージの説明に留まり、実装済み CLI の初期化・設定・実行方法を案内していない
 - 非対象：CLI の仕様変更、インストール手段や依存の追加
@@ -19,9 +19,9 @@
 
 - [x] 修正
 - [x] 簡易確認
-- [ ] レビュー
-- [ ] 統合確認
-- [ ] 届ける
+- [x] レビュー
+- [x] 統合確認
+- [x] 届ける
 
 ## 作業・検証の結果
 
@@ -30,4 +30,21 @@
 
 ## 延期した確認
 
-- 統合確認・届けるは light バッチ末尾
+- なし。
+
+## 独立レビューと修正の履歴
+
+| 指摘ID | 重要度 | 根拠・再現 | 対応 | 再レビューの結果 | 同じ原因の修正回数 |
+|---|---|---|---|---|---|
+
+## 状態の履歴
+
+| 日時 | 遷移 | 担当 | 根拠 |
+|---|---|---|---|
+| 2026-11-19 | BACKLOG → IN_PROGRESS | Manager | 実装を委任 |
+| 2026-11-19 | IN_PROGRESS → IN_REVIEW | Manager | 修正と簡易確認の返却 |
+| 2026-11-19 | IN_REVIEW → DONE | Manager | 独立レビュー・統合確認完了 |
+
+## 完了判定
+
+独立レビューで BLOCKER・MAJOR 0件。`./scripts/check.sh` は 410 件成功。成果物は作業ツリー。実機・長時間確認は未検証。

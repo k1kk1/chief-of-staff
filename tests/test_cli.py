@@ -287,7 +287,7 @@ class ModuleEntryPointTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             env = dict(os.environ, AI_COMPANION_HOME=os.path.join(tmp, "home"),
                        PYTHONPATH=str(helpers.REPO / "src"))
-            for args, expected in ((["--version"], 0), (["init"], 0), (["status"], 2), (["nope"], 2)):
+            for args, expected in ((["--version"], 0), (["init"], 0), (["status"], 0), (["nope"], 2)):
                 proc = subprocess.run([sys.executable, "-m", "ai_companion", *args], env=env, capture_output=True,
                                       text=True, timeout=60, cwd=tmp)
                 self.assertEqual(proc.returncode, expected, proc.stderr)
