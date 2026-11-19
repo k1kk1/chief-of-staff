@@ -12,7 +12,7 @@ from pathlib import PurePath
 from typing import Any
 
 from ..normalize.events import Line, LineOutput
-from ..util import safe_name, strip_file_uri, to_utc_iso
+from ..util import safe_id, safe_name, strip_file_uri, to_utc_iso
 from .base import (
     UUID_PATTERN, Adapter, LineBuilder, ScanInfo, dig, int_or_none, join_text_parts, nonempty_str, numeric_items,
     str_or_none,
@@ -31,8 +31,18 @@ IGNORED_TYPES = frozenset({
 # 中断の印（固定文言 実ログの `[Request interrupted by user]`・`… for tool use]` の接頭辞）
 INTERRUPT_PREFIX = "[Request interrupted by user"
 
-# タグで始まる本文（<local-command-*>・<command-name>・<bash-input> など）はラッパー
-_TAG_START = re.compile(r"\s*<[A-Za-z][A-Za-z0-9_\-:.]*[\s>/]")
+# ラッパー（注入）として扱う既知のタグ。未知のタグ始まりは人の発話として扱う（m-5）
+WRAPPER_TAGS = frozenset({
+    "local-command-stdout", "local-command-stderr", "local-command-caveat", "command-name", "command-message",
+    "command-args", "bash-input", "bash-stdout", "bash-stderr", "system-reminder", "user-prompt-submit-hook",
+    "task-notification", "ide_opened_file", "ide_selection", "ide_diagnostics", "environment_context",
+})
+_TAG_START = re.compile(r"\s*<([A-Za-z][A-Za-z0-9_\-:.]*)[\s>/]")
+
+
+def _is_wrapper(text: str) -> bool:
+    match = _TAG_START.match(text)
+    return match is not None and match.group(1) in WRAPPER_TAGS
 _EXIT_CODE = re.compile(r"Exit code (\d+)")
 
 
@@ -51,9 +61,9 @@ class ClaudeCodeAdapter(Adapter):
             return ScanInfo()
         cwd = record.get("cwd")
         return ScanInfo(
-            nonempty_str(record.get("sessionId")),
+            safe_id(record.get("sessionId")),
             cwd if isinstance(cwd, str) and cwd else None,
-            nonempty_str(record.get("version")),
+            safe_id(record.get("version")),
         )
 
     def fallback_session_id(self, path: str) -> str | None:
@@ -125,13 +135,14 @@ class ClaudeCodeAdapter(Adapter):
             return
         if tool_parts:
             return
-        text = "\n".join(texts)
+        human_texts = [t for t in texts if not _is_wrapper(t)]   # text 部品ごとに判定
+        text = "\n".join(human_texts)
         origin_kind = dig(rec, "origin", "kind")
         is_human = (
             rec.get("isSidechain") is not True
             and rec.get("isMeta") is not True
             and origin_kind == "human"
-            and not _TAG_START.match(text)
+            and (human_texts or not texts)
         )
         if is_human:
             # 画像だけの発話は text を空文字にして取り込む

@@ -23,7 +23,7 @@ from .normalize.events import (
 from .normalize.redact import MAX_HITS_PER_EVENT, Redactor
 from .store.db import write_transaction
 from .util import (
-    clean_str, make_event_id, make_item_key, make_ref, now_iso, sha256_hex, truncate_bytes, truncate_chars,
+    clean_str, make_event_id, make_item_key, make_ref, now_iso, safe_name, sha256_hex, truncate_bytes, truncate_chars,
 )
 
 HEAD_MAX = 4096          # head_len = min(4096, committed_offset)
@@ -44,6 +44,7 @@ class RawLine:
 class Window:
     lines: list[RawLine]
     end: int                 # 消費した位置（完全な行の末尾）
+    data: bytes = b""        # 読んだバイト列そのもの（offset から）head_hash を窓と同じバイトから出すため
 
 
 def pread_full(fd: int, n: int, offset: int) -> bytes:
@@ -93,7 +94,7 @@ def read_window(fd: int, offset: int, file_size: int, limit: int, max_line_bytes
         if nl is not None:
             lines.append(RawLine(offset, nl + 1, None, nl - offset))
             end = nl + 1
-    return Window(lines, end)
+    return Window(lines, end, data)
 
 
 # --- 世代の判定 -------------------------------------------------------------------------------
@@ -188,7 +189,12 @@ def convert_lines(
                 _quarantine_row(source_id, generation, raw.start, raw.end, "parse_error", {"bytes": raw.size}))
             continue
         line = Line(raw.start, raw.end, record, make_ref(source_id, generation, raw.start, raw.end))
-        out = adapter.convert(line)
+        try:
+            out = adapter.convert(line)
+        except Exception as exc:  # noqa: BLE001 毒入りの1行を隔離して続ける（例外の型名だけ残す m-3）
+            result.quarantines.append(_quarantine_row(
+                source_id, generation, raw.start, raw.end, "unknown_format", {"type": safe_name(type(exc).__name__)}))
+            continue
         result.stats.update(out.stats)
         if out.format_version:
             result.format_version = out.format_version
@@ -196,7 +202,13 @@ def convert_lines(
             result.quarantines.append(
                 _quarantine_row(source_id, generation, raw.start, raw.end, q.reason, q.safe_meta))
         for ordinal, draft in enumerate(out.events):
-            payload, hits = _finalize_payload(draft.kind, draft.payload, redactor, ingest_cfg)
+            try:
+                payload, hits = _finalize_payload(draft.kind, draft.payload, redactor, ingest_cfg)
+            except Exception as exc:  # noqa: BLE001
+                result.quarantines.append(_quarantine_row(
+                    source_id, generation, raw.start, raw.end, "unknown_format",
+                    {"type": safe_name(type(exc).__name__)}))
+                continue
             if payload is None:  # 検出が多いイベントは保存せず隔離（redaction_overflow 件数だけ）
                 result.quarantines.append(_quarantine_row(
                     source_id, generation, raw.start, raw.end, "redaction_overflow",
@@ -318,6 +330,11 @@ def eligible_sources(conn: sqlite3.Connection, cfg: Config, source_id: str | Non
         f" AND agent_kind IN ({marks})"
     )
     params: list[Any] = list(kinds)
+    projects = cfg.project_ids()   # 設定から外した project のセッションは取り込まない（m-1）
+    if not projects:
+        return []
+    sql += " AND session_id NOT IN (SELECT session_id FROM sessions WHERE project_id NOT IN (" + ",".join("?" for _ in projects) + "))"
+    params.extend(projects)
     if source_id is not None:
         sql += " AND source_id = ?"
         params.append(source_id)
@@ -386,7 +403,14 @@ def ingest_source(
             generation=generation, parser_version=parser_version, redactor=redactor, ingest_cfg=cfg.ingest)
         new_offset = window.end
         head_len = min(HEAD_MAX, new_offset)
-        head_hash = sha256_hex(pread_full(fd, head_len, 0) if head_len else b"")
+        if offset == 0 and head_len <= len(window.data):  # 窓と同じバイトから算出（m-8）
+            head = window.data[:head_len]
+        else:  # 別に読み直す：読んだ後に差し替え・縮みが無いことを fstat で再検証する
+            head = pread_full(fd, head_len, 0) if head_len else b""
+            st2 = os.fstat(fd)
+            if st2.st_ino != st.st_ino or st2.st_size < new_offset or len(head) < head_len:
+                raise OSError("取込中にファイルが変わった")
+        head_hash = sha256_hex(head)
         now = now_iso()
 
         with write_transaction(conn):  # 確定（BD-03）：すべて成功するか すべて戻す

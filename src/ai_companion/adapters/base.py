@@ -15,6 +15,7 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import Any
 
+from ..util import safe_id
 from ..normalize.events import (
     EventDraft, Line, LineOutput, QuarantineDraft, missing_required,
 )
@@ -43,8 +44,9 @@ class LineBuilder:
         self.out.stats[name] += n
 
     def format_version(self, value: object) -> None:
-        if isinstance(value, str) and value:
-            self.out.format_version = value
+        safe = safe_id(value)
+        if safe is not None:
+            self.out.format_version = safe
 
 
 @dataclass(frozen=True)

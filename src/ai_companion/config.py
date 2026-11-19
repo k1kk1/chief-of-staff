@@ -167,14 +167,14 @@ def _str(table: dict, key: str, default: str, where: str) -> str:
     return value
 
 
-def parse_config(data: dict) -> Config:
+def parse_config(data: dict, *, require_projects: bool = True) -> Config:
     """tomllib で読んだ辞書を検証して Config にする。"""
     general = _table(data, "general")
     timezone = general.get("timezone", "Asia/Tokyo")
     if not isinstance(timezone, str) or not timezone:
         raise ConfigError("general.timezone は文字列でなければならない")
 
-    projects = _parse_projects(data)
+    projects = _parse_projects(data, require_projects)
     sources = _parse_sources(data)
     ingest = _parse_ingest(data)
 
@@ -186,7 +186,7 @@ def parse_config(data: dict) -> Config:
     return Config(timezone=timezone, projects=projects, sources=sources, ingest=ingest, herdr=herdr)
 
 
-def _parse_projects(data: dict) -> tuple[ProjectDef, ...]:
+def _parse_projects(data: dict, require_projects: bool = True) -> tuple[ProjectDef, ...]:
     raw = data.get("projects", [])
     if not isinstance(raw, list) or not all(isinstance(p, dict) for p in raw):
         raise ConfigError("[[projects]] は表の配列でなければならない")
@@ -223,7 +223,7 @@ def _parse_projects(data: dict) -> tuple[ProjectDef, ...]:
                 normalized.append(norm)
         projects.append(ProjectDef(id=pid, paths=tuple(normalized), scope=scope))
 
-    if not projects:  # projects.paths が 1 つもない場合は起動を拒否（§5.1）
+    if not projects and require_projects:  # projects.paths が 1 つもない場合は起動を拒否（§5.1）
         raise ConfigError("[[projects]] の paths が 1 つもない（許可する project を config.toml に定義する）")
     return tuple(projects)
 
@@ -276,7 +276,7 @@ def _parse_ingest(data: dict) -> IngestDef:
     return ingest
 
 
-def load_config(path: Path) -> Config:
+def load_config(path: Path, *, require_projects: bool = True) -> Config:
     """config.toml を読んで検証する。"""
     try:
         with open(path, "rb") as fh:
@@ -287,7 +287,7 @@ def load_config(path: Path) -> Config:
         raise ConfigError(f"config.toml を解析できない: {exc}") from None
     except OSError as exc:
         raise ConfigError(f"config.toml を読めない: {exc.strerror}") from None
-    return parse_config(data)
+    return parse_config(data, require_projects=require_projects)
 
 
 CONFIG_TEMPLATE = """\
@@ -297,10 +297,11 @@ timezone = "Asia/Tokyo"
 nice = 10                       # 学習ジョブの優先度（DR-07）
 
 # 取り込む project。この配下の cwd を持つログだけを取り込む（`~` 展開・正規化・パス要素単位の前方一致）
-[[projects]]
-id = "ai-companion"
-paths = ["~/src/ai-companion"]
-scope = "project"               # project / global の共有可否は承認時に判定
+# 既定では何も許可しない。下の例のコメントを外して id と paths を自分の project に編集する（編集するまで discover 等は拒否される）
+# [[projects]]
+# id = "my-project"
+# paths = ["~/src/my-project"]
+# scope = "project"             # project / global の共有可否は承認時に判定
 
 [sources.codex]
 enabled = true

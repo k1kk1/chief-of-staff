@@ -103,8 +103,13 @@ class ValidationTest(unittest.TestCase):
 
     def test_config_template_is_valid(self):
         import tomllib
-        cfg = config.parse_config(tomllib.loads(config.CONFIG_TEMPLATE))
-        self.assertEqual(cfg.project_ids(), ("ai-companion",))
+        data = tomllib.loads(config.CONFIG_TEMPLATE)
+        self.assertEqual(config.parse_config(data, require_projects=False).project_ids(), ())
+        with self.assertRaises(ConfigError):    # 編集前は許可 project が無く拒否（m-7）
+            config.parse_config(data)
+        uncommented = config.CONFIG_TEMPLATE.replace("# [[projects]]", "[[projects]]").replace(
+            "# id =", "id =").replace("# paths =", "paths =").replace("# scope =", "scope =")
+        self.assertEqual(config.parse_config(tomllib.loads(uncommented)).project_ids(), ("my-project",))
 
 
 class ProjectResolutionTest(unittest.TestCase):

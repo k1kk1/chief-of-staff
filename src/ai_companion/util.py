@@ -35,7 +35,10 @@ def to_utc_iso(value: object) -> str | None:
         return None
     if dt.tzinfo is None:
         return None
-    dt = dt.astimezone(timezone.utc)
+    try:
+        dt = dt.astimezone(timezone.utc)
+    except (OverflowError, ValueError):
+        return None
     return dt.strftime("%Y-%m-%dT%H:%M:%S.") + f"{dt.microsecond // 1000:03d}Z"
 
 
@@ -88,6 +91,14 @@ def safe_name(value: object, default: str = "<invalid>") -> str:
     return default
 
 
+_SAFE_ID = re.compile(r"[A-Za-z0-9_.:\-]{1,128}")
+
+
+def safe_id(value: object) -> str | None:
+    """保存する識別子（format_version・native_session_id）。安全な識別子形式だけ通し それ以外は None。"""
+    return value if isinstance(value, str) and _SAFE_ID.fullmatch(value) else None
+
+
 def clean_str(s: str) -> str:
     """孤立サロゲートなど UTF-8 にできない文字を置換する（SQLite へ保存できる形にする）。"""
     try:
@@ -134,7 +145,10 @@ def path_within(path: str, root: str) -> bool:
 def strip_file_uri(value: str) -> str:
     """file:// URI は file:// を外し 百分率エンコードを復号する。それ以外はそのまま（§7.5）。"""
     if value.startswith("file://"):
-        return unquote(urlsplit(value).path)
+        try:
+            return unquote(urlsplit(value).path)
+        except ValueError:  # 例：file://[ （不正な IPv6 のホスト）
+            return value
     return value
 
 
@@ -143,7 +157,11 @@ def normalize_cwd(value: object) -> str | None:
     if not isinstance(value, str) or not value:
         return None
     path = strip_file_uri(value)
-    if not path.startswith("/"):
+    if not path.startswith("/") or "\0" in path:
+        return None
+    try:
+        path.encode("utf-8")   # 孤立サロゲートなど保存できない cwd は扱わない
+    except UnicodeEncodeError:
         return None
     norm = os.path.normpath(path)
     if norm.startswith("//"):

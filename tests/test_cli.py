@@ -30,7 +30,7 @@ class InitTest(helpers.CompanionCase):
     def test_init_is_idempotent_and_never_overwrites_the_config_or_the_key(self):
         self.ok("init")
         config_path = self.home / "config.toml"
-        edited = config_path.read_text(encoding="utf-8").replace("ai-companion", "my-project")
+        edited = config_path.read_text(encoding="utf-8").replace("my-project", "mine")
         config_path.write_text(edited, encoding="utf-8")
         key = (self.home / "redact.key").read_bytes()
         out = self.ok("init")
@@ -39,6 +39,17 @@ class InitTest(helpers.CompanionCase):
         self.assertIn("db=kept", out)
         self.assertEqual(config_path.read_text(encoding="utf-8"), edited)
         self.assertEqual((self.home / "redact.key").read_bytes(), key)
+
+    def test_init_template_allows_no_project_and_prints_what_is_allowed(self):
+        out = self.ok("init")
+        self.assertIn("許可 project: なし", out)
+        self.assertIn("ログ root:", out)
+        self.assertIn("codex=", out)
+        for command in ("discover", "ingest"):
+            self.assertEqual(self.cli(command)[0], 2, command)    # 編集するまで拒否
+        self.write_config()
+        out = self.ok("init")
+        self.assertIn("許可 project: proj-a=", out)
 
     def test_init_tightens_a_loose_key_file_but_keeps_its_content(self):
         self.ok("init")
@@ -66,7 +77,7 @@ class InitTest(helpers.CompanionCase):
         self.ok("init")
         import tomllib
         data = tomllib.loads((self.home / "config.toml").read_text(encoding="utf-8"))
-        self.assertEqual(data["projects"][0]["id"], "ai-companion")
+        self.assertNotIn("projects", data)    # 既定では何も許可しない（m-7）
         self.assertEqual(data["sources"]["codex"]["globs"], ["**/rollout-*.jsonl"])
         self.assertEqual(data["sources"]["claude_code"]["globs"], ["*/*.jsonl", "*/*/subagents/agent-*.jsonl"])
         self.assertEqual(data["ingest"]["max_read_bytes"], 8388608)
@@ -276,7 +287,7 @@ class ModuleEntryPointTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             env = dict(os.environ, AI_COMPANION_HOME=os.path.join(tmp, "home"),
                        PYTHONPATH=str(helpers.REPO / "src"))
-            for args, expected in ((["--version"], 0), (["init"], 0), (["status"], 0), (["nope"], 2)):
+            for args, expected in ((["--version"], 0), (["init"], 0), (["status"], 2), (["nope"], 2)):
                 proc = subprocess.run([sys.executable, "-m", "ai_companion", *args], env=env, capture_output=True,
                                       text=True, timeout=60, cwd=tmp)
                 self.assertEqual(proc.returncode, expected, proc.stderr)

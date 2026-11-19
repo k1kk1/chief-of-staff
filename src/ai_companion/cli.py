@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import secrets
 import sys
@@ -21,6 +22,7 @@ from .diagnostics import UnknownProject, collect_status, render_status, write_ru
 from .ingest import IngestReport, eligible_sources, run_ingest
 from .normalize.redact import Redactor, load_key
 from .replay import SourceNotFound, reingest_stale, replay_source
+from .util import clean_str, truncate_chars
 from .store.db import LockBusy, WriterLock, append_hint, connect
 from .store.migrate import SchemaError, current_version, ensure_schema
 from .trigger.reconcile import discover
@@ -123,7 +125,7 @@ def cmd_init(args: argparse.Namespace) -> int:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 fh.write(CONFIG_TEMPLATE)
             state["config"] = "created"
-        cfg = load_config(paths.config)
+        cfg = load_config(paths.config, require_projects=False)
 
         state["redact_key"] = _ensure_key(paths)
 
@@ -137,6 +139,9 @@ def cmd_init(args: argparse.Namespace) -> int:
         state["schema_version"] = str(version)
 
     print("init: " + " ".join(f"{k}={v}" for k, v in state.items()) + f" projects={len(cfg.projects)}")
+    print("許可 project: " + (", ".join(f"{p.id}={list(p.paths)}" for p in cfg.projects) if cfg.projects else
+                           "なし（config.toml の [[projects]] を編集するまで discover・ingest は拒否される）"))
+    print("ログ root: " + ", ".join(f"{s.agent_kind}={s.root}" for s in cfg.sources if s.enabled))
     print("次の手順：config.toml の [[projects]] を確認し discover → ingest（または run）を実行する")
     write_run_log(paths, cfg.timezone, "init", state, EXIT_OK)
     return EXIT_OK
@@ -252,6 +257,26 @@ def normalize_hint_name(name: str) -> str:
     return name
 
 
+HINT_DETAIL_KEYS = frozenset({
+    "pane_id", "status", "agent_status", "agent", "workspace_id", "tab_id", "worktree_id", "event", "reason",
+})
+HINT_VALUE_MAX_CHARS = 200
+
+
+def sanitize_hint_detail(detail: dict, redactor: Redactor) -> dict:
+    """hint の detail：許可キーだけ 値は文字列・数値・真偽値のみ 秘匿化と長さ上限を通す（m-6）。"""
+    out: dict = {}
+    for key, value in detail.items():
+        if key not in HINT_DETAIL_KEYS:
+            continue
+        if isinstance(value, str):
+            text, _ = redactor.redact_text(clean_str(value))
+            out[key] = truncate_chars(text, HINT_VALUE_MAX_CHARS)[0]
+        elif isinstance(value, bool) or (isinstance(value, (int, float)) and math.isfinite(value)):
+            out[key] = value
+    return out
+
+
 def cmd_hint(args: argparse.Namespace) -> int:
     paths = resolve_paths()
     if not paths.db.exists():
@@ -266,6 +291,8 @@ def cmd_hint(args: argparse.Namespace) -> int:
             raise ConfigError("--detail は JSON のオブジェクトでなければならない")
     if args.pane:
         detail = {**(detail or {}), "pane_id": args.pane}
+    if detail is not None:
+        detail = sanitize_hint_detail(detail, _redactor(paths))
     name = normalize_hint_name(args.name)
     origin = "herdr" if name.split(".", 1)[0] in HERDR_PREFIXES else "manual"
     hint_id = append_hint(paths.db, origin, name, detail)  # ロックを取らない 追記だけ

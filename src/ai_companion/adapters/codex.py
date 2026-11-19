@@ -16,7 +16,7 @@ from pathlib import PurePath
 from typing import Any
 
 from ..normalize.events import Line, LineOutput, SESSION_META_ALLOW
-from ..util import safe_name, strip_file_uri, to_utc_iso
+from ..util import safe_id, safe_name, strip_file_uri, to_utc_iso
 from .base import (
     UUID_PATTERN, Adapter, LineBuilder, ScanInfo, command_text, dig, int_or_none, join_text_parts, nonempty_str,
     numeric_items, str_or_none,
@@ -73,9 +73,9 @@ class CodexAdapter(Adapter):
         rtype, payload = record.get("type"), record["payload"]
         native_id = cwd = version = None
         if rtype == "session_meta":
-            native_id = nonempty_str(payload.get("id"))
+            native_id = safe_id(payload.get("id"))
             cwd = payload.get("cwd")
-            version = nonempty_str(payload.get("cli_version"))
+            version = safe_id(payload.get("cli_version"))
         elif rtype == "turn_context":
             cwd = payload.get("cwd")
         elif rtype == "world_state":

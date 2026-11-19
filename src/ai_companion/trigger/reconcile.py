@@ -85,6 +85,18 @@ def session_lookup(conn: sqlite3.Connection) -> LookupSession:
     return lookup
 
 
+def current_project_id(cfg: Config, session: "sqlite3.Row | dict") -> str | None:
+    """セッションが現設定で属する project の id（cwd を現設定で再解決する）。許可外なら None（m-2）。
+
+    cwd が無いセッションは 保存済みの project_id が現設定に残っているときだけ その id。
+    """
+    cwd = session["cwd"]
+    if cwd:
+        resolved = cfg.resolve_project(cwd)
+        return resolved[0].id if resolved else None
+    return session["project_id"] if session["project_id"] in cfg.project_ids() else None
+
+
 def _reject_constant(name: str):
     raise ValueError(name)
 
@@ -128,7 +140,10 @@ def scan_source(cfg: Config, adapter: Adapter, task: ScanTask, lookup: LookupSes
                 if not isinstance(record, dict):
                     continue
                 records += 1
-                info = adapter.scan_record(record)
+                try:
+                    info = adapter.scan_record(record)
+                except Exception:  # noqa: BLE001 毒入りの1レコードは飛ばす（m-3）
+                    continue
                 if version is None and info.version:
                     version = info.version
                 if native_id is None and info.native_id:
@@ -154,11 +169,11 @@ def scan_source(cfg: Config, adapter: Adapter, task: ScanTask, lookup: LookupSes
         source_id=task.source_id, outcome="unresolved", native_id=native_id, format_version=version,
         records=prior_records + records, cwd_kinds=prior_kinds + len(cwds), end=pos,
     )
-    allowed = set(cfg.project_ids())
     if existing is not None:
-        if existing["project_id"] in allowed:  # 同じネイティブ ID のセッションが既にある → その project を維持
+        current = current_project_id(cfg, existing)   # 既存セッションの cwd を現設定で再解決する（m-2）
+        if current is not None:  # 同じネイティブ ID のセッションが既にある → 現設定で属する project
             result.outcome = "resolved"
-            result.session_id, result.project_id = existing["session_id"], existing["project_id"]
+            result.session_id, result.project_id = existing["session_id"], current
             result.cwd, result.session_exists = existing["cwd"], True
         # 許可 project から外れている → 解決できないソースとして隔離
     elif project is not None:
@@ -198,7 +213,6 @@ def discover(
 ) -> DiscoverReport:
     report = DiscoverReport()
     now = now_iso()
-    allowed = set(cfg.project_ids())
 
     # ---- A. 読み取り（DB は書かない）----
     listing = list_source_files(cfg)
@@ -207,9 +221,10 @@ def discover(
     unresolved_rows = {
         r["source_id"]: r for r in conn.execute(
             "SELECT * FROM quarantine WHERE reason = 'unresolved_project' AND resolved_at IS NULL")}
-    source_project = {
-        r["source_id"]: r["project_id"] for r in conn.execute(
-            "SELECT ls.source_id, s.project_id FROM log_sources ls JOIN sessions s ON s.session_id = ls.session_id")}
+    session_rows = conn.execute("SELECT session_id, project_id, cwd FROM sessions").fetchall()
+    desired = {r["session_id"]: current_project_id(cfg, r) for r in session_rows}
+    reassign = {r["session_id"]: desired[r["session_id"]] for r in session_rows
+                if desired[r["session_id"]] is not None and desired[r["session_id"]] != r["project_id"]}
     reset = _meta_get(conn, "projects_hash") != cfg.projects_hash()  # 設定の projects が変わった → 先頭から
 
     new_sources: list[tuple[str, str, str]] = []
@@ -237,7 +252,7 @@ def discover(
                 task.prior_kinds = _int(meta.get("cwd_kinds"))
                 task.known_id = meta.get("native_session_id") if isinstance(meta.get("native_session_id"), str) else None
             tasks.append(task)
-        elif row["session_id"] is not None and source_project.get(source_id) not in allowed:
+        elif row["session_id"] in desired and desired[row["session_id"]] is None:
             # 設定から project を外した → 次の discover で unresolved_project へ戻し 取込を止める（§7.5）
             reverted_ids.add(source_id)
             tasks.append(ScanTask(source_id, kind, path))
@@ -245,7 +260,10 @@ def discover(
     results: list[ScanResult] = []
     lookup = session_lookup(conn)
     for task in tasks:
-        result = scan_source(cfg, get_adapter(task.kind), task, lookup)
+        try:
+            result = scan_source(cfg, get_adapter(task.kind), task, lookup)
+        except Exception:  # noqa: BLE001 1 ソースの失敗で他を止めない（m-3）
+            result = None
         if result is None:
             report.errors += 1
             continue
@@ -265,6 +283,8 @@ def discover(
     # ---- B. 書き込み（短いトランザクション）----
     with write_transaction(conn):
         sync_projects(conn, cfg, now)
+        for session_id, project_id in reassign.items():   # 同じ cwd を許可する別 id へ付け替え（m-2）
+            conn.execute("UPDATE sessions SET project_id = ? WHERE session_id = ?", (project_id, session_id))
         for source_id, kind, path in new_sources:
             conn.execute(
                 "INSERT OR IGNORE INTO log_sources (source_id, agent_kind, path, availability)"
@@ -278,9 +298,10 @@ def discover(
             conn.execute("UPDATE log_sources SET availability = ? WHERE source_id = ?",
                          ("active" if row["session_id"] else "discovered", row["source_id"]))
         report.restored = len(back)
-        conn.execute(
-            "INSERT INTO meta (key, value) VALUES ('projects_hash', ?)"
-            " ON CONFLICT(key) DO UPDATE SET value = excluded.value", (cfg.projects_hash(),))
+        if not report.errors:  # 走査エラーがある回は更新しない（次回も先頭から再評価する m-4）
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES ('projects_hash', ?)"
+                " ON CONFLICT(key) DO UPDATE SET value = excluded.value", (cfg.projects_hash(),))
         if panes is not None:
             report.herdr_changed = herdr.apply_panes(conn, panes)
     return report
@@ -303,7 +324,8 @@ def apply_results(
     for r in results:
         if r.outcome == "resolved":
             if r.session_exists:
-                conn.execute("UPDATE sessions SET last_seen_at = ? WHERE session_id = ?", (now, r.session_id))
+                conn.execute("UPDATE sessions SET last_seen_at = ?, project_id = ? WHERE session_id = ?",
+                             (now, r.project_id, r.session_id))
             else:
                 kind = conn.execute("SELECT agent_kind FROM log_sources WHERE source_id = ?", (r.source_id,)).fetchone()
                 conn.execute(
