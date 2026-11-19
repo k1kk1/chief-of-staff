@@ -303,7 +303,7 @@ def cmd_hint(args: argparse.Namespace) -> int:
 def cmd_status(args: argparse.Namespace) -> int:
     paths = resolve_paths()
     _require_home(paths)
-    cfg = load_config(paths.config)
+    cfg = load_config(paths.config, require_projects=False)
     conn = _open_db(paths, query_only=True)
     try:
         data = collect_status(conn, cfg, args.project)

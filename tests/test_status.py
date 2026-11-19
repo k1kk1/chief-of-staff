@@ -78,6 +78,13 @@ class StatusDataTest(helpers.CompanionCase):
 
 
 class StatusOutputTest(helpers.CompanionCase):
+    def test_status_works_without_allowed_projects(self):
+        self.init()
+        self.write_config({})
+        out = self.ok("status")
+        self.assertIn("ai-companion status", out)
+        self.assertIn("セッション: 0", out)
+
     def test_labels_and_no_bodies_or_paths(self):
         self.init()
         codex = self.stage_codex("codex_basic.jsonl")
