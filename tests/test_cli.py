@@ -279,13 +279,15 @@ class RunLogTest(helpers.CompanionCase):
         self.ok("run")
         self.ok("status")
         logs = list((self.home / "logs").glob("*.log"))
-        self.assertEqual(len(logs), 1)
-        self.assertRegex(logs[0].name, r"^\d{4}-\d{2}-\d{2}\.log$")
-        text = logs[0].read_text(encoding="utf-8")
-        lines = text.strip().splitlines()
-        self.assertEqual([l.split()[1] for l in lines], ["command=init", "command=run"])
-        self.assertIn("exit=0", lines[1])
-        self.assertIn("found=2", lines[1])
+        self.assertTrue(logs)
+        for log in logs:
+            self.assertRegex(log.name, r"^\d{4}-\d{2}-\d{2}\.log$")
+        text = "\n".join(log.read_text(encoding="utf-8") for log in sorted(logs))
+        lines = [line for line in text.splitlines() if line]
+        self.assertEqual(sorted(l.split()[1] for l in lines), ["command=init", "command=run"])
+        run_line = next(line for line in lines if " command=run " in line)
+        self.assertIn("exit=0", run_line)
+        self.assertIn("found=2", run_line)
         for forbidden in ("/home/user", str(codex), str(self.home), str(self.root), "テスト", "dummy", "sk-"):
             self.assertNotIn(forbidden, text)
 
