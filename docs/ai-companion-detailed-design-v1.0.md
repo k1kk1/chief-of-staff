@@ -1096,10 +1096,10 @@ Claude Code（`type`）
 1. 短い書込トランザクションで、`queued` または `retry_wait` かつ `next_attempt_at` が NULL/経過済み、あるいは期限切れ `leased` のジョブを1件だけ条件付き更新して取得する。取得時に新しいランダム `lease_token` を発行し、`state='leased'`・`lease_until`（現在 + 10 分）・`updated_at` を同時更新してコミットする。同時ワーカーのうち条件付き更新に成功した1つだけが取得できる。期限切れ lease の取得は再実行として扱う。
 2. 予算の確認：当日の合計トークン + 見積もり > `daily_token_budget` なら `retry_wait`（翌日）へ更新し、lease 情報を消去する。
 3. 入力の組み立て：digest と 関連する既存知識の要点（FTS で上位5件 各300文字まで）を秘匿化してから送信
-4. LLM を呼出（DB トランザクション/ロックなし）。呼出中は provider timeout より短い間隔で lease を延長する。lease 延長に失敗した worker は結果を破棄し、DB に保存しない。ローカル Provider 呼出の最大時間は lease 期限より短く設定する。
+4. Provider を呼出（DB トランザクション/ロックなし）。呼出中は provider timeout より短い間隔で lease を延長する。lease 延長に失敗した worker は結果を破棄し、DB に保存しない。ローカル Provider 呼出の最大時間は lease 期限より短く設定する。
 5. 出力を検証（§10.3）
 6. 出力の検証後、短い書込トランザクションで現在の `state='leased' AND lease_token=?` を再確認する。一致する場合だけ候補を `INSERT INTO knowledge_proposals … ON CONFLICT(proposal_id) DO NOTHING` で保存し、同じ条件付き更新でジョブを `completed` にして lease 情報を消去する。一致しない古い worker の出力は破棄する（fencing）。`proposal_id` 以外の制約違反は例外としてロールバックし、ジョブを `completed` にしない。
-7. 失敗時は同じ lease token が現行であることを確認してから `attempt` を増やし、`next_attempt_at` = 現在 + 2^attempt 分、`state='retry_wait'` に更新して lease 情報を消去する。5 回で `quarantined`。期限切れ lease の回収は新しい token を発行し、旧 worker の完了/失敗書込を拒否する。
+7. 失敗時は同じ lease token が現行であることを確認してから `attempt` を増やし、`next_attempt_at` = 現在 + 2^attempt 分、`state='retry_wait'` に更新して lease 情報を消去する。5 回で `quarantined`。失敗理由には種別コードだけを保存し、Provider の応答本文や入力本文を含めない。期限切れ lease の回収は新しい token を発行し、旧 worker の完了/失敗書込を拒否する。
 
 無変更時：対象ジョブが0件なら Provider を初期化せずに終了（AT-12）
 
@@ -1130,7 +1130,7 @@ LLM へは JSON だけを返すよう指示し 次の形に限り受け付ける
 - JSON 以外・未知の項目・型の違反：ジョブを `quarantined`
 - `scope`：digest の `project_id` か `global` のみ（`global` は `pending_approval` へ固定）
 - `evidence_refs`：入力した digest の ID だけ
-- `skill_patch`：レビュー入力を組み立てる前に `target_id` の現行版と全文を正規 store から読み、存在すること・全文が上限 8,000 文字以内であることを確認する。候補生成には基底全文と `base_version` を渡し、全文を切り詰めない。基底全文を含む完全な入力の見積りが `review_max_input_tokens` を超える場合、または現行版が上限超過/取得不能なら Provider を呼ばず patch 候補を作らない。入力を切り詰めて続行しない。候補は `target_id`・`base_version`・完全な候補全文（8,000 文字以内）を含む。保存直前にも正規 store で `base_version` が現行版と一致することを確認し、不一致なら stale patch として保存せず再レビュー対象に戻す。
+- `skill_patch`：レビュー入力を組み立てる前に `target_id` の現行 published 版と全文を正規 store から読み、全文が上限 8,000 文字以内であることを確認する。候補生成には基底全文と `base_version` を渡し、全文を切り詰めない。基底版が取得できない場合は Provider を呼ばず `retry_wait` へ戻して既定 backoff で再試行する。基底全文が 8,000 文字を超える場合、または基底全文を含む完全な入力の見積りが `review_max_input_tokens` を超える場合は Provider を呼ばず、再試行しても解消しない入力不適合として `quarantined` にする。失敗理由には種別コードだけを保存し、基底本文を含めない。候補は `target_id`・`base_version`・完全な候補全文（8,000 文字以内）を含み、超過した候補は切り詰めず拒否する。保存直前にも正規 store で `base_version` が現行版と一致することを確認し、不一致なら stale patch として保存せず再レビュー対象に戻す。
 - `candidate_text` を再度秘匿化し 検出があれば候補を作らない
 - `needs_evidence`：`ref` の一覧（最大3件）許可プロジェクトの範囲だけ原ログを再読し 秘匿化してから1回だけ再レビュー
 

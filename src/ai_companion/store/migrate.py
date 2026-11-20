@@ -1,6 +1,6 @@
 """schema_version による移行（詳細設計 §4・§6）。
 
-schema_version 1：schema.sql の全体（search_index を除く）。search_index は P2 の移行（version 2）で作成する。
+schema_version 1：schema.sql の全体（search_index を除く）。schema_version 2：review lease fencing。FTS5 は未確認環境があるため作成しない。
 """
 
 from __future__ import annotations
@@ -11,10 +11,14 @@ from typing import Callable, Mapping
 
 from .db import write_transaction
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
-# バージョン → 1 つ前のバージョンから上げる関数。P1 は空（P2 で search_index を作る移行を追加する）。
-MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {}
+def _add_review_lease_token(conn: sqlite3.Connection) -> None:
+    conn.execute("ALTER TABLE review_jobs ADD COLUMN lease_token TEXT")
+
+
+# バージョン → 1 つ前のバージョンから上げる関数。
+MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {2: _add_review_lease_token}
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 

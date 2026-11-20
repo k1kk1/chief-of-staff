@@ -19,8 +19,8 @@
 ## 段階
 
 - [x] 計画
-- [ ] 実装
-- [ ] テスト
+- [x] 実装
+- [x] テスト
 - [ ] レビュー
 - [ ] バージョン更新
 - [ ] 統合確認
@@ -29,15 +29,17 @@
 
 ## 作業・検証の結果
 
-詳細設計 §6.2・§10.2〜10.3 を更新。`queued`/due `retry_wait`/expired `leased` の条件付き claim、lease token による fencing、DB ロックを持たない呼出中の更新、再試行遷移を定義した。`skill_patch` は基底版全文の read-before-write、入力見積りが上限超過時に Provider を呼ばない規則、8,000 文字の完全候補と保存時の `base_version` 再確認を明記した。
+詳細設計 §6.2・§10.2〜10.3 に従い実装。schema v2 は既存 review_jobs に nullable `lease_token` を追加する。claim は queued/due retry/expired lease を短い条件付き書込 transaction で取り、新 token で旧 worker を fence する。Provider 呼出中は transaction を保持せず heartbeat で lease を延長し、完了時は現行 token の確認・候補保存・completed 遷移を同一 transaction にする。失敗は種別コードだけを記録し、2^attempt 分 backoff、5回で quarantine。
 
-対象差分確認：文書差分を確認。job/store 実装・対象テスト・fake Provider 実行はこの委任範囲外のため未検証。
+`skill_patch` は現行 published 版と全文を正規 store から読み、基底版を含む完全な入力を作る。基底なし/読込不能は Provider を呼ばず retry_wait、基底全文 8,000 文字超または完全入力の推定が `review_max_input_tokens` 超なら Provider を呼ばず quarantine とした。保存時にも同じ transaction 内で `base_version` を再確認し、候補は上限を超える場合に切り詰めず拒否する。運用復旧可能な基底未存在は既定 backoff で最大5回まで再試行する方針を設計に記録。本文を error に保存しない。
 
-状態遷移：2026-11-20 BACKLOG → IN_PROGRESS → IN_REVIEW（親 Manager 委任・設計同期返却）。
+対象確認：`PYTHONPATH=src python3 -m unittest tests.test_review_jobs tests.test_review_provider tests.test_store tests.test_cli tests.test_harness` — 74 tests 成功。並行 claim 1件、期限切れ lease 再取得/fencing、heartbeat と Provider 中の別 DB write、retry/backoff・上限 quarantine、skill_patch 入力/保存版検査を確認。`git diff --check` 成功。実 provider は未使用。
+
+状態遷移：2026-11-20 BACKLOG → IN_PROGRESS → IN_REVIEW（親 Manager 委任・設計同期・実装・対象テスト）。
 
 ## 延期した確認
 
-未着手
+統合確認・独立レビュー・成果物確認は Manager バッチ後段で実施。
 
 ## 独立レビューと修正の履歴
 
@@ -54,4 +56,4 @@
 
 ## 完了判定
 
-受け入れ条件：設計へ反映済み。証拠：詳細設計 §6.2・§10.2〜10.3。独立レビュー・実装・対象テスト：未実施。延期：対象 job/store テストと fake Provider の動作確認。残るリスク：lease/timeout 間の実装整合性をテストで確認する必要。
+受け入れ条件：lease/retry/fencing・呼出中の transaction 不保持・skill_patch read-before-write と stale 拒否を実装し、対象74 tests で確認。独立レビュー・統合確認は未実施。残る制約：再試行の時間基準と Provider timeout は詳細設計どおり `2^attempt` 分と lease 未満。実 Provider は OD-04 未決のため未接続。

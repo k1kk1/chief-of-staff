@@ -1,4 +1,4 @@
--- ai-companion のスキーマ（詳細設計 §6）。schema_version = 1
+-- ai-companion の基底スキーマ（詳細設計 §6）。schema_version = 1（ensure_schema が後続 migration を適用）
 -- search_index（FTS5）は含めない：FTS5 の有無が未確認の環境（Pi）でも P1 を動かすため P2 の移行（migrate.py）で作成する（§6.2）
 
 -- 6.1 収集 ----------------------------------------------------------------------

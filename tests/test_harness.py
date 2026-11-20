@@ -66,7 +66,8 @@ class DependencyTest(unittest.TestCase):
         for name in ("ai_companion", "ai_companion.cli", "ai_companion.ingest", "ai_companion.replay",
                      "ai_companion.diagnostics", "ai_companion.trigger.reconcile", "ai_companion.trigger.herdr",
                      "ai_companion.adapters.codex", "ai_companion.adapters.claude_code", "ai_companion.normalize.redact",
-                     "ai_companion.normalize.events", "ai_companion.store.db", "ai_companion.store.migrate"):
+                     "ai_companion.normalize.events", "ai_companion.store.db", "ai_companion.store.migrate",
+                     "ai_companion.store.review_jobs", "ai_companion.review.skill_patch"):
             importlib.import_module(name)
 
 

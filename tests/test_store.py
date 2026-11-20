@@ -47,9 +47,18 @@ class SchemaTest(unittest.TestCase):
         conn = db.connect(self.tmp / "x.sqlite3")
         self.addCleanup(conn.close)
         self.assertIsNone(migrate.current_version(conn))
-        self.assertEqual(migrate.ensure_schema(conn), (1, "created"))
-        self.assertEqual(migrate.ensure_schema(conn), (1, "current"))
-        self.assertEqual(migrate.current_version(conn), 1)
+        self.assertEqual(migrate.ensure_schema(conn), (2, "created"))
+        self.assertEqual(migrate.ensure_schema(conn), (2, "current"))
+        self.assertEqual(migrate.current_version(conn), 2)
+        self.assertIn("lease_token", {row[1] for row in conn.execute("PRAGMA table_info(review_jobs)")})
+
+    def test_schema_v1_migrates_by_adding_review_lease_token(self):
+        conn = db.connect(self.tmp / "old.sqlite3")
+        self.addCleanup(conn.close)
+        self.assertEqual(migrate.ensure_schema(conn, target=1), (1, "created"))
+        self.assertNotIn("lease_token", {row[1] for row in conn.execute("PRAGMA table_info(review_jobs)")})
+        self.assertEqual(migrate.ensure_schema(conn), (2, "migrated"))
+        self.assertIn("lease_token", {row[1] for row in conn.execute("PRAGMA table_info(review_jobs)")})
 
     def test_newer_database_is_refused(self):
         conn = fresh(self.tmp)
@@ -59,8 +68,9 @@ class SchemaTest(unittest.TestCase):
             migrate.ensure_schema(conn)
 
     def test_migrations_apply_in_order_inside_one_transaction(self):
-        conn = fresh(self.tmp)
+        conn = db.connect(self.tmp / "migrate-order.sqlite3")
         self.addCleanup(conn.close)
+        migrate.ensure_schema(conn, target=1)
         calls = []
 
         def to2(c):
@@ -84,7 +94,7 @@ class SchemaTest(unittest.TestCase):
         conn = fresh(self.tmp)
         self.addCleanup(conn.close)
         with self.assertRaises(SchemaError):
-            migrate.ensure_schema(conn, target=2, migrations={})
+            migrate.ensure_schema(conn, target=3, migrations={})
 
     def test_foreign_keys_and_checks_are_enforced(self):
         conn = fresh(self.tmp)
