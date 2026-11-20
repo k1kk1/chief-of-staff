@@ -731,7 +731,7 @@ kind 別の必須キー（共通キーに加えて）
 | `user_message` | `text`・`final` | `final` は常に false `text` は秘匿化後 `max_body_bytes` まで（切り詰めたときは `truncated` が true） |
 | `assistant_message` | `text`・`final` | `final`：最終応答なら true（Codex：`payload.phase` が `final_answer` Claude Code：`message.stop_reason` が `end_turn` 要検証） |
 | `tool_call` | `name`・`call_id`・`args_summary` | `args_summary`：引数の要約（秘匿化後 200 文字まで 実行コマンドを持つ呼出はそのコマンド） |
-| `tool_result` | `call_id`・`outcome`・`exit_codes`・`ref` | `exit_code`・`body`・`truncated`・`statuses`・`durations_ms` は任意 `body`：切り詰め済みの本文（P2 はマスク済みの要約ビュー）`ref`：§8.2 の形 |
+| `tool_result` | `call_id`・`outcome`・`exit_codes`・`ref` | `exit_code`・`body`・`truncated`・`statuses`・`durations_ms`・`persisted_output_size` は任意 `body`：切り詰め済みの本文（P2 はマスク済みの要約ビュー）`persisted_output_size`：Claude Code の `toolUseResult.persistedOutputSize` が非負整数の場合だけ保持する元出力 byte 数 `ref`：§8.2 の形 |
 | `turn_start` / `turn_end` | `turn_id`・`reason`・`duration_ms` | `reason` は `turn_end` だけ（`completed`・`interrupted`）`duration_ms` は取れる場合だけ 取れないものは null |
 | `usage` | `tokens`・`message_id` | `tokens`：ログの使用量の数値項目だけの辞書 `message_id`：Claude Code の `message.id` Codex の `payload.response_id`（要検証） |
 | `session_meta` | 下の許可リストの項目 | 許可リスト以外は取り込まない |
@@ -821,7 +821,7 @@ Claude Code（`type`）
 - 同じ内容を持つ種別は 1 系統だけ取り込む（Codex：`item_completed` と `message`・`token_count` と `token_usage_record`）Claude Code の `queue-operation`・`last-prompt`・`api-request-blob` は会話内容の複製とみなして保存しない（暫定）`queue-operation` の待機中の発話が `user` に現れるかは要検証（現れない発話は取り込めない）
 - `ai-title`・`custom-title`・`agent-name`・`relocated` は `session_meta` の候補（現行は件数だけ）`bridge-session` のアカウント・組織の ID は取り込まない
 - スキル利用の記録（`assistant` の `attributionSkill`・`attachment` の `skill_mention`）の取り込みは DD-04（現行の表は `attachment` を保存しない）
-- 大きな出力（Claude Code）：`tool_result` 本文に `<persisted-output>` がある場合、本文に含まれる preview は完全な出力ではなく、先頭側の抜粋として扱う。`toolUseResult.persistedOutputSize` は元出力の byte 数フィールドであり、正規化 payload の `byte_count`（利用可能な本文の UTF-8 byte 数）へ代入しない。元の数値は `persisted_output_size` として保持できる場合のみ保持し、その存在を全文読込の許可と解釈しない（DD-08）。
+- 大きな出力（Claude Code）：`tool_result` 本文に `<persisted-output>` がある場合、本文に含まれる preview は完全な出力ではなく、先頭側の抜粋として扱う。`toolUseResult.persistedOutputSize` は元出力の byte 数フィールドであり、正規化 payload の `byte_count`（利用可能な本文の UTF-8 byte 数）へ代入しない。非負整数なら任意キー `persisted_output_size` として保持し、欠落/不正値ならキーを省略する。その存在を全文読込の許可と解釈しない（DD-08）。
 
 ### 7.3 増分取込（`ingest`）
 
@@ -958,7 +958,7 @@ Claude Code（`type`）
 
 - `outcome` が `failed` でエラー行が見つからない場合は マスクせず先頭 `max_lines` 行を残す
 - `outcome = unknown` は成功の根拠にしない。情報欠落による誤圧縮を避けるため、本文が利用可能な範囲でマスキングを適用せず保持し、`unknown` と参照を明示する。終了コード・成否を推定しない。`<persisted-output>` の場合、利用可能な preview をそのまま保持し、完全な元出力を読めたかのように表現しない。
-- `<persisted-output>` は本文中で利用可能な preview だけをマスク入力とする。preview の行数・byte 数をマスク判定と `line_count`/`byte_count` に用い、`persistedOutputSize` は別フィールドとして保持する。失敗時を含め側ファイル `tool-results/*.txt` は読まない（DD-08）。
+- `<persisted-output>` は本文中で利用可能な preview だけをマスク入力とする。preview の行数・UTF-8 byte 数をマスク判定と `line_count`/`byte_count` に用い、任意 payload キー `persisted_output_size` には元の `persistedOutputSize`（非負整数の場合のみ）を保持する。両 byte 数は別値である。失敗時を含め側ファイル `tool-results/*.txt` は読まない（DD-08）。
 - 正常終了でもマスクしない例外：出力が `max_lines` 以下
 
 ### 8.3 テンプレート化（Stage 2a）

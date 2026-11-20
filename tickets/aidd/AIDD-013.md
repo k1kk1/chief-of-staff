@@ -33,6 +33,8 @@
 
 対象差分確認：文書差分を確認。コード実装・マスク/Triage 単体テスト・コーパス差分評価はこの委任範囲外のため未検証。
 
+独立レビュー修正：§7.2 の `tool_result` 任意キー一覧に `persisted_output_size` を追加し、非負整数のみ保持、preview の `byte_count` と分離する条件を §7.2/§8.2 で統一した（Manager からの MAJOR 指摘）。修正後の独立再確認は未実施。
+
 状態遷移：2026-11-20 BACKLOG → IN_PROGRESS → IN_REVIEW（親 Manager 委任・設計同期返却）。
 
 ## 延期した確認
