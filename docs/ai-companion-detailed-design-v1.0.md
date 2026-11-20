@@ -1080,8 +1080,8 @@ Claude Code（`type`）
 
 ### 10.2 実行の流れ（`review`）
 
-1. 短い書込トランザクションで、`queued` または `retry_wait` かつ `next_attempt_at` が NULL/経過済み、あるいは期限切れ `leased` のジョブを1件だけ条件付き更新して取得する。取得時に新しいランダム `lease_token` を発行し、`state='leased'`・`lease_until`・`updated_at` を同時更新してコミットする。同時ワーカーのうち条件付き更新に成功した1つだけが取得できる。期限切れ lease の取得は再実行として扱う。
-2. 予算の確認：当日の合計トークン + 見積もり > `daily_token_budget` なら `retry_wait`（翌日）
+1. 短い書込トランザクションで、`queued` または `retry_wait` かつ `next_attempt_at` が NULL/経過済み、あるいは期限切れ `leased` のジョブを1件だけ条件付き更新して取得する。取得時に新しいランダム `lease_token` を発行し、`state='leased'`・`lease_until`（現在 + 10 分）・`updated_at` を同時更新してコミットする。同時ワーカーのうち条件付き更新に成功した1つだけが取得できる。期限切れ lease の取得は再実行として扱う。
+2. 予算の確認：当日の合計トークン + 見積もり > `daily_token_budget` なら `retry_wait`（翌日）へ更新し、lease 情報を消去する。
 3. 入力の組み立て：digest と 関連する既存知識の要点（FTS で上位5件 各300文字まで）を秘匿化してから送信
 4. LLM を呼出（DB トランザクション/ロックなし）。呼出中は provider timeout より短い間隔で lease を延長する。lease 延長に失敗した worker は結果を破棄し、DB に保存しない。ローカル Provider 呼出の最大時間は lease 期限より短く設定する。
 5. 出力を検証（§10.3）
