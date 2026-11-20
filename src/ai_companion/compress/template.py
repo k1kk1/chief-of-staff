@@ -43,6 +43,16 @@ def _template_id(signature: str, protected: tuple[str, ...]) -> str:
     return "template:" + hashlib.sha256(source.encode("utf-8")).hexdigest()[:16]
 
 
+def _signature(tokens: tuple[str, ...], protected: tuple[str, ...]) -> str:
+    signature = " ".join(tokens)
+    if not protected:
+        return signature
+    # log_templates.signature is UNIQUE. Include a safe discriminator so two
+    # protected variants with identical visible line patterns remain storable.
+    digest = hashlib.sha256("\0".join(protected).encode("utf-8")).hexdigest()
+    return f"{signature} <protected:sha256={digest}>"
+
+
 def aggregate_tool_results(tool_results: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """Aggregate payload mappings from ``tool_result`` events.
 
@@ -89,7 +99,7 @@ def aggregate_tool_results(tool_results: Iterable[Mapping[str, Any]]) -> list[di
     output: list[dict[str, Any]] = []
     for bucket in leaves.values():
         for item in bucket:
-            signature = " ".join(item["tokens"])
+            signature = _signature(item["tokens"], item["protected_key"])
             variants = sorted(item["protected"])
             output.append({
                 "template_id": _template_id(signature, item["protected_key"]),

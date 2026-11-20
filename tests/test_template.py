@@ -1,8 +1,12 @@
 """AT-16: contracts for deterministic tool-result template aggregation."""
 
+import json
+import tempfile
 import unittest
+from pathlib import Path
 
 from ai_companion.compress.template import aggregate_tool_results
+from ai_companion.store import db, migrate
 
 
 class TemplateTest(unittest.TestCase):
@@ -45,7 +49,8 @@ class TemplateTest(unittest.TestCase):
             "error_code:E100", "error_signature:failed E100", "exception:ValueError",
         ])
         signatures = {row["signature"] for row in templates}
-        self.assertIn("failed ValueError E100 on <*> ".strip(), signatures)
+        self.assertTrue(any(value.startswith("failed ValueError E100 on <*> <protected:")
+                            for value in signatures))
 
     def test_empty_input_and_empty_bodies_return_no_templates(self):
         self.assertEqual(aggregate_tool_results([]), [])
@@ -54,6 +59,29 @@ class TemplateTest(unittest.TestCase):
     def test_event_jsonl_records_are_not_accepted_as_payloads(self):
         with self.assertRaises(ValueError):
             aggregate_tool_results([{"kind": "tool_result", "payload": {"body": "line"}}])
+
+    def test_same_body_with_distinct_error_signatures_can_be_saved(self):
+        templates = aggregate_tool_results([
+            {"body": "failed on 42", "error_signature": "E100"},
+            {"body": "failed on 42", "error_signature": "E200"},
+        ])
+        self.assertEqual(len(templates), 2)
+        self.assertEqual(len({row["signature"] for row in templates}), 2)
+
+        with tempfile.TemporaryDirectory() as directory:
+            conn = db.connect(Path(directory) / "templates.sqlite3")
+            self.addCleanup(conn.close)
+            migrate.ensure_schema(conn)
+            with db.write_transaction(conn):
+                for row in templates:
+                    conn.execute(
+                        "INSERT INTO log_templates "
+                        "(template_id, signature, example_safe, occurrences, protected_variants) "
+                        "VALUES (?, ?, ?, ?, ?)",
+                        (row["template_id"], row["signature"], row["example_safe"],
+                         row["occurrences"], json.dumps(row["protected_variants"])),
+                    )
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM log_templates").fetchone()[0], 2)
 
 
 if __name__ == "__main__":
