@@ -45,6 +45,22 @@ class DigestTest(unittest.TestCase):
         missing_id = [{"kind": "tool_call", "payload": {"name": "Bash", "args_summary": "test"}}]
         self.assertEqual(build_digest(missing_id)["attempts"], ["Bash test [result=unknown]"])
 
+    def test_duplicate_call_or_result_ids_are_ambiguous(self):
+        duplicate_calls = [
+            {"kind": "tool_call", "payload": {"name": "Bash", "call_id": "same", "args_summary": "first"}},
+            {"kind": "tool_call", "payload": {"name": "Bash", "call_id": "same", "args_summary": "second"}},
+            {"kind": "tool_result", "payload": {"call_id": "same", "outcome": "success"}},
+        ]
+        self.assertEqual(build_digest(duplicate_calls)["attempts"], [
+            "Bash first [result=unknown]", "Bash second [result=unknown]",
+        ])
+        duplicate_results = [
+            {"kind": "tool_call", "payload": {"name": "Bash", "call_id": "same", "args_summary": "test"}},
+            {"kind": "tool_result", "payload": {"call_id": "same", "outcome": "success"}},
+            {"kind": "tool_result", "payload": {"call_id": "same", "outcome": "failed"}},
+        ]
+        self.assertEqual(build_digest(duplicate_results)["attempts"], ["Bash test [result=unknown]"])
+
     def test_digest_serialized_output_hard_limit_trims_details_and_refs(self):
         events = [{"kind": "user_message", "payload": {"text": "Keep the goal"}, "ref": "x" * 5000}]
         events.extend({"kind": "tool_call", "payload": {"name": "edit", "args_summary": "a" * 500}} for _ in range(10))

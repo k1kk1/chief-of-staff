@@ -30,17 +30,26 @@ def build_digest(events: Iterable[dict[str, Any]], *, closed: bool = True) -> di
     # Keep the established string-list shape, but attach a result only when a
     # safe result in this same segment has the matching call_id. Never infer a
     # result from ordering or from another segment.
-    results_by_call = {
-        p.get("call_id"): p for e, p in zip(rows, payloads)
-        if e.get("kind") == "tool_result" and isinstance(p.get("call_id"), str)
-    }
+    calls_by_id: dict[str, int] = {}
+    results_by_id: dict[str, list[dict[str, Any]]] = {}
+    for event, payload in zip(rows, payloads):
+        call_id = payload.get("call_id")
+        if not isinstance(call_id, str):
+            continue
+        if event.get("kind") == "tool_call":
+            calls_by_id[call_id] = calls_by_id.get(call_id, 0) + 1
+        elif event.get("kind") == "tool_result":
+            results_by_id.setdefault(call_id, []).append(payload)
     attempts = []
     for e, p in zip(rows, payloads):
         if e.get("kind") == "tool_call":
             name, args = p.get("name"), p.get("args_summary")
             attempt = " ".join(x for x in (name, args) if isinstance(x, str))
             call_id = p.get("call_id")
-            result = results_by_call.get(call_id) if isinstance(call_id, str) else None
+            result = None
+            if (isinstance(call_id, str) and calls_by_id.get(call_id) == 1
+                    and len(results_by_id.get(call_id, [])) == 1):
+                result = results_by_id[call_id][0]
             status = result.get("outcome") if result else "unknown"
             if status not in ("success", "failed"):
                 status = "unknown"
