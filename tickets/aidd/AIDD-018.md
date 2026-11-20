@@ -22,9 +22,9 @@
 - [x] 計画
 - [x] 実装
 - [x] テスト
-- [ ] レビュー
-- [ ] バージョン更新
-- [ ] 統合確認
+- [x] レビュー
+- [x] バージョン更新（P2 共通版 0.2.0 を確認）
+- [x] 統合確認
 - [ ] 届ける
 - [ ] 動作確認（対象外：CLI に GUI がなく、固定 fixture と一時 DB の動作確認で代替）
 
@@ -32,25 +32,30 @@
 
 実装済み。`triage` CLI、safe event の区切り評価・digest 組立、v2→v3 加算 migration、`triage_decisions`・digest・judge job の同一トランザクション冪等保存を追加した。Claude の末尾区切りは30分無更新または同一 pane の herdr `idle`/`done` hint がある場合に限り閉じる。LLM・raw log・side file は参照しない。
 
-対象確認：digest 上限の回帰を含む `tests.test_digest` は7件成功。C評価で novelty 未提供時の異種エラー2例が候補落ちしたため、Manager の追加指示で暫定スコアを再調整し、詳細設計 §8.4 と AIDD-013 の証跡を同期した。C再評価は novelty=false で false skip 0/3・false candidate 0/1・digest事実6/10。AIDD-013「再調整」へ根拠と制約を記録。フルテスト・統合確認は後段。
+対象確認：`PYTHONPATH=src python3 -m unittest tests.test_digest tests.test_cli tests.test_mask_triage tests.test_store` は68件成功。独立レビューはサイズ上限修正を含む2周目で MAJOR/BLOCKER 0件。P2 共通版 `0.2.0` を確認。バッチ統合確認 `./scripts/check.sh` は471件成功。
+
+C評価（novelty=false）：digest の重要事実再現は6/10、候補ラベル付き3区切りの false skip は0/3、非候補1区切りの false candidate は0/1。未再現4事実のうち3件は `repeated_harmless_output` の期待どおりの skip によるもので、digest は無いが mask 済みイベント/template 側に保持されている。残る1件の command-result 対応は現 digest 契約から観測できない。Claude `single_correction` は区切りが閉じておらず、別途未測定。詳細は AIDD-013 の C 評価記録。
 
 ## 延期した確認
 
+- Claude `single_correction` の C digest 評価：fixture に閉鎖イベントがなく区切り未確定のため未測定。
+- command-result 対応を含む C view の評価と segment 横断の仕様整合：digest 契約では現状観測できず、次の設計・評価作業へ送る。
 - 実データ評価・token volume は実ログ/provider 利用なしのため未測定。数値閾値は設定しない。
-- P2 全体の統合確認・フルテスト・成果物起動確認はバッチ後段。
+- 届ける段階は Manager のバッチ後段。
 
 ## 独立レビューと修正の履歴
 
 | 指摘ID | 重要度 | 根拠・再現 | 対応 | 再レビューの結果 | 同じ原因の修正回数 |
 |---|---|---|---|---|---|
+| digest 上限 | MAJOR（初回レビュー） | シリアライズ後の digest 上限を超える入力 | サイズ上限を修正 | 2周目で MAJOR/BLOCKER なし | 1 |
 
 ## 状態の履歴
 
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-21 | BACKLOG → READY | 親 Manager | AIDD-013 の未測定 C digest 評価を実装可能な範囲へ切り出し、所有範囲・依存・受入条件・確認方法を確定 |
-| 2026-11-21 | READY → IN_REVIEW | Implementer | triage/digest/store/CLI と対象テストを実装。48 tests成功、評価器連携テスト1件は期待値調整待ち。独立レビュー・統合確認は後段 |
+| 2026-11-21 | READY → IN_REVIEW | Implementer | triage/digest/store/CLI と対象テストを実装。C評価と68件の対象テストを返却 |
 
 ## 完了判定
 
-受け入れ条件・対象テストと C 評価の証拠・独立レビューで BLOCKER/MAJOR なしを Manager が確認する。残るリスク：合成コーパスの結果は実データ品質を保証しない。novelty 検索と token volume は本チケットの対象外。
+受け入れ条件：safe events の区切り・project guard・冪等保存・CLI・C 評価器接続を実装。対象テスト68件と `./scripts/check.sh` 471件成功、独立レビュー2周目 MAJOR/BLOCKER なし、版0.2.0を確認。C は6/10、false skip 0/3・false candidate 0/1だが、Claude `single_correction` は未測定で、command-result 対応と segment 横断の評価整合も未解決のため IN_REVIEW を維持し DONE にしない。残るリスク：評価は合成コーパスに限られ、実ログ品質は不明。実データと token volume は未測定。

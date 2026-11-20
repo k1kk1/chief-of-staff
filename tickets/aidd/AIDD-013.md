@@ -39,7 +39,9 @@
 
 C digest 評価（2026-11-21、AIDD-018 実装接続）：`PYTHONPATH=src python3 -m unittest tests.test_mask_triage` と評価器を実行。A/B の source/mask fact assertion は13/13。C は出力digestに対して検査可能な事実を評価し、2/10 の assertion を再現、10件中の未再現と digest 契約上観測不能な事実をケース別に出力した。候補ラベル付き4ケースのうち3ケースを評価対象とし（false skip 2/3: `similar_distinct_errors`, `similar_distinct_errors_shared_prefix`）、残り1件 `single_correction` は Claude の次ユーザー発話による閉鎖条件が fixture に無く未測定。`novelty` は未提供のため false とし、novelty 成立を仮定しない。候補でない `repeated_harmless_output` は正しく skip（false candidate 0/1）だがdigestが無いためC digest上の3事実は出力されない。`successful_workaround` は候補digestで3 assertions中2を確認、コマンド別の結果対応は §8.5 のdigestキーだけでは表現できず未観測として扱った。テンプレート結果は従来どおり別計測。合格閾値は設定せず、合成fixtureに限る。token volume・実データ評価は未測定。
 
-再調整（2026-11-21、Manager 指示）：希少な異種エラー2件の候補性を novelty の有無に依存させないため、§8.4 の暫定 `distinct_error_signatures` 重みを2から3へ変更。合成評価で `novelty=false` のまま false skip は0/3、false candidate は0/1、C digest は6/10を再現。`single_correction` は区切り未閉鎖のため未測定のまま。2つの異種エラーがある通常データでの誤候補可能性は未評価であり、この重みは合成例に基づく暫定値で実データへの保証ではない。
+再調整（2026-11-21、Manager 指示）：希少な異種エラー2件の候補性を novelty の有無に依存させないため、§8.4 の暫定 `distinct_error_signatures` 重みを2から3へ変更。C 再評価は `novelty=false` で false skip 0/3、false candidate 0/1、digest 事実6/10。未再現4件中3件は反復無害出力の期待どおりの skip によるもので、事実は mask 済みイベント/template 側に保持される。残る1件は command-result 対応が現 digest 契約から観測不能。Claude `single_correction` は区切り未閉鎖で未測定。2つの異種エラーがある通常データでの誤候補可能性は未評価であり、この重みは合成例に基づく暫定値で実データへの保証ではない。
+
+バッチ統合確認（2026-11-21、AIDD-018 を含む）：対象テスト68件、`./scripts/check.sh` 471件成功。AIDD-018 独立レビューはサイズ上限修正後の2周目で MAJOR/BLOCKER 0件。C 評価上の残件（Claude `single_correction` 未測定、command-result 対応の観測不能、digest view と event/template view の区別・segment 横断整合）を解消していないため、本チケットは IN_REVIEW を維持する。
 
 独立レビュー修正：§7.2 の `tool_result` 任意キー一覧に `persisted_output_size` を追加し、非負整数のみ保持、preview の `byte_count` と分離する条件を §7.2/§8.2 で統一した（Manager からの MAJOR 指摘）。再レビュー MAJOR「通常サイズ失敗出力で recurrence 用 signature がない」は、サイズ判定前に error 行/signature を抽出し対象経路テストを追加して修正。MAJOR「similar_distinct_errors の false skip」は、Manager 判断のもと暫定 `distinct_error_signatures` signal を§8.4へ追記して実装し、合成コーパスで再評価した。独立再レビューで MAJOR/BLOCKER なし。
 
@@ -47,7 +49,8 @@ C digest 評価（2026-11-21、AIDD-018 実装接続）：`PYTHONPATH=src python
 
 ## 延期した確認
 
-- C digest の重要事実再現数：digest 生成・組立が未実装のため測定不能。digest 実装・統合後に評価する。
+- Claude `single_correction` の C digest 評価：fixture の区切りが閉じないため未測定。
+- command-result の対応関係：現 digest 契約から観測できない。C view の評価を event/template view と分離し、segment 横断の整合とともに次段で整理する。
 - token volume：LLM/provider 呼出しを行わない構成のため未測定。
 - 実データ評価：実ログ未使用。合成コーパス評価を実データの保証として扱わない。
 
@@ -69,4 +72,4 @@ C digest 評価（2026-11-21、AIDD-018 実装接続）：`PYTHONPATH=src python
 
 ## 完了判定
 
-受け入れ条件：①巨大な1行/複数行のマスクと unknown の安全側保持、②単独 recurrence・skip ラベル評価、③persisted-output preview/サイズ分離と DD-08 非読込を確認済み。証拠：今回の対象テスト23件成功。合成コーパスで A/B のイベント assertion は13/13、false candidate/skip とも0。template API は5例全てで実行し、保護対象の類似エラーを含む2例で false aggregation 0/2。独立レビュー MAJOR/BLOCKER なし（修正後再レビュー通過）、統合確認 `./scripts/check.sh` は462件成功。C digest の重要事実再現・token volume・実データ評価が未測定のため IN_REVIEW を維持し DONE にしない。残るリスク：評価結果は合成コーパスに限られ、実ログでの適合性は未確認。
+受け入れ条件：①巨大な1行/複数行のマスクと unknown の安全側保持、②単独 recurrence・skip ラベル評価、③persisted-output preview/サイズ分離と DD-08 非読込を確認済み。証拠：A/B event assertion 13/13、template API は5例で実行し保護対象の false aggregation 0/2。C は digest 事実6/10、候補 false skip 0/3、false candidate 0/1。3つの未再現事実は期待どおり非候補の反復出力で digest 無し・event/template 側に保持、1つは command-result 対応が現契約から観測不能。Claude `single_correction` は閉鎖条件未達で未測定。AIDD-018 の対象テスト68件、統合確認 `./scripts/check.sh` 471件成功、独立レビュー2周目 MAJOR/BLOCKER なし。C view の評価分離と対応関係/segment横断の設計整合が残るため IN_REVIEW を維持し DONE にしない。token volume・実データは未測定。残るリスク：合成結果は実ログの適合性を保証しない。
