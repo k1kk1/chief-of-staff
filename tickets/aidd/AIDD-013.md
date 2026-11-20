@@ -21,9 +21,9 @@
 - [x] 計画
 - [x] 実装
 - [x] テスト
-- [ ] レビュー
+- [x] レビュー
 - [x] バージョン更新
-- [ ] 統合確認
+- [x] 統合確認
 - [ ] 届ける
 - [ ] 動作確認（対象外：CLI に GUI がなく、固定 fixture と一時 DB の動作確認で代替）
 
@@ -33,9 +33,9 @@
 
 検証：`PYTHONPATH=src python3 -m unittest tests.test_mask_triage tests.test_adapter_claude` は56件成功。`PYTHONPATH=src python3 scripts/fixtures/evaluate_triage.py` は合成4例の期待ラベルと全件一致、false candidate 0、false skip 0。novelty は空の知識ストアとして true。`distinct_error_signatures` は Manager 判断で暫定採用し、異なる error signature 2種類以上を重み2とした。実データでの評価は未実施であり、実測に基づく保証ではない。重要事実再現数・false aggregation はテンプレート処理が未実装のため未測定。
 
-独立レビュー修正：§7.2 の `tool_result` 任意キー一覧に `persisted_output_size` を追加し、非負整数のみ保持、preview の `byte_count` と分離する条件を §7.2/§8.2 で統一した（Manager からの MAJOR 指摘）。再レビュー MAJOR「通常サイズ失敗出力で recurrence 用 signature がない」は、サイズ判定前に error 行/signature を抽出し対象経路テストを追加して修正。MAJOR「similar_distinct_errors の false skip」は、Manager 判断のもと暫定 `distinct_error_signatures` signal を§8.4へ追記して実装し、合成コーパスで再評価した。両件とも独立再レビュー待ち。
+独立レビュー修正：§7.2 の `tool_result` 任意キー一覧に `persisted_output_size` を追加し、非負整数のみ保持、preview の `byte_count` と分離する条件を §7.2/§8.2 で統一した（Manager からの MAJOR 指摘）。再レビュー MAJOR「通常サイズ失敗出力で recurrence 用 signature がない」は、サイズ判定前に error 行/signature を抽出し対象経路テストを追加して修正。MAJOR「similar_distinct_errors の false skip」は、Manager 判断のもと暫定 `distinct_error_signatures` signal を§8.4へ追記して実装し、合成コーパスで再評価した。独立再レビューで MAJOR/BLOCKER なし。
 
-状態遷移：2026-11-20 BACKLOG → IN_PROGRESS → IN_REVIEW（親 Manager 委任・設計同期返却・実装と対象評価返却）。独立再レビュー待ち。`distinct_error_signatures` は合成4例だけの暫定根拠で、実データ評価は未実施。
+状態遷移：2026-11-20 BACKLOG → IN_PROGRESS → IN_REVIEW（親 Manager 委任・設計同期返却・実装と対象評価返却）。`distinct_error_signatures` は合成4例だけの暫定根拠で、実データ評価は未実施。
 
 ## 延期した確認
 
@@ -46,16 +46,16 @@
 | 指摘ID | 重要度 | 根拠・再現 | 対応 | 再レビューの結果 | 同じ原因の修正回数 |
 |---|---|---|---|---|---|
 | m11/m17 | MAJOR（初回） | `persistedOutputSize` の safe_payload 許可キー欠落 | `persisted_output_size` を optional payload 契約に追加し preview byte 数と分離 | Manager 報告：再レビューで重大指摘なし | 1 |
-| m11 recurrence | MAJOR（再レビュー） | 通常サイズの failed 本文で `mask_tool_result` が早期 return し `error_signature` がなく、triage が recurrence を数えられない | サイズ判定前に error 行/signature を付与。mask → triage の実経路テストを追加 | 対象テスト成功。再レビュー待ち | 1 |
-| corpus skip | MAJOR（再レビュー） | `similar_distinct_errors` が期待候補なのに skip | Manager 判断で `distinct_error_signatures`（異なる署名2種類以上、重み2、非保護）を§8.4へ追記し実装。noveltyと合わせてスコア3 | 合成4例で再評価：false skip 0。独立再レビュー待ち | 1 |
+| m11 recurrence | MAJOR（再レビュー） | 通常サイズの failed 本文で `mask_tool_result` が早期 return し `error_signature` がなく、triage が recurrence を数えられない | サイズ判定前に error 行/signature を付与。mask → triage の実経路テストを追加 | 独立再レビューで MAJOR/BLOCKER なし | 1 |
+| corpus skip | MAJOR（再レビュー） | `similar_distinct_errors` が期待候補なのに skip | Manager 判断で `distinct_error_signatures`（異なる署名2種類以上、重み2、非保護）を§8.4へ追記し実装。noveltyと合わせてスコア3 | 合成4例で再評価：false skip 0。独立再レビューで MAJOR/BLOCKER なし | 1 |
 
 ## 状態の履歴
 
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-20 | BACKLOG → IN_PROGRESS | 担当サブエージェント | 親 Manager 委任 |
-| 2026-11-20 | IN_PROGRESS → IN_REVIEW | 担当サブエージェント | 詳細設計同期・文書差分確認 |
+| 2026-11-20 | IN_PROGRESS → IN_REVIEW | 担当サブエージェント | 詳細設計同期・実装と対象評価返却 |
 
 ## 完了判定
 
-受け入れ条件：通常サイズ失敗出力の error signature・recurrence 実経路を含む対象テストと合成コーパスの候補ラベル評価は一致。証拠：対象テスト56件成功、`scripts/fixtures/evaluate_triage.py` の結果。独立再レビュー・重要事実再現数・false aggregation・実データ評価は未実施。テンプレート統合評価も未実施。残るリスク：新 signal は合成4例を根拠にした暫定ルールで、実ログでの適合性は未確認。
+受け入れ条件：通常サイズ失敗出力の error signature・recurrence 実経路を含む対象テストと合成コーパスの候補ラベル評価は一致。証拠：対象テスト56件成功、`scripts/fixtures/evaluate_triage.py` は false candidate/skip とも0。独立レビュー MAJOR/BLOCKER なし、統合確認 `./scripts/check.sh` は453件成功。重要事実再現数・false aggregation・実データ評価は未検証。テンプレート統合評価も未実施で、追加評価を要するため DONE 判定は保留。残るリスク：新 signal は合成4例を根拠にした暫定ルールで、実ログでの適合性は未確認。

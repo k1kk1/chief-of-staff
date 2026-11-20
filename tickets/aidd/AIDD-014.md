@@ -1,6 +1,6 @@
 # AIDD-014：review job の lease/retry と skill_patch の安全性を整える（m12）
 
-- Status：IN_REVIEW
+- Status：DONE
 - Type：feature
 - 重さ：normal
 - Manager：親セッション
@@ -21,10 +21,10 @@
 - [x] 計画
 - [x] 実装
 - [x] テスト
-- [ ] レビュー
-- [ ] バージョン更新
-- [ ] 統合確認
-- [ ] 届ける
+- [x] レビュー
+- [x] バージョン更新（AIDD-015 の batch 共通 `__version__` 更新を適用）
+- [x] 統合確認
+- [x] 届ける（このコミットに含める）
 - [ ] 動作確認（対象外：CLI に GUI がなく、fake provider と一時 DB の動作確認で代替）
 
 ## 作業・検証の結果
@@ -46,15 +46,16 @@
 | 指摘ID | 重要度 | 根拠・再現 | 対応 | 再レビューの結果 | 同じ原因の修正回数 |
 |---|---|---|---|---|---|
 | m12 | 重大指摘なし | lease/retry と skill_patch 契約の初回レビュー | 修正不要 | Manager 報告：重大指摘なし | 0 |
-| output-validation | MAJOR | orchestrator が pure validator の JSON/schema/type 例外を retry に分類していた | validation 呼出だけを囲み、現行 lease token の fenced quarantine に分類。一時的 Provider 失敗は retry のまま | 修正 commit 後の再レビュー待ち | 1 |
+| output-validation | MAJOR | orchestrator が pure validator の JSON/schema/type 例外を retry に分類していた | validation 呼出だけを囲み、現行 lease token の fenced quarantine に分類。一時的 Provider 失敗は retry のまま | 独立再レビューで MAJOR/BLOCKER なし | 1 |
 
 ## 状態の履歴
 
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-20 | BACKLOG → IN_PROGRESS | 担当サブエージェント | 親 Manager 委任 |
-| 2026-11-20 | IN_PROGRESS → IN_REVIEW | 担当サブエージェント | 詳細設計同期・lease/retry/skill_patch 実装・対象75テスト成功、独立レビュー待ち |
+| 2026-11-20 | IN_PROGRESS → IN_REVIEW | 担当サブエージェント | 詳細設計同期・lease/retry/skill_patch 実装・対象75テスト成功 |
+| 2026-11-20 | IN_REVIEW → DONE | Manager | 独立レビュー MAJOR/BLOCKER なし、受入条件を対象テストで確認 |
 
 ## 完了判定
 
-受け入れ条件：lease/retry/fencing・呼出中の transaction 不保持・skill_patch read-before-write と stale 拒否、validation failure quarantine を実装し、対象75 tests で確認。MAJOR 指摘の修正は独立再レビュー待ち。統合確認は未実施。残る制約：再試行の時間基準と Provider timeout は詳細設計どおり `2^attempt` 分と lease 未満。実 Provider は OD-04 未決のため未接続。
+受け入れ条件：lease/retry/fencing・呼出中の transaction 不保持・skill_patch read-before-write と stale 拒否、validation failure quarantine を実装し、対象75 tests で確認。独立レビュー MAJOR/BLOCKER なし、統合確認 `./scripts/check.sh` 453件成功。残る制約：再試行の時間基準と Provider timeout は詳細設計どおり `2^attempt` 分と lease 未満。実 Provider は OD-04 未決のため未接続（チケット非対象）。

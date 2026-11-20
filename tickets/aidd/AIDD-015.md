@@ -1,6 +1,6 @@
 # AIDD-015：review 保存境界と provider 設定を整える（m14・m15）
 
-- Status：IN_REVIEW
+- Status：DONE
 - Type：feature
 - 重さ：normal
 - Manager：親セッション
@@ -21,10 +21,10 @@
 - [x] 計画
 - [x] 実装
 - [x] テスト
-- [ ] レビュー
+- [x] レビュー
 - [x] バージョン更新
-- [ ] 統合確認
-- [ ] 届ける
+- [x] 統合確認
+- [x] 届ける（このコミットに含める）
 - [ ] 動作確認（対象外：CLI に GUI がなく、fake provider と一時 DB の動作確認で代替）
 
 ## 作業・検証の結果
@@ -43,15 +43,16 @@
 
 | 指摘ID | 重要度 | 根拠・再現 | 対応 | 再レビューの結果 | 同じ原因の修正回数 |
 |---|---|---|---|---|---|
-| nice-apply | MAJOR | `general.nice` が設定検証だけで review 開始時に適用されていない | orchestrator が最初の有効な review 開始時に一度だけ `os.nice(config.nice)` を適用。2 job の呼出回数テスト追加 | 修正 commit で再レビュー待ち | 1 |
+| nice-apply | MAJOR | `general.nice` が設定検証だけで review 開始時に適用されていない | orchestrator が最初の有効な review 開始時に一度だけ `os.nice(config.nice)` を適用。2 job の呼出回数テスト追加 | 独立再レビューで MAJOR/BLOCKER なし | 1 |
 
 ## 状態の履歴
 
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-20 | BACKLOG → IN_PROGRESS | 担当サブエージェント | 親 Manager 委任 |
-| 2026-11-20 | IN_PROGRESS → IN_REVIEW | 担当サブエージェント | 詳細設計同期・config/review/cli 実装・対象テスト成功、独立レビュー待ち |
+| 2026-11-20 | IN_PROGRESS → IN_REVIEW | 担当サブエージェント | 詳細設計同期・config/review/cli 実装・対象テスト成功 |
+| 2026-11-20 | IN_REVIEW → DONE | Manager | 独立レビュー MAJOR/BLOCKER なし、受入条件を対象テストで確認 |
 
 ## 完了判定
 
-受け入れ条件：設定検証・fake/none Provider 境界・validate-before-save と review 開始時の単回 niceness 適用を実装し対象59テストで確認。独立レビュー・統合確認は未実施。残るリスク：日次 budget 200,000 の実利用適合は未検証で、OD-04 の実 provider/費用上限は未決。
+受け入れ条件：設定検証・fake/none Provider 境界・validate-before-save と review 開始時の単回 niceness 適用を実装し対象59テストで確認。独立レビュー MAJOR/BLOCKER なし、統合確認 `./scripts/check.sh` 453件成功。残るリスク：日次 budget 200,000 の実利用適合は未検証。OD-04 の実 provider/費用上限は未決で実接続はチケット非対象。
