@@ -1,10 +1,10 @@
 # ai-companion 詳細設計書
 
 > **文書ID**：AC-DD-001  
-> **版**：v1.1（詳細設計・提案版）  
+> **版**：v1.2（詳細設計・提案版）
 > **作成日**：2026-11-19  
-> **更新日**：2026-11-19  
-> **変更の要約**：v1.1 は P0 の実機確認（`docs/research/p0-findings.md` v0.2）を §3〜§8・§10〜§15 へ反映 §15 に OD-08・OD-09・DD-05〜08 を追加 上位文書との表記（「正本」・OD-03・AT-12〜14 のフェーズ）を整合 独立レビュー 1 周目の指摘を反映（project の判定と隔離・再処理・秘匿化・世代判定・kind 別の必須キー・終了コード）   ファイル名は参照維持のため -v1.0.md のまま（中身の版は v1.1）
+> **更新日**：2026-11-20
+> **変更の要約**：v1.1 の P0 確認と独立レビュー反映を維持し、AIDD-013〜015 によりマスク/Triage/persisted-output、review job と skill_patch 契約、review/provider/config の境界を具体化 OD-04 は未決のまま `none`/`fake` のみを定義   ファイル名は参照維持のため -v1.0.md のまま（中身の版は v1.2）
 > **上位文書**：`ai-companion-requirements-v1.3.md`（資料全体の最上位）→ `ai-companion-basic-design-v1.0.md` → `ai-companion-design-rationale-v1.3.md`（付録Aの内容の正本）  
 > **決定区分**：技術選定はオーナー一任（2026-11-19）により Manager が選定 それ以外の数値・形式・規則は**設計提案** P0 の実機検証と各フェーズの受け入れテストで確定  
 > **表記**：「確認済み」は 2026-11-19 に開発機（macOS）で確認した事実 「要検証」は未確認または推定のため確定仕様として扱わない
@@ -820,7 +820,7 @@ Claude Code（`type`）
 - 同じ内容を持つ種別は 1 系統だけ取り込む（Codex：`item_completed` と `message`・`token_count` と `token_usage_record`）Claude Code の `queue-operation`・`last-prompt`・`api-request-blob` は会話内容の複製とみなして保存しない（暫定）`queue-operation` の待機中の発話が `user` に現れるかは要検証（現れない発話は取り込めない）
 - `ai-title`・`custom-title`・`agent-name`・`relocated` は `session_meta` の候補（現行は件数だけ）`bridge-session` のアカウント・組織の ID は取り込まない
 - スキル利用の記録（`assistant` の `attributionSkill`・`attachment` の `skill_mention`）の取り込みは DD-04（現行の表は `attachment` を保存しない）
-- 大きな出力（Claude Code）：`tool_result` の本文が `<persisted-output>` の形のとき 先頭のプレビューだけが本文 全文は `tool-results/<id>.txt` にある 読むかどうかは DD-08（読まない場合はプレビューだけでマスク・Triage する）
+- 大きな出力（Claude Code）：`tool_result` 本文に `<persisted-output>` がある場合、本文に含まれる preview は完全な出力ではなく、先頭側の抜粋として扱う。`toolUseResult.persistedOutputSize` は元出力の byte 数フィールドであり、正規化 payload の `byte_count`（利用可能な本文の UTF-8 byte 数）へ代入しない。元の数値は `persisted_output_size` として保持できる場合のみ保持し、その存在を全文読込の許可と解釈しない（DD-08）。
 
 ### 7.3 増分取込（`ingest`）
 
@@ -937,8 +937,7 @@ Claude Code（`type`）
 
 対象：`tool_result` で次のいずれか
 
-- 行数 > `mask.max_lines`
-- バイト数 > `mask.max_bytes`
+- 判定単位は `tool_result` 本文全体。LF で分割した行数と UTF-8 エンコードした本文 byte 数のいずれかが上限を超えたらマスクする。したがって改行のない巨大な1行も `max_bytes` 超過でマスク対象となり、複数行と同じ OR 条件を使う。
 
 残す項目（`safe_payload`）
 
@@ -957,6 +956,8 @@ Claude Code（`type`）
 安全側の規則
 
 - `outcome` が `failed` でエラー行が見つからない場合は マスクせず先頭 `max_lines` 行を残す
+- `outcome = unknown` は成功の根拠にしない。情報欠落による誤圧縮を避けるため、本文が利用可能な範囲でマスキングを適用せず保持し、`unknown` と参照を明示する。終了コード・成否を推定しない。`<persisted-output>` の場合、利用可能な preview をそのまま保持し、完全な元出力を読めたかのように表現しない。
+- `<persisted-output>` は本文中で利用可能な preview だけをマスク入力とする。preview の行数・byte 数をマスク判定と `line_count`/`byte_count` に用い、`persistedOutputSize` は別フィールドとして保持する。失敗時を含め側ファイル `tool-results/*.txt` は読まない（DD-08）。
 - 正常終了でもマスクしない例外：出力が `max_lines` 以下
 
 ### 8.3 テンプレート化（Stage 2a）
@@ -1003,9 +1004,12 @@ Claude Code（`type`）
 
 判定
 
-- 合計が 3 以上 または 保護シグナルを1つ以上含む → digest を作成し `judge` ジョブへ
+- `recurrence` は異なるセッションで同一 `error_signature` が2回以上確認されたとき成立する（対象区切り自身を含めない）。1回だけの出現は recurrence と数えないが、それを理由に候補を強制 skip する規則は置かない。
+- 合計が 3 以上 または 保護シグナルを1つ以上含む → digest を作成し `judge` ジョブへ。保護対象（明示訂正・失敗後の成功解決・fatal error）は頻度が単独/低頻度でも候補化する。反復回数だけでこれらを落とさない。
 - それ以外 → `triage_reasons` に `skipped` と理由を記録して終了（イベントは残す 再評価可能）
 - 雑談のみの区切り（ツールの呼出なし かつ シグナルなし）→ skip（AT-07）
+
+評価記録：`scripts/fixtures/eval_corpus.json` の期待ラベルを oracle とし、各条件 A/B/C について `must_preserve` の再現数、候補ラベル付き例の誤 skip、非候補例の候補化、異なる error signature の誤集約を case ID 付きで記録する。とくに `single_correction` と `successful_workaround` は頻度が低くても候補であること、`repeated_harmless_output` は反復だけで候補化しないことを確認する。数値の合格閾値は設定せず、評価結果と欠落事実を報告して判断材料にする。
 
 ### 8.5 digest の作成
 
