@@ -9,7 +9,7 @@ tests/test_fixture_tools.py が 置いてある fixture とこの生成器の出
   codex_basic / codex_small / codex_small_append / codex_fix_after_error / codex_multi_command / codex_interrupted
   claude_basic / claude_basic_append / claude_correction_once / claude_cwd_change / claude_interrupted / claude_subagent
   partial_line / rotated/gen1・gen2 / unknown_format / claude_unknown_format / secrets
-（long_build_success・mixed_errors・chitchat は P2 の圧縮・Triage で必要になる時に追加する）
+（long_build_success・mixed_errors・chitchat は P2 の評価コーパス用）
 """
 
 from __future__ import annotations
@@ -317,6 +317,48 @@ def build_codex_interrupted() -> bytes:
     return log.bytes()
 
 
+def build_long_build_success() -> bytes:
+    """反復する無害な成功出力。圧縮対象だが成功状態は保持する。"""
+    log = CodexLog("long-build-success")
+    log.session_meta()
+    log.task_started()
+    log.user_message("テストを実行して。")
+    call = log.tool_call("python3 -m unittest")
+    log.command_execution(0, "python3 -m unittest")
+    log.tool_output(call, "".join(f"Ran test group {i} successfully\n" for i in range(1, 41)) + "OK")
+    log.assistant_message("すべて成功しました。", final=True)
+    log.task_complete()
+    return log.bytes()
+
+
+def build_mixed_errors() -> bytes:
+    """同じ形式だが例外コードが異なるエラーを含む。"""
+    log = CodexLog("mixed-errors")
+    log.session_meta()
+    log.task_started()
+    log.user_message("テストを実行して問題を直して。")
+    first = log.tool_call("pytest")
+    log.command_execution(1, "pytest")
+    log.tool_output(first, "ERROR E100: missing configuration\n")
+    second = log.tool_call("pytest")
+    log.command_execution(1, "pytest")
+    log.tool_output(second, "ERROR E200: invalid configuration\n")
+    log.assistant_message("原因の異なる2件のエラーを確認しました。", final=True)
+    log.task_complete()
+    return log.bytes()
+
+
+def build_chitchat() -> bytes:
+    """ツール呼出も訂正シグナルもない雑談。"""
+    log = CodexLog("chitchat")
+    log.session_meta()
+    log.task_started()
+    log.user_message("今日はいい天気ですね。")
+    log.assistant_message("そうですね。", final=True)
+    log.task_complete()
+    return log.bytes()
+
+
 def build_codex_unknown_format() -> bytes:
     """未知の種別・壊れた JSON・必須項目の欠落が各 1 件（既知の行は events になる）。"""
     log = CodexLog("unknown")
@@ -607,6 +649,9 @@ def all_fixtures() -> dict[str, bytes]:
         "codex_fix_after_error.jsonl": build_codex_fix_after_error(),
         "codex_multi_command.jsonl": build_codex_multi_command(),
         "codex_interrupted.jsonl": build_codex_interrupted(),
+        "codex_long_build_success.jsonl": build_long_build_success(),
+        "codex_mixed_errors.jsonl": build_mixed_errors(),
+        "codex_chitchat.jsonl": build_chitchat(),
         "claude_basic.jsonl": build_claude_basic(),
         "claude_basic_append.jsonl": build_claude_basic_append(),
         "claude_correction_once.jsonl": build_claude_correction_once(),

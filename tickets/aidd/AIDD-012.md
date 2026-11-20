@@ -1,6 +1,6 @@
 # AIDD-012：ラベル付き評価コーパスを固定
 
-- Status：BACKLOG
+- Status：IN_REVIEW
 - Type：chore
 - 重さ：normal
 - Manager：親セッション
@@ -18,14 +18,18 @@
 
 ## 段階
 
-- [ ] 計画
-- [ ] 実施
+- [x] 計画
+- [x] 実施
 - [ ] レビュー
 - [ ] 統合確認
 
 ## 作業・検証の結果
 
-未着手
+`scripts/fixtures/eval_corpus.json` に合成 fixture 4例の出典行・正解ラベル・根拠と A/B/C 比較条件、重要事実再現・誤スキップ・誤集約・再取得・総トークンの測定方法を記録した。既存 fixture では単発訂正と失敗後の成功回避策を使い、生成器に反復成功出力・異なるエラーコード・雑談の合成例を追加した。実ログは使用していないため、匿名化済み実ログの対検証は対象なし。数値の合格閾値は設定していない。
+
+対象確認：`PYTHONPATH=src python3 -m unittest tests.test_fixture_tools` — 51 tests OK。`python3 -m json.tool scripts/fixtures/eval_corpus.json` — JSON 構文 OK。初回の fixture 名規則不一致を修正後に再実行し合格。
+
+状態遷移：2026-11-20 BACKLOG → IN_PROGRESS → IN_REVIEW（親 Manager 委任・実装返却）。
 
 ## 延期した確認
 
@@ -40,7 +44,9 @@
 
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
+| 2026-11-20 | BACKLOG → IN_PROGRESS | 担当サブエージェント | 親 Manager 委任 |
+| 2026-11-20 | IN_PROGRESS → IN_REVIEW | 担当サブエージェント | 対象テスト合格、実装返却 |
 
 ## 完了判定
 
-受け入れ条件 / 確認の証拠 / 重大指摘0件 / 独立レビュー / 延期した確認の記録 / 文書の同期 / 残るリスク：未着手
+受け入れ条件：合成コーパスの4分類、根拠付きラベル、比較測定定義を収録。確認：`tests.test_fixture_tools` 51件 OK、JSON 構文 OK。未完了：独立レビュー・統合確認。残るリスク：実ログの匿名化対検証はしておらず、実データでの性能・閾値評価は未実施。

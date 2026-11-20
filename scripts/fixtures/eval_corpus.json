@@ -1,0 +1,85 @@
+{
+  "schema_version": 1,
+  "purpose": "P2 fixed synthetic evaluation corpus for masking, template aggregation, and triage",
+  "provenance": {
+    "kind": "synthetic",
+    "generator": "scripts/fixtures/build_synthetic.py",
+    "real_logs_used": false,
+    "anonymization_pair": null,
+    "note": "Generated examples contain no private log data; they are not evidence of real-log anonymization coverage."
+  },
+  "conditions": [
+    {"id": "A", "name": "uncompressed", "input": "complete source fixture"},
+    {"id": "B", "name": "mask_only", "input": "same fixture after observation masking"},
+    {"id": "C", "name": "mask_template_triage", "input": "same fixture after masking, template aggregation, and triage"}
+  ],
+  "cases": [
+    {
+      "id": "single_correction",
+      "fixture": "tests/fixtures/claude_correction_once.jsonl",
+      "source_lines": [5, 7],
+      "label_source": "synthetic generator build_claude_correction_once; labeled from the source records",
+      "expected": {
+        "class": "single_user_correction",
+        "correction": "--lenient",
+        "initial_outcome": "failed",
+        "final_outcome": "success",
+        "triage_candidate": true,
+        "must_preserve": ["correction", "command change", "failure then success"]
+      },
+      "rationale": "A once-only explicit correction is protected despite zero recurrence."
+    },
+    {
+      "id": "repeated_harmless_output",
+      "fixture": "tests/fixtures/codex_long_build_success.jsonl",
+      "source_lines": [6, 6],
+      "label_source": "synthetic generator build_long_build_success; labeled from the source records",
+      "expected": {
+        "class": "repeated_benign_output",
+        "repeated_line_count": 40,
+        "outcome": "success",
+        "triage_candidate": false,
+        "must_preserve": ["command", "success outcome", "repetition count"]
+      },
+      "rationale": "Repeated successful output is compressible; repetition alone must not invent an error or candidate."
+    },
+    {
+      "id": "similar_distinct_errors",
+      "fixture": "tests/fixtures/codex_mixed_errors.jsonl",
+      "source_lines": [6, 9],
+      "label_source": "synthetic generator build_mixed_errors; labeled from the source records",
+      "expected": {
+        "class": "distinct_similar_errors",
+        "error_signatures": ["E100", "E200"],
+        "must_remain_separate": true,
+        "triage_candidate": true,
+        "must_preserve": ["E100", "missing configuration", "E200", "invalid configuration"]
+      },
+      "rationale": "Similar error lines carry different codes and meanings; template aggregation must not merge them."
+    },
+    {
+      "id": "successful_workaround",
+      "fixture": "tests/fixtures/codex_fix_after_error.jsonl",
+      "source_lines": [6, 8, 9, 10, 12],
+      "label_source": "synthetic generator build_codex_fix_after_error; labeled from the source records",
+      "expected": {
+        "class": "failure_followed_by_successful_workaround",
+        "initial_command": "make build",
+        "correction": "release target",
+        "successful_command": "make release",
+        "final_outcome": "success",
+        "triage_candidate": true,
+        "must_preserve": ["initial failure", "user correction", "successful workaround command", "final success"]
+      },
+      "rationale": "The eventual successful resolution and the user's correction are both important learning facts."
+    }
+  ],
+  "measurements": {
+    "important_fact_reproduction": "For each case and condition, count must_preserve facts recoverable from the produced view; report count/total and list missing facts.",
+    "false_skip": "Count cases labeled triage_candidate=true that condition C skips; report case IDs.",
+    "false_aggregation": "Count labeled distinct errors merged into one template; report the merged error signature IDs.",
+    "reacquisition": "Count source-log fetches after the initial pass, grouped by case and reason; no fetch is required by this corpus itself.",
+    "token_volume": "Record total input plus output tokens per case and condition, including retries and any retrieval calls; use provider-reported counts when available and record the counting method."
+  },
+  "acceptance_thresholds": null
+}
