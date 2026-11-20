@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from ai_companion.adapters.claude_code import ClaudeCodeAdapter
 from ai_companion.adapters.codex import CodexAdapter
 from ai_companion.compress.mask import mask_tool_result
+from ai_companion.compress.triage import evaluate_segment
 from ai_companion.compress.digest import process_session_events
 from ai_companion.compress.template import aggregate_tool_results
 from ai_companion.normalize.events import Line
@@ -107,6 +108,26 @@ def _assert_digest_fact(digests: list[dict], assertion: dict) -> bool | None:
         return any(needle in text for text in corrections + goals if isinstance(text, str))
     if kind == "tool_call_exists":
         return any(assertion["command"] in attempt for attempt in attempts)
+    if kind == "ordered_call_results":
+        expected = [(step["command"], step["outcome"]) for step in assertion["steps"]]
+        for digest in digests:
+            actual = []
+            for attempt in digest.get("attempts", []):
+                if not isinstance(attempt, str):
+                    continue
+                match = re.fullmatch(r"(.*?) \[result=(success|failed|unknown)\]", attempt)
+                if match:
+                    actual.append((match.group(1), match.group(2)))
+            if not actual:
+                continue
+            cursor = 0
+            for command, outcome in actual:
+                if cursor < len(expected) and command.endswith(expected[cursor][0]) and outcome == expected[cursor][1]:
+                    cursor += 1
+            if cursor == len(expected):
+                return True
+        return False if any(re.search(r" \[result=(?:success|failed|unknown)\]$", item)
+                            for item in attempts) else None
     if kind == "tool_result_exists":
         return assertion["outcome"] in outcomes
     if kind == "last_tool_result":
@@ -114,8 +135,8 @@ def _assert_digest_fact(digests: list[dict], assertion: dict) -> bool | None:
     if kind == "error_line_contains":
         needles = assertion["needles"]
         return any(all(needle in line for needle in needles) for line in failures)
-    # Digest has no repetition count and no per-command result association/sequence.
-    if kind in ("tool_result_min_line_count", "ordered_call_results", "ordered_outcomes"):
+    # Digest has no repetition count or ordered standalone result sequence.
+    if kind in ("tool_result_min_line_count", "ordered_outcomes"):
         return None
     raise ValueError(f"unsupported digest fact assertion: {kind}")
 
@@ -134,6 +155,13 @@ def _has_open_claude_segment(events: list[dict]) -> bool:
     """Claude closes at the next user message; turn_end alone is not a closure."""
     last_user = max((i for i, event in enumerate(events) if event["kind"] == "user_message"), default=-1)
     return last_user >= 0 and not any(event["kind"] == "user_message" for event in events[last_user + 1:])
+
+
+def _open_claude_candidate(events: list[dict]) -> bool:
+    if not _has_open_claude_segment(events):
+        return False
+    start = max(i for i, event in enumerate(events) if event["kind"] == "user_message")
+    return bool(evaluate_segment(events[start:])["candidate"])
 
 
 def _template_result(events: list[dict], masked: list[dict], expected_signatures: list[str]) -> dict:
@@ -214,17 +242,19 @@ def evaluate() -> dict:
             resolve_project=lambda cwd: "fixture" if cwd == "/home/user/dir1" else None,
             novelty=False,
         )
-        open_claude = agent_kind == "claude" and _has_open_claude_segment(masked)
-        actual_candidate = any(decision["candidate"] for decision in decisions)
+        closed_candidate = any(decision["candidate"] for decision in decisions)
         digests = [decision["digest"] for decision in decisions
                    if decision["candidate"] and isinstance(decision.get("digest"), dict)]
-        if expected is True and not open_claude:
+        open_claude = agent_kind == "claude" and _has_open_claude_segment(masked)
+        open_candidate = agent_kind == "claude" and _open_claude_candidate(masked)
+        actual_candidate = closed_candidate or open_candidate
+        if expected is True and not open_candidate:
             candidate_case_denominator += 1
             if not actual_candidate:
                 false_skip.append(case["id"])
-        if expected is False and not open_claude and actual_candidate:
+        if expected is False and actual_candidate:
             false_candidate.append(case["id"])
-        if expected is False and not open_claude:
+        if expected is False:
             non_candidate_case_denominator += 1
         assertions = case.get("fact_assertions", {})
         expected_signatures = case.get("expected", {}).get("error_signatures", [])
@@ -232,24 +262,35 @@ def evaluate() -> dict:
         if templates["merged_expected_error_signatures"]:
             false_aggregation.append({"case_id": case["id"],
                                       "merged": templates["merged_expected_error_signatures"]})
-        if open_claude:
-            c_unmeasured.append({"case_id": case["id"], "reason": "trailing Claude segment lacks its specified next-user boundary"})
-            c_facts = {"status": "unmeasured", "reason": "digest contract requires a closed Claude segment",
-                       "closed_segment_candidate": actual_candidate, "recovered": 0,
-                       "total": len(assertions), "missing": list(assertions)}
-        elif not digests:
+        if expected is True and not digests:
+            if open_candidate:
+                c_unmeasured.append({"case_id": case["id"], "reason": "candidate segment lacks a closure boundary"})
+                digest_view = {"status": "unmeasured", "recovered": 0,
+                               "total": len(assertions), "missing": list(assertions)}
+            else:
+                digest_view = {"status": "candidate_missing_digest", "recovered": 0,
+                               "total": len(assertions), "missing": list(assertions)}
+        elif expected is False:
             skipped_without_digest.append(case["id"])
-            c_facts = {"status": "skipped_no_digest", "recovered": 0,
-                       "total": len(assertions), "missing": list(assertions),
-                       "note": "facts are not present in a C digest because triage emitted none"}
-            c_total += len(assertions)
+            digest_view = {"status": "not_candidate", "recovered": 0,
+                           "total": 0, "missing": [],
+                           "note": "candidate digest is not expected for this labeled skip"}
         else:
-            c_facts = {"status": "measured", **_digest_fact_result(assertions, digests)}
-            c_recovered += c_facts["recovered"]
-            c_total += c_facts["total"]
-            if c_facts["unobservable_under_digest_contract"]:
+            digest_view = {"status": "measured", **_digest_fact_result(assertions, digests)}
+            c_recovered += digest_view["recovered"]
+            c_total += digest_view["total"]
+            if digest_view["unobservable_under_digest_contract"]:
                 c_unobservable.append({"case_id": case["id"],
-                                       "facts": c_facts["unobservable_under_digest_contract"]})
+                                       "facts": digest_view["unobservable_under_digest_contract"]})
+        persisted_view = {
+            "status": "saved_views_measured",
+            "mask_event_facts": _fact_result(assertions, masked),
+            "template_view": {"status": templates["status"],
+                              "template_count": templates["template_count"],
+                              "occurrences": templates["occurrences"],
+                              "expected_error_signatures": templates["expected_error_signatures"]},
+        }
+        c_facts = {"candidate_digest": digest_view, "persisted_mask_template_views": persisted_view}
         rows.append({
             "id": case["id"],
             "important_fact_reproduction": {
@@ -259,7 +300,9 @@ def evaluate() -> dict:
             },
             "template_integration": templates,
             "triage": {"expected_candidate": expected,
-                       "actual_candidate": None if open_claude else actual_candidate,
+                       "actual_candidate": actual_candidate,
+                       "closed_candidate": closed_candidate,
+                       "open_trailing_candidate": open_candidate,
                        "closed_segments": len(decisions), "open_trailing_segment": open_claude,
                        "reasons": [reason for decision in decisions for reason in decision["reasons"]]},
         })

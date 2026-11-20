@@ -153,7 +153,7 @@ class TriageTest(unittest.TestCase):
                          "partially_measured")
         self.assertEqual(report["false_skip"]["candidate_cases_expected"], 4)
         self.assertEqual(report["false_skip"]["candidate_case_denominator"], 3)
-        self.assertEqual(report["important_fact_reproduction"]["C_mask_template_triage"]["recovered"], 6)
+        self.assertEqual(report["important_fact_reproduction"]["C_mask_template_triage"]["recovered"], 7)
         self.assertFalse(report["novelty"]["assumed_novel"])
         cases = {case["id"]: case for case in report["cases"]}
         for case in cases.values():
@@ -161,13 +161,20 @@ class TriageTest(unittest.TestCase):
             self.assertEqual(facts["A_uncompressed"]["recovered"], facts["A_uncompressed"]["total"])
             self.assertEqual(facts["B_mask_only"]["recovered"], facts["B_mask_only"]["total"])
             self.assertEqual(case["template_integration"]["status"], "executed")
-        self.assertEqual(cases["single_correction"]["important_fact_reproduction"]
-                         ["C_mask_template_triage"]["status"], "unmeasured")
+        single = cases["single_correction"]
+        single_c = single["important_fact_reproduction"]["C_mask_template_triage"]
+        self.assertEqual(single_c["candidate_digest"]["status"], "unmeasured")
+        self.assertTrue(single["triage"]["open_trailing_candidate"])
+        self.assertTrue(single["triage"]["closed_candidate"] is False)
         self.assertTrue(cases["single_correction"]["triage"]["open_trailing_segment"])
-        self.assertEqual(cases["repeated_harmless_output"]["important_fact_reproduction"]
-                         ["C_mask_template_triage"]["status"], "skipped_no_digest")
-        self.assertEqual(cases["successful_workaround"]["important_fact_reproduction"]
-                         ["C_mask_template_triage"]["status"], "measured")
+        harmless_c = cases["repeated_harmless_output"]["important_fact_reproduction"]["C_mask_template_triage"]
+        self.assertEqual(harmless_c["candidate_digest"]["status"], "not_candidate")
+        self.assertEqual(harmless_c["persisted_mask_template_views"]["mask_event_facts"]["recovered"], 3)
+        self.assertEqual(harmless_c["persisted_mask_template_views"]["mask_event_facts"]["total"], 3)
+        workaround_c = cases["successful_workaround"]["important_fact_reproduction"]["C_mask_template_triage"]
+        self.assertEqual(workaround_c["candidate_digest"]["status"], "measured")
+        self.assertEqual(workaround_c["candidate_digest"]["unobservable_under_digest_contract"], [])
+        self.assertEqual(workaround_c["candidate_digest"]["recovered"], 3)
         harmless = cases["repeated_harmless_output"]["template_integration"]
         self.assertEqual(harmless["occurrences"], 41)
         errors = cases["similar_distinct_errors"]["template_integration"]
@@ -195,6 +202,22 @@ class TriageTest(unittest.TestCase):
             {"command": "make release", "outcome": "success"},
         ]}))
         self.assertIsNone(_assert_digest_fact([digest], {"type": "tool_result_min_line_count", "count": 40}))
+
+    def test_digest_ordered_call_results_use_segment_local_call_result_attempts(self):
+        from scripts.fixtures.evaluate_triage import _assert_digest_fact
+
+        digest = {"attempts": ["Bash validate --strict [result=failed]",
+                               "Bash validate --lenient [result=success]"]}
+        self.assertTrue(_assert_digest_fact([digest], {"type": "ordered_call_results", "steps": [
+            {"command": "Bash validate --strict", "outcome": "failed"},
+            {"command": "Bash validate --lenient", "outcome": "success"},
+        ]}))
+        split_segments = [{"attempts": ["Bash validate --strict [result=failed]"]},
+                          {"attempts": ["Bash validate --lenient [result=success]"]}]
+        self.assertFalse(_assert_digest_fact(split_segments, {"type": "ordered_call_results", "steps": [
+            {"command": "Bash validate --strict", "outcome": "failed"},
+            {"command": "Bash validate --lenient", "outcome": "success"},
+        ]}))
 
     def test_fact_assertions_reject_wrong_order_speaker_and_call_pairing(self):
         from scripts.fixtures.evaluate_triage import _assert_fact
