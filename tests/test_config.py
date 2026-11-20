@@ -31,6 +31,26 @@ class ValidationTest(unittest.TestCase):
         self.assertEqual(cfg.enabled_kinds(), ("codex", "claude_code"))
         self.assertEqual(cfg.source("claude_code").globs, ("*/*.jsonl", "*/*/subagents/agent-*.jsonl"))
         self.assertEqual(cfg.source("codex").globs, ("**/rollout-*.jsonl",))
+        self.assertEqual(cfg.nice, 10)
+        self.assertEqual(cfg.review.provider, "none")
+        self.assertEqual(cfg.review.daily_token_budget, 200000)
+        self.assertEqual(cfg.review.model("judge"), "")
+
+    def test_review_settings_and_nice_are_validated(self):
+        configured = parse(MINIMAL + '[general]\nnice = 0\n[review]\nprovider = "fake"\ndaily_token_budget = 17\n'
+                           '[review.models]\nreview = "model-x"\n')
+        self.assertEqual(configured.nice, 0)
+        self.assertEqual(configured.review.provider, "fake")
+        self.assertEqual(configured.review.model("review"), "model-x")
+        self.assertEqual(configured.review.model("merge"), "")
+        for value in (True, -1, 20, 1.5, "1"):
+            with self.subTest(nice=value), self.assertRaises(ConfigError):
+                rendered = str(value).lower() if isinstance(value, bool) else (f'"{value}"' if isinstance(value, str) else str(value))
+                parse(MINIMAL + f"[general]\nnice = {rendered}\n")
+        for suffix in ('provider = "openai"', 'daily_token_budget = 0', '[review.models]\njudge = 1',
+                       '[review.models]\nother = "x"'):
+            with self.subTest(suffix=suffix), self.assertRaises(ConfigError):
+                parse(MINIMAL + "[review]\n" + suffix + "\n")
 
     def test_no_projects_is_rejected(self):
         for text in ("", "[general]\ntimezone = 'UTC'\n", "projects = []\n"):
@@ -161,6 +181,29 @@ class PathsTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"HOME": "/home/tester"}):
             paths = config.resolve_paths({})
         self.assertEqual(str(paths.home), "/home/tester/.ai-companion")
+
+    def test_home_rejects_insecure_type_mode_and_symlink(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            home = root / "home"
+            home.mkdir(mode=0o700)
+            config.validate_home(home)
+            os.chmod(home, 0o755)
+            with self.assertRaises(ConfigError):
+                config.validate_home(home)
+            os.chmod(home, 0o700)
+            link = root / "link"
+            link.symlink_to(home, target_is_directory=True)
+            with self.assertRaises(ConfigError):
+                config.validate_home(link)
+            with self.assertRaises(ConfigError):
+                config.validate_home(root / "missing")
+
+    def test_home_creation_uses_mode_0700(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp) / "nested" / "home"
+            config.validate_home(home, create=True)
+            self.assertEqual(home.stat().st_mode & 0o777, 0o700)
 
 
 class CliConfigErrorTest(helpers.CompanionCase):

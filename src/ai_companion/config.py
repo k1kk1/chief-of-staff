@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -68,12 +69,30 @@ class HerdrDef:
 
 
 @dataclass(frozen=True)
+class ReviewDef:
+    provider: str
+    max_concurrent: int
+    daily_token_budget: int
+    judge_max_input_tokens: int
+    review_max_input_tokens: int
+    merge_max_input_tokens: int
+    models: tuple[tuple[str, str], ...]
+
+    def model(self, tier: str) -> str:
+        if tier not in ("judge", "review", "merge"):
+            raise ValueError(f"未知の review tier: {tier}")
+        return dict(self.models)[tier]
+
+
+@dataclass(frozen=True)
 class Config:
     timezone: str
+    nice: int
     projects: tuple[ProjectDef, ...]
     sources: tuple[SourceDef, ...]
     ingest: IngestDef
     herdr: HerdrDef
+    review: ReviewDef
 
     def source(self, agent_kind: str) -> SourceDef | None:
         for s in self.sources:
@@ -139,6 +158,33 @@ def resolve_paths(env: dict | None = None) -> Paths:
     )
 
 
+def validate_home(home: Path, *, create: bool = False) -> None:
+    """専用 home の実体・所有者・権限を検証する。既存権限は自動変更しない。"""
+    home = Path(home)
+    if create and not home.exists() and not home.is_symlink():
+        try:
+            home.mkdir(parents=True, mode=0o700)
+            os.chmod(home, 0o700)
+        except FileExistsError:
+            pass
+        except OSError as exc:
+            raise ConfigError(f"AI_COMPANION_HOME を作成できない: {exc}") from None
+    try:
+        info = home.lstat()
+    except FileNotFoundError:
+        raise ConfigError("ホームディレクトリが無い（先に init を実行する）") from None
+    except OSError as exc:
+        raise ConfigError(f"AI_COMPANION_HOME を確認できない: {exc}") from None
+    if stat.S_ISLNK(info.st_mode):
+        raise ConfigError("AI_COMPANION_HOME はシンボリックリンクにできない")
+    if not stat.S_ISDIR(info.st_mode):
+        raise ConfigError("AI_COMPANION_HOME はディレクトリでなければならない")
+    if hasattr(os, "getuid") and info.st_uid != os.getuid():
+        raise ConfigError("AI_COMPANION_HOME の所有者が現在のユーザーではない")
+    if info.st_mode & 0o077:
+        raise ConfigError("AI_COMPANION_HOME に group/other 権限がある（内容を確認して mode 0700 にする）")
+
+
 def _table(data: dict, key: str, where: str = "") -> dict:
     value = data.get(key, {})
     if not isinstance(value, dict):
@@ -174,6 +220,9 @@ def parse_config(data: dict, *, require_projects: bool = True) -> Config:
     if not isinstance(timezone, str) or not timezone:
         raise ConfigError("general.timezone は文字列でなければならない")
 
+    nice = general.get("nice", 10)
+    if isinstance(nice, bool) or not isinstance(nice, int) or not 0 <= nice <= 19:
+        raise ConfigError(f"general.nice は 0..19 の整数でなければならない: {nice!r}")
     projects = _parse_projects(data, require_projects)
     sources = _parse_sources(data)
     ingest = _parse_ingest(data)
@@ -183,7 +232,31 @@ def parse_config(data: dict, *, require_projects: bool = True) -> Config:
         enabled=_bool(herdr_table, "enabled", True, "herdr."),
         command=_str(herdr_table, "command", "herdr", "herdr."),
     )
-    return Config(timezone=timezone, projects=projects, sources=sources, ingest=ingest, herdr=herdr)
+    review = _parse_review(data)
+    return Config(timezone=timezone, nice=nice, projects=projects, sources=sources, ingest=ingest,
+                  herdr=herdr, review=review)
+
+
+def _parse_review(data: dict) -> ReviewDef:
+    table = _table(data, "review")
+    provider = table.get("provider", "none")
+    if not isinstance(provider, str) or provider not in ("none", "fake"):
+        raise ConfigError("review.provider は OD-04 決定前は 'none' または 'fake' のみ")
+    limits = {name: _positive_int(table, name, default, "review.") for name, default in (
+        ("max_concurrent", 1), ("daily_token_budget", 200000), ("judge_max_input_tokens", 1500),
+        ("review_max_input_tokens", 4000), ("merge_max_input_tokens", 12000),
+    )}
+    models_table = _table(table, "models", "review.")
+    models = []
+    for tier in ("judge", "review", "merge"):
+        value = models_table.get(tier, "")
+        if not isinstance(value, str) or (value and not value.strip()):
+            raise ConfigError(f"review.models.{tier} は空または空白でない文字列でなければならない")
+        models.append((tier, value))
+    unknown = set(models_table) - {"judge", "review", "merge"}
+    if unknown:
+        raise ConfigError(f"未知の review.models tier: {sorted(unknown)}")
+    return ReviewDef(provider=provider, **limits, models=tuple(models))
 
 
 def _parse_projects(data: dict, require_projects: bool = True) -> tuple[ProjectDef, ...]:
@@ -294,7 +367,7 @@ CONFIG_TEMPLATE = """\
 # ai-companion の設定（init が作成した雛形）。詳細は docs/ai-companion-detailed-design-v1.0.md §5.1
 [general]
 timezone = "Asia/Tokyo"
-nice = 10                       # 学習ジョブの優先度（DR-07）
+nice = 10                       # learning/review 開始時に一度適用する唯一の優先度設定（0..19）
 
 # 取り込む project。この配下の cwd を持つログだけを取り込む（`~` 展開・正規化・パス要素単位の前方一致）
 # 既定では何も許可しない。下の例のコメントを外して id と paths を自分の project に編集する（編集するまで discover 等は拒否される）
@@ -323,7 +396,17 @@ enabled = true
 command = "herdr"
 
 [review]
-provider = "none"               # P2 以降（none / anthropic / openai など）
+provider = "none"               # none / fake（OD-04 未決のため実 provider は設定不可）
+max_concurrent = 1
+daily_token_budget = 200000     # 未検証 placeholder。料金・支出上限の根拠にしない
+judge_max_input_tokens = 1500
+review_max_input_tokens = 4000
+merge_max_input_tokens = 12000
+
+[review.models]
+judge = ""
+review = ""
+merge = ""
 
 [mask]
 max_lines = 40

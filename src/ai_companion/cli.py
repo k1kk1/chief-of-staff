@@ -17,7 +17,7 @@ import traceback
 from typing import Callable
 
 from . import __version__
-from .config import CONFIG_TEMPLATE, ConfigError, Paths, load_config, resolve_paths
+from .config import CONFIG_TEMPLATE, ConfigError, Paths, load_config, resolve_paths, validate_home
 from .diagnostics import UnknownProject, collect_status, render_status, write_run_log
 from .ingest import IngestReport, eligible_sources, run_ingest
 from .normalize.redact import Redactor, load_key
@@ -46,8 +46,7 @@ def _positive_int(text: str) -> int:
 
 
 def _require_home(paths: Paths) -> None:
-    if not paths.home.is_dir():
-        raise ConfigError("ホームディレクトリが無い（先に init を実行する）")
+    validate_home(paths.home)
 
 
 def _open_db(paths: Paths, *, query_only: bool = False):
@@ -111,11 +110,17 @@ REPLAY_FIELDS = (
 def cmd_init(args: argparse.Namespace) -> int:
     paths = resolve_paths()
     state: dict[str, str] = {}
-    if not paths.home.exists():
-        paths.home.mkdir(parents=True, mode=0o700)
+    existed_home = paths.home.exists()
+    validate_home(paths.home, create=True)
+    if not existed_home:
         state["home"] = "created"
     for sub in (paths.logs, paths.projection, paths.backups):
-        sub.mkdir(parents=True, exist_ok=True)
+        if not sub.exists():
+            sub.mkdir(mode=0o700)
+            os.chmod(sub, 0o700)
+        info = sub.lstat()
+        if not sub.is_dir() or sub.is_symlink() or (hasattr(os, "getuid") and info.st_uid != os.getuid()) or info.st_mode & 0o077:
+            raise ConfigError(f"専用ディレクトリは user-owned mode 0700 が必要: {sub.name}")
 
     with WriterLock(paths.lock):
         if paths.config.exists():

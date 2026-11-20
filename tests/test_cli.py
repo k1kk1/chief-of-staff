@@ -61,11 +61,27 @@ class InitTest(helpers.CompanionCase):
         self.assertEqual(key_path.read_bytes(), key)
 
     def test_init_with_an_invalid_existing_config_exits_with_2(self):
-        self.home.mkdir()
+        self.home.mkdir(mode=0o700)
         (self.home / "config.toml").write_text('[[projects]]\nid = "a"\npaths = []\n', encoding="utf-8")
         code, _, err = self.cli("init")
         self.assertEqual(code, 2)
         self.assertIn("設定の誤り", err)
+
+    def test_init_rejects_existing_home_with_group_or_other_permissions(self):
+        self.home.mkdir(mode=0o755)
+        os.chmod(self.home, 0o755)
+        code, _, err = self.cli("init")
+        self.assertEqual(code, 2)
+        self.assertIn("mode 0700", err)
+        self.assertEqual(self.home.stat().st_mode & 0o777, 0o755)
+
+    def test_init_rejects_home_symlink(self):
+        target = self.root / "target"
+        target.mkdir(mode=0o700)
+        self.home.symlink_to(target, target_is_directory=True)
+        code, _, err = self.cli("init")
+        self.assertEqual(code, 2)
+        self.assertIn("シンボリックリンク", err)
 
     def test_init_with_a_too_short_key_is_a_configuration_error(self):
         self.ok("init")

@@ -19,25 +19,25 @@
 ## 段階
 
 - [x] 計画
-- [ ] 実装
-- [ ] テスト
+- [x] 実装
+- [x] テスト
 - [ ] レビュー
-- [ ] バージョン更新
+- [x] バージョン更新
 - [ ] 統合確認
 - [ ] 届ける
 - [ ] 動作確認（対象外：CLI に GUI がなく、fake provider と一時 DB の動作確認で代替）
 
 ## 作業・検証の結果
 
-詳細設計 §4・§5.1・§10・§13.2 を更新。`review/` は text-in/text-out と純粋な検証関数、トップレベル `orchestrator.py` が job 制御・検証結果に基づく状態遷移・正規 store 保存を担う境界を明記した。provider は `none`/test-only `fake` に限定し、tier model の形式と暗黙選択なしを定義した。`nice` の唯一の根拠、daily token budget の計測と、既存 200,000 が A.2 から導出できない未検証 placeholder であること、HOME の owner/mode/symlink 条件を記載した。OD-04 は未決のまま。
+詳細設計 §4・§5.1・§10・§13.2 の境界に沿って実装。config は `nice` の 0..19、provider `none/fake`、tier model 3種、budget・入力上限の型を検証する。HOME は実ディレクトリ・現在ユーザー所有・mode 0700 を要求し、init で新規作成時のみ作成権限を適用。review Provider は text-in/text-out の `FakeProvider` と none のみで、orchestrator は raw text の検証後に保存コールバックを実行し、未設定・不正応答は保存しない。`__version__` を 0.2.0 に更新。OD-04 は未決のまま。
 
-対象差分確認：文書差分を確認。config/review/orchestrator 実装・設定検証テスト・fake Provider 実行はこの委任範囲外のため未検証。
+対象確認：`PYTHONPATH=src python3 -m unittest tests.test_config tests.test_review_provider tests.test_cli` — 58 tests 成功。fake 以外の provider 生成を拒否することと none の no-call を確認。`git diff --check` 成功。実 provider 呼出は存在せず未実施。
 
-状態遷移：2026-11-20 BACKLOG → IN_PROGRESS → IN_REVIEW（親 Manager 委任・設計同期返却）。
+状態遷移：2026-11-20 BACKLOG → IN_PROGRESS → IN_REVIEW（親 Manager 委任・設計同期・実装・対象テスト）。
 
 ## 延期した確認
 
-未着手
+独立レビュー・統合確認・成果物確認は Manager バッチ後段で実施。
 
 ## 独立レビューと修正の履歴
 
@@ -49,8 +49,8 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-20 | BACKLOG → IN_PROGRESS | 担当サブエージェント | 親 Manager 委任 |
-| 2026-11-20 | IN_PROGRESS → IN_REVIEW | 担当サブエージェント | 詳細設計同期・文書差分確認 |
+| 2026-11-20 | IN_PROGRESS → IN_REVIEW | 担当サブエージェント | 詳細設計同期・config/review/cli 実装・対象58テスト成功、独立レビュー待ち |
 
 ## 完了判定
 
-受け入れ条件：設計へ反映済み。証拠：詳細設計 §4・§5.1・§10・§13.2。独立レビュー・実装・対象テスト：未実施。延期：config/review 対象テストと fake の動作確認。残るリスク：HOME の既存パーミッション運用と予算仮値の実利用適合は未検証。OD-04 の実 provider/費用上限は未決。
+受け入れ条件：設定検証・fake/none Provider 境界・validate-before-save を実装し対象58テストで確認。独立レビュー・統合確認は未実施。残るリスク：日次 budget 200,000 の実利用適合は未検証で、OD-04 の実 provider/費用上限は未決。
