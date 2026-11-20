@@ -31,7 +31,7 @@
 
 詳細設計 §4・§5.1・§10・§13.2 の境界に沿って実装。config は `nice` の 0..19、provider `none/fake`、tier model 3種、budget・入力上限の型を検証する。HOME は実ディレクトリ・現在ユーザー所有・mode 0700 を要求し、init で新規作成時のみ作成権限を適用。review Provider は text-in/text-out の `FakeProvider` と none のみで、orchestrator は raw text の検証後に保存コールバックを実行し、未設定・不正応答は保存しない。`__version__` を 0.2.0 に更新。OD-04 は未決のまま。
 
-対象確認：`PYTHONPATH=src python3 -m unittest tests.test_config tests.test_review_provider tests.test_cli` — 58 tests 成功。fake 以外の provider 生成を拒否することと none の no-call を確認。`git diff --check` 成功。実 provider 呼出は存在せず未実施。
+対象確認：`PYTHONPATH=src python3 -m unittest tests.test_review_provider tests.test_config tests.test_cli` — 59 tests 成功。fake 以外の provider 生成を拒否、none の no-call、複数 review job で `os.nice` を一度だけ呼ぶことを確認。テストではプロセス優先度変更を mock 化。`git diff --check` 成功。実 provider 呼出は存在せず未実施。
 
 状態遷移：2026-11-20 BACKLOG → IN_PROGRESS → IN_REVIEW（親 Manager 委任・設計同期・実装・対象テスト）。
 
@@ -43,14 +43,15 @@
 
 | 指摘ID | 重要度 | 根拠・再現 | 対応 | 再レビューの結果 | 同じ原因の修正回数 |
 |---|---|---|---|---|---|
+| nice-apply | MAJOR | `general.nice` が設定検証だけで review 開始時に適用されていない | orchestrator が最初の有効な review 開始時に一度だけ `os.nice(config.nice)` を適用。2 job の呼出回数テスト追加 | 修正 commit で再レビュー待ち | 1 |
 
 ## 状態の履歴
 
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-20 | BACKLOG → IN_PROGRESS | 担当サブエージェント | 親 Manager 委任 |
-| 2026-11-20 | IN_PROGRESS → IN_REVIEW | 担当サブエージェント | 詳細設計同期・config/review/cli 実装・対象58テスト成功、独立レビュー待ち |
+| 2026-11-20 | IN_PROGRESS → IN_REVIEW | 担当サブエージェント | 詳細設計同期・config/review/cli 実装・対象テスト成功、独立レビュー待ち |
 
 ## 完了判定
 
-受け入れ条件：設定検証・fake/none Provider 境界・validate-before-save を実装し対象58テストで確認。独立レビュー・統合確認は未実施。残るリスク：日次 budget 200,000 の実利用適合は未検証で、OD-04 の実 provider/費用上限は未決。
+受け入れ条件：設定検証・fake/none Provider 境界・validate-before-save と review 開始時の単回 niceness 適用を実装し対象59テストで確認。独立レビュー・統合確認は未実施。残るリスク：日次 budget 200,000 の実利用適合は未検証で、OD-04 の実 provider/費用上限は未決。

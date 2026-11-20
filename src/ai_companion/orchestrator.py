@@ -2,12 +2,27 @@
 
 from __future__ import annotations
 
+import os
+import threading
 from dataclasses import dataclass
 from typing import Callable, TypeVar
 
 from .review.provider import Provider
 
 T = TypeVar("T")
+_nice_lock = threading.Lock()
+_nice_applied = False
+
+
+def _apply_nice_once(nice: int) -> None:
+    """適用するプロセス優先度を一度だけ設定する。失敗時は後続呼出で再試行する。"""
+    global _nice_applied
+    if isinstance(nice, bool) or not isinstance(nice, int) or not 0 <= nice <= 19:
+        raise ValueError("nice は 0..19 の整数でなければならない")
+    with _nice_lock:
+        if not _nice_applied:
+            os.nice(nice)
+            _nice_applied = True
 
 
 @dataclass(frozen=True)
@@ -22,6 +37,8 @@ def execute_review(
     prompt: str,
     validate: Callable[[str], T],
     save: Callable[[T], object],
+    *,
+    nice: int,
 ) -> ReviewResult:
     """Provider の raw text を検証し、成功した値だけを保存コールバックへ渡す。
 
@@ -30,6 +47,7 @@ def execute_review(
     """
     if provider is None:
         return ReviewResult(state="pending")
+    _apply_nice_once(nice)
     raw = provider.complete(prompt)
     value = validate(raw)
     save(value)
