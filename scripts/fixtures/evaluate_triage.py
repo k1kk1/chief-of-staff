@@ -282,15 +282,17 @@ def evaluate() -> dict:
             if digest_view["unobservable_under_digest_contract"]:
                 c_unobservable.append({"case_id": case["id"],
                                        "facts": digest_view["unobservable_under_digest_contract"]})
-        persisted_view = {
-            "status": "saved_views_measured",
+        generated_view = {
+            "status": "generated_views_measured",
+            "persistence": {"status": "unmeasured",
+                            "reason": "evaluation generates views in memory; it does not write and reload them from the database"},
             "mask_event_facts": _fact_result(assertions, masked),
             "template_view": {"status": templates["status"],
                               "template_count": templates["template_count"],
                               "occurrences": templates["occurrences"],
                               "expected_error_signatures": templates["expected_error_signatures"]},
         }
-        c_facts = {"candidate_digest": digest_view, "persisted_mask_template_views": persisted_view}
+        c_facts = {"candidate_digest": digest_view, "generated_mask_template_views": generated_view}
         rows.append({
             "id": case["id"],
             "important_fact_reproduction": {

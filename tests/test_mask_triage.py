@@ -169,8 +169,11 @@ class TriageTest(unittest.TestCase):
         self.assertTrue(cases["single_correction"]["triage"]["open_trailing_segment"])
         harmless_c = cases["repeated_harmless_output"]["important_fact_reproduction"]["C_mask_template_triage"]
         self.assertEqual(harmless_c["candidate_digest"]["status"], "not_candidate")
-        self.assertEqual(harmless_c["persisted_mask_template_views"]["mask_event_facts"]["recovered"], 3)
-        self.assertEqual(harmless_c["persisted_mask_template_views"]["mask_event_facts"]["total"], 3)
+        generated_views = harmless_c["generated_mask_template_views"]
+        self.assertEqual(generated_views["status"], "generated_views_measured")
+        self.assertEqual(generated_views["persistence"]["status"], "unmeasured")
+        self.assertEqual(generated_views["mask_event_facts"]["recovered"], 3)
+        self.assertEqual(generated_views["mask_event_facts"]["total"], 3)
         workaround_c = cases["successful_workaround"]["important_fact_reproduction"]["C_mask_template_triage"]
         self.assertEqual(workaround_c["candidate_digest"]["status"], "measured")
         self.assertEqual(workaround_c["candidate_digest"]["unobservable_under_digest_contract"], [])
