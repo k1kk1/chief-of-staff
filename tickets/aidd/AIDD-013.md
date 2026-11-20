@@ -45,6 +45,7 @@
 
 | 指摘ID | 重要度 | 根拠・再現 | 対応 | 再レビューの結果 | 同じ原因の修正回数 |
 |---|---|---|---|---|---|
+| m11/m17 | MAJOR（初回） | `persistedOutputSize` の safe_payload 許可キー欠落 | `persisted_output_size` を optional payload 契約に追加し preview byte 数と分離 | Manager 報告：再レビューで重大指摘なし | 1 |
 
 ## 状態の履歴
 
