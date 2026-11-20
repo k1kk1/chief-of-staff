@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""合成コーパスで実装済みの mask/Triage の事実保持を評価する。
-
-テンプレート化と digest 生成は未実装のため、C 条件全体の値を捏造せず未測定とする。
-"""
+"""固定合成コーパスで mask/template/triage と digest の事実保持を評価する。"""
 
 from __future__ import annotations
 
@@ -17,8 +14,8 @@ sys.path.insert(0, str(ROOT / "src"))
 from ai_companion.adapters.claude_code import ClaudeCodeAdapter
 from ai_companion.adapters.codex import CodexAdapter
 from ai_companion.compress.mask import mask_tool_result
+from ai_companion.compress.digest import process_session_events
 from ai_companion.compress.template import aggregate_tool_results
-from ai_companion.compress.triage import evaluate_segment
 from ai_companion.normalize.events import Line
 
 
@@ -95,6 +92,50 @@ def _fact_result(assertions: dict[str, dict], events: list[dict]) -> dict:
     return {"recovered": len(recovered), "total": len(assertions), "missing": missing}
 
 
+def _assert_digest_fact(digests: list[dict], assertion: dict) -> bool | None:
+    """Return None when the §8.5 digest contract cannot prove the source assertion."""
+    kind = assertion["type"]
+    attempts = [item for digest in digests for item in digest.get("attempts", [])
+                if isinstance(item, str)]
+    outcomes = [digest.get("outcome") for digest in digests]
+    corrections = [digest.get("key_correction", "") for digest in digests]
+    goals = [digest.get("goal", "") for digest in digests]
+    failures = [failure.get("error_signature", "") for digest in digests
+                for failure in digest.get("failures", []) if isinstance(failure, dict)]
+    if kind == "user_text_contains":
+        needle = assertion["needle"]
+        return any(needle in text for text in corrections + goals if isinstance(text, str))
+    if kind == "tool_call_exists":
+        return any(assertion["command"] in attempt for attempt in attempts)
+    if kind == "tool_result_exists":
+        return assertion["outcome"] in outcomes
+    if kind == "last_tool_result":
+        return bool(outcomes) and outcomes[-1] == assertion["outcome"]
+    if kind == "error_line_contains":
+        needles = assertion["needles"]
+        return any(all(needle in line for needle in needles) for line in failures)
+    # Digest has no repetition count and no per-command result association/sequence.
+    if kind in ("tool_result_min_line_count", "ordered_call_results", "ordered_outcomes"):
+        return None
+    raise ValueError(f"unsupported digest fact assertion: {kind}")
+
+
+def _digest_fact_result(assertions: dict[str, dict], digests: list[dict]) -> dict:
+    checks = {name: _assert_digest_fact(digests, assertion)
+              for name, assertion in assertions.items()}
+    recovered = [name for name, value in checks.items() if value is True]
+    missing = [name for name, value in checks.items() if value is False]
+    unobservable = [name for name, value in checks.items() if value is None]
+    return {"recovered": len(recovered), "total": len(assertions), "missing": missing,
+            "unobservable_under_digest_contract": unobservable}
+
+
+def _has_open_claude_segment(events: list[dict]) -> bool:
+    """Claude closes at the next user message; turn_end alone is not a closure."""
+    last_user = max((i for i, event in enumerate(events) if event["kind"] == "user_message"), default=-1)
+    return last_user >= 0 and not any(event["kind"] == "user_message" for event in events[last_user + 1:])
+
+
 def _template_result(events: list[dict], masked: list[dict], expected_signatures: list[str]) -> dict:
     # §8.3 templates raw tool-result lines; masking output is evaluated independently.
     # Carry only the mask-derived error signature onto the original payload.
@@ -154,46 +195,102 @@ def evaluate() -> dict:
     false_skip: list[str] = []
     false_candidate: list[str] = []
     false_aggregation: list[dict] = []
+    c_recovered = 0
+    c_total = 0
+    c_unobservable: list[dict] = []
+    c_unmeasured: list[dict] = []
+    candidate_case_count = sum(case["expected"].get("triage_candidate") is True
+                               for case in corpus["cases"])
+    non_candidate_case_denominator = 0
+    candidate_case_denominator = 0
+    skipped_without_digest: list[str] = []
     for case in corpus["cases"]:
         events = _events(ROOT / case["fixture"])
         masked = _mask(events)
         expected = case["expected"].get("triage_candidate")
-        triage = evaluate_segment(masked, novelty=True)
-        if expected is True and not triage["candidate"]:
-            false_skip.append(case["id"])
-        if expected is False and triage["candidate"]:
+        agent_kind = "claude" if case["fixture"].startswith("tests/fixtures/claude_") else "codex"
+        decisions = process_session_events(
+            masked, agent_kind=agent_kind, session_project_id="fixture",
+            resolve_project=lambda cwd: "fixture" if cwd == "/home/user/dir1" else None,
+            novelty=False,
+        )
+        open_claude = agent_kind == "claude" and _has_open_claude_segment(masked)
+        actual_candidate = any(decision["candidate"] for decision in decisions)
+        digests = [decision["digest"] for decision in decisions
+                   if decision["candidate"] and isinstance(decision.get("digest"), dict)]
+        if expected is True and not open_claude:
+            candidate_case_denominator += 1
+            if not actual_candidate:
+                false_skip.append(case["id"])
+        if expected is False and not open_claude and actual_candidate:
             false_candidate.append(case["id"])
+        if expected is False and not open_claude:
+            non_candidate_case_denominator += 1
         assertions = case.get("fact_assertions", {})
         expected_signatures = case.get("expected", {}).get("error_signatures", [])
         templates = _template_result(events, masked, expected_signatures)
         if templates["merged_expected_error_signatures"]:
             false_aggregation.append({"case_id": case["id"],
                                       "merged": templates["merged_expected_error_signatures"]})
+        if open_claude:
+            c_unmeasured.append({"case_id": case["id"], "reason": "trailing Claude segment lacks its specified next-user boundary"})
+            c_facts = {"status": "unmeasured", "reason": "digest contract requires a closed Claude segment",
+                       "closed_segment_candidate": actual_candidate, "recovered": 0,
+                       "total": len(assertions), "missing": list(assertions)}
+        elif not digests:
+            skipped_without_digest.append(case["id"])
+            c_facts = {"status": "skipped_no_digest", "recovered": 0,
+                       "total": len(assertions), "missing": list(assertions),
+                       "note": "facts are not present in a C digest because triage emitted none"}
+            c_total += len(assertions)
+        else:
+            c_facts = {"status": "measured", **_digest_fact_result(assertions, digests)}
+            c_recovered += c_facts["recovered"]
+            c_total += c_facts["total"]
+            if c_facts["unobservable_under_digest_contract"]:
+                c_unobservable.append({"case_id": case["id"],
+                                       "facts": c_facts["unobservable_under_digest_contract"]})
         rows.append({
             "id": case["id"],
             "important_fact_reproduction": {
                 "A_uncompressed": _fact_result(assertions, events),
                 "B_mask_only": _fact_result(assertions, masked),
-                "C_mask_template_triage": {"status": "unmeasured", "reason": "digest assembly is not implemented"},
+                "C_mask_template_triage": c_facts,
             },
             "template_integration": templates,
-            "triage": {"expected_candidate": expected, "actual_candidate": triage["candidate"],
-                       "reasons": triage["reasons"]},
+            "triage": {"expected_candidate": expected,
+                       "actual_candidate": None if open_claude else actual_candidate,
+                       "closed_segments": len(decisions), "open_trailing_segment": open_claude,
+                       "reasons": [reason for decision in decisions for reason in decision["reasons"]]},
         })
     return {
         "corpus_kind": corpus["provenance"]["kind"],
         "real_logs_used": corpus["provenance"]["real_logs_used"],
         "case_count": len(rows),
         "important_fact_reproduction": {"A_uncompressed": "measured", "B_mask_only": "measured",
-                                        "C_mask_template_triage": "unmeasured"},
-        "false_skip": {"count": len(false_skip), "case_ids": false_skip},
-        "false_candidate": {"count": len(false_candidate), "case_ids": false_candidate},
+                                        "C_mask_template_triage": {
+                                            "status": "partially_measured", "recovered": c_recovered,
+                                            "total": c_total, "candidate_cases_expected": candidate_case_count,
+                                            "candidate_case_denominator": candidate_case_denominator,
+                                            "candidate_cases_unmeasured": c_unmeasured,
+                                            "facts_unobservable_under_digest_contract": c_unobservable,
+                                            "cases_skipped_without_digest": skipped_without_digest,
+                                        }},
+        "false_skip": {"count": len(false_skip), "case_ids": false_skip,
+                       "candidate_case_denominator": candidate_case_denominator,
+                       "candidate_cases_expected": candidate_case_count,
+                       "unmeasured_candidate_cases": [item["case_id"] for item in c_unmeasured],
+                       "novelty_input": False,
+                       "novelty_note": "no novelty index is available; no case is assumed novel"},
+        "false_candidate": {"count": len(false_candidate), "case_ids": false_candidate,
+                            "non_candidate_case_denominator": non_candidate_case_denominator},
         "false_aggregation": {"status": "measured", "count": len(false_aggregation),
                               "case_ids": [entry["case_id"] for entry in false_aggregation],
                               "details": false_aggregation,
                               "oracle_scope": "cases with expected.error_signatures only"},
         "template_integration": {"status": "executed", "api": "aggregate_tool_results",
                                  "case_count": len(rows)},
+        "novelty": {"status": "unavailable", "assumed_novel": False},
         "reacquisition": {"status": "not_applicable", "reason": "no source fetch is performed by these fixtures"},
         "token_volume": {"status": "unmeasured", "reason": "no LLM/provider calls in deterministic evaluation"},
         "acceptance_thresholds": corpus.get("acceptance_thresholds"),

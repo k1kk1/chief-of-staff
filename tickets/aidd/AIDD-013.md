@@ -37,6 +37,8 @@
 
 バッチ統合確認（2026-11-21）：独立レビューは MAJOR/BLOCKER 0 件（修正後の再レビュー通過）。`./scripts/check.sh` は462件成功。A/B の合成評価・template 統合評価は上記のとおり。C digest の事実再現、token volume、実データ評価は未測定であり、本チケットの完了判定を保留する。
 
+C digest 評価（2026-11-21、AIDD-018 実装接続）：`PYTHONPATH=src python3 -m unittest tests.test_mask_triage` と評価器を実行。A/B の source/mask fact assertion は13/13。C は出力digestに対して検査可能な事実を評価し、2/10 の assertion を再現、10件中の未再現と digest 契約上観測不能な事実をケース別に出力した。候補ラベル付き4ケースのうち3ケースを評価対象とし（false skip 2/3: `similar_distinct_errors`, `similar_distinct_errors_shared_prefix`）、残り1件 `single_correction` は Claude の次ユーザー発話による閉鎖条件が fixture に無く未測定。`novelty` は未提供のため false とし、novelty 成立を仮定しない。候補でない `repeated_harmless_output` は正しく skip（false candidate 0/1）だがdigestが無いためC digest上の3事実は出力されない。`successful_workaround` は候補digestで3 assertions中2を確認、コマンド別の結果対応は §8.5 のdigestキーだけでは表現できず未観測として扱った。テンプレート結果は従来どおり別計測。合格閾値は設定せず、合成fixtureに限る。token volume・実データ評価は未測定。
+
 独立レビュー修正：§7.2 の `tool_result` 任意キー一覧に `persisted_output_size` を追加し、非負整数のみ保持、preview の `byte_count` と分離する条件を §7.2/§8.2 で統一した（Manager からの MAJOR 指摘）。再レビュー MAJOR「通常サイズ失敗出力で recurrence 用 signature がない」は、サイズ判定前に error 行/signature を抽出し対象経路テストを追加して修正。MAJOR「similar_distinct_errors の false skip」は、Manager 判断のもと暫定 `distinct_error_signatures` signal を§8.4へ追記して実装し、合成コーパスで再評価した。独立再レビューで MAJOR/BLOCKER なし。
 
 状態遷移：2026-11-20 BACKLOG → IN_PROGRESS → IN_REVIEW（親 Manager 委任・設計同期返却・実装と対象評価返却）。`distinct_error_signatures` は合成4例だけの暫定根拠で、実データ評価は未実施。

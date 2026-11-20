@@ -133,27 +133,40 @@ class TriageTest(unittest.TestCase):
         self.assertIsNone(corpus["acceptance_thresholds"])
         cases = {case["id"]: case for case in corpus["cases"]}
         for case_id in ("single_correction", "repeated_harmless_output", "similar_distinct_errors",
-                        "successful_workaround"):
+                        "similar_distinct_errors_shared_prefix", "successful_workaround"):
             self.assertIn(case_id, cases)
         self.assertTrue(cases["single_correction"]["expected"]["triage_candidate"])
         self.assertFalse(cases["repeated_harmless_output"]["expected"]["triage_candidate"])
 
-    def test_evaluator_measures_source_and_mask_but_marks_template_unavailable(self):
+    def test_evaluator_measures_source_mask_template_and_closed_digest_segments(self):
         from scripts.fixtures.evaluate_triage import evaluate
 
         report = evaluate()
-        self.assertEqual(report["false_skip"]["count"], 0)
+        self.assertEqual(report["false_skip"]["count"], 2)
+        self.assertEqual(set(report["false_skip"]["case_ids"]),
+                         {"similar_distinct_errors", "similar_distinct_errors_shared_prefix"})
         self.assertEqual(report["false_candidate"]["count"], 0)
+        self.assertEqual(report["false_candidate"]["non_candidate_case_denominator"], 1)
         self.assertEqual(report["false_aggregation"]["status"], "measured")
         self.assertEqual(report["false_aggregation"]["count"], 0)
         self.assertEqual(report["template_integration"]["status"], "executed")
+        self.assertEqual(report["important_fact_reproduction"]["C_mask_template_triage"]["status"],
+                         "partially_measured")
+        self.assertEqual(report["false_skip"]["candidate_cases_expected"], 4)
+        self.assertEqual(report["false_skip"]["candidate_case_denominator"], 3)
         cases = {case["id"]: case for case in report["cases"]}
         for case in cases.values():
             facts = case["important_fact_reproduction"]
             self.assertEqual(facts["A_uncompressed"]["recovered"], facts["A_uncompressed"]["total"])
             self.assertEqual(facts["B_mask_only"]["recovered"], facts["B_mask_only"]["total"])
-            self.assertEqual(facts["C_mask_template_triage"]["status"], "unmeasured")
             self.assertEqual(case["template_integration"]["status"], "executed")
+        self.assertEqual(cases["single_correction"]["important_fact_reproduction"]
+                         ["C_mask_template_triage"]["status"], "unmeasured")
+        self.assertTrue(cases["single_correction"]["triage"]["open_trailing_segment"])
+        self.assertEqual(cases["repeated_harmless_output"]["important_fact_reproduction"]
+                         ["C_mask_template_triage"]["status"], "skipped_no_digest")
+        self.assertEqual(cases["successful_workaround"]["important_fact_reproduction"]
+                         ["C_mask_template_triage"]["status"], "measured")
         harmless = cases["repeated_harmless_output"]["template_integration"]
         self.assertEqual(harmless["occurrences"], 41)
         errors = cases["similar_distinct_errors"]["template_integration"]
@@ -164,6 +177,23 @@ class TriageTest(unittest.TestCase):
         shared = cases["similar_distinct_errors_shared_prefix"]["template_integration"]
         self.assertEqual(shared["merged_expected_error_signatures"], [])
         self.assertEqual(len(shared["without_error_signature_control"]["merged_expected_error_signatures"]), 1)
+
+    def test_digest_fact_assertions_reject_unlinked_or_unavailable_facts(self):
+        from scripts.fixtures.evaluate_triage import _assert_digest_fact
+
+        digest = {"goal": "make build", "attempts": ["Bash make build", "Bash make release"],
+                  "outcome": "success", "key_correction": "release target",
+                  "failures": [{"error_signature": "E100 missing config"}]}
+        self.assertTrue(_assert_digest_fact([digest], {"type": "user_text_contains", "needle": "release"}))
+        self.assertTrue(_assert_digest_fact([digest], {"type": "tool_call_exists", "command": "make release"}))
+        self.assertFalse(_assert_digest_fact([digest], {"type": "last_tool_result", "outcome": "failed"}))
+        self.assertFalse(_assert_digest_fact([digest], {"type": "error_line_contains",
+                                                        "needles": ["E200", "invalid config"]}))
+        self.assertIsNone(_assert_digest_fact([digest], {"type": "ordered_call_results", "steps": [
+            {"command": "make build", "outcome": "failed"},
+            {"command": "make release", "outcome": "success"},
+        ]}))
+        self.assertIsNone(_assert_digest_fact([digest], {"type": "tool_result_min_line_count", "count": 40}))
 
     def test_fact_assertions_reject_wrong_order_speaker_and_call_pairing(self):
         from scripts.fixtures.evaluate_triage import _assert_fact
