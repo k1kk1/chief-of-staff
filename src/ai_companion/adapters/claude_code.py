@@ -18,7 +18,7 @@ from .base import (
     str_or_none,
 )
 
-PARSER_VERSION = "claude_code-1"
+PARSER_VERSION = "claude_code-2"
 
 # 保存しない（件数だけ）レコードの種別（会話内容の複製・付随情報 暫定 §7.2）
 IGNORED_TYPES = frozenset({
@@ -126,7 +126,7 @@ class ClaudeCodeAdapter(Adapter):
                  if isinstance(p, dict) and p.get("type") == "text" and isinstance(p.get("text"), str)]
 
         for part in tool_parts:
-            self._tool_result(b, ts, common, line, part)
+            self._tool_result(b, ts, common, line, part, rec.get("toolUseResult"))
 
         # 中断の印は人の発話の判定より先に評価する（§7.5）
         if any(t.lstrip().startswith(INTERRUPT_PREFIX) for t in texts):
@@ -150,7 +150,8 @@ class ClaudeCodeAdapter(Adapter):
         else:
             b.count("user")  # 注入・ラッパー・サブエージェントの初回プロンプトなど
 
-    def _tool_result(self, b: LineBuilder, ts: str | None, common: dict, line: Line, part: dict) -> None:
+    def _tool_result(self, b: LineBuilder, ts: str | None, common: dict, line: Line, part: dict,
+                     tool_use_result: Any = None) -> None:
         call_id = nonempty_str(part.get("tool_use_id"))
         is_error = part.get("is_error")
         text = join_text_parts(part.get("content"))
@@ -178,6 +179,11 @@ class ClaudeCodeAdapter(Adapter):
             "truncated": False,
             "ref": line.ref,
         }
+        # persistedOutputSize は元出力の byte 数。preview の byte_count とは別値。
+        if isinstance(tool_use_result, dict):
+            persisted_size = tool_use_result.get("persistedOutputSize")
+            if type(persisted_size) is int and persisted_size >= 0:
+                body["persisted_output_size"] = persisted_size
         b.event("tool_result", ts, body, type_name="user/tool_result", missing=[] if call_id else ["call_id"])
 
     # --- assistant -----------------------------------------------------------------------

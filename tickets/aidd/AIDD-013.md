@@ -19,23 +19,23 @@
 ## 段階
 
 - [x] 計画
-- [ ] 実装
-- [ ] テスト
+- [x] 実装
+- [x] テスト
 - [ ] レビュー
-- [ ] バージョン更新
+- [x] バージョン更新
 - [ ] 統合確認
 - [ ] 届ける
 - [ ] 動作確認（対象外：CLI に GUI がなく、固定 fixture と一時 DB の動作確認で代替）
 
 ## 作業・検証の結果
 
-詳細設計 §7.2・§8.2・§8.4・§13.2 を更新。1行/複数行で共通の OR 上限判定、`unknown` の保守的な保持、単独 recurrence の意味、保護シグナルとコーパス評価記録を明記した。persisted-output は preview のみを使い、preview の UTF-8 byte 数と `persistedOutputSize` を別扱いし、failed 時も側ファイルを読まない。AIDD-012 のコーパスは期待ラベルと評価項目の根拠として参照し、閾値は追加していない。
+詳細設計 §7.2・§8.2・§8.4・§13.2 に沿って deterministic な mask/Triage 処理を実装した。1行/複数行を同じ OR 上限で判定し、unknown は本文と ref を保ち、failed でエラー行がない場合は先頭行を残す。recurrence は対象区切り外の同一 signature が2セッション以上の場合だけ加点し、単独訂正は保護候補とする。Claude の persisted-output は本文中の preview を処理し、非負整数の `persistedOutputSize` を別キーへ保持する。側ファイルは読まない。parser_version を `claude_code-2` に更新。
 
-対象差分確認：文書差分を確認。コード実装・マスク/Triage 単体テスト・コーパス差分評価はこの委任範囲外のため未検証。
+検証：`PYTHONPATH=src python3 -m unittest tests.test_mask_triage tests.test_adapter_claude` は54件成功。`PYTHONPATH=src python3 scripts/fixtures/evaluate_triage.py` は4例中、single_correction・repeated_harmless_output・successful_workaround が期待ラベルと一致、false candidate 0、false skip 1（`similar_distinct_errors`）。novelty は空の知識ストアとして true。差分はこの結果に合わせて調査したが、2つの通常 `ERROR` signature は詳細設計の保護 signal（訂正・同一コマンド解決・fatal/panic/Traceback）に該当せず、別々の低頻度 signature でも再発条件を満たさないため候補化されない。コーパスの期待候補ラベルとの不一致は残課題として保持し、設計にない重みや品質閾値は追加していない。重要事実再現数・false aggregation はテンプレート処理が未実装のため未測定。
 
 独立レビュー修正：§7.2 の `tool_result` 任意キー一覧に `persisted_output_size` を追加し、非負整数のみ保持、preview の `byte_count` と分離する条件を §7.2/§8.2 で統一した（Manager からの MAJOR 指摘）。修正後の独立再確認は未実施。
 
-状態遷移：2026-11-20 BACKLOG → IN_PROGRESS → IN_REVIEW（親 Manager 委任・設計同期返却）。
+状態遷移：2026-11-20 BACKLOG → IN_PROGRESS → IN_REVIEW（親 Manager 委任・設計同期返却・実装と対象評価返却）。レビュー待ち。false skip の仕様判断待ち。
 
 ## 延期した確認
 
@@ -56,4 +56,4 @@
 
 ## 完了判定
 
-受け入れ条件：設計へ反映済み。証拠：詳細設計 §7.2・§8.2・§8.4・§13.2 と AIDD-012 のコーパス定義。独立レビュー・コード確認・コーパス実評価：未実施。延期：対象マスク/Triage 実装テストとコーパス差分評価。残るリスク：実装後の実評価で挙動確認が必要。
+受け入れ条件：mask・unknown・recurrence・persisted-output の実装と対象テストは満たした。コーパス評価は false skip `similar_distinct_errors` が残るため未達。証拠：対象テスト52件成功、`scripts/fixtures/evaluate_triage.py` の結果。独立レビュー・false skip の仕様判断・重要事実再現数・false aggregation は未実施。テンプレート統合評価も未実施。残るリスク：候補選別で異なる通常エラーが見落とされる可能性。

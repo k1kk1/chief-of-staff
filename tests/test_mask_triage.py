@@ -1,0 +1,123 @@
+"""AIDD-013: observation masking, triage boundaries, and fixed-corpus labels."""
+
+import json
+import unittest
+from collections import Counter
+from pathlib import Path
+
+from ai_companion.compress.mask import mask_tool_result
+from ai_companion.compress.triage import evaluate_segment
+from ai_companion.adapters.claude_code import ClaudeCodeAdapter
+from ai_companion.normalize.events import Line
+
+
+class MaskTest(unittest.TestCase):
+    def test_one_huge_line_and_multiline_use_same_or_limit(self):
+        for body in ("x" * 100, "one\ntwo\nthree"):
+            with self.subTest(body=body[:12]):
+                result = mask_tool_result({"body": body, "outcome": "success", "ref": "source#1:0-3"},
+                                          max_lines=2, max_bytes=8)
+                self.assertEqual(result["body"], "[tool output masked: " + str(body.count("\n") + 1) + " lines]")
+                self.assertEqual(result["ref"], "source#1:0-3")
+
+    def test_trailing_lf_is_not_counted_as_an_extra_line(self):
+        result = mask_tool_result({"body": "first\nsecond\n", "outcome": "success"}, max_bytes=1)
+        self.assertEqual(result["line_count"], 2)
+        self.assertEqual(result["masked_output"], "[tool output masked: 2 lines]")
+
+    def test_unknown_preserves_available_content(self):
+        source = "warning\n" + "x" * 100
+        result = mask_tool_result({"body": source, "outcome": "unknown", "ref": "r"}, max_bytes=1)
+        self.assertEqual(result["body"], source)
+        self.assertEqual(result["outcome"], "unknown")
+        self.assertEqual(result["ref"], "r")
+
+    def test_failed_without_error_lines_keeps_head_instead_of_masking(self):
+        result = mask_tool_result({"body": "a\nb\nc", "outcome": "failed"}, max_lines=2)
+        self.assertEqual(result["body"], "a\nb")
+
+    def test_persisted_output_uses_preview_byte_count_not_source_size(self):
+        result = mask_tool_result({
+            "body": "<persisted-output>\npreview-π\n</persisted-output>\n/path/to/tool-results/id.txt",
+            "outcome": "success", "persisted_output_size": 9000,
+        })
+        preview = "preview-π"
+        self.assertEqual(result["body"], preview)
+        self.assertEqual(result["byte_count"], len(preview.encode("utf-8")))
+        self.assertEqual(result["persisted_output_size"], 9000)
+        self.assertNotIn("tool-results", result["body"])
+
+    def test_claude_adapter_keeps_only_valid_persisted_size(self):
+        adapter = ClaudeCodeAdapter()
+        for size, expected in ((9000, 9000), (-1, None), (True, None), ("9000", None)):
+            rec = {
+                "type": "user", "uuid": "u", "cwd": "/home/user/dir1", "origin": {"kind": "peer"},
+                "message": {"content": [{"type": "tool_result", "tool_use_id": "call", "content": "preview"}]},
+                "toolUseResult": {"persistedOutputSize": size},
+            }
+            out = adapter.convert(Line(0, 1, rec, "source#1:0-1"))
+            payload = next(e.payload for e in out.events if e.kind == "tool_result")
+            self.assertEqual(payload.get("persisted_output_size"), expected)
+
+
+class TriageTest(unittest.TestCase):
+    def test_single_correction_is_protected_without_recurrence(self):
+        result = evaluate_segment([
+            {"kind": "user_message", "payload": {"text": "違う。release target を使う"}},
+        ])
+        self.assertTrue(result["candidate"])
+        self.assertIn("user_correction", result["reasons"])
+        self.assertNotIn("recurrence", result["reasons"])
+
+    def test_recurrence_requires_two_other_sessions(self):
+        event = {"kind": "tool_result", "payload": {"outcome": "failed", "error_signature": "E100"}}
+        self.assertFalse(evaluate_segment([event], other_session_signatures=Counter(E100=1))["candidate"])
+        result = evaluate_segment([event], other_session_signatures=Counter(E100=2))
+        self.assertFalse(result["candidate"])  # recurrence weight alone remains below score 3
+        self.assertIn("recurrence", result["reasons"])
+
+    def test_resolution_requires_the_same_command(self):
+        events = [
+            {"kind": "tool_call", "payload": {"name": "Bash", "args_summary": "make build", "call_id": "a"}},
+            {"kind": "tool_result", "payload": {"call_id": "a", "outcome": "failed"}},
+            {"kind": "tool_call", "payload": {"name": "Bash", "args_summary": "make release", "call_id": "b"}},
+            {"kind": "tool_result", "payload": {"call_id": "b", "outcome": "success"}},
+        ]
+        result = evaluate_segment(events)
+        self.assertNotIn("error_resolved", result["reasons"])
+
+    def test_resolution_requires_success_after_failure(self):
+        events = [
+            {"kind": "tool_call", "payload": {"name": "Bash", "args_summary": "make build", "call_id": "a"}},
+            {"kind": "tool_result", "payload": {"call_id": "a", "outcome": "success"}},
+            {"kind": "tool_call", "payload": {"name": "Bash", "args_summary": "make build", "call_id": "b"}},
+            {"kind": "tool_result", "payload": {"call_id": "b", "outcome": "failed"}},
+        ]
+        result = evaluate_segment(events)
+        self.assertNotIn("error_resolved", result["reasons"])
+
+    def test_chitchat_skips_and_repetition_alone_does_not_select(self):
+        chat = evaluate_segment([{"kind": "user_message", "payload": {"text": "hello"}}])
+        repeated = evaluate_segment([
+            {"kind": "tool_call", "payload": {"name": "test", "args_summary": "tests"}},
+            {"kind": "tool_result", "payload": {"outcome": "success"}},
+        ])
+        self.assertFalse(chat["candidate"])
+        self.assertIn("skipped", chat["reasons"])
+        self.assertFalse(repeated["candidate"])
+
+    def test_fixed_corpus_is_synthetic_and_has_no_threshold(self):
+        root = Path(__file__).resolve().parents[1]
+        corpus = json.loads((root / "scripts/fixtures/eval_corpus.json").read_text())
+        self.assertFalse(corpus["provenance"]["real_logs_used"])
+        self.assertIsNone(corpus["acceptance_thresholds"])
+        cases = {case["id"]: case for case in corpus["cases"]}
+        for case_id in ("single_correction", "repeated_harmless_output", "similar_distinct_errors",
+                        "successful_workaround"):
+            self.assertIn(case_id, cases)
+        self.assertTrue(cases["single_correction"]["expected"]["triage_candidate"])
+        self.assertFalse(cases["repeated_harmless_output"]["expected"]["triage_candidate"])
+
+
+if __name__ == "__main__":
+    unittest.main()
