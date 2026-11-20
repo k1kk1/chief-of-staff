@@ -153,7 +153,7 @@ class RedactionVersionTest(unittest.TestCase):
         from ai_companion.adapters import parser_version_for
         self.assertEqual(redact.REDACTION_VERSION, "2")
         self.assertEqual(parser_version_for("codex"), "codex-1+r2")        # 再取込（replay）の対象になる
-        self.assertEqual(parser_version_for("claude_code"), "claude_code-1+r2")
+        self.assertEqual(parser_version_for("claude_code"), "claude_code-2+r2")
 
 
 class EscapeBoundaryTest(unittest.TestCase):

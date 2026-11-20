@@ -278,47 +278,49 @@ class QuarantineReevaluationTest(ReplayBase):
 
 class RotatedGenerationsTest(ReplayBase):
     def test_generations_whose_raw_log_is_gone_are_skipped(self):
-        path = self.stage_claude("rotated/gen1.jsonl", session=synth.fake_uuid("claude:rotated"))
-        self.ok("run")
-        path.write_bytes(helpers.read_fixture("rotated/gen2.jsonl"))
-        self.ok("run")
+        module = __import__("ai_companion.adapters.claude_code", fromlist=["x"])
+        with mock.patch.object(module, "PARSER_VERSION", "claude_code-1"):
+            path = self.stage_claude("rotated/gen1.jsonl", session=synth.fake_uuid("claude:rotated"))
+            self.ok("run")
+            path.write_bytes(helpers.read_fixture("rotated/gen2.jsonl"))
+            self.ok("run")
         sid = self.source_id(path)
         gen1_before = [tuple(r) for r in self.q("SELECT * FROM events WHERE generation = 1 ORDER BY event_id")]
-        with mock.patch.object(__import__("ai_companion.adapters.claude_code", fromlist=["x"]), "PARSER_VERSION", "claude_code-2"):
-            out = self.ok("replay", "--source", sid)
-            self.assertIn("generations_reingested=1", out)       # 現存する世代 2 だけ
-            self.assertIn("generations_skipped=1", out)           # 世代 1 の生ログは無い
-            self.assertEqual([tuple(r) for r in self.q("SELECT * FROM events WHERE generation = 1 AND parser_version LIKE 'claude_code-1%' ORDER BY event_id")],
-                             gen1_before)
-            self.assertEqual(self.scalar("SELECT COUNT(*) FROM events WHERE generation = 1 AND parser_version LIKE 'claude_code-2%'"), 0)
-            self.assertEqual({r["generation"]: r["parser_version"] for r in self.q("SELECT * FROM watermarks")},
-                             {1: f"claude_code-1+r{RV}", 2: f"claude_code-2+r{RV}"})
-            self.assertIn("再取込が要る世代（parser_version が現行と異なる）: 0", self.ok("status"))   # 最新の世代だけを数える
+        out = self.ok("replay", "--source", sid)   # 現行 claude_code-2 で旧版世代を再処理
+        self.assertIn("generations_reingested=1", out)       # 現存する世代 2 だけ
+        self.assertIn("generations_skipped=1", out)           # 世代 1 の生ログは無い
+        self.assertEqual([tuple(r) for r in self.q("SELECT * FROM events WHERE generation = 1 AND parser_version LIKE 'claude_code-1%' ORDER BY event_id")],
+                         gen1_before)
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM events WHERE generation = 1 AND parser_version LIKE 'claude_code-2%'"), 0)
+        self.assertEqual({r["generation"]: r["parser_version"] for r in self.q("SELECT * FROM watermarks")},
+                         {1: f"claude_code-1+r{RV}", 2: f"claude_code-2+r{RV}"})
+        self.assertIn("再取込が要る世代（parser_version が現行と異なる）: 0", self.ok("status"))   # 最新の世代だけを数える
 
     def test_from_generation_limits_the_reprocessing(self):
-        path = self.stage_claude("rotated/gen1.jsonl", session=synth.fake_uuid("claude:rotated"))
-        self.ok("run")
-        path.write_bytes(helpers.read_fixture("rotated/gen2.jsonl"))
-        self.ok("run")
-        sid = self.source_id(path)
         module = __import__("ai_companion.adapters.claude_code", fromlist=["x"])
-        with mock.patch.object(module, "PARSER_VERSION", "claude_code-2"):
-            out = self.ok("replay", "--source", sid, "--from-generation", "3")
-            self.assertIn("generations_reingested=0", out)
-            out = self.ok("replay", "--source", sid, "--from-generation", "2")
-            self.assertIn("generations_reingested=1", out)
-            code, _, _ = self.cli("replay", "--source", sid, "--from-generation", "0")
-            self.assertEqual(code, 2)
+        with mock.patch.object(module, "PARSER_VERSION", "claude_code-1"):
+            path = self.stage_claude("rotated/gen1.jsonl", session=synth.fake_uuid("claude:rotated"))
+            self.ok("run")
+            path.write_bytes(helpers.read_fixture("rotated/gen2.jsonl"))
+            self.ok("run")
+        sid = self.source_id(path)
+        out = self.ok("replay", "--source", sid, "--from-generation", "3")
+        self.assertIn("generations_reingested=0", out)
+        out = self.ok("replay", "--source", sid, "--from-generation", "2")
+        self.assertIn("generations_reingested=1", out)
+        self.assertEqual(self.watermark(generation=2)["parser_version"], f"claude_code-2+r{RV}")
+        code, _, _ = self.cli("replay", "--source", sid, "--from-generation", "0")
+        self.assertEqual(code, 2)
 
 
 class ReplayLeavesEventsAloneTest(ReplayBase):
     def test_events_are_never_updated_or_deleted(self):
-        path = self.stage_claude("claude_basic.jsonl")
-        self.ok("run")
-        before = {r["event_id"]: tuple(r) for r in self.db().execute("SELECT * FROM events")}
         module = __import__("ai_companion.adapters.claude_code", fromlist=["x"])
-        with mock.patch.object(module, "PARSER_VERSION", "claude_code-2"):
-            self.ok("replay", "--source", self.source_id(path))
+        with mock.patch.object(module, "PARSER_VERSION", "claude_code-1"):
+            path = self.stage_claude("claude_basic.jsonl")
+            self.ok("run")
+        before = {r["event_id"]: tuple(r) for r in self.db().execute("SELECT * FROM events")}
+        self.ok("replay", "--source", self.source_id(path))
         after = {r["event_id"]: tuple(r) for r in self.db().execute("SELECT * FROM events")}
         for event_id, row in before.items():
             self.assertEqual(after[event_id], row)

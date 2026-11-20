@@ -129,7 +129,8 @@ class ThreeIngestsTest(helpers.CompanionCase):
         self.ok("run")
         for row in self.q("SELECT * FROM events"):
             self.assertEqual(row["schema_version"], "1")
-            self.assertRegex(row["parser_version"], r"^(codex|claude_code)-1\+r%s$" % redact.REDACTION_VERSION)
+            self.assertRegex(row["parser_version"],
+                             r"^(?:codex-1|claude_code-2)\+r%s$" % re.escape(redact.REDACTION_VERSION))
             self.assertEqual(row["generation"], 1)
             if row["occurred_at"] is not None:
                 self.assertRegex(row["occurred_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$")

@@ -54,10 +54,14 @@ class RunNoopTest(helpers.CompanionCase):
                                                           "ai_companion.knowledge", "ai_companion.distribute"))]
         self.assertEqual(loaded, [])
 
-    def test_there_is_no_provider_code_in_p1(self):
-        package = helpers.REPO / "src" / "ai_companion"
-        for name in ("review", "compress", "knowledge", "distribute"):
-            self.assertFalse((package / name).exists(), name)       # P2 以降のモジュール（Provider・Triage など）は無い
+    def test_existing_review_provider_is_not_invoked_by_p1_run(self):
+        from ai_companion.review import provider
+
+        self.assertTrue((helpers.REPO / "src" / "ai_companion" / "review").is_dir())
+        self.assertIsNone(provider.make_provider("none"))
+        with mock.patch.object(provider, "make_provider", wraps=provider.make_provider) as make_provider:
+            self.ok("run")
+            make_provider.assert_not_called()
 
     def test_run_with_no_logs_at_all_is_a_success(self):
         for path in list(self.codex_root.rglob("*.jsonl")) + list(self.claude_root.rglob("*.jsonl")):
