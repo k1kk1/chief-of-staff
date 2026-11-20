@@ -34,6 +34,28 @@ class DigestTest(unittest.TestCase):
         self.assertEqual(digest["goal"], "Keep the goal")
         self.assertEqual(digest["evidence_refs"], [])
 
+    def test_json_escaped_control_text_and_unbounded_outcome_stay_within_limit(self):
+        events = [
+            {"kind": "user_message", "payload": {"text": "\x01" * 500}},
+            {"kind": "user_message", "payload": {"text": "actually " + "\n" * 500}},
+            {"kind": "tool_result", "payload": {"outcome": "x" * 10000}},
+        ]
+        digest = build_digest(events)
+        encoded = json.dumps(digest, ensure_ascii=False, separators=(",", ":"))
+        self.assertLessEqual(len(encoded), 4000)
+        self.assertEqual(digest["outcome"], "unknown")
+        self.assertTrue(digest["missing_context"])
+
+    def test_unicode_text_is_truncated_only_at_codepoint_boundaries(self):
+        text = "🌱" * 500
+        events = [{"kind": "user_message", "payload": {"text": text}},
+                  {"kind": "user_message", "payload": {"text": "actually " + text}}]
+        digest = build_digest(events)
+        encoded = json.dumps(digest, ensure_ascii=False, separators=(",", ":"))
+        self.assertLessEqual(len(encoded), 4000)
+        self.assertTrue(digest["goal"] == text or text.startswith(digest["goal"]))
+        self.assertTrue(digest["key_correction"].startswith("actually "))
+
     def test_codex_requires_closed_turn_and_cross_project_is_skipped(self):
         rows = [
             {"event_id": "a", "kind": "turn_start", "payload": {"cwd": "/p"}},

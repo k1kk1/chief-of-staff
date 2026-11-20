@@ -34,7 +34,8 @@ def build_digest(events: Iterable[dict[str, Any]], *, closed: bool = True) -> di
             attempts.append(" ".join(x for x in (name, args) if isinstance(x, str)))
     results = [p for e, p in zip(rows, payloads) if e.get("kind") == "tool_result"]
     end = next((p for e, p in reversed(list(zip(rows, payloads))) if e.get("kind") == "turn_end"), {})
-    outcome = "unknown" if not results or end.get("reason") == "interrupted" else results[-1].get("outcome", "unknown")
+    raw_outcome = "unknown" if not results or end.get("reason") == "interrupted" else results[-1].get("outcome", "unknown")
+    outcome = raw_outcome if raw_outcome in ("success", "failed", "unknown") else "unknown"
     failures = Counter(p["error_signature"] for p in results if p.get("outcome") == "failed" and isinstance(p.get("error_signature"), str))
     refs = [e.get("ref") for e in rows if isinstance(e.get("ref"), str)]
     value: dict[str, Any] = {
@@ -58,6 +59,23 @@ def build_digest(events: Iterable[dict[str, Any]], *, closed: bool = True) -> di
             value["failures"].pop()
         while value["evidence_refs"] and serialized_size() > MAX_DIGEST_CHARS:
             value["evidence_refs"].pop()
+        # JSON escaping can expand control characters by up to six output
+        # characters each. Apply the limit to serialized size, not Python len.
+        for field in ("goal", "key_correction"):
+            original = value[field]
+            lo, hi = 0, len(original)
+            while lo < hi:
+                mid = (lo + hi + 1) // 2
+                value[field] = original[:mid]
+                if serialized_size() <= MAX_DIGEST_CHARS:
+                    lo = mid
+                else:
+                    hi = mid - 1
+            value[field] = original[:lo]
+        if serialized_size() > MAX_DIGEST_CHARS:
+            # Defensive fallback if a future fixed field grows unexpectedly.
+            value.update(goal="", attempts=[], outcome="unknown", key_correction="",
+                         failures=[], reusable_learning="", evidence_refs=[], missing_context=True)
     return value
 
 
