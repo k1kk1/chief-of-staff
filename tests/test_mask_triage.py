@@ -152,6 +152,32 @@ class TriageTest(unittest.TestCase):
             self.assertEqual(facts["B_mask_only"]["recovered"], facts["B_mask_only"]["total"])
             self.assertEqual(facts["C_mask_template_triage"]["status"], "unmeasured")
 
+    def test_fact_assertions_reject_wrong_order_speaker_and_call_pairing(self):
+        from scripts.fixtures.evaluate_triage import _assert_fact
+
+        ordered = {"type": "ordered_outcomes", "outcomes": ["failed", "success"]}
+        reverse = [
+            {"kind": "tool_result", "payload": {"outcome": "success"}},
+            {"kind": "tool_result", "payload": {"outcome": "failed"}},
+        ]
+        self.assertFalse(_assert_fact(reverse, ordered))
+
+        correction = {"type": "user_text_contains", "needle": "release"}
+        assistant_only = [{"kind": "assistant_message", "payload": {"text": "Use release"}}]
+        self.assertFalse(_assert_fact(assistant_only, correction))
+
+        paired = {"type": "ordered_call_results", "steps": [
+            {"command": "make build", "outcome": "failed"},
+            {"command": "make release", "outcome": "success"},
+        ]}
+        mismatched = [
+            {"kind": "tool_call", "payload": {"call_id": "a", "args_summary": "make release"}},
+            {"kind": "tool_result", "payload": {"call_id": "a", "outcome": "failed"}},
+            {"kind": "tool_call", "payload": {"call_id": "b", "args_summary": "make build"}},
+            {"kind": "tool_result", "payload": {"call_id": "b", "outcome": "success"}},
+        ]
+        self.assertFalse(_assert_fact(mismatched, paired))
+
 
 if __name__ == "__main__":
     unittest.main()

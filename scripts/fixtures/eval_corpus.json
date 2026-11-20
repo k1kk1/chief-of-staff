@@ -27,10 +27,13 @@
         "triage_candidate": true,
         "must_preserve": ["correction", "command change", "failure then success"]
       },
-      "fact_probes": {
-        "correction": ["--lenient"],
-        "command change": ["validate --strict", "validate --lenient"],
-        "failure then success": ["failed", "success"]
+      "fact_assertions": {
+        "correction": {"type": "user_text_contains", "needle": "--lenient"},
+        "command change": {"type": "ordered_call_results", "steps": [
+          {"command": "validate --strict", "outcome": "failed"},
+          {"command": "validate --lenient", "outcome": "success"}
+        ]},
+        "failure then success": {"type": "ordered_outcomes", "outcomes": ["failed", "success"]}
       },
       "rationale": "A once-only explicit correction is protected despite zero recurrence."
     },
@@ -46,10 +49,10 @@
         "triage_candidate": false,
         "must_preserve": ["command", "success outcome", "repetition count"]
       },
-      "fact_probes": {
-        "command": ["python3 -m unittest"],
-        "success outcome": ["success"],
-        "repetition count": ["40"]
+      "fact_assertions": {
+        "command": {"type": "tool_call_exists", "command": "python3 -m unittest"},
+        "success outcome": {"type": "tool_result_exists", "outcome": "success"},
+        "repetition count": {"type": "tool_result_min_line_count", "count": 40}
       },
       "rationale": "Repeated successful output is compressible; repetition alone must not invent an error or candidate."
     },
@@ -65,11 +68,9 @@
         "triage_candidate": true,
         "must_preserve": ["E100", "missing configuration", "E200", "invalid configuration"]
       },
-      "fact_probes": {
-        "E100": ["E100"],
-        "missing configuration": ["missing configuration"],
-        "E200": ["E200"],
-        "invalid configuration": ["invalid configuration"]
+      "fact_assertions": {
+        "E100 missing configuration": {"type": "error_line_contains", "needles": ["E100", "missing configuration"]},
+        "E200 invalid configuration": {"type": "error_line_contains", "needles": ["E200", "invalid configuration"]}
       },
       "rationale": "Similar error lines carry different codes and meanings; template aggregation must not merge them."
     },
@@ -87,11 +88,13 @@
         "triage_candidate": true,
         "must_preserve": ["initial failure", "user correction", "successful workaround command", "final success"]
       },
-      "fact_probes": {
-        "initial failure": ["make build", "failed"],
-        "user correction": ["release"],
-        "successful workaround command": ["make release"],
-        "final success": ["success"]
+      "fact_assertions": {
+        "user correction": {"type": "user_text_contains", "needle": "release"},
+        "initial failure then workaround success": {"type": "ordered_call_results", "steps": [
+          {"command": "make build", "outcome": "failed"},
+          {"command": "make release", "outcome": "success"}
+        ]},
+        "final success": {"type": "last_tool_result", "outcome": "success"}
       },
       "rationale": "The eventual successful resolution and the user's correction are both important learning facts."
     }

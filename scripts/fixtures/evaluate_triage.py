@@ -39,24 +39,6 @@ def _events(fixture: Path) -> list[dict]:
     return result
 
 
-def _view(events: list[dict]) -> str:
-    """決定論的イベント出力を事実照合用テキストへ投影する。"""
-    parts: list[str] = []
-    for event in events:
-        payload = event["payload"]
-        for key in ("text", "name", "args_summary", "body", "outcome", "masked_output"):
-            value = payload.get(key)
-            if isinstance(value, str):
-                parts.append(value)
-        for key in ("error_lines", "head", "tail"):
-            value = payload.get(key)
-            if isinstance(value, list):
-                parts.extend(item for item in value if isinstance(item, str))
-        if isinstance(payload.get("line_count"), int):
-            parts.append(str(payload["line_count"]))
-    return "\n".join(parts)
-
-
 def _mask(events: list[dict]) -> list[dict]:
     return [
         {**event, "payload": mask_tool_result(event["payload"])}
@@ -65,10 +47,50 @@ def _mask(events: list[dict]) -> list[dict]:
     ]
 
 
-def _fact_result(probes: dict[str, list[str]], view: str) -> dict:
-    recovered = [name for name, needles in probes.items() if all(n in view for n in needles)]
-    missing = [name for name in probes if name not in recovered]
-    return {"recovered": len(recovered), "total": len(probes), "missing": missing}
+def _assert_fact(events: list[dict], assertion: dict) -> bool:
+    kind = assertion["type"]
+    calls = {e["payload"].get("call_id"): e["payload"] for e in events if e["kind"] == "tool_call"}
+    results = [e["payload"] for e in events if e["kind"] == "tool_result"]
+    if kind == "user_text_contains":
+        return any(e["kind"] == "user_message" and assertion["needle"] in e["payload"].get("text", "")
+                   for e in events)
+    if kind == "tool_call_exists":
+        return any(c.get("args_summary") == assertion["command"] for c in calls.values())
+    if kind == "tool_result_exists":
+        return any(r.get("outcome") == assertion["outcome"] for r in results)
+    if kind == "tool_result_min_line_count":
+        return any((r.get("line_count") if isinstance(r.get("line_count"), int)
+                    else len(r.get("body", "").splitlines())) >= assertion["count"]
+                   for r in results)
+    if kind == "error_line_contains":
+        needles = assertion["needles"]
+        return any(all(n in line for n in needles)
+                   for r in results for line in r.get("error_lines", r.get("body", "").splitlines()))
+    if kind == "ordered_outcomes":
+        outcomes = assertion["outcomes"]
+        cursor = 0
+        for result in results:
+            if cursor < len(outcomes) and result.get("outcome") == outcomes[cursor]:
+                cursor += 1
+        return cursor == len(outcomes)
+    if kind == "ordered_call_results":
+        steps = assertion["steps"]
+        cursor = 0
+        for result in results:
+            call = calls.get(result.get("call_id"), {})
+            step = steps[cursor] if cursor < len(steps) else None
+            if step and call.get("args_summary") == step["command"] and result.get("outcome") == step["outcome"]:
+                cursor += 1
+        return cursor == len(steps)
+    if kind == "last_tool_result":
+        return bool(results) and results[-1].get("outcome") == assertion["outcome"]
+    raise ValueError(f"unsupported fact assertion: {kind}")
+
+
+def _fact_result(assertions: dict[str, dict], events: list[dict]) -> dict:
+    recovered = [name for name, assertion in assertions.items() if _assert_fact(events, assertion)]
+    missing = [name for name in assertions if name not in recovered]
+    return {"recovered": len(recovered), "total": len(assertions), "missing": missing}
 
 
 def evaluate() -> dict:
@@ -85,13 +107,12 @@ def evaluate() -> dict:
             false_skip.append(case["id"])
         if expected is False and triage["candidate"]:
             false_candidate.append(case["id"])
-        probes = case.get("fact_probes", {})
-        a_view, b_view = _view(events), _view(masked)
+        assertions = case.get("fact_assertions", {})
         rows.append({
             "id": case["id"],
             "important_fact_reproduction": {
-                "A_uncompressed": _fact_result(probes, a_view),
-                "B_mask_only": _fact_result(probes, b_view),
+                "A_uncompressed": _fact_result(assertions, events),
+                "B_mask_only": _fact_result(assertions, masked),
                 "C_mask_template_triage": {"status": "unmeasured", "reason": "template/digest output not implemented"},
             },
             "triage": {"expected_candidate": expected, "actual_candidate": triage["candidate"],
