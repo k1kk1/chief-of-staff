@@ -36,6 +36,16 @@ class MaskTest(unittest.TestCase):
         result = mask_tool_result({"body": "a\nb\nc", "outcome": "failed"}, max_lines=2)
         self.assertEqual(result["body"], "a\nb")
 
+    def test_normal_sized_failed_result_gets_signature_for_recurrence(self):
+        payload = {"body": "ERROR E100: missing configuration", "outcome": "failed"}
+        normalized = mask_tool_result(payload)
+        self.assertEqual(normalized["body"], payload["body"])
+        self.assertEqual(normalized["error_lines"], [payload["body"]])
+        self.assertEqual(normalized["error_signature"], "ERROR E100: missing configuration")
+        event = {"kind": "tool_result", "payload": normalized}
+        triage = evaluate_segment([event], other_session_signatures=Counter({normalized["error_signature"]: 2}))
+        self.assertIn("recurrence", triage["reasons"])
+
     def test_persisted_output_uses_preview_byte_count_not_source_size(self):
         result = mask_tool_result({
             "body": "<persisted-output>\npreview-π\n</persisted-output>\n/path/to/tool-results/id.txt",
@@ -75,6 +85,16 @@ class TriageTest(unittest.TestCase):
         result = evaluate_segment([event], other_session_signatures=Counter(E100=2))
         self.assertFalse(result["candidate"])  # recurrence weight alone remains below score 3
         self.assertIn("recurrence", result["reasons"])
+
+    def test_distinct_error_signatures_combine_with_novelty(self):
+        events = [
+            {"kind": "tool_result", "payload": {"outcome": "failed", "error_signature": "ERROR E100"}},
+            {"kind": "tool_result", "payload": {"outcome": "failed", "error_signature": "ERROR E200"}},
+        ]
+        result = evaluate_segment(events, novelty=True)
+        self.assertTrue(result["candidate"])
+        self.assertEqual(result["score"], 3)
+        self.assertIn("distinct_error_signatures", result["reasons"])
 
     def test_resolution_requires_the_same_command(self):
         events = [

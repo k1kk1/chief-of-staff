@@ -20,6 +20,12 @@ def persisted_preview(body: str) -> str:
     return match.group(1)
 
 
+def _error_signature(line: str) -> str:
+    line = _PATH.sub("<*>", line)
+    line = _HEX.sub("<*>", line)
+    return _NUMBER.sub("<*>", line)
+
+
 def mask_tool_result(
     payload: dict[str, Any], *, max_lines: int = 40, max_bytes: int = 4096,
 ) -> dict[str, Any]:
@@ -38,6 +44,11 @@ def mask_tool_result(
     byte_count = len(body.encode("utf-8"))
     result["line_count"] = len(lines)
     result["byte_count"] = byte_count
+    errors = [line for line in lines if _ERROR.search(line)][:20]
+    if errors:
+        # Triage uses this even when the body is below the masking limits.
+        result["error_lines"] = errors
+        result["error_signature"] = _error_signature(errors[0])
     if "<persisted-output>" in original.lower():
         # Do not preserve the wrapper/path as if it were part of the preview.
         result["body"] = body
@@ -46,23 +57,16 @@ def mask_tool_result(
     if len(lines) <= max_lines and byte_count <= max_bytes:
         return result
 
-    errors = [line for line in lines if _ERROR.search(line)][:20]
     outcome = payload.get("outcome")
     if outcome == "failed" and not errors:
         result["body"] = "\n".join(lines[:max_lines])
         return result
 
-    def signature(line: str) -> str:
-        line = _PATH.sub("<*>", line)
-        line = _HEX.sub("<*>", line)
-        return _NUMBER.sub("<*>", line)
-
-    selected_signature = signature(errors[0]) if errors else None
     result.update({
         "error_lines": errors,
         "head": lines[:3],
         "tail": lines[-3:],
-        "error_signature": selected_signature,
+        "error_signature": result.get("error_signature"),
         "masked_output": f"[tool output masked: {len(lines)} lines]",
         "body": f"[tool output masked: {len(lines)} lines]",
     })

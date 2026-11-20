@@ -1011,17 +1011,19 @@ Claude Code（`type`）
 | `fatal_error` | `error_lines` に `fatal`・`panic`・`Traceback` など | 2 | する |
 | `final_success` | 失敗を含む区切りが成功で終わる | 2 | しない |
 | `recurrence` | 同じ `error_signature` が他のセッションに2回以上 | 2 | しない |
+| `distinct_error_signatures` | 同じ区切り内に異なる `error_signature` が2種類以上 | 2 | しない |
 | `novelty` | FTS で類似の既存知識が見つからない | 1 | しない |
 | `impact` | 編集系ツールの呼出が5回以上 | 1 | しない |
 
 判定
 
 - `recurrence` は異なるセッションで同一 `error_signature` が2回以上確認されたとき成立する（対象区切り自身を含めない）。1回だけの出現は recurrence と数えないが、それを理由に候補を強制 skip する規則は置かない。
+- `distinct_error_signatures` は同一区切りに異なるエラー署名が2種類以上ある場合に成立する。通常エラーも複数の異なる署名があり、novelty がある場合は候補化する（合成コーパス `similar_distinct_errors` を根拠にした暫定ルール）。
 - 合計が 3 以上 または 保護シグナルを1つ以上含む → digest を作成し `judge` ジョブへ。保護対象（明示訂正・失敗後の成功解決・fatal error）は頻度が単独/低頻度でも候補化する。反復回数だけでこれらを落とさない。
 - それ以外 → `triage_reasons` に `skipped` と理由を記録して終了（イベントは残す 再評価可能）
 - 雑談のみの区切り（ツールの呼出なし かつ シグナルなし）→ skip（AT-07）
 
-評価記録：`scripts/fixtures/eval_corpus.json` の期待ラベルを oracle とし、各条件 A/B/C について `must_preserve` の再現数、候補ラベル付き例の誤 skip、非候補例の候補化、異なる error signature の誤集約を case ID 付きで記録する。とくに `single_correction` と `successful_workaround` は頻度が低くても候補であること、`repeated_harmless_output` は反復だけで候補化しないことを確認する。数値の合格閾値は設定せず、評価結果と欠落事実を報告して判断材料にする。
+評価記録：`scripts/fixtures/eval_corpus.json` の期待ラベルを oracle とし、各条件 A/B/C について `must_preserve` の再現数、候補ラベル付き例の誤 skip、非候補例の候補化、異なる error signature の誤集約を case ID 付きで記録する。とくに `single_correction` と `successful_workaround` は頻度が低くても候補であること、`repeated_harmless_output` は反復だけで候補化しないことを確認する。現コーパスは合成4例で、実データでの再現率・誤候補率を示すものではない。数値の合格閾値は設定せず、評価結果と欠落事実を報告して判断材料にする。
 
 ### 8.5 digest の作成
 

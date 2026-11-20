@@ -58,6 +58,11 @@ def evaluate_segment(
         protected = True
 
     signatures = [p.get("error_signature") for p in results if isinstance(p.get("error_signature"), str)]
+    distinct_signatures = set(signatures)
+    if len(distinct_signatures) >= 2:
+        reasons.append("distinct_error_signatures")
+        score += 2
+
     error_lines = []
     for result in results:
         lines = result.get("error_lines")
