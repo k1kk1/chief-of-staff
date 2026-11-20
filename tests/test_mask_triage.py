@@ -138,6 +138,20 @@ class TriageTest(unittest.TestCase):
         self.assertTrue(cases["single_correction"]["expected"]["triage_candidate"])
         self.assertFalse(cases["repeated_harmless_output"]["expected"]["triage_candidate"])
 
+    def test_evaluator_measures_source_and_mask_but_marks_template_unavailable(self):
+        from scripts.fixtures.evaluate_triage import evaluate
+
+        report = evaluate()
+        self.assertEqual(report["false_skip"]["count"], 0)
+        self.assertEqual(report["false_candidate"]["count"], 0)
+        self.assertEqual(report["false_aggregation"]["status"], "unmeasured")
+        cases = {case["id"]: case for case in report["cases"]}
+        for case in cases.values():
+            facts = case["important_fact_reproduction"]
+            self.assertEqual(facts["A_uncompressed"]["recovered"], facts["A_uncompressed"]["total"])
+            self.assertEqual(facts["B_mask_only"]["recovered"], facts["B_mask_only"]["total"])
+            self.assertEqual(facts["C_mask_template_triage"]["status"], "unmeasured")
+
 
 if __name__ == "__main__":
     unittest.main()

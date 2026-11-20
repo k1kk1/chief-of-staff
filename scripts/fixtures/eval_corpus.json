@@ -27,6 +27,11 @@
         "triage_candidate": true,
         "must_preserve": ["correction", "command change", "failure then success"]
       },
+      "fact_probes": {
+        "correction": ["--lenient"],
+        "command change": ["validate --strict", "validate --lenient"],
+        "failure then success": ["failed", "success"]
+      },
       "rationale": "A once-only explicit correction is protected despite zero recurrence."
     },
     {
@@ -41,6 +46,11 @@
         "triage_candidate": false,
         "must_preserve": ["command", "success outcome", "repetition count"]
       },
+      "fact_probes": {
+        "command": ["python3 -m unittest"],
+        "success outcome": ["success"],
+        "repetition count": ["40"]
+      },
       "rationale": "Repeated successful output is compressible; repetition alone must not invent an error or candidate."
     },
     {
@@ -54,6 +64,12 @@
         "must_remain_separate": true,
         "triage_candidate": true,
         "must_preserve": ["E100", "missing configuration", "E200", "invalid configuration"]
+      },
+      "fact_probes": {
+        "E100": ["E100"],
+        "missing configuration": ["missing configuration"],
+        "E200": ["E200"],
+        "invalid configuration": ["invalid configuration"]
       },
       "rationale": "Similar error lines carry different codes and meanings; template aggregation must not merge them."
     },
@@ -70,6 +86,12 @@
         "final_outcome": "success",
         "triage_candidate": true,
         "must_preserve": ["initial failure", "user correction", "successful workaround command", "final success"]
+      },
+      "fact_probes": {
+        "initial failure": ["make build", "failed"],
+        "user correction": ["release"],
+        "successful workaround command": ["make release"],
+        "final success": ["success"]
       },
       "rationale": "The eventual successful resolution and the user's correction are both important learning facts."
     }
