@@ -32,7 +32,7 @@
 
 実装済み。`triage` CLI、safe event の区切り評価・digest 組立、v2→v3 加算 migration、`triage_decisions`・digest・judge job の同一トランザクション冪等保存を追加した。Claude の末尾区切りは30分無更新または同一 pane の herdr `idle`/`done` hint がある場合に限り閉じる。LLM・raw log・side file は参照しない。
 
-対象確認：`PYTHONPATH=src python3 -m unittest tests.test_digest tests.test_cli tests.test_mask_triage tests.test_store`（63 tests OK）。C コーパス評価は scripts/fixtures 所有担当の結果待ち。フルテスト・統合確認はバッチ後段。
+対象確認：`PYTHONPATH=src python3 -m unittest tests.test_digest tests.test_cli tests.test_store`（48 tests OK）。全対象コマンドでは `tests.test_mask_triage` の evaluator 期待値との差で1件失敗（novelty 未提供の2ケースを誤スキップとして計上する仕様更新を反映中、評価担当へ連絡済み）。C コーパス評価・フルテスト・統合確認は後段。
 
 ## 延期した確認
 
@@ -49,7 +49,7 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-21 | BACKLOG → READY | 親 Manager | AIDD-013 の未測定 C digest 評価を実装可能な範囲へ切り出し、所有範囲・依存・受入条件・確認方法を確定 |
-| 2026-11-21 | READY → IN_REVIEW | Implementer | triage/digest/store/CLI と対象テストを実装、対象63 tests成功。C評価・独立レビュー・統合確認は後段 |
+| 2026-11-21 | READY → IN_REVIEW | Implementer | triage/digest/store/CLI と対象テストを実装。48 tests成功、評価器連携テスト1件は期待値調整待ち。独立レビュー・統合確認は後段 |
 
 ## 完了判定
 
