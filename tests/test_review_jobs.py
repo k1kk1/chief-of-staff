@@ -185,6 +185,29 @@ class ReviewJobTest(unittest.TestCase):
         row = self.conn.execute("SELECT attempt,error FROM review_jobs WHERE job_id=?", (result.job_id,)).fetchone()
         self.assertEqual((row["attempt"], row["error"]), (1, "RuntimeError"))
 
+    def test_output_validation_failures_quarantine_instead_of_retrying(self):
+        failures = (
+            json.JSONDecodeError("invalid", "{bad", 1),
+            KeyError("unknown response key"),
+            TypeError("wrong response field type"),
+        )
+        persisted = []
+        for index, failure in enumerate(failures):
+            with self.subTest(failure=type(failure).__name__):
+                job_id = self.add_job()
+
+                def invalid(_raw, exc=failure):
+                    raise exc
+
+                result = process_next_review(
+                    self.path, FakeProvider("raw response"), lambda _job: "prompt", invalid,
+                    lambda *_args: persisted.append(index), nice=5, heartbeat_seconds=0.1)
+                self.assertEqual((result.state, result.job_id), ("quarantined", job_id))
+                row = self.conn.execute("SELECT attempt,error FROM review_jobs WHERE job_id=?", (job_id,)).fetchone()
+                self.assertEqual(row["attempt"], 0)
+                self.assertEqual(row["error"], f"OutputValidation:{type(failure).__name__}")
+        self.assertEqual(persisted, [])
+
     def test_missing_skill_base_retries_without_calling_provider_or_logging_body(self):
         self.add_job()
         calls = []

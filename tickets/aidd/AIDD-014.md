@@ -33,7 +33,7 @@
 
 `skill_patch` は現行 published 版と全文を正規 store から読み、基底版を含む完全な入力を作る。基底なし/読込不能は Provider を呼ばず retry_wait、基底全文 8,000 文字超または完全入力の推定が `review_max_input_tokens` 超なら Provider を呼ばず quarantine とした。保存時にも同じ transaction 内で `base_version` を再確認し、候補は上限を超える場合に切り詰めず拒否する。運用復旧可能な基底未存在は既定 backoff で最大5回まで再試行する方針を設計に記録。本文を error に保存しない。
 
-対象確認：`PYTHONPATH=src python3 -m unittest tests.test_review_jobs tests.test_review_provider tests.test_store tests.test_cli tests.test_harness` — 74 tests 成功。並行 claim 1件、期限切れ lease 再取得/fencing、heartbeat と Provider 中の別 DB write、retry/backoff・上限 quarantine、skill_patch 入力/保存版検査を確認。`git diff --check` 成功。実 provider は未使用。
+対象確認：`PYTHONPATH=src python3 -m unittest tests.test_review_jobs tests.test_review_provider tests.test_store tests.test_cli tests.test_harness` — 75 tests 成功。並行 claim 1件、期限切れ lease 再取得/fencing、heartbeat と Provider 中の別 DB write、retry/backoff・上限 quarantine、skill_patch 入力/保存版検査、JSON parse/未知キー/型違反の quarantine を確認。`git diff --check` 成功。実 provider は未使用。
 
 状態遷移：2026-11-20 BACKLOG → IN_PROGRESS → IN_REVIEW（親 Manager 委任・設計同期・実装・対象テスト）。
 
@@ -46,6 +46,7 @@
 | 指摘ID | 重要度 | 根拠・再現 | 対応 | 再レビューの結果 | 同じ原因の修正回数 |
 |---|---|---|---|---|---|
 | m12 | 重大指摘なし | lease/retry と skill_patch 契約の初回レビュー | 修正不要 | Manager 報告：重大指摘なし | 0 |
+| output-validation | MAJOR | orchestrator が pure validator の JSON/schema/type 例外を retry に分類していた | validation 呼出だけを囲み、現行 lease token の fenced quarantine に分類。一時的 Provider 失敗は retry のまま | 修正 commit 後の再レビュー待ち | 1 |
 
 ## 状態の履歴
 
@@ -56,4 +57,4 @@
 
 ## 完了判定
 
-受け入れ条件：lease/retry/fencing・呼出中の transaction 不保持・skill_patch read-before-write と stale 拒否を実装し、対象74 tests で確認。独立レビュー・統合確認は未実施。残る制約：再試行の時間基準と Provider timeout は詳細設計どおり `2^attempt` 分と lease 未満。実 Provider は OD-04 未決のため未接続。
+受け入れ条件：lease/retry/fencing・呼出中の transaction 不保持・skill_patch read-before-write と stale 拒否、validation failure quarantine を実装し、対象75 tests で確認。MAJOR 指摘の修正は独立再レビュー待ち。統合確認は未実施。残る制約：再試行の時間基準と Provider timeout は詳細設計どおり `2^attempt` 分と lease 未満。実 Provider は OD-04 未決のため未接続。

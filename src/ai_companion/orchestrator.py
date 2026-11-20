@@ -80,7 +80,11 @@ def process_next_review(
     lease_seconds: int = 600,
     heartbeat_seconds: float = 60,
 ) -> ReviewResult:
-    """job を1件 claim し、DB transaction 外で Provider を呼び fenced 保存する。"""
+    """job を1件 claim し、DB transaction 外で Provider を呼び fenced 保存する。
+
+    validate は pure validator とし、ここからの例外は raw response の契約違反として
+    quarantine する。prompt/provider/persist 等の例外は retry policy に送る。
+    """
     if provider is None:
         return ReviewResult(state="pending")
     if heartbeat_seconds <= 0 or heartbeat_seconds >= lease_seconds:
@@ -113,7 +117,17 @@ def process_next_review(
         raw = provider.complete(prompt)
         if lease_lost.is_set():
             return ReviewResult(state="lease_lost", raw_text=raw, job_id=job.job_id)
-        value = validate(raw)
+        try:
+            value = validate(raw)
+        except Exception as exc:
+            if lease_lost.is_set():
+                return ReviewResult(state="lease_lost", raw_text=raw, job_id=job.job_id)
+            with closing(connect(db_path, create=False)) as conn:
+                quarantined = quarantine_review_job(
+                    conn, job, error_code=f"OutputValidation:{type(exc).__name__}"
+                )
+            return ReviewResult(state="quarantined" if quarantined else "lease_lost",
+                                raw_text=raw, job_id=job.job_id)
         if lease_lost.is_set():
             return ReviewResult(state="lease_lost", raw_text=raw, job_id=job.job_id)
         with closing(connect(db_path, create=False)) as conn:
