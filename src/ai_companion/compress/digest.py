@@ -44,11 +44,20 @@ def build_digest(events: Iterable[dict[str, Any]], *, closed: bool = True) -> di
         "reusable_learning": "", "evidence_refs": refs,
         "missing_context": not closed or any(bool(e.get("redaction_hits", 0)) for e in rows),
     }
-    if len(json.dumps(value, ensure_ascii=False, separators=(",", ":"))) > MAX_DIGEST_CHARS:
-        value["attempts"] = []
+    def serialized_size() -> int:
+        return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")))
+
+    # Preserve goal/outcome/correction first; discard the least central detail
+    # in the documented order, then cap evidence refs if the event count alone
+    # still exceeds the hard serialized digest limit.
+    if serialized_size() > MAX_DIGEST_CHARS:
         value["missing_context"] = True
-        if len(json.dumps(value, ensure_ascii=False, separators=(",", ":"))) > MAX_DIGEST_CHARS:
-            value["failures"] = []
+        while value["attempts"] and serialized_size() > MAX_DIGEST_CHARS:
+            value["attempts"].pop()
+        while value["failures"] and serialized_size() > MAX_DIGEST_CHARS:
+            value["failures"].pop()
+        while value["evidence_refs"] and serialized_size() > MAX_DIGEST_CHARS:
+            value["evidence_refs"].pop()
     return value
 
 

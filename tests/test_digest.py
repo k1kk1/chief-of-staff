@@ -23,6 +23,17 @@ class DigestTest(unittest.TestCase):
         self.assertEqual(digest["goal"], "Build feature")
         self.assertEqual(digest["evidence_refs"], ["safe#1"])
 
+    def test_digest_serialized_output_hard_limit_trims_details_and_refs(self):
+        events = [{"kind": "user_message", "payload": {"text": "Keep the goal"}, "ref": "x" * 5000}]
+        events.extend({"kind": "tool_call", "payload": {"name": "edit", "args_summary": "a" * 500}} for _ in range(10))
+        events.extend({"kind": "tool_result", "payload": {"outcome": "failed", "error_signature": f"error-{i}-" + "z" * 500}} for i in range(10))
+        digest = build_digest(events)
+        encoded = json.dumps(digest, ensure_ascii=False, separators=(",", ":"))
+        self.assertLessEqual(len(encoded), 4000)
+        self.assertTrue(digest["missing_context"])
+        self.assertEqual(digest["goal"], "Keep the goal")
+        self.assertEqual(digest["evidence_refs"], [])
+
     def test_codex_requires_closed_turn_and_cross_project_is_skipped(self):
         rows = [
             {"event_id": "a", "kind": "turn_start", "payload": {"cwd": "/p"}},
