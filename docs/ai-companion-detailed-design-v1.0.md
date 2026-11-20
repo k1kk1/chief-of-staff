@@ -287,6 +287,7 @@ ai-companion/
 │   │   └── claude_code.py
 │   ├── ingest.py               # C03 増分取込（F-02）
 │   ├── replay.py               # 再処理（§7.4）
+│   ├── orchestrator.py         # review/job 制御・出力検証・store への正規保存（F-04）
 │   ├── normalize/              # C04
 │   │   ├── events.py           # 共通イベントの型と kind 別の必須キー
 │   │   └── redact.py           # 秘匿化（P1 から 保存前に必ず適用）
@@ -295,9 +296,8 @@ ai-companion/
 │   │   ├── template.py         # Drain 型の集約
 │   │   ├── triage.py
 │   │   └── digest.py
-│   ├── review/                 # C06・C07（F-04）
-│   │   ├── orchestrator.py     # ジョブの貸出・予算・再試行
-│   │   ├── provider.py         # LLM 提供元のアダプタ
+│   ├── review/                 # C06・C07（F-04、テキスト処理境界）
+│   │   ├── provider.py         # Provider のテキスト入出力アダプタ
 │   │   ├── prompts.py          # プロンプトの骨子
 │   │   └── validate.py         # 出力の検証
 │   ├── knowledge/              # C08（F-05・F-06）
@@ -316,7 +316,8 @@ ai-companion/
 モジュール間の規則
 
 - DB への書き込みは `store/db.py` の書き込み用トランザクション経由だけ（`hint` の追記は ロックを取らない専用の短いトランザクション §7.3）
-- `review/` は DB へ直接書かない 戻り値を `orchestrator.py` が検証後に保存
+- `review/` は prompt text を受け取り raw response text を返すだけで、DB・設定・ジョブ状態へアクセスしない。Provider は text-in/text-out 契約だけを実装し、ログや知識を独自に取得/保存しない。
+- トップレベル `orchestrator.py` が job claim/lease/retry、tier 別設定選択、入力組立、Provider 呼出、raw response の検証結果に基づく状態遷移、正規 `store` 経由の候補保存を担当する。`review/validate.py` はテキストを解析/検査する純関数で、DB を読まず候補保存や job 状態変更もしない。検証失敗は候補を保存しない。
 - `adapters/` は意味の評価をしない（形式の変換だけ）
 - `distribute/` は承認済みの知識だけを読む
 
@@ -342,7 +343,7 @@ $AI_COMPANION_HOME/
 ```toml
 [general]
 timezone = "Asia/Tokyo"
-nice = 10                       # 学習ジョブの優先度（DR-07）
+nice = 10                       # 学習ジョブ開始時の OS niceness 増分（0..19、DR-07）
 
 [[projects]]
 id = "ai-companion"
@@ -369,12 +370,17 @@ enabled = true
 command = "herdr"
 
 [review]
-provider = "none"               # none / anthropic / openai など（OD-04）
+provider = "none"               # none / fake（OD-04 未決のため実 provider は選択不可）
 max_concurrent = 1
-daily_token_budget = 200000     # 仮置き（A.2）
+daily_token_budget = 200000     # 既存の未検証 placeholder。日次上限の根拠・提供元料金の決定値ではない
 judge_max_input_tokens = 1500
 review_max_input_tokens = 4000
 merge_max_input_tokens = 12000
+
+[review.models]
+judge = ""                      # 任意。tier 別の将来 Provider model 名
+review = ""
+merge = ""
 
 [mask]
 max_lines = 40
@@ -386,6 +392,11 @@ stale_days = 90                 # 仮置き Hermes の既定値を模倣しな�
 
 検証の規則
 
+- `AI_COMPANION_HOME` は user-owned の実ディレクトリでなければならない。`init` は新規作成時に mode 0700 とし、既存ディレクトリに group/other 権限がある場合は自動 chmod せず設定エラーにする（利用者が内容を確認して権限を直す）。シンボリックリンク・非ディレクトリ・所有者不一致も拒否する。配下のログ・DB・鍵・バックアップを含む専用ディレクトリは 0700、秘密ファイルは 0600 とする。
+- `general.nice` は 0..19 の整数で、learning/review 処理開始時にプロセスへ一度だけ適用する唯一の優先度設定。launchd/cron/systemd の起動コマンドで追加の `nice` を指定しない。
+- `review.provider` は OD-04 の判断前は `none` またはテスト用 `fake` だけを受け付ける。`none` は Provider を呼ばず job を保留状態のまま残す。`fake` は外部通信せず、テストから与えられた固定応答文字列を返す。
+- `[review.models]` の `judge` / `review` / `merge` は tier ごとの任意文字列。未設定は空文字（model 指定なし）として扱い、暗黙に特定 model を選ばない。`none` と `fake` はこれらを Provider 実通信に使わない。実 Provider 名の設定は OD-04 の決定後にのみ許可する。
+- `daily_token_budget` は全 tier の入力+出力の合計に適用し、retry・再取得を含める。usage が得られる場合は provider-reported 数値を使い、得られない場合は記録した文字数÷3の推定を使う（§10.1）。A.2 が示すのは per-job の入力試験レンジであり、この日次値は導出できない。200,000 は既存の未検証 placeholder として保持し、料金・支出上限の根拠にしない。OD-04 で提供元と費用上限を決める際に再設定する。
 - `projects.paths` が1つもない場合は起動を拒否（終了コード 2）
 - 同じ正規化パスを複数の定義が持つ場合は設定エラー（終了コード 2）`project` の `id` の重複も同様
 - `ingest.max_line_bytes` が `ingest.max_read_bytes` を超える場合は設定エラー（終了コード 2）
@@ -1211,7 +1222,7 @@ MVP の設定：すべての候補が人間の承認待ち（基本設計 F-05 �
 
 起動の例（予定 要検証）
 
-- macOS：`launchd` で 15 分ごとに `nice -n 10 python3 -m ai_companion run`
+- macOS：`launchd` で 15 分ごとに `python3 -m ai_companion run`（niceness は `[general].nice` からアプリ内で一度だけ適用）
 - Pi：`systemd` のタイマーか `cron` で同じコマンド
 - herdr：合図は最適化（P1 の発見と取込は herdr のイベントなしで成立）受け方は §3.1 の経路から選び 受けた合図を `hint` で登録して `run` を起動
   - ソケット購読（確認済み）：Unix ソケットへ `events.subscribe` を送る 購読名はドット表記 `pane.agent_status_changed` は `pane_id` 必須のためペインごとに購読し 新しいペインは `pane.created`・`pane.agent_detected` で追加 接続の保持が必要で §2 の「常駐なし」の例外になるため採否は OD-02 で判断
@@ -1306,6 +1317,7 @@ P1 で表示する項目
 | AT-16 | `test_template_protected` | P2 |
 | AT-17 | `test_triage_single_correction` | P2 |
 | AT-18 | `bench_compression.py`：3条件の比較（無圧縮・マスクのみ・マスク＋テンプレート＋Triage） | P2 |
+| AIDD-015 | `test_review_text_boundary`・`test_provider_none_fake`・`test_config_review_settings`・`test_config_home_permissions`：Provider の text-in/text-out と外部通信なし、tier model の未設定・型、単一 nice、仮 budget、HOME owner/mode/symlink の拒否・作成条件を検査 | P2 |
 
 AT-12・13・14 のフェーズの括弧は 要件 §10・基本設計 §10.2 の範囲（AT-12：取込部分と全体 AT-13：収集部分と学習・配布の全体 AT-14：知識側と配布側）
 
@@ -1354,7 +1366,7 @@ LLM を使うテスト：`provider = "fake"`（固定の応答を返す）で実
 | OD-01 | 実行場所 | 未決 | どちらでも動く構成（§2）Pi は未確認（オーナーの環境操作が必要） | P0 |
 | OD-02 | herdr のイベントの実発火とプラグインの受け方 | 一部確認済み | 合図だけに使用し P1 では使わない（§3.1・§11）確認済み：購読名（ドット表記）・イベントの項目・4 種の実発火・`agent list`/`get` は `cwd` あり セッション ID は統合未導入の機では出ない（0/4 `pane_updated` の `pane` は 0/169）導入後と events での出方は未確認 残り：`pane.exited` ほかの実発火・プラグインの event hook・`events.wait`・Pi の版 ソケット購読は常駐が必要で §2 の「常駐なし」と両立しない | P0（残りはオーナーの承認が要る実機操作） |
 | OD-03 | Codex・Claude Code の JSONL 形式と原ログ保持 | 一部確認済み | fixture（匿名化サンプル §13.1）で固定 変換表は §7.2 原ログは複製せず参照（`ref`）だけ保持（§6）確認済み：Claude Code 21 種（12 ファイル）Codex 18 種（1 ファイル）残り：Codex の追加標本（別日・別プロジェクト・再開・サブエージェント・中断・失敗コマンド）・版による変化・Pi 上のログ | P0 |
-| OD-04 | LLM の提供元と予算 | 未決 | Provider アダプタ `none`・`fake` を先に実装 | P2 |
+| OD-04 | LLM の提供元と予算 | 未決 | Provider アダプタは `none`・`fake` のみ（実 Provider 不可）。`daily_token_budget=200000` は既存の未検証 placeholder で、A.2 から日次値は導出できず、価格/支出上限は未決。tier model 名の形式だけを設定で用意 | オーナー判断が必要な時点（実 Provider 設定・接続前） |
 | OD-05 | 知識の表現 | 未決 | SQLite の版付きテーブル（§6.3） | P3 |
 | OD-06 | 配布の導入先 | 未決 | §9 の予定 | P4 |
 | OD-07 | 保持期間とバックアップの間隔 | 未決 | 手動の `backup` | P0・P5 |

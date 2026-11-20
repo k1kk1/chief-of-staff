@@ -1,6 +1,6 @@
 # AIDD-015：review 保存境界と provider 設定を整える（m14・m15）
 
-- Status：BACKLOG
+- Status：IN_REVIEW
 - Type：feature
 - 重さ：normal
 - Manager：親セッション
@@ -18,7 +18,7 @@
 
 ## 段階
 
-- [ ] 計画
+- [x] 計画
 - [ ] 実装
 - [ ] テスト
 - [ ] レビュー
@@ -29,7 +29,11 @@
 
 ## 作業・検証の結果
 
-未着手
+詳細設計 §4・§5.1・§10・§13.2 を更新。`review/` は text-in/text-out と純粋な検証関数、トップレベル `orchestrator.py` が job 制御・検証結果に基づく状態遷移・正規 store 保存を担う境界を明記した。provider は `none`/test-only `fake` に限定し、tier model の形式と暗黙選択なしを定義した。`nice` の唯一の根拠、daily token budget の計測と、既存 200,000 が A.2 から導出できない未検証 placeholder であること、HOME の owner/mode/symlink 条件を記載した。OD-04 は未決のまま。
+
+対象差分確認：文書差分を確認。config/review/orchestrator 実装・設定検証テスト・fake Provider 実行はこの委任範囲外のため未検証。
+
+状態遷移：2026-11-20 BACKLOG → IN_PROGRESS → IN_REVIEW（親 Manager 委任・設計同期返却）。
 
 ## 延期した確認
 
@@ -44,7 +48,9 @@
 
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
+| 2026-11-20 | BACKLOG → IN_PROGRESS | 担当サブエージェント | 親 Manager 委任 |
+| 2026-11-20 | IN_PROGRESS → IN_REVIEW | 担当サブエージェント | 詳細設計同期・文書差分確認 |
 
 ## 完了判定
 
-受け入れ条件 / 確認の証拠 / 重大指摘0件 / 独立レビュー / 延期した確認の記録 / 文書の同期 / 残るリスク：未着手
+受け入れ条件：設計へ反映済み。証拠：詳細設計 §4・§5.1・§10・§13.2。独立レビュー・実装・対象テスト：未実施。延期：config/review 対象テストと fake の動作確認。残るリスク：HOME の既存パーミッション運用と予算仮値の実利用適合は未検証。OD-04 の実 provider/費用上限は未決。
