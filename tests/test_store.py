@@ -47,18 +47,29 @@ class SchemaTest(unittest.TestCase):
         conn = db.connect(self.tmp / "x.sqlite3")
         self.addCleanup(conn.close)
         self.assertIsNone(migrate.current_version(conn))
-        self.assertEqual(migrate.ensure_schema(conn), (2, "created"))
-        self.assertEqual(migrate.ensure_schema(conn), (2, "current"))
-        self.assertEqual(migrate.current_version(conn), 2)
+        self.assertEqual(migrate.ensure_schema(conn), (3, "created"))
+        self.assertEqual(migrate.ensure_schema(conn), (3, "current"))
+        self.assertEqual(migrate.current_version(conn), 3)
         self.assertIn("lease_token", {row[1] for row in conn.execute("PRAGMA table_info(review_jobs)")})
+        self.assertIn("triage_decisions", {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")})
 
     def test_schema_v1_migrates_by_adding_review_lease_token(self):
         conn = db.connect(self.tmp / "old.sqlite3")
         self.addCleanup(conn.close)
         self.assertEqual(migrate.ensure_schema(conn, target=1), (1, "created"))
         self.assertNotIn("lease_token", {row[1] for row in conn.execute("PRAGMA table_info(review_jobs)")})
-        self.assertEqual(migrate.ensure_schema(conn), (2, "migrated"))
+        self.assertEqual(migrate.ensure_schema(conn, target=2), (2, "migrated"))
         self.assertIn("lease_token", {row[1] for row in conn.execute("PRAGMA table_info(review_jobs)")})
+        self.assertEqual(migrate.ensure_schema(conn), (3, "migrated"))
+
+    def test_schema_v2_migration_preserves_existing_rows(self):
+        conn = db.connect(self.tmp / "v2-preserve.sqlite3")
+        self.addCleanup(conn.close)
+        migrate.ensure_schema(conn, target=2)
+        conn.execute("INSERT INTO projects VALUES ('keep','[]','project','now')")
+        self.assertEqual(migrate.ensure_schema(conn), (3, "migrated"))
+        self.assertEqual(conn.execute("SELECT project_id FROM projects").fetchone()[0], "keep")
+        self.assertEqual(conn.execute("SELECT count(*) FROM triage_decisions").fetchone()[0], 0)
 
     def test_newer_database_is_refused(self):
         conn = fresh(self.tmp)
@@ -91,8 +102,9 @@ class SchemaTest(unittest.TestCase):
         self.assertEqual(migrate.current_version(conn), 2)
 
     def test_missing_migration_is_an_error(self):
-        conn = fresh(self.tmp)
+        conn = db.connect(self.tmp / "missing-migration.sqlite3")
         self.addCleanup(conn.close)
+        migrate.ensure_schema(conn, target=2)
         with self.assertRaises(SchemaError):
             migrate.ensure_schema(conn, target=3, migrations={})
 

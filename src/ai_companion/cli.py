@@ -20,6 +20,7 @@ from . import __version__
 from .config import CONFIG_TEMPLATE, ConfigError, Paths, load_config, resolve_paths, validate_home
 from .diagnostics import UnknownProject, collect_status, render_status, write_run_log
 from .ingest import IngestReport, eligible_sources, run_ingest
+from .store.digests import triage_events
 from .normalize.redact import Redactor, load_key
 from .replay import SourceNotFound, reingest_stale, replay_source
 from .util import clean_str, truncate_chars
@@ -234,6 +235,22 @@ def cmd_run(args: argparse.Namespace) -> int:
     return code
 
 
+def cmd_triage(args: argparse.Namespace) -> int:
+    """Safe persisted events → deterministic digest and judge queue; never calls a provider."""
+    paths = resolve_paths()
+    _require_home(paths)
+    cfg = load_config(paths.config)
+    with WriterLock(paths.lock):
+        conn = _open_db(paths)
+        try:
+            report = triage_events(conn, cfg.projects)
+        finally:
+            conn.close()
+    _print_kv("triage", report)
+    write_run_log(paths, cfg.timezone, "triage", report, EXIT_OK)
+    return EXIT_OK
+
+
 def cmd_replay(args: argparse.Namespace) -> int:
     paths = resolve_paths()
     _require_home(paths)
@@ -339,6 +356,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("run", help="discover → ingest を順に実行する（P1：取込まで LLM は呼ばない）")
     p.set_defaults(func=cmd_run)
+
+    p = sub.add_parser("triage", help="保存済み safe events から digest と judge job を作る（LLM は呼ばない）")
+    p.set_defaults(func=cmd_triage)
 
     p = sub.add_parser("hint", help="herdr などの合図を hints へ追記する（ロックを取らない）")
     p.add_argument("name", help="購読名（ドット表記 例 pane.agent_status_changed）")

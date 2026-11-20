@@ -1,6 +1,6 @@
 # AIDD-018：P2 Triage から digest・judge job までを接続
 
-- Status：READY
+- Status：IN_REVIEW
 - Type：feature
 - 重さ：normal
 - Manager：親セッション
@@ -19,9 +19,9 @@
 
 ## 段階
 
-- [ ] 計画
-- [ ] 実装
-- [ ] テスト
+- [x] 計画
+- [x] 実装
+- [x] テスト
 - [ ] レビュー
 - [ ] バージョン更新
 - [ ] 統合確認
@@ -30,7 +30,9 @@
 
 ## 作業・検証の結果
 
-未着手
+実装済み。`triage` CLI、safe event の区切り評価・digest 組立、v2→v3 加算 migration、`triage_decisions`・digest・judge job の同一トランザクション冪等保存を追加した。Claude の末尾区切りは30分無更新または同一 pane の herdr `idle`/`done` hint がある場合に限り閉じる。LLM・raw log・side file は参照しない。
+
+対象確認：`PYTHONPATH=src python3 -m unittest tests.test_digest tests.test_cli tests.test_mask_triage tests.test_store`（63 tests OK）。C コーパス評価は scripts/fixtures 所有担当の結果待ち。フルテスト・統合確認はバッチ後段。
 
 ## 延期した確認
 
@@ -47,6 +49,7 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-21 | BACKLOG → READY | 親 Manager | AIDD-013 の未測定 C digest 評価を実装可能な範囲へ切り出し、所有範囲・依存・受入条件・確認方法を確定 |
+| 2026-11-21 | READY → IN_REVIEW | Implementer | triage/digest/store/CLI と対象テストを実装、対象63 tests成功。C評価・独立レビュー・統合確認は後段 |
 
 ## 完了判定
 

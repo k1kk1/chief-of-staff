@@ -103,8 +103,9 @@ class InitTest(helpers.CompanionCase):
 
     def test_schema_version_and_tables_after_init(self):
         self.ok("init")
-        self.assertEqual(self.scalar("SELECT value FROM meta WHERE key = 'schema_version'"), "2")
+        self.assertEqual(self.scalar("SELECT value FROM meta WHERE key = 'schema_version'"), "3")
         self.assertIn("lease_token", {row[1] for row in self.q("PRAGMA table_info(review_jobs)")})
+        self.assertIsNotNone(self.scalar("SELECT 1 FROM sqlite_master WHERE name = 'triage_decisions'"))
         self.assertIsNone(self.scalar("SELECT 1 FROM sqlite_master WHERE name = 'search_index'"))
 
 
@@ -118,7 +119,7 @@ class ExitCodeTest(helpers.CompanionCase):
     def test_usage_errors_exit_with_2(self):
         self.init()
         for argv in ([], ["nosuchcommand"], ["ingest", "--max-bytes", "0"], ["ingest", "--max-bytes", "abc"],
-                     ["replay"], ["triage"], ["review"]):
+                     ["replay"], ["review"]):
             code, _, _ = self.cli(*argv)
             self.assertEqual(code, 2, argv)
 

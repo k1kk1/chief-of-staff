@@ -1,0 +1,137 @@
+"""Deterministic safe digest construction and session segmentation (DD §8.4–8.5)."""
+from __future__ import annotations
+
+import json
+from collections import Counter
+from typing import Any, Callable, Iterable
+
+from ..util import sha256_hex
+from .triage import evaluate_segment
+
+POLICY_VERSION = "triage-v1"
+MAX_DIGEST_CHARS = 4000
+
+
+def _payload(event: dict[str, Any]) -> dict[str, Any]:
+    value = event.get("payload", {})
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return {}
+    return value if isinstance(value, dict) else {}
+
+
+def build_digest(events: Iterable[dict[str, Any]], *, closed: bool = True) -> dict[str, Any]:
+    rows = list(events)
+    payloads = [_payload(e) for e in rows]
+    users = [p.get("text") for e, p in zip(rows, payloads) if e.get("kind") == "user_message" and isinstance(p.get("text"), str)]
+    corrections = [t for t in users if any(x in t.casefold() for x in ("違う", "そうではなく", "間違", "no,", "actually", "instead"))]
+    attempts = []
+    for e, p in zip(rows, payloads):
+        if e.get("kind") == "tool_call":
+            name, args = p.get("name"), p.get("args_summary")
+            attempts.append(" ".join(x for x in (name, args) if isinstance(x, str)))
+    results = [p for e, p in zip(rows, payloads) if e.get("kind") == "tool_result"]
+    end = next((p for e, p in reversed(list(zip(rows, payloads))) if e.get("kind") == "turn_end"), {})
+    outcome = "unknown" if not results or end.get("reason") == "interrupted" else results[-1].get("outcome", "unknown")
+    failures = Counter(p["error_signature"] for p in results if p.get("outcome") == "failed" and isinstance(p.get("error_signature"), str))
+    refs = [e.get("ref") for e in rows if isinstance(e.get("ref"), str)]
+    value: dict[str, Any] = {
+        "goal": (users[0][:500] if users else ""), "attempts": attempts[:10], "outcome": outcome,
+        "key_correction": (corrections[-1][:500] if corrections else ""),
+        "failures": [{"error_signature": k, "count": v} for k, v in sorted(failures.items())],
+        "reusable_learning": "", "evidence_refs": refs,
+        "missing_context": not closed or any(bool(e.get("redaction_hits", 0)) for e in rows),
+    }
+    if len(json.dumps(value, ensure_ascii=False, separators=(",", ":"))) > MAX_DIGEST_CHARS:
+        value["attempts"] = []
+        value["missing_context"] = True
+        if len(json.dumps(value, ensure_ascii=False, separators=(",", ":"))) > MAX_DIGEST_CHARS:
+            value["failures"] = []
+    return value
+
+
+def _segments(events: list[dict[str, Any]], agent_kind: str):
+    current: list[dict[str, Any]] = []
+    if agent_kind == "codex":
+        for event in events:
+            if event["kind"] == "turn_start":
+                current = [event]
+            elif current:
+                current.append(event)
+                if event["kind"] == "turn_end":
+                    yield current, True
+                    current = []
+    else:
+        for event in events:
+            if event["kind"] == "user_message":
+                if current:
+                    yield current, True
+                current = [event]
+            elif current:
+                current.append(event)
+
+
+def process_session_events(events: Iterable[dict[str, Any]], *, agent_kind: str,
+                           session_project_id: str, resolve_project: Callable[[object], str | None],
+                           novelty: bool = False, close_unfinished: bool = False) -> list[dict[str, Any]]:
+    """Return closed segments with deterministic triage and project safety decisions."""
+    rows = list(events)
+    decisions = []
+    segments = list(_segments(rows, agent_kind))
+    if close_unfinished:
+        # The spec permits timeout/herdr signals to close a trailing partial range.
+        # Keep it unknown unless a terminal tool result says otherwise.
+        trailing = []
+        if agent_kind == "codex":
+            if rows and rows[-1].get("kind") != "turn_end":
+                trailing = next((seg for seg in reversed(_partial_codex(rows)) if seg), [])
+        elif rows:
+            trailing = next((seg for seg in reversed(_partial_claude(rows)) if seg), [])
+        if trailing:
+            segments.append((trailing, True))
+    for segment, closed in segments:
+        cwd = None
+        crossing = False
+        for event in segment:
+            value = _payload(event).get("cwd")
+            if isinstance(value, str):
+                cwd = value
+            if cwd is not None and resolve_project(cwd) != session_project_id:
+                crossing = True
+        result = evaluate_segment([{"kind": e["kind"], "payload": _payload(e)} for e in segment], novelty=novelty)
+        reasons = list(result["reasons"])
+        if crossing:
+            reasons = ["skipped", "cross_project"]
+        decisions.append({"events": segment, "closed": closed, "candidate": bool(result["candidate"] and not crossing),
+                          "score": result["score"], "reasons": reasons,
+                          "digest": build_digest(segment, closed=closed) if result["candidate"] and not crossing else None})
+    return decisions
+
+
+def _partial_codex(rows):
+    current = []
+    for row in rows:
+        if row["kind"] == "turn_start":
+            current = [row]
+        elif current:
+            current.append(row)
+            if row["kind"] == "turn_end":
+                current = []
+    return [current]
+
+
+def _partial_claude(rows):
+    current = []
+    for row in rows:
+        if row["kind"] == "user_message":
+            current = [row]
+        elif current:
+            current.append(row)
+    return [current]
+
+
+def digest_id(events: list[dict[str, Any]], policy_version: str = POLICY_VERSION) -> str:
+    ranges = "|".join(str(e.get("event_id")) for e in events)
+    return "digest:" + sha256_hex(f"{ranges}|{policy_version}")[:16]

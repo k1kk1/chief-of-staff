@@ -11,7 +11,7 @@ from typing import Callable, Mapping
 
 from .db import write_transaction
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 def _add_review_lease_token(conn: sqlite3.Connection) -> None:
     conn.execute("ALTER TABLE review_jobs ADD COLUMN lease_token TEXT")
@@ -19,6 +19,15 @@ def _add_review_lease_token(conn: sqlite3.Connection) -> None:
 
 # バージョン → 1 つ前のバージョンから上げる関数。
 MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {2: _add_review_lease_token}
+
+def _add_triage_decisions(conn: sqlite3.Connection) -> None:
+    conn.execute("""CREATE TABLE triage_decisions (
+        decision_key TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions,
+        first_event_id TEXT NOT NULL, last_event_id TEXT NOT NULL, policy_version TEXT NOT NULL,
+        candidate INTEGER NOT NULL CHECK(candidate IN (0,1)), score REAL NOT NULL,
+        reasons TEXT NOT NULL, created_at TEXT NOT NULL)""")
+
+MIGRATIONS[3] = _add_triage_decisions
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 

@@ -1,0 +1,68 @@
+"""P2 digest construction, project safety and idempotent persistence."""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import helpers
+from ai_companion.compress.digest import build_digest, process_session_events
+from ai_companion.store import db, migrate
+from ai_companion.store.digests import triage_events
+
+
+class DigestTest(unittest.TestCase):
+    def test_digest_contract_and_unknown_interrupted_outcome(self):
+        events = [
+            {"kind": "user_message", "payload": {"text": "Build feature"}, "ref": "safe#1"},
+            {"kind": "tool_call", "payload": {"name": "edit", "args_summary": "file"}},
+            {"kind": "turn_end", "payload": {"reason": "interrupted"}},
+        ]
+        digest = build_digest(events)
+        self.assertEqual(set(digest), {"goal", "attempts", "outcome", "key_correction", "failures", "reusable_learning", "evidence_refs", "missing_context"})
+        self.assertEqual(digest["outcome"], "unknown")
+        self.assertEqual(digest["goal"], "Build feature")
+        self.assertEqual(digest["evidence_refs"], ["safe#1"])
+
+    def test_codex_requires_closed_turn_and_cross_project_is_skipped(self):
+        rows = [
+            {"event_id": "a", "kind": "turn_start", "payload": {"cwd": "/p"}},
+            {"event_id": "b", "kind": "user_message", "payload": {"text": "Actually do this"}},
+        ]
+        self.assertEqual(process_session_events(rows, agent_kind="codex", session_project_id="p",
+                      resolve_project=lambda cwd: "p" if cwd == "/p" else None), [])
+        rows.append({"event_id": "c", "kind": "turn_end", "payload": {"cwd": "/q"}})
+        result = process_session_events(rows, agent_kind="codex", session_project_id="p",
+                     resolve_project=lambda cwd: "p" if cwd == "/p" else None)[0]
+        self.assertEqual(result["reasons"], ["skipped", "cross_project"])
+        self.assertIsNone(result["digest"])
+
+    def test_claude_trailing_segment_requires_timeout_or_herdr_close_signal(self):
+        rows = [{"event_id": "u", "kind": "user_message", "payload": {"text": "Actually fix it"}},
+                {"event_id": "r", "kind": "tool_result", "payload": {"outcome": "success"}}]
+        args = dict(agent_kind="claude_code", session_project_id="p", resolve_project=lambda _: "p")
+        self.assertEqual(process_session_events(rows, **args), [])
+        closed = process_session_events(rows, close_unfinished=True, **args)
+        self.assertEqual(len(closed), 1)
+        self.assertTrue(closed[0]["candidate"])
+        self.assertEqual(closed[0]["digest"]["outcome"], "success")
+
+    def test_triage_persists_safe_digest_job_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            conn = db.connect(Path(tmp) / "db.sqlite")
+            self.addCleanup(conn.close)
+            migrate.ensure_schema(conn)
+            conn.execute("INSERT INTO projects VALUES ('p','[]','project','now')")
+            conn.execute("INSERT INTO sessions(session_id,agent_kind,native_session_id,project_id,cwd,first_seen_at,last_seen_at) VALUES ('s','codex','n','p','/p','now','now')")
+            conn.execute("INSERT INTO log_sources(source_id,agent_kind,path,session_id,availability) VALUES ('src','codex','/x','s','active')")
+            payloads = [("start", "turn_start", {"cwd": "/p"}), ("user", "user_message", {"text": "Actually fix this"}),
+                        ("end", "turn_end", {})]
+            for i, (eid, kind, payload) in enumerate(payloads):
+                conn.execute("INSERT INTO events(event_id,session_id,source_id,generation,byte_start,byte_end,kind,safe_payload,schema_version,parser_version) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                             (eid, "s", "src", 1, i, i+1, kind, json.dumps(payload), "1", "1"))
+            project = type("P", (), {"id": "p", "paths": ("/p",)})()
+            first = triage_events(conn, [project])
+            second = triage_events(conn, [project])
+            self.assertEqual(first["jobs"], 1)
+            self.assertEqual(second["segments"], 0)
+            self.assertEqual(conn.execute("SELECT count(*) FROM digests").fetchone()[0], 1)
+            self.assertEqual(conn.execute("SELECT count(*) FROM review_jobs WHERE tier='judge'").fetchone()[0], 1)
