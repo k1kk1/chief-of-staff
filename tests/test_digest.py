@@ -23,6 +23,28 @@ class DigestTest(unittest.TestCase):
         self.assertEqual(digest["goal"], "Build feature")
         self.assertEqual(digest["evidence_refs"], ["safe#1"])
 
+    def test_attempts_include_only_call_id_matched_command_results(self):
+        events = [
+            {"kind": "tool_call", "payload": {"name": "Bash", "call_id": "c1", "args_summary": "make test"}},
+            {"kind": "tool_call", "payload": {"name": "Bash", "call_id": "c2", "args_summary": "deploy"}},
+            # Deliberately reverse result order: order must not create a false pairing.
+            {"kind": "tool_result", "payload": {"call_id": "c2", "outcome": "failed"}},
+            {"kind": "tool_result", "payload": {"call_id": "c1", "outcome": "success"}},
+        ]
+        digest = build_digest(events)
+        self.assertEqual(digest["attempts"], [
+            "Bash make test [result=success]", "Bash deploy [result=failed]",
+        ])
+
+    def test_unmatched_or_invalid_call_result_stays_unknown(self):
+        events = [
+            {"kind": "tool_call", "payload": {"name": "Bash", "call_id": "c1", "args_summary": "test"}},
+            {"kind": "tool_result", "payload": {"call_id": "other", "outcome": "success"}},
+        ]
+        self.assertEqual(build_digest(events)["attempts"], ["Bash test [result=unknown]"])
+        missing_id = [{"kind": "tool_call", "payload": {"name": "Bash", "args_summary": "test"}}]
+        self.assertEqual(build_digest(missing_id)["attempts"], ["Bash test [result=unknown]"])
+
     def test_digest_serialized_output_hard_limit_trims_details_and_refs(self):
         events = [{"kind": "user_message", "payload": {"text": "Keep the goal"}, "ref": "x" * 5000}]
         events.extend({"kind": "tool_call", "payload": {"name": "edit", "args_summary": "a" * 500}} for _ in range(10))

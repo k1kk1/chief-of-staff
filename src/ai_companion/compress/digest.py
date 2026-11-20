@@ -27,11 +27,25 @@ def build_digest(events: Iterable[dict[str, Any]], *, closed: bool = True) -> di
     payloads = [_payload(e) for e in rows]
     users = [p.get("text") for e, p in zip(rows, payloads) if e.get("kind") == "user_message" and isinstance(p.get("text"), str)]
     corrections = [t for t in users if any(x in t.casefold() for x in ("違う", "そうではなく", "間違", "no,", "actually", "instead"))]
+    # Keep the established string-list shape, but attach a result only when a
+    # safe result in this same segment has the matching call_id. Never infer a
+    # result from ordering or from another segment.
+    results_by_call = {
+        p.get("call_id"): p for e, p in zip(rows, payloads)
+        if e.get("kind") == "tool_result" and isinstance(p.get("call_id"), str)
+    }
     attempts = []
     for e, p in zip(rows, payloads):
         if e.get("kind") == "tool_call":
             name, args = p.get("name"), p.get("args_summary")
-            attempts.append(" ".join(x for x in (name, args) if isinstance(x, str)))
+            attempt = " ".join(x for x in (name, args) if isinstance(x, str))
+            call_id = p.get("call_id")
+            result = results_by_call.get(call_id) if isinstance(call_id, str) else None
+            status = result.get("outcome") if result else "unknown"
+            if status not in ("success", "failed"):
+                status = "unknown"
+            attempt = f"{attempt} [result={status}]"
+            attempts.append(attempt)
     results = [p for e, p in zip(rows, payloads) if e.get("kind") == "tool_result"]
     end = next((p for e, p in reversed(list(zip(rows, payloads))) if e.get("kind") == "turn_end"), {})
     raw_outcome = "unknown" if not results or end.get("reason") == "interrupted" else results[-1].get("outcome", "unknown")

@@ -1032,7 +1032,7 @@ Claude Code（`type`）
 | 項目 | 作り方 |
 |---|---|
 | `goal` | 区切りの最初の `user_message`（秘匿化済み 500 文字まで） |
-| `attempts` | `tool_call` の名前とコマンドの要約（最大 10 件） |
+| `attempts` | `tool_call` の名前とコマンドの要約（最大 10 件）。既存の文字列配列を保ち、同じ区切り内に同一 `call_id` の `tool_result` がある場合は末尾に `[result=success]` または `[result=failed]` を付ける。結果が無い・対応しない・未知の outcome は `[result=unknown]` とし、イベント順や別区切りから対応を推定しない。`call_id` 自体は digest に出さない |
 | `outcome` | 最後の `tool_result` と `turn_end` から `success` / `failed` / `unknown`（`tool_result` が無い呼出と `reason` が `interrupted` の区切りは `unknown`） |
 | `key_correction` | `user_correction` に該当した発話（500 文字まで） |
 | `failures` | `error_signature` と件数 |

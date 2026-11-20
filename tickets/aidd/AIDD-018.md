@@ -39,7 +39,7 @@ C評価（novelty=false）：digest の重要事実再現は6/10、候補ラベ�
 ## 延期した確認
 
 - Claude `single_correction` の C digest 評価：fixture に閉鎖イベントがなく区切り未確定のため未測定。
-- command-result 対応を含む C view の評価と segment 横断の仕様整合：digest 契約では現状観測できず、次の設計・評価作業へ送る。
+- command-result 対応を含む C view の評価と segment 横断の仕様整合：digest の `attempts` は同一区切り内で `call_id` 対応した結果を `[result=success|failed|unknown]` として観測できるよう更新した。segment をまたぐ対応は引き続き推定しない。C view の再評価および segment 横断の整合確認は未実施。
 - 実データ評価・token volume は実ログ/provider 利用なしのため未測定。数値閾値は設定しない。
 - 届ける段階は Manager のバッチ後段。
 
@@ -55,7 +55,8 @@ C評価（novelty=false）：digest の重要事実再現は6/10、候補ラベ�
 |---|---|---|---|
 | 2026-11-21 | BACKLOG → READY | 親 Manager | AIDD-013 の未測定 C digest 評価を実装可能な範囲へ切り出し、所有範囲・依存・受入条件・確認方法を確定 |
 | 2026-11-21 | READY → IN_REVIEW | Implementer | triage/digest/store/CLI と対象テストを実装。C評価と68件の対象テストを返却 |
+| 2026-11-21 | IN_REVIEW 継続 | Implementer | 同一区切りの call_id 対応結果を既存 attempts 文字列形式で観測可能にし、対象 digest テストを追加。C view 再評価と segment 横断整合は未実施 |
 
 ## 完了判定
 
-受け入れ条件：safe events の区切り・project guard・冪等保存・CLI・C 評価器接続を実装。対象テスト68件と `./scripts/check.sh` 471件成功、独立レビュー2周目 MAJOR/BLOCKER なし、版0.2.0を確認。C は6/10、false skip 0/3・false candidate 0/1だが、Claude `single_correction` は未測定で、command-result 対応と segment 横断の評価整合も未解決のため IN_REVIEW を維持し DONE にしない。残るリスク：評価は合成コーパスに限られ、実ログ品質は不明。実データと token volume は未測定。
+受け入れ条件：safe events の区切り・project guard・冪等保存・CLI・C 評価器接続を実装。既存確認は対象テスト68件と `./scripts/check.sh` 471件成功、独立レビュー2周目 MAJOR/BLOCKER なし、版0.2.0。追加変更で同一区切りの call_id 対応結果は既存 attempts 文字列形式で観測可能になったが、C 評価器での再計測は未実施。C は6/10、false skip 0/3・false candidate 0/1。Claude `single_correction` は未測定で、segment 横断の評価整合も未解決のため IN_REVIEW を維持し DONE にしない。残るリスク：評価は合成コーパスに限られ、実ログ品質は不明。実データと token volume は未測定。
