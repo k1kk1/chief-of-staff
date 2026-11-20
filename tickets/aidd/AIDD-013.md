@@ -56,4 +56,4 @@
 
 ## 完了判定
 
-受け入れ条件：mask・unknown・recurrence・persisted-output の実装と対象テストは満たした。コーパス評価は false skip `similar_distinct_errors` が残るため未達。証拠：対象テスト52件成功、`scripts/fixtures/evaluate_triage.py` の結果。独立レビュー・false skip の仕様判断・重要事実再現数・false aggregation は未実施。テンプレート統合評価も未実施。残るリスク：候補選別で異なる通常エラーが見落とされる可能性。
+受け入れ条件：mask・unknown・recurrence・persisted-output の実装と対象テストは満たした。コーパス評価は false skip `similar_distinct_errors` が残るため未達。証拠：対象テスト54件成功、`scripts/fixtures/evaluate_triage.py` の結果。独立レビュー・false skip の仕様判断・重要事実再現数・false aggregation は未実施。テンプレート統合評価も未実施。残るリスク：候補選別で異なる通常エラーが見落とされる可能性。
