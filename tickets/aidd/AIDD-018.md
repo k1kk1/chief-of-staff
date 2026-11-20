@@ -32,14 +32,17 @@
 
 実装済み。`triage` CLI、safe event の区切り評価・digest 組立、v2→v3 加算 migration、`triage_decisions`・digest・judge job の同一トランザクション冪等保存を追加した。Claude の末尾区切りは30分無更新または同一 pane の herdr `idle`/`done` hint がある場合に限り閉じる。LLM・raw log・side file は参照しない。
 
-対象確認：`PYTHONPATH=src python3 -m unittest tests.test_digest tests.test_cli tests.test_mask_triage tests.test_store` は68件成功。独立レビューはサイズ上限修正を含む2周目で MAJOR/BLOCKER 0件。P2 共通版 `0.2.0` を確認。バッチ統合確認 `./scripts/check.sh` は471件成功。
+初回実装確認：`PYTHONPATH=src python3 -m unittest tests.test_digest tests.test_cli tests.test_mask_triage tests.test_store` は68件成功。P2 共通版 `0.2.0` を確認。
 
-C評価（novelty=false）：digest の重要事実再現は6/10、候補ラベル付き3区切りの false skip は0/3、非候補1区切りの false candidate は0/1。未再現4事実のうち3件は `repeated_harmless_output` の期待どおりの skip によるもので、digest は無いが mask 済みイベント/template 側に保持されている。残る1件の command-result 対応は現 digest 契約から観測できない。Claude `single_correction` は区切りが閉じておらず、別途未測定。詳細は AIDD-013 の C 評価記録。
+再評価・統合確認：C view 分離と同一 segment の一意 call/result 対応を加えた後、対象テスト18件成功。独立再レビュー MAJOR/BLOCKER 0件。`./scripts/check.sh` は475件成功。
+
+C評価（novelty=false）：C view を候補 digest と生成 mask/template view に分離。候補 digest は閉じた3ケースで7/7 assertion、false skip 0/3、false candidate 0/1。同一 segment・同一 call_id の一意な result 対応を評価し、曖昧な ID は unknown とする。生成 view のDB保存・再読込は未測定。Claude `single_correction` は訂正を含む末尾区切りが未閉鎖のため未測定で、segmentをまたぐ failure/correction/retry の評価も未実施。詳細は AIDD-013 の C 評価記録。
 
 ## 延期した確認
 
 - Claude `single_correction` の C digest 評価：fixture に閉鎖イベントがなく区切り未確定のため未測定。
-- command-result 対応を含む C view の評価と segment 横断の仕様整合：digest の `attempts` は同一区切り内で `call_id` 対応した結果を `[result=success|failed|unknown]` として観測できるよう更新した。segment をまたぐ対応は引き続き推定しない。C view の再評価および segment 横断の整合確認は未実施。
+- C view の永続化確認：生成 mask/template view の DB 保存・再読込は未測定。
+- segment 横断の整合：同一 segment 内の一意 call/result 対応と曖昧 ID の unknown を評価した。segmentをまたぐ failure/correction/retry の整合評価は未実施で、対応関係を推定しない。
 - 実データ評価・token volume は実ログ/provider 利用なしのため未測定。数値閾値は設定しない。
 - 届ける段階は Manager のバッチ後段。
 
@@ -55,8 +58,8 @@ C評価（novelty=false）：digest の重要事実再現は6/10、候補ラベ�
 |---|---|---|---|
 | 2026-11-21 | BACKLOG → READY | 親 Manager | AIDD-013 の未測定 C digest 評価を実装可能な範囲へ切り出し、所有範囲・依存・受入条件・確認方法を確定 |
 | 2026-11-21 | READY → IN_REVIEW | Implementer | triage/digest/store/CLI と対象テストを実装。C評価と68件の対象テストを返却 |
-| 2026-11-21 | IN_REVIEW 継続 | Implementer | 同一区切りの call_id 対応結果を既存 attempts 文字列形式で観測可能にし、対象 digest テストを追加。C view 再評価と segment 横断整合は未実施 |
+| 2026-11-21 | IN_REVIEW 継続 | Implementer | C view を分離して再評価し、候補digest 7/7、false skip 0/3・false candidate 0/1。同一segmentの一意 call/result 対応・曖昧ID unknown を評価。Claude単一区切り、segment横断、DB保存・再読込は未測定 |
 
 ## 完了判定
 
-受け入れ条件：safe events の区切り・project guard・冪等保存・CLI・C 評価器接続を実装。既存確認は対象テスト68件と `./scripts/check.sh` 471件成功、独立レビュー2周目 MAJOR/BLOCKER なし、版0.2.0。追加変更で同一区切りの call_id 対応結果は既存 attempts 文字列形式で観測可能になったが、C 評価器での再計測は未実施。C は6/10、false skip 0/3・false candidate 0/1。Claude `single_correction` は未測定で、segment 横断の評価整合も未解決のため IN_REVIEW を維持し DONE にしない。残るリスク：評価は合成コーパスに限られ、実ログ品質は不明。実データと token volume は未測定。
+受け入れ条件：safe events の区切り・project guard・冪等保存・CLI・C 評価器接続を実装。候補digest は7/7、false skip 0/3・false candidate 0/1。同一segment内の一意 call/result 対応を評価し、曖昧IDは unknown とする。独立再レビュー MAJOR/BLOCKER 0件、`./scripts/check.sh` 475件成功、版0.2.0。Claude `single_correction`、segment横断評価、生成 mask/template view のDB保存・再読込は未測定のため IN_REVIEW を維持し DONE にしない。残るリスク：評価は合成コーパスに限られ、実ログ品質は不明。実データと token volume は未測定。

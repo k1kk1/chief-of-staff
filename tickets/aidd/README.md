@@ -7,7 +7,7 @@
 
 ## 次の一手
 
-AIDD-014/015/017 は完了。AIDD-013 と AIDD-018 は IN_REVIEW を維持する。AIDD-018 で digest 生成・統合と C 評価を接続したが、重要事実再現は6/10で、Claude `single_correction` は区切り未閉鎖のため未測定、command-result 対応は現 digest 契約から観測不能。次は C view の評価分離と対応関係/segment横断の設計整合を行う。token volume と実データ評価も未測定。OD-04 は実接続前に判断し、AIDD-016 は P3 着手前に実施する。
+AIDD-014/015/017 は完了。AIDD-013 と AIDD-018 は IN_REVIEW を維持する。C の候補 digest は閉じた3ケースで7/7、false skip 0/3・false candidate 0/1。同一 segment・同一 call_id の一意な結果対応を評価し、曖昧な ID は unknown とする。次は Claude `single_correction` を閉じた区切りで再評価し、failure/correction/retry の segment 横断整合と生成 mask/template view の DB 保存・再読込を確認して完了条件を判定する。実データ・token volume は未測定。OD-04 は実接続前に判断し、AIDD-016 は P3 着手前に実施する。
 
 ## キュー
 
@@ -56,4 +56,4 @@ AIDD-014/015/017 は完了。AIDD-013 と AIDD-018 は IN_REVIEW を維持する
 | 2026-11-21 | AIDD-017 を READY 起票 | P2 template module を独立実装し AIDD-013 のテンプレート統合評価へ接続 |
 | 2026-11-21 | AIDD-017 完了、AIDD-013 は IN_REVIEW 維持 | AT-16・合成5例の A/B/template 評価と独立レビューを確認。`./scripts/check.sh` 462件成功。C digest の重要事実再現・token volume・実データ評価は未測定で、次は digest 実装・統合 |
 | 2026-11-21 | AIDD-018 READY 起票 | safe events から digest・judge job を生成する実装範囲と C 評価を切り出し、AIDD-013 の未測定項目へ接続 |
-| 2026-11-21 | AIDD-018 実装・評価結果を反映、013/018 は IN_REVIEW 維持 | C digest 6/10、false skip 0/3、false candidate 0/1。対象テスト68件・統合471件成功、独立レビュー2周目 MAJOR/BLOCKER なし。Claude single_correction と command-result/segment評価の未解決を次の一手に記録 |
+| 2026-11-21 | AIDD-013/018 の再評価・再レビュー・統合確認を反映、両者 IN_REVIEW 維持 | 候補 digest 7/7、false skip 0/3、false candidate 0/1。独立再レビュー MAJOR/BLOCKER 0件、`./scripts/check.sh` 475件成功。Claude single_correction、segment横断、生成 mask/template view のDB保存・再読込は未測定。具体的な次の一手を記録 |

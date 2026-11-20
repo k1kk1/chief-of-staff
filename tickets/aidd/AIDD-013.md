@@ -37,13 +37,13 @@
 
 バッチ統合確認（2026-11-21）：独立レビューは MAJOR/BLOCKER 0 件（修正後の再レビュー通過）。`./scripts/check.sh` は462件成功。A/B の合成評価・template 統合評価は上記のとおり。C digest の事実再現、token volume、実データ評価は未測定であり、本チケットの完了判定を保留する。
 
-C digest 評価（2026-11-21、AIDD-018 実装接続）：`PYTHONPATH=src python3 -m unittest tests.test_mask_triage` と評価器を実行。A/B の source/mask fact assertion は13/13。C は出力digestに対して検査可能な事実を評価し、2/10 の assertion を再現、10件中の未再現と digest 契約上観測不能な事実をケース別に出力した。候補ラベル付き4ケースのうち3ケースを評価対象とし（false skip 2/3: `similar_distinct_errors`, `similar_distinct_errors_shared_prefix`）、残り1件 `single_correction` は Claude の次ユーザー発話による閉鎖条件が fixture に無く未測定。`novelty` は未提供のため false とし、novelty 成立を仮定しない。候補でない `repeated_harmless_output` は正しく skip（false candidate 0/1）だがdigestが無いためC digest上の3事実は出力されない。`successful_workaround` は候補digestで3 assertions中2を確認、コマンド別の結果対応は §8.5 のdigestキーだけでは表現できず未観測として扱った。テンプレート結果は従来どおり別計測。合格閾値は設定せず、合成fixtureに限る。token volume・実データ評価は未測定。
+C digest 初回評価（2026-11-21、後段の C 評価整理で更新）：`PYTHONPATH=src python3 -m unittest tests.test_mask_triage` と評価器を実行。A/B の source/mask fact assertion は13/13。C は出力digestに対して検査可能な事実を評価し、2/10 の assertion を再現、10件中の未再現と digest 契約上観測不能な事実をケース別に出力した。候補ラベル付き4ケースのうち3ケースを評価対象とし（false skip 2/3: `similar_distinct_errors`, `similar_distinct_errors_shared_prefix`）、残り1件 `single_correction` は Claude の次ユーザー発話による閉鎖条件が fixture に無く未測定。`novelty` は未提供のため false とし、novelty 成立を仮定しない。候補でない `repeated_harmless_output` は正しく skip（false candidate 0/1）だがdigestが無いためC digest上の3事実は出力されない。`successful_workaround` は候補digestで3 assertions中2を確認、コマンド別の結果対応は §8.5 のdigestキーだけでは表現できず未観測として扱った。テンプレート結果は従来どおり別計測。合格閾値は設定せず、合成fixtureに限る。token volume・実データ評価は未測定。
 
-再調整（2026-11-21、Manager 指示）：希少な異種エラー2件の候補性を novelty の有無に依存させないため、§8.4 の暫定 `distinct_error_signatures` 重みを2から3へ変更。C 再評価は `novelty=false` で false skip 0/3、false candidate 0/1、digest 事実6/10。未再現4件中3件は反復無害出力の期待どおりの skip によるもので、事実は mask 済みイベント/template 側に保持される。残る1件は command-result 対応が現 digest 契約から観測不能。Claude `single_correction` は区切り未閉鎖で未測定。2つの異種エラーがある通常データでの誤候補可能性は未評価であり、この重みは合成例に基づく暫定値で実データへの保証ではない。
+再調整の初回結果（2026-11-21、後段の C 評価整理で更新）：希少な異種エラー2件の候補性を novelty の有無に依存させないため、§8.4 の暫定 `distinct_error_signatures` 重みを2から3へ変更。C 再評価は `novelty=false` で false skip 0/3、false candidate 0/1、digest 事実6/10。未再現4件中3件は反復無害出力の期待どおりの skip によるもので、事実は mask 済みイベント/template 側に保持される。残る1件は command-result 対応が現 digest 契約から観測不能。Claude `single_correction` は区切り未閉鎖で未測定。2つの異種エラーがある通常データでの誤候補可能性は未評価であり、この重みは合成例に基づく暫定値で実データへの保証ではない。
 
 バッチ統合確認（2026-11-21、AIDD-018 を含む）：対象テスト68件、`./scripts/check.sh` 471件成功。AIDD-018 独立レビューはサイズ上限修正後の2周目で MAJOR/BLOCKER 0件。C 評価上の残件（Claude `single_correction` 未測定、command-result 対応の観測不能、digest view と event/template view の区別・segment 横断整合）を解消していないため、本チケットは IN_REVIEW を維持する。
 
-C 評価整理（2026-11-21、segment-local result 契約を反映）：出力の C を `candidate_digest` と `generated_mask_template_views` に分離した。候補 digest の事実 assertion は digest だけで計測し、skip 例はその場で生成した mask event と template 集約 view を別々に報告して、skip を digest の欠落事実として数えない。これらのviewはメモリ上で生成した値で、DBへの保存・再読込は行っていないため永続化は未測定。digest attempts に同一 segment・同一 call_id で結合された `[result=success|failed|unknown]` がある場合のみ command/result 順序を測定し、複数 digest をまたいだ対応付けはしない。対象テスト18件成功。候補 digest は閉じた3ケースで7/7、false skip 0/3、false candidate 0/1。skip の `repeated_harmless_output` は生成 mask event view で3/3事実、生成 template view は41 occurrence を保持。Claude `single_correction` は訂正を含む末尾 segment が未閉鎖で、閉じた先行 segment は候補でないため digest 候補の有無・事実再現は未測定。生成 mask event view は3/3事実を保持するが、区切りをまたぐ failure/correction/retry を1 digest に結合した評価は行わない。実ログ・token volume は未測定。
+C 評価整理（2026-11-21、segment-local result 契約を反映）：出力の C を `candidate_digest` と `generated_mask_template_views` に分離した。候補 digest の事実 assertion は digest だけで計測し、skip 例はその場で生成した mask event と template 集約 view を別々に報告して、skip を digest の欠落事実として数えない。これらのviewはメモリ上で生成した値で、DBへの保存・再読込は行っていないため永続化は未測定。digest attempts は同一 segment・同一 call_id で一意に対応する結果を `[result=success|failed|unknown]` として評価し、曖昧な ID の対応は unknown とする。複数 digest をまたいだ対応付けはしない。対象テスト18件成功。候補 digest は閉じた3ケースで7/7、false skip 0/3、false candidate 0/1。skip の `repeated_harmless_output` は生成 mask event view で3/3事実、生成 template view は41 occurrence を保持。Claude `single_correction` は訂正を含む末尾 segment が未閉鎖で、閉じた先行 segment は候補でないため digest 候補の有無・事実再現は未測定。生成 mask event view は3/3事実を保持するが、区切りをまたぐ failure/correction/retry を1 digest に結合した評価は行わない。実ログ・token volume は未測定。
 
 独立レビュー修正：§7.2 の `tool_result` 任意キー一覧に `persisted_output_size` を追加し、非負整数のみ保持、preview の `byte_count` と分離する条件を §7.2/§8.2 で統一した（Manager からの MAJOR 指摘）。再レビュー MAJOR「通常サイズ失敗出力で recurrence 用 signature がない」は、サイズ判定前に error 行/signature を抽出し対象経路テストを追加して修正。MAJOR「similar_distinct_errors の false skip」は、Manager 判断のもと暫定 `distinct_error_signatures` signal を§8.4へ追記して実装し、合成コーパスで再評価した。独立再レビューで MAJOR/BLOCKER なし。
 
@@ -51,8 +51,9 @@ C 評価整理（2026-11-21、segment-local result 契約を反映）：出力�
 
 ## 延期した確認
 
-- Claude `single_correction` の C digest 評価：fixture の区切りが閉じないため未測定。
-- command-result の対応関係：現 digest 契約から観測できない。C view の評価を event/template view と分離し、segment 横断の整合とともに次段で整理する。
+- Claude `single_correction` の C digest 評価：fixture の訂正を含む末尾区切りが閉じないため未測定。
+- segment 横断の failure/correction/retry 整合：同一 segment 内の一意な call/result 対応は評価済み。区切りをまたいだ統合評価は未実施。
+- 生成 mask/template view の DB 保存・再読込：未測定。
 - token volume：LLM/provider 呼出しを行わない構成のため未測定。
 - 実データ評価：実ログ未使用。合成コーパス評価を実データの保証として扱わない。
 
@@ -74,4 +75,4 @@ C 評価整理（2026-11-21、segment-local result 契約を反映）：出力�
 
 ## 完了判定
 
-受け入れ条件：①巨大な1行/複数行のマスクと unknown の安全側保持、②単独 recurrence・skip ラベル評価、③persisted-output preview/サイズ分離と DD-08 非読込を確認済み。証拠：A/B event assertion 13/13、template API は5例で実行し保護対象の false aggregation 0/2。C は digest 事実6/10、候補 false skip 0/3、false candidate 0/1。3つの未再現事実は期待どおり非候補の反復出力で digest 無し・event/template 側に保持、1つは command-result 対応が現契約から観測不能。Claude `single_correction` は閉鎖条件未達で未測定。AIDD-018 の対象テスト68件、統合確認 `./scripts/check.sh` 471件成功、独立レビュー2周目 MAJOR/BLOCKER なし。C view の評価分離と対応関係/segment横断の設計整合が残るため IN_REVIEW を維持し DONE にしない。token volume・実データは未測定。残るリスク：合成結果は実ログの適合性を保証しない。
+受け入れ条件：①巨大な1行/複数行のマスクと unknown の安全側保持、②単独 recurrence・skip ラベル評価、③persisted-output preview/サイズ分離と DD-08 非読込を確認済み。証拠：A/B event assertion 13/13、template API は5例で実行し保護対象の false aggregation 0/2。C の候補 digest assertion は閉じた3ケースで7/7、false skip 0/3、false candidate 0/1。skip例は生成 mask event view が3/3事実、template view が41 occurrence を保持するがDB保存・再読込は未測定。同一 segment の一意 call/result 対応は評価し、曖昧IDは unknown とする。Claude `single_correction` と区切りをまたぐ failure/correction/retry 評価は未測定。独立再レビュー MAJOR/BLOCKER 0件、統合確認 `./scripts/check.sh` 475件成功。残条件があるため IN_REVIEW を維持し DONE にしない。token volume・実データは未測定。残るリスク：合成結果は実ログの適合性を保証しない。
