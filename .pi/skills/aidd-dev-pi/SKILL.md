@@ -10,6 +10,7 @@ description: Pi で AIDD の改善サイクルを回す Manager 用スキル —
 正とする文書
 
 - 運用のルール：`AGENTS.md`
+- 前提：開発機に aidd-dev スキル（`~/.claude/skills/aidd-dev/`）が入っている
 - 手順：`~/.claude/skills/aidd-dev/references/phases.md`（0 再開プロトコル・1 改善サイクル・2 重い確認）
 - チケットの形式と鮮度ルール：`~/.claude/skills/aidd-dev/references/ticket-format.md`
 - 役割とモデル：[roles.md](roles.md)
@@ -56,6 +57,7 @@ orca orchestration worker-start --agent pi \
 
 - 台帳とチケットの更新・区切りコミット：Manager
 - 確認コマンド（`./scripts/check.sh`）：バッチ末尾に Manager が1回実行
+- レビュー指摘の修正と再レビュー：最大2周（`AGENTS.md` 防護柵3）
 - worker の返却が `failure` や `escalation`：直す worker を `orca orchestration send` で指示 同じ原因で3回失敗したら計画を見直す
 - オーナーの判断が必要：チケットを WAITING_DIRECTOR にして「## 質問」へ書き キューの次へ進む
 

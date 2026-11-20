@@ -1,6 +1,6 @@
 # AIDD-011：Pi で AIDD を自走させる環境を作る
 
-- Status：IN_PROGRESS
+- Status：WAITING_DIRECTOR
 - Type：chore
 - 重さ：normal（通常）
 - Manager：親セッション（Claude Code）
@@ -16,8 +16,8 @@
 ## 段階
 
 - [x] 計画
-- [ ] 実施
-- [ ] レビュー
+- [x] 実施
+- [x] レビュー
 - [ ] 統合確認（対象外：コード変更なし `./scripts/check.sh` の対象外）
 
 ## 作業・検証の結果
@@ -25,6 +25,8 @@
 - Pi v1.6.0（`@earendil-works/pi-coding-agent`）を導入。
 - `~/.pi/agent/trust.json` に `/Users/kikki/orca/workspaces/ai-companion` と `/Users/kikki/src/ai-companion` を信頼済みとして登録（worker の起動時に trust の確認で止まらないため）。
 - `.pi/skills/aidd-dev-pi/`（Manager の手順・役割表・spec の雛形）・`.pi/settings.json`・`scripts/pi-manager.sh` を作成。
+
+- 簡易レビューで BLOCKER・MAJOR 0件 MINOR 3件（2件は反映 1件は記載済みのため対応不要）。
 
 ## 延期した確認
 
@@ -34,12 +36,20 @@
 
 | 指摘ID | 重要度 | 根拠・再現 | 対応 | 再レビューの結果 | 同じ原因の修正回数 |
 |---|---|---|---|---|---|
+| R1 | MINOR | SKILL.md に修正最大2周の記載なし | 1行追加 | 未実施（MINOR） | 1 |
+| R2 | MINOR | 正本がリポジトリ外のパス | 前提として明記 | 未実施（MINOR） | 1 |
+| R3 | MINOR | reviewer の読み取り専用は指示だけ | 対応不要（記載済み） | - | 0 |
 
 ## 状態の履歴
 
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-21 | → IN_PROGRESS | Manager | オーナーが Claude Code での環境づくりを指示 |
+| 2026-11-21 | IN_PROGRESS → WAITING_DIRECTOR | Manager | オーナーがログインを後回しに指示 実行確認はログイン待ち |
+
+## 質問
+
+- Pi の OpenAI Codex ログイン（`pi` を起動して `/login` または `pi auth login openai-codex`）が済んだら知らせてほしい 残る確認：モデルの存在・スキルの読み込み・worker の起動と返却
 
 ## 完了判定
 
