@@ -348,6 +348,23 @@ def build_mixed_errors() -> bytes:
     return log.bytes()
 
 
+def build_mixed_errors_shared_template_prefix() -> bytes:
+    """同じ先頭語を持ち、保護がなければ類似テンプレートになり得る別種エラー。"""
+    log = CodexLog("mixed-errors-shared-template-prefix")
+    log.session_meta()
+    log.task_started()
+    log.user_message("異なる設定エラーを調べて。")
+    first = log.tool_call("pytest")
+    log.command_execution(1, "pytest")
+    log.tool_output(first, "ERROR config E100: missing config\n")
+    second = log.tool_call("pytest")
+    log.command_execution(1, "pytest")
+    log.tool_output(second, "ERROR config E200: invalid config\n")
+    log.assistant_message("コードと原因の異なる設定エラーです。", final=True)
+    log.task_complete()
+    return log.bytes()
+
+
 def build_chitchat() -> bytes:
     """ツール呼出も訂正シグナルもない雑談。"""
     log = CodexLog("chitchat")
@@ -651,6 +668,7 @@ def all_fixtures() -> dict[str, bytes]:
         "codex_interrupted.jsonl": build_codex_interrupted(),
         "codex_long_build_success.jsonl": build_long_build_success(),
         "codex_mixed_errors.jsonl": build_mixed_errors(),
+        "codex_mixed_errors_shared_prefix.jsonl": build_mixed_errors_shared_template_prefix(),
         "codex_chitchat.jsonl": build_chitchat(),
         "claude_basic.jsonl": build_claude_basic(),
         "claude_basic_append.jsonl": build_claude_basic_append(),

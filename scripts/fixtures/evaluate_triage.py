@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -104,8 +105,13 @@ def _template_result(events: list[dict], masked: list[dict], expected_signatures
         if source["kind"] == "tool_result"
     ]
     templates = aggregate_tool_results(payloads)
+    without_signature = aggregate_tool_results([
+        {key: value for key, value in payload.items() if key != "error_signature"}
+        for payload in payloads
+    ])
     signature_templates: dict[str, list[str]] = {signature: [] for signature in expected_signatures}
     merged: list[dict] = []
+    unprotected_merged: list[dict] = []
     for row in templates:
         variants = row["protected_variants"]
         matched = [signature for signature in expected_signatures
@@ -114,6 +120,18 @@ def _template_result(events: list[dict], masked: list[dict], expected_signatures
             signature_templates[signature].append(row["template_id"])
         if len(matched) > 1:
             merged.append({"template_id": row["template_id"], "error_signatures": matched})
+    source_signature_counts = {
+        signature: sum(1 for payload in payloads
+                       if re.search(rf"\b{re.escape(signature)}\b", payload.get("body", "")))
+        for signature in expected_signatures
+    }
+    if (expected_signatures and all(source_signature_counts.values()) and len(without_signature) == 1
+            and without_signature[0]["occurrences"] >= sum(source_signature_counts.values())):
+        unprotected_merged.append({
+            "template_id": without_signature[0]["template_id"],
+            "error_signatures": expected_signatures,
+            "occurrences": without_signature[0]["occurrences"],
+        })
     missing = [signature for signature, ids in signature_templates.items() if not ids]
     return {
         "status": "executed",
@@ -123,6 +141,10 @@ def _template_result(events: list[dict], masked: list[dict], expected_signatures
         "expected_error_signatures": signature_templates,
         "unobserved_error_signatures": missing,
         "merged_expected_error_signatures": merged,
+        "without_error_signature_control": {
+            "status": "diagnostic_control",
+            "merged_expected_error_signatures": unprotected_merged,
+        },
     }
 
 

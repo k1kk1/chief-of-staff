@@ -161,6 +161,9 @@ class TriageTest(unittest.TestCase):
         self.assertEqual(len(errors["expected_error_signatures"]["E200"]), 1)
         self.assertNotEqual(errors["expected_error_signatures"]["E100"],
                             errors["expected_error_signatures"]["E200"])
+        shared = cases["similar_distinct_errors_shared_prefix"]["template_integration"]
+        self.assertEqual(shared["merged_expected_error_signatures"], [])
+        self.assertEqual(len(shared["without_error_signature_control"]["merged_expected_error_signatures"]), 1)
 
     def test_fact_assertions_reject_wrong_order_speaker_and_call_pairing(self):
         from scripts.fixtures.evaluate_triage import _assert_fact

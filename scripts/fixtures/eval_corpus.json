@@ -75,6 +75,24 @@
       "rationale": "Similar error lines carry different codes and meanings; template aggregation must not merge them."
     },
     {
+      "id": "similar_distinct_errors_shared_prefix",
+      "fixture": "tests/fixtures/codex_mixed_errors_shared_prefix.jsonl",
+      "source_lines": [6, 9],
+      "label_source": "synthetic generator build_mixed_errors_shared_template_prefix; labels follow the source records",
+      "expected": {
+        "class": "distinct_similar_errors_shared_template_prefix",
+        "error_signatures": ["E100", "E200"],
+        "must_remain_separate": true,
+        "triage_candidate": true,
+        "must_preserve": ["E100", "missing config", "E200", "invalid config"]
+      },
+      "fact_assertions": {
+        "E100 missing config": {"type": "error_line_contains", "needles": ["E100", "missing config"]},
+        "E200 invalid config": {"type": "error_line_contains", "needles": ["E200", "invalid config"]}
+      },
+      "rationale": "The first two words and line widths match, and raw text similarity exceeds 0.5; protected error signatures must keep the templates separate."
+    },
+    {
       "id": "successful_workaround",
       "fixture": "tests/fixtures/codex_fix_after_error.jsonl",
       "source_lines": [6, 8, 9, 10, 12],
