@@ -86,12 +86,12 @@ class TriageTest(unittest.TestCase):
         self.assertFalse(result["candidate"])  # recurrence weight alone remains below score 3
         self.assertIn("recurrence", result["reasons"])
 
-    def test_distinct_error_signatures_combine_with_novelty(self):
+    def test_distinct_error_signatures_are_candidates_without_novelty(self):
         events = [
             {"kind": "tool_result", "payload": {"outcome": "failed", "error_signature": "ERROR E100"}},
             {"kind": "tool_result", "payload": {"outcome": "failed", "error_signature": "ERROR E200"}},
         ]
-        result = evaluate_segment(events, novelty=True)
+        result = evaluate_segment(events, novelty=False)
         self.assertTrue(result["candidate"])
         self.assertEqual(result["score"], 3)
         self.assertIn("distinct_error_signatures", result["reasons"])
@@ -142,9 +142,8 @@ class TriageTest(unittest.TestCase):
         from scripts.fixtures.evaluate_triage import evaluate
 
         report = evaluate()
-        self.assertEqual(report["false_skip"]["count"], 2)
-        self.assertEqual(set(report["false_skip"]["case_ids"]),
-                         {"similar_distinct_errors", "similar_distinct_errors_shared_prefix"})
+        self.assertEqual(report["false_skip"]["count"], 0)
+        self.assertEqual(report["false_skip"]["case_ids"], [])
         self.assertEqual(report["false_candidate"]["count"], 0)
         self.assertEqual(report["false_candidate"]["non_candidate_case_denominator"], 1)
         self.assertEqual(report["false_aggregation"]["status"], "measured")
@@ -154,6 +153,8 @@ class TriageTest(unittest.TestCase):
                          "partially_measured")
         self.assertEqual(report["false_skip"]["candidate_cases_expected"], 4)
         self.assertEqual(report["false_skip"]["candidate_case_denominator"], 3)
+        self.assertEqual(report["important_fact_reproduction"]["C_mask_template_triage"]["recovered"], 6)
+        self.assertFalse(report["novelty"]["assumed_novel"])
         cases = {case["id"]: case for case in report["cases"]}
         for case in cases.values():
             facts = case["important_fact_reproduction"]

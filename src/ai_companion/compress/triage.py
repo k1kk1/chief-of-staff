@@ -61,7 +61,9 @@ def evaluate_segment(
     distinct_signatures = set(signatures)
     if len(distinct_signatures) >= 2:
         reasons.append("distinct_error_signatures")
-        score += 2
+        # Provisional corpus-tuned signal: two different failures are enough
+        # to retain the segment even when novelty search is unavailable.
+        score += 3
 
     error_lines = []
     for result in results:

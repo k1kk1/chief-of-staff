@@ -1,10 +1,10 @@
 # ai-companion 詳細設計書
 
 > **文書ID**：AC-DD-001  
-> **版**：v1.2（詳細設計・提案版）
+> **版**：v1.3（詳細設計・提案版）
 > **作成日**：2026-11-19  
-> **更新日**：2026-11-20
-> **変更の要約**：v1.1 の P0 確認と独立レビュー反映を維持し、AIDD-013〜015 によりマスク/Triage/persisted-output、review job と skill_patch 契約、review/provider/config の境界を具体化 OD-04 は未決のまま `none`/`fake` のみを定義   ファイル名は参照維持のため -v1.0.md のまま（中身の版は v1.2）
+> **更新日**：2026-11-21
+> **変更の要約**：v1.2 の P0 確認と独立レビュー反映を維持し、AIDD-013〜015 のマスク/Triage/persisted-output、review job と skill_patch 契約、review/provider/config 境界を具体化。合成コーパス評価を受けて §8.4 の異種エラーシグナルを暫定調整。OD-04 は未決のまま `none`/`fake` のみを定義。ファイル名は参照維持のため -v1.0.md のまま（中身の版は v1.3）
 > **上位文書**：`ai-companion-requirements-v1.3.md`（資料全体の最上位）→ `ai-companion-basic-design-v1.0.md` → `ai-companion-design-rationale-v1.3.md`（付録Aの内容の正本）  
 > **決定区分**：技術選定はオーナー一任（2026-11-19）により Manager が選定 それ以外の数値・形式・規則は**設計提案** P0 の実機検証と各フェーズの受け入れテストで確定  
 > **表記**：「確認済み」は 2026-11-19 に開発機（macOS）で確認した事実 「要検証」は未確認または推定のため確定仕様として扱わない
@@ -1011,14 +1011,14 @@ Claude Code（`type`）
 | `fatal_error` | `error_lines` に `fatal`・`panic`・`Traceback` など | 2 | する |
 | `final_success` | 失敗を含む区切りが成功で終わる | 2 | しない |
 | `recurrence` | 同じ `error_signature` が他のセッションに2回以上 | 2 | しない |
-| `distinct_error_signatures` | 同じ区切り内に異なる `error_signature` が2種類以上 | 2 | しない |
+| `distinct_error_signatures` | 同じ区切り内に異なる `error_signature` が2種類以上 | 3* | しない |
 | `novelty` | FTS で類似の既存知識が見つからない | 1 | しない |
 | `impact` | 編集系ツールの呼出が5回以上 | 1 | しない |
 
 判定
 
 - `recurrence` は異なるセッションで同一 `error_signature` が2回以上確認されたとき成立する（対象区切り自身を含めない）。1回だけの出現は recurrence と数えないが、それを理由に候補を強制 skip する規則は置かない。
-- `distinct_error_signatures` は同一区切りに異なるエラー署名が2種類以上ある場合に成立する。通常エラーも複数の異なる署名があり、novelty がある場合は候補化する（合成コーパス `similar_distinct_errors` を根拠にした暫定ルール）。
+- `distinct_error_signatures` は同一区切りに異なるエラー署名が2種類以上ある場合に成立する。重み3により novelty 検索が未提供でも候補になる（*合成コーパスの2例で C digest の false skip が再現したための暫定調整）。実ログでの適合性・誤候補率は未評価であり、実データの保証として扱わない。
 - 合計が 3 以上 または 保護シグナルを1つ以上含む → digest を作成し `judge` ジョブへ。保護対象（明示訂正・失敗後の成功解決・fatal error）は頻度が単独/低頻度でも候補化する。反復回数だけでこれらを落とさない。
 - それ以外 → `triage_reasons` に `skipped` と理由を記録して終了（イベントは残す 再評価可能）
 - 雑談のみの区切り（ツールの呼出なし かつ シグナルなし）→ skip（AT-07）

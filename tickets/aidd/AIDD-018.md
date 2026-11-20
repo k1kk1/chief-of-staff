@@ -32,7 +32,7 @@
 
 実装済み。`triage` CLI、safe event の区切り評価・digest 組立、v2→v3 加算 migration、`triage_decisions`・digest・judge job の同一トランザクション冪等保存を追加した。Claude の末尾区切りは30分無更新または同一 pane の herdr `idle`/`done` hint がある場合に限り閉じる。LLM・raw log・side file は参照しない。
 
-対象確認：`PYTHONPATH=src python3 -m unittest tests.test_digest tests.test_cli tests.test_store`（48 tests OK）。全対象コマンドでは `tests.test_mask_triage` の evaluator 期待値との差で1件失敗（novelty 未提供の2ケースを誤スキップとして計上する仕様更新を反映中、評価担当へ連絡済み）。C コーパス評価・フルテスト・統合確認は後段。
+対象確認：digest 上限の回帰を含む `tests.test_digest` は7件成功。C評価で novelty 未提供時の異種エラー2例が候補落ちしたため、Manager の追加指示で暫定スコアを再調整し、詳細設計 §8.4 と AIDD-013 の証跡を同期した。C再評価は novelty=false で false skip 0/3・false candidate 0/1・digest事実6/10。AIDD-013「再調整」へ根拠と制約を記録。フルテスト・統合確認は後段。
 
 ## 延期した確認
 

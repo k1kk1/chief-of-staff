@@ -39,6 +39,8 @@
 
 C digest 評価（2026-11-21、AIDD-018 実装接続）：`PYTHONPATH=src python3 -m unittest tests.test_mask_triage` と評価器を実行。A/B の source/mask fact assertion は13/13。C は出力digestに対して検査可能な事実を評価し、2/10 の assertion を再現、10件中の未再現と digest 契約上観測不能な事実をケース別に出力した。候補ラベル付き4ケースのうち3ケースを評価対象とし（false skip 2/3: `similar_distinct_errors`, `similar_distinct_errors_shared_prefix`）、残り1件 `single_correction` は Claude の次ユーザー発話による閉鎖条件が fixture に無く未測定。`novelty` は未提供のため false とし、novelty 成立を仮定しない。候補でない `repeated_harmless_output` は正しく skip（false candidate 0/1）だがdigestが無いためC digest上の3事実は出力されない。`successful_workaround` は候補digestで3 assertions中2を確認、コマンド別の結果対応は §8.5 のdigestキーだけでは表現できず未観測として扱った。テンプレート結果は従来どおり別計測。合格閾値は設定せず、合成fixtureに限る。token volume・実データ評価は未測定。
 
+再調整（2026-11-21、Manager 指示）：希少な異種エラー2件の候補性を novelty の有無に依存させないため、§8.4 の暫定 `distinct_error_signatures` 重みを2から3へ変更。合成評価で `novelty=false` のまま false skip は0/3、false candidate は0/1、C digest は6/10を再現。`single_correction` は区切り未閉鎖のため未測定のまま。2つの異種エラーがある通常データでの誤候補可能性は未評価であり、この重みは合成例に基づく暫定値で実データへの保証ではない。
+
 独立レビュー修正：§7.2 の `tool_result` 任意キー一覧に `persisted_output_size` を追加し、非負整数のみ保持、preview の `byte_count` と分離する条件を §7.2/§8.2 で統一した（Manager からの MAJOR 指摘）。再レビュー MAJOR「通常サイズ失敗出力で recurrence 用 signature がない」は、サイズ判定前に error 行/signature を抽出し対象経路テストを追加して修正。MAJOR「similar_distinct_errors の false skip」は、Manager 判断のもと暫定 `distinct_error_signatures` signal を§8.4へ追記して実装し、合成コーパスで再評価した。独立再レビューで MAJOR/BLOCKER なし。
 
 状態遷移：2026-11-20 BACKLOG → IN_PROGRESS → IN_REVIEW（親 Manager 委任・設計同期返却・実装と対象評価返却）。`distinct_error_signatures` は合成4例だけの暫定根拠で、実データ評価は未実施。
@@ -55,7 +57,7 @@ C digest 評価（2026-11-21、AIDD-018 実装接続）：`PYTHONPATH=src python
 |---|---|---|---|---|---|
 | m11/m17 | MAJOR（初回） | `persistedOutputSize` の safe_payload 許可キー欠落 | `persisted_output_size` を optional payload 契約に追加し preview byte 数と分離 | Manager 報告：再レビューで重大指摘なし | 1 |
 | m11 recurrence | MAJOR（再レビュー） | 通常サイズの failed 本文で `mask_tool_result` が早期 return し `error_signature` がなく、triage が recurrence を数えられない | サイズ判定前に error 行/signature を付与。mask → triage の実経路テストを追加 | 独立再レビューで MAJOR/BLOCKER なし | 1 |
-| corpus skip | MAJOR（再レビュー） | `similar_distinct_errors` が期待候補なのに skip | Manager 判断で `distinct_error_signatures`（異なる署名2種類以上、重み2、非保護）を§8.4へ追記し実装。noveltyと合わせてスコア3 | 合成4例で再評価：false skip 0。独立再レビューで MAJOR/BLOCKER なし | 1 |
+| corpus skip | MAJOR（再レビュー） | `similar_distinct_errors` が期待候補なのに skip | 当初 `distinct_error_signatures`（異なる署名2種類以上、重み2）を採用。C digest 評価では novelty 未提供のため再度 skip となり、Manager 指示で重み3へ暫定調整 | 合成5例で novelty=false 再評価：false skip 0/3、false candidate 0/1、C digest 6/10。実データ評価は未実施 | 2 |
 | A/B + template corpus | MAJOR/BLOCKER なし | A/B 13 assertion と5例の template 統合評価 | template 保護を含む合成5例を評価し、A/B 13/13、false aggregation 0/2 を確認 | 修正後の独立再レビュー通過。`./scripts/check.sh` 462件成功 | 0 |
 
 ## 状態の履歴
