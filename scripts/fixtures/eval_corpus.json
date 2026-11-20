@@ -11,7 +11,7 @@
   "conditions": [
     {"id": "A", "name": "uncompressed", "input": "complete source fixture"},
     {"id": "B", "name": "mask_only", "input": "same fixture after observation masking"},
-    {"id": "C", "name": "mask_template_triage", "input": "same fixture after masking, template aggregation, and triage"}
+    {"id": "C", "name": "mask_template_triage", "input": "same fixture with masking and triage; template aggregation uses original tool_result bodies per detailed design §8.3"}
   ],
   "cases": [
     {

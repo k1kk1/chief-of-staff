@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from ai_companion.adapters.claude_code import ClaudeCodeAdapter
 from ai_companion.adapters.codex import CodexAdapter
 from ai_companion.compress.mask import mask_tool_result
+from ai_companion.compress.template import aggregate_tool_results
 from ai_companion.compress.triage import evaluate_segment
 from ai_companion.normalize.events import Line
 
@@ -93,11 +94,44 @@ def _fact_result(assertions: dict[str, dict], events: list[dict]) -> dict:
     return {"recovered": len(recovered), "total": len(assertions), "missing": missing}
 
 
+def _template_result(events: list[dict], masked: list[dict], expected_signatures: list[str]) -> dict:
+    # §8.3 templates raw tool-result lines; masking output is evaluated independently.
+    # Carry only the mask-derived error signature onto the original payload.
+    payloads = [
+        {**source["payload"], **({"error_signature": view["payload"]["error_signature"]}
+                                if "error_signature" in view["payload"] else {})}
+        for source, view in zip(events, masked)
+        if source["kind"] == "tool_result"
+    ]
+    templates = aggregate_tool_results(payloads)
+    signature_templates: dict[str, list[str]] = {signature: [] for signature in expected_signatures}
+    merged: list[dict] = []
+    for row in templates:
+        variants = row["protected_variants"]
+        matched = [signature for signature in expected_signatures
+                   if any(v.startswith("error_signature:") and signature in v for v in variants)]
+        for signature in matched:
+            signature_templates[signature].append(row["template_id"])
+        if len(matched) > 1:
+            merged.append({"template_id": row["template_id"], "error_signatures": matched})
+    missing = [signature for signature, ids in signature_templates.items() if not ids]
+    return {
+        "status": "executed",
+        "aggregation_input": "original tool_result body per detailed design §8.3; mask-derived error_signature",
+        "template_count": len(templates),
+        "occurrences": sum(row["occurrences"] for row in templates),
+        "expected_error_signatures": signature_templates,
+        "unobserved_error_signatures": missing,
+        "merged_expected_error_signatures": merged,
+    }
+
+
 def evaluate() -> dict:
     corpus = json.loads((ROOT / "scripts/fixtures/eval_corpus.json").read_text(encoding="utf-8"))
     rows = []
     false_skip: list[str] = []
     false_candidate: list[str] = []
+    false_aggregation: list[dict] = []
     for case in corpus["cases"]:
         events = _events(ROOT / case["fixture"])
         masked = _mask(events)
@@ -108,13 +142,19 @@ def evaluate() -> dict:
         if expected is False and triage["candidate"]:
             false_candidate.append(case["id"])
         assertions = case.get("fact_assertions", {})
+        expected_signatures = case.get("expected", {}).get("error_signatures", [])
+        templates = _template_result(events, masked, expected_signatures)
+        if templates["merged_expected_error_signatures"]:
+            false_aggregation.append({"case_id": case["id"],
+                                      "merged": templates["merged_expected_error_signatures"]})
         rows.append({
             "id": case["id"],
             "important_fact_reproduction": {
                 "A_uncompressed": _fact_result(assertions, events),
                 "B_mask_only": _fact_result(assertions, masked),
-                "C_mask_template_triage": {"status": "unmeasured", "reason": "template/digest output not implemented"},
+                "C_mask_template_triage": {"status": "unmeasured", "reason": "digest assembly is not implemented"},
             },
+            "template_integration": templates,
             "triage": {"expected_candidate": expected, "actual_candidate": triage["candidate"],
                        "reasons": triage["reasons"]},
         })
@@ -126,8 +166,12 @@ def evaluate() -> dict:
                                         "C_mask_template_triage": "unmeasured"},
         "false_skip": {"count": len(false_skip), "case_ids": false_skip},
         "false_candidate": {"count": len(false_candidate), "case_ids": false_candidate},
-        "false_aggregation": {"status": "unmeasured", "reason": "template aggregation is not implemented"},
-        "template_integration": {"status": "unmeasured", "reason": "no template/digest production module"},
+        "false_aggregation": {"status": "measured", "count": len(false_aggregation),
+                              "case_ids": [entry["case_id"] for entry in false_aggregation],
+                              "details": false_aggregation,
+                              "oracle_scope": "cases with expected.error_signatures only"},
+        "template_integration": {"status": "executed", "api": "aggregate_tool_results",
+                                 "case_count": len(rows)},
         "reacquisition": {"status": "not_applicable", "reason": "no source fetch is performed by these fixtures"},
         "token_volume": {"status": "unmeasured", "reason": "no LLM/provider calls in deterministic evaluation"},
         "acceptance_thresholds": corpus.get("acceptance_thresholds"),

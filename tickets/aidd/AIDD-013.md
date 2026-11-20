@@ -31,9 +31,9 @@
 
 詳細設計 §7.2・§8.2・§8.4・§13.2 に沿って deterministic な mask/Triage 処理を実装した。1行/複数行を同じ OR 上限で判定し、unknown は本文と ref を保ち、failed でエラー行がない場合は先頭行を残す。通常サイズを含め error 行と signature を抽出し、recurrence は対象区切り外の同一 signature が2セッション以上の場合だけ加点する。単独訂正は保護候補とする。Claude の persisted-output は本文中の preview を処理し、非負整数の `persistedOutputSize` を別キーへ保持する。側ファイルは読まない。parser_version を `claude_code-2` に更新。
 
-検証：`PYTHONPATH=src python3 -m unittest tests.test_mask_triage tests.test_adapter_claude` は56件成功。`PYTHONPATH=src python3 scripts/fixtures/evaluate_triage.py` は合成4例の期待ラベルと全件一致、false candidate 0、false skip 0。novelty は空の知識ストアとして true。`distinct_error_signatures` は Manager 判断で暫定採用し、異なる error signature 2種類以上を重み2とした。実データでの評価は未実施であり、実測に基づく保証ではない。重要事実再現数・false aggregation はテンプレート処理が未実装のため未測定。
+検証：`PYTHONPATH=src python3 -m unittest tests.test_mask_triage tests.test_adapter_claude` は56件成功。`PYTHONPATH=src python3 scripts/fixtures/evaluate_triage.py` は合成4例の期待ラベルと全件一致、false candidate 0、false skip 0。novelty は空の知識ストアとして true。`distinct_error_signatures` は Manager 判断で暫定採用し、異なる error signature 2種類以上を重み2とした。実データでの評価は未実施であり、実測に基づく保証ではない。
 
-追加評価（2026-11-21）：初回の文字列包含評価は話者・順序・call/result の対応を検証していなかったため破棄。イベント assertion に改め、user_message の訂正、call_id で対応した command/outcome 順序、最終 outcome、同一 error line 内の code/意味、反復行数を確認した。合成4例の11 assertion は A（無圧縮イベント）/B（mask後イベント）とも11/11を再現。意味の逆転、assistant のみの訂正文、command と result の不一致を負例テストで拒否。false skip 0/3、false candidate 0/1。C（mask＋template＋triage）の事実再現数、false aggregation、テンプレート統合はテンプレート/digest 生成モジュールが未実装のため未測定。再取得は fixture 実行上発生せず非該当、LLM/provider 呼出しがないため token volume も未測定。実ログは読んでいない。数値は合成コーパス上の確認に限られ、閾値は設定していない。
+追加評価（2026-11-21）：初回の文字列包含評価は話者・順序・call/result の対応を検証していなかったため破棄。イベント assertion に改め、user_message の訂正、call_id で対応した command/outcome 順序、最終 outcome、同一 error line 内の code/意味、反復行数を確認した。合成4例の11 assertion は A（無圧縮イベント）/B（mask後イベント）とも11/11を再現。意味の逆転、assistant のみの訂正文、command と result の不一致を負例テストで拒否。false skip 0/3、false candidate 0/1。今回 `aggregate_tool_results` を4例全ての実 payload に呼び出し、§8.3 に従いテンプレートは元本文、triage は mask 後イベントで評価。`similar_distinct_errors` の E100/E200 は別 template ID となり false aggregation 0/1。残る3例を含む4/4で API 呼出しが完了したことを確認。合成反復例は41 occurrence（反復40行と別の `OK` 行）を2 templates に集約。C の digest 事実再現は digest 組立がないため未測定。再取得は fixture 実行上発生せず非該当、LLM/provider 呼出しがないため token volume も未測定。実ログは読んでいない。数値は合成コーパス上の確認に限られ、閾値は設定していない。
 
 独立レビュー修正：§7.2 の `tool_result` 任意キー一覧に `persisted_output_size` を追加し、非負整数のみ保持、preview の `byte_count` と分離する条件を §7.2/§8.2 で統一した（Manager からの MAJOR 指摘）。再レビュー MAJOR「通常サイズ失敗出力で recurrence 用 signature がない」は、サイズ判定前に error 行/signature を抽出し対象経路テストを追加して修正。MAJOR「similar_distinct_errors の false skip」は、Manager 判断のもと暫定 `distinct_error_signatures` signal を§8.4へ追記して実装し、合成コーパスで再評価した。独立再レビューで MAJOR/BLOCKER なし。
 
@@ -60,4 +60,4 @@
 
 ## 完了判定
 
-受け入れ条件：通常サイズ失敗出力の error signature・recurrence 実経路を含む対象テストと合成コーパスの候補ラベル評価は一致。証拠：旧対象テスト56件成功、今回の `tests.test_mask_triage` 16件成功。合成コーパスで A/B のイベント assertion は11/11、false candidate/skip とも0。独立レビュー MAJOR/BLOCKER なし、統合確認 `./scripts/check.sh` は453件成功（今回変更前）。C条件のテンプレート統合・重要事実再現・false aggregation と実データ評価は未検証。DONE 判定は保留。残るリスク：新 signal は合成4例を根拠にした暫定ルールで、実ログでの適合性は未確認。
+受け入れ条件：通常サイズ失敗出力の error signature・recurrence 実経路を含む対象テストと合成コーパスの候補ラベル評価は一致。証拠：今回の対象テストは未実行。合成コーパスで A/B のイベント assertion は11/11、false candidate/skip とも0。template API は4例全てで実行し、ラベル付き distinct error の false aggregation は0/1。独立レビュー MAJOR/BLOCKER なし、統合確認 `./scripts/check.sh` は453件成功（今回変更前）。C条件の digest 重要事実再現と実データ評価は未検証。DONE 判定は保留。残るリスク：新 signal と template 評価は合成コーパスだけを根拠とし、実ログでの適合性は未確認。

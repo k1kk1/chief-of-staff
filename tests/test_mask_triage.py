@@ -144,13 +144,23 @@ class TriageTest(unittest.TestCase):
         report = evaluate()
         self.assertEqual(report["false_skip"]["count"], 0)
         self.assertEqual(report["false_candidate"]["count"], 0)
-        self.assertEqual(report["false_aggregation"]["status"], "unmeasured")
+        self.assertEqual(report["false_aggregation"]["status"], "measured")
+        self.assertEqual(report["false_aggregation"]["count"], 0)
+        self.assertEqual(report["template_integration"]["status"], "executed")
         cases = {case["id"]: case for case in report["cases"]}
         for case in cases.values():
             facts = case["important_fact_reproduction"]
             self.assertEqual(facts["A_uncompressed"]["recovered"], facts["A_uncompressed"]["total"])
             self.assertEqual(facts["B_mask_only"]["recovered"], facts["B_mask_only"]["total"])
             self.assertEqual(facts["C_mask_template_triage"]["status"], "unmeasured")
+            self.assertEqual(case["template_integration"]["status"], "executed")
+        harmless = cases["repeated_harmless_output"]["template_integration"]
+        self.assertEqual(harmless["occurrences"], 41)
+        errors = cases["similar_distinct_errors"]["template_integration"]
+        self.assertEqual(len(errors["expected_error_signatures"]["E100"]), 1)
+        self.assertEqual(len(errors["expected_error_signatures"]["E200"]), 1)
+        self.assertNotEqual(errors["expected_error_signatures"]["E100"],
+                            errors["expected_error_signatures"]["E200"])
 
     def test_fact_assertions_reject_wrong_order_speaker_and_call_pairing(self):
         from scripts.fixtures.evaluate_triage import _assert_fact
