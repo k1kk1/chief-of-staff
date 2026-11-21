@@ -86,7 +86,7 @@
 - Pi で開発する場合（2026-11-21）：Manager は `scripts/pi-manager.sh` で起動し `.pi/skills/aidd-dev-pi` に従う 4役は Orca の worker（`--agent pi`）として起動 承認ゲートは置かない（オーナー判断）
 - 文章のスタイル（2026-11-21 オーナー指示）：1つの文書に1つのスタイルだけを適用し 混在は禁止
   - 拾い読みされる資料（チケット・台帳・報告・README・仕様・説明HTML）：`doc-content-writing`
-  - 通読される文章（記事・章・解説文）：japanese-tech-writing と cognitive-rhythm-writing を蒸留した規範（作成予定 名前は未確定）
+  - 通読される文章（記事・章・解説文）：`japanese-prose-writing`（japanese-tech-writing と cognitive-rhythm-writing の蒸留 正本は `~/src/agent-skills`）
   - SKILL.md の作成・改訂：skill-context-optimizer
   - `work-brief` は文章のスタイルではなく 作業の着手前の4要素の整理と完了時の照合に使用
 
