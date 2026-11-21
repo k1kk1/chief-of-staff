@@ -87,6 +87,7 @@
 - 文章のスタイル（2026-11-21 オーナー指示）：1つの文書に1つのスタイルだけを適用し 混在は禁止
   - 拾い読みされる資料（チケット・台帳・報告・README・仕様・説明HTML）：`doc-content-writing`
   - 通読される文章（記事・章・解説文）：`japanese-prose-writing`（japanese-tech-writing と cognitive-rhythm-writing の蒸留 正本は `~/src/agent-skills`）
+  - 会話の返答・完了報告：`doc-content-writing`
   - SKILL.md の作成・改訂：skill-context-optimizer
   - `work-brief` は文章のスタイルではなく 作業の着手前の4要素の整理と完了時の照合に使用
 
