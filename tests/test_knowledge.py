@@ -4,6 +4,8 @@ from pathlib import Path
 import helpers  # noqa
 from ai_companion.store import db, migrate
 from ai_companion.store.knowledge import publish_proposal, delete, rollback
+from ai_companion.normalize.redact import Redactor
+REDACTOR = Redactor(b"test-key-for-knowledge-redaction")
 
 class KnowledgeTest(unittest.TestCase):
     def setUp(self):
@@ -17,14 +19,34 @@ class KnowledgeTest(unittest.TestCase):
         c.execute("INSERT INTO knowledge_proposals VALUES('pr',1,'memory',NULL,NULL,'p','summary','fact','{\"digest_id\":\"d\"}','[]','draft','now')")
 
     def test_publish_and_restore_as_new_version(self):
-        self.assertEqual(publish_proposal(self.conn,'pr'), 'approved')
+        self.assertEqual(publish_proposal(self.conn,'pr',redactor=REDACTOR), 'approved')
         self.assertEqual(self.conn.execute("SELECT statement FROM memory_entries WHERE status='published'").fetchone()[0], 'fact')
         delete(self.conn,'pr',actor='user',reason='wrong')
         self.assertEqual(self.conn.execute('SELECT count(*) FROM knowledge_tombstones').fetchone()[0],1)
+        self.assertEqual(self.conn.execute("SELECT state FROM projections WHERE target_id='p|all'").fetchone()[0], 'planned')
+
+    def test_rollback_creates_version_provenance_and_projection(self):
+        self.conn.execute("INSERT INTO memory_entries VALUES('m',1,'p','old','superseded','now')")
+        self.conn.execute("INSERT INTO memory_entries VALUES('m',2,'p','current','published','now')")
+        self.conn.execute("INSERT INTO provenance VALUES('m',1,'d','candidate')")
+        rollback(self.conn,'m',1,actor='user',reason='restore')
+        self.assertEqual(self.conn.execute("SELECT statement FROM memory_entries WHERE memory_id='m' AND status='published'").fetchone()[0], 'old')
+        self.assertEqual(self.conn.execute("SELECT evidence_kind FROM provenance WHERE knowledge_id='m' AND version=3").fetchone()[0], 'rollback:candidate')
+        self.assertEqual(self.conn.execute("SELECT state FROM projections WHERE target_id='p|all'").fetchone()[0], 'planned')
 
     def test_publish_failure_is_atomic(self):
         self.conn.execute("UPDATE knowledge_proposals SET evidence_json='{}' WHERE proposal_id='pr'")
-        self.assertEqual(publish_proposal(self.conn,'pr'), 'rejected')
+        self.assertEqual(publish_proposal(self.conn,'pr',redactor=REDACTOR), 'rejected')
+        self.assertEqual(self.conn.execute('SELECT count(*) FROM memory_entries').fetchone()[0],0)
+
+    def test_global_scope_cannot_bypass_project_evidence(self):
+        self.conn.execute("UPDATE knowledge_proposals SET scope='global' WHERE proposal_id='pr'")
+        self.conn.execute("UPDATE digests SET project_id=NULL WHERE digest_id='d'")
+        self.assertEqual(publish_proposal(self.conn,'pr',redactor=REDACTOR), 'rejected')
+
+    def test_secret_candidate_is_not_published(self):
+        self.conn.execute("UPDATE knowledge_proposals SET candidate_text='token=secretvalue123' WHERE proposal_id='pr'")
+        self.assertEqual(publish_proposal(self.conn,'pr',redactor=REDACTOR), 'rejected')
         self.assertEqual(self.conn.execute('SELECT count(*) FROM memory_entries').fetchone()[0],0)
 
 if __name__ == '__main__': unittest.main()

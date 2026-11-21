@@ -15,6 +15,7 @@ from .review.skill_patch import SkillPatchBaseUnavailable, SkillPatchInputTooLar
 from .store.db import connect
 from .store.review_jobs import (
     ReviewJob,
+    CandidateSensitiveData,
     claim_review_job,
     fail_review_job,
     finish_review_job,
@@ -77,6 +78,7 @@ def process_next_review(
     persist: Callable[[sqlite3.Connection, ReviewJob, T], None],
     *,
     nice: int,
+    redactor=None,
     lease_seconds: int = 600,
     heartbeat_seconds: float = 60,
 ) -> ReviewResult:
@@ -131,10 +133,14 @@ def process_next_review(
         if lease_lost.is_set():
             return ReviewResult(state="lease_lost", raw_text=raw, job_id=job.job_id)
         with closing(connect(db_path, create=False)) as conn:
-            finished = finish_review_job(conn, job, lambda tx: persist(tx, job, value))
+            finished = finish_review_job(conn, job, lambda tx: persist(tx, job, value), redactor=redactor)
         if not finished:
             return ReviewResult(state="lease_lost", raw_text=raw, job_id=job.job_id)
         return ReviewResult(state="completed", raw_text=raw, value=value, job_id=job.job_id)
+    except CandidateSensitiveData as exc:
+        with closing(connect(db_path, create=False)) as conn:
+            quarantined = quarantine_review_job(conn, job, error_code=type(exc).__name__)
+        return ReviewResult(state="quarantined" if quarantined else "lease_lost", job_id=job.job_id)
     except SkillPatchBaseUnavailable as exc:
         with closing(connect(db_path, create=False)) as conn:
             state = fail_review_job(conn, job, error_code=type(exc).__name__)

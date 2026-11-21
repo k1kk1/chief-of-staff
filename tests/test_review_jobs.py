@@ -21,8 +21,11 @@ from ai_companion.review.skill_patch import (
 )
 from ai_companion.store import db
 from ai_companion.store.migrate import ensure_schema
+from ai_companion.normalize.redact import Redactor
+
 from ai_companion.store.review_jobs import (
     StaleSkillPatch,
+    CandidateSensitiveData,
     claim_review_job,
     fail_review_job,
     finish_review_job,
@@ -295,6 +298,17 @@ class ReviewJobTest(unittest.TestCase):
         with self.assertRaises(SkillPatchInputTooLarge):
             prepare_skill_patch_context(self.conn, target_id="skill-a", prompt="revise", max_input_tokens=4000)
 
+    def test_secret_skill_patch_candidate_is_rejected_before_proposal_persistence(self):
+        job_id = self.add_job()
+        with db.write_transaction(self.conn):
+            self.conn.execute("INSERT INTO skills(skill_id,name,scope) VALUES ('secret-skill','A','p')")
+            self.conn.execute("INSERT INTO skill_versions VALUES ('secret-skill',1,'base','hash','published',?)", (NOW,))
+            with self.assertRaises(CandidateSensitiveData):
+                save_skill_patch_candidate(self.conn, job_id=job_id, target_id='secret-skill', base_version=1,
+                    candidate_text='token=secretvalue123', scope='p', summary='update', evidence_refs=('d',),
+                    redactor=Redactor(b"test-key-for-knowledge-redaction"), created_at=NOW)
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM knowledge_proposals").fetchone()[0], 0)
+
     def test_skill_patch_save_rechecks_base_version_inside_atomic_store_path(self):
         self.add_job()
         job = claim_review_job(self.conn, now=NOW)
@@ -306,9 +320,9 @@ class ReviewJobTest(unittest.TestCase):
         def save_old_version(conn, the_job):
             save_skill_patch_candidate(conn, job_id=the_job.job_id, target_id="skill-a", base_version=1,
                                        candidate_text="candidate", scope="p", summary="update",
-                                       evidence_refs=("d",), created_at=NOW)
+                                       evidence_refs=("d",), redactor=Redactor(b"test-key-for-knowledge-redaction"), created_at=NOW)
 
-        self.assertTrue(finish_review_job(self.conn, job, lambda conn: save_old_version(conn, job), now=NOW))
+        self.assertTrue(finish_review_job(self.conn, job, lambda conn: save_old_version(conn, job), now=NOW, redactor=Redactor(b"test-key-for-knowledge-redaction")))
         proposal = self.conn.execute("SELECT * FROM knowledge_proposals").fetchone()
         self.assertEqual((proposal["type"], proposal["base_version"], proposal["candidate_text"]),
                          ("skill_patch", 1, "candidate"))
@@ -317,8 +331,8 @@ class ReviewJobTest(unittest.TestCase):
         self.add_job()
         job2 = claim_review_job(self.conn, now=NOW)
         with db.write_transaction(self.conn):
-            self.conn.execute("UPDATE skill_versions SET status='superseded' WHERE skill_id='skill-a' AND version=1")
-            self.conn.execute("INSERT INTO skill_versions VALUES ('skill-a',2,'new base','hash2','published',?)", (NOW,))
+            self.conn.execute("UPDATE skill_versions SET status='superseded' WHERE skill_id='skill-a' AND version=2")
+            self.conn.execute("INSERT INTO skill_versions VALUES ('skill-a',3,'new base','hash3','published',?)", (NOW,))
         with self.assertRaises(StaleSkillPatch):
             finish_review_job(self.conn, job2, lambda conn: save_old_version(conn, job2), now=NOW)
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM knowledge_proposals").fetchone()[0], 1)

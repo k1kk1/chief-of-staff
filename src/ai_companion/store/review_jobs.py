@@ -31,6 +31,10 @@ class StaleSkillPatch(Exception):
     """保存時の基底 skill 版がレビュー開始時から変わっている。"""
 
 
+class CandidateSensitiveData(Exception):
+    """候補の再秘匿化で検出があり、保存できない。"""
+
+
 @dataclass(frozen=True)
 class SkillVersion:
     version: int
@@ -82,6 +86,7 @@ def save_skill_patch_candidate(
     scope: str,
     summary: str,
     evidence_refs: tuple[str, ...],
+    redactor,
     uncertainties: tuple[str, ...] = (),
     created_at: str | None = None,
 ) -> str:
@@ -90,6 +95,9 @@ def save_skill_patch_candidate(
         raise RuntimeError("skill_patch 候補は review job の書込 transaction 内で保存する")
     if not isinstance(candidate_text, str) or len(candidate_text) > 8000:
         raise ValueError("skill_patch 候補は切り詰めず 8,000 文字以内でなければならない")
+    safe_text, hits = redactor.redact_text(candidate_text)
+    if hits or safe_text != candidate_text:
+        raise CandidateSensitiveData()
     if not target_id or not isinstance(base_version, int) or isinstance(base_version, bool):
         raise ValueError("skill_patch の target_id と base_version が不正")
     if not isinstance(summary, str) or len(summary) > 80:
@@ -194,8 +202,9 @@ def finish_review_job(
     persist: Callable[[sqlite3.Connection], None],
     *,
     now: str | None = None,
+    redactor=None,
 ) -> bool:
-    """現行 token を再確認し、候補保存と completed 遷移を同一 transaction にする。"""
+    """現行 token を再確認し、候補保存・自動公開・completed 遷移を同一 transaction にする。"""
     now = now or now_iso()
     with write_transaction(conn):
         current = conn.execute(
@@ -205,6 +214,13 @@ def finish_review_job(
         if current is None:
             return False
         persist(conn)
+        proposals = conn.execute("SELECT proposal_id FROM knowledge_proposals WHERE job_id=? AND state='draft'", (job.job_id,)).fetchall()
+        if proposals and redactor is None:
+            raise RuntimeError("candidate publication requires injected Redactor")
+        if proposals:
+            from .knowledge import publish_proposal
+            for proposal in proposals:
+                publish_proposal(conn, proposal["proposal_id"], redactor=redactor, at=now)
         changed = conn.execute(
             """UPDATE review_jobs SET state='completed', result='completed', error=NULL,
                       lease_token=NULL, lease_until=NULL, next_attempt_at=NULL, updated_at=?

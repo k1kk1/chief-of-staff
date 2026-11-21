@@ -1,6 +1,6 @@
 # AIDD-023：知識の自動公開・利用と事後訂正ライフサイクル
 
-- Status：IN_REVIEW
+- Status：WAITING_DIRECTOR
 - 統合メモ（2026-11-21）：別セッションの評価ブランチでは AIDD-014。自動公開の方針は 2026-11-21 オーナー決定で確定（D-05「全件人間承認」は取り下げ）。AIDD-016 の保護・restore 設計と整合させる
 - Type：feature
 - 重さ：normal
@@ -30,7 +30,7 @@
 
 ## 作業・検証の結果
 
-候補の版公開・来歴・競合/保留・無効化/削除・復元 API を実装。`PYTHONPATH=src python3 -m unittest tests.test_knowledge tests.test_store` は18件成功。global 範囲の保留と上位仕様の整合、既存処理との接続・受入条件を独立レビューで確認する。配布物生成・新規セッション読込は AIDD-024。
+候補の版公開・来歴・競合/保留・無効化/削除・復元 API を実装。独立レビューの MAJOR 5件中4件を修正し、`PYTHONPATH=src python3 -m unittest tests.test_knowledge tests.test_review_jobs tests.test_store` は38件成功。修正差分は未レビュー。global 一律保留は上位方針と矛盾するため、公開条件の判断待ち。配布物生成・新規セッション読込は AIDD-024。
 
 ## 延期した確認
 
@@ -40,6 +40,15 @@
 
 | 指摘ID | 重要度 | 根拠・再現 | 対応 | 再レビューの結果 | 同じ原因の修正回数 |
 |---|---|---|---|---|---|
+| R-01 | MAJOR | global 一律保留は上位方針と矛盾 | 公開条件の判断待ち | 未実施 | 0 |
+| R-02〜05 | MAJOR | 候補処理未接続、秘匿検査・project 分離・projection/来歴が不足 | 接続・検査・分離・履歴を修正 | 未実施 | 1 |
+
+## 質問
+
+- 質問：global 知識の自動公開と project 分離を両立するため、どの候補を global として公開できるか。
+- 背景：自動公開は確定方針だが、DD-Q1 の例外範囲と制御は未決。候補の元 project が一致するだけでは他 project に共有できる根拠にならない。現実装の全 global 保留は上位方針との矛盾がレビューで指摘された。
+- 選択肢案：① 明示的に global 向けと判定された候補を自動公開し、検証不能・機密・保護対象は保留（推奨。判定根拠と例外の具体化が必要） ② global 候補をすべて自動公開 ③ DD-Q1 の具体化まで一律保留（上位方針の例外として扱う判断が必要）。
+- 回答：未回答。
 
 ## 状態の履歴
 
@@ -49,6 +58,8 @@
 | 2026-11-21 | 方針確定（BACKLOG 維持） | Manager | オーナー決定：知識は承認なしで自動取り込み・利用し事後に訂正・削除 |
 | 2026-11-21 | BACKLOG → READY → IN_PROGRESS | Manager | AIDD-020 完了後に依存・所有範囲・対象テストを確認し委任 |
 | 2026-11-21 | IN_PROGRESS → IN_REVIEW | Manager | 実装返却、対象テスト18件成功、独立レビュー待ち |
+| 2026-11-21 | IN_REVIEW → IN_PROGRESS | Manager | 独立レビュー MAJOR 5件を修正 |
+| 2026-11-21 | IN_PROGRESS → WAITING_DIRECTOR | Manager | global 候補の公開条件・project 分離の境界が未決 |
 
 ## 完了判定
 
