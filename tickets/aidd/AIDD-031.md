@@ -1,6 +1,6 @@
 # AIDD-031：人間が起動する AI による知識の不採用判定
 
-- Status：IN_REVIEW
+- Status：BLOCKED
 - Type：feature
 - 重さ：normal
 - Manager：親セッション
@@ -29,7 +29,7 @@
 
 ## 作業・検証の結果
 
-明示起動型の注入境界と判定結果の ID・版・構造の検証、不採用記録を実装。`judge-reject ID` を DB・WriterLock 経由で判定境界へ接続し、実判定器未設定時は安全に失敗。対象テスト50件成功。実 AI 判定は未実装、修正箇所は再レビュー待ち。
+明示起動型の注入境界と判定結果の ID・版・構造の検証、不採用記録を実装。`judge-reject ID` を DB・WriterLock 経由で判定境界へ接続し、実判定器未設定時は安全に失敗。対象テスト50件、`./scripts/check.sh` 496件成功。独立再レビュー BLOCKER・MAJOR 0件。実 AI 判定は未実装。解除条件：利用可能な実モデル・提供元と安全な送信条件の決定、実判定器の実装・検証。
 
 ## 延期した確認
 
@@ -39,6 +39,7 @@
 
 | 指摘ID | 重要度 | 根拠・再現 | 対応 | 再レビューの結果 | 同じ原因の修正回数 |
 |---|---|---|---|---|---|
+| R-01 | MAJOR | 明示起動 CLI 不足・判定境界未接続 | CLI・ロック・判定境界を接続 | 解消、BLOCKER・MAJOR 0件 | 2 |
 
 ## 状態の履歴
 
@@ -51,6 +52,7 @@
 | 2026-11-21 | IN_PROGRESS → IN_REVIEW | Manager | CLI 入口と対象テストを追加、再レビュー待ち |
 | 2026-11-21 | IN_REVIEW → IN_PROGRESS | Manager | CLI と判定境界が未接続の MAJOR 1件を修正 |
 | 2026-11-21 | IN_PROGRESS → IN_REVIEW | Manager | CLI を判定境界へ接続、対象テスト50件成功 |
+| 2026-11-21 | IN_REVIEW → BLOCKED | Manager | 部分差分の重大指摘は解消、実 AI 判定器・提供条件は未決 |
 
 ## 完了判定
 
