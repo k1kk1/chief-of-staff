@@ -1,17 +1,28 @@
+import importlib
 import json
+import sys
 import unittest
 
 import helpers  # noqa
-from ai_companion.distribute import codex_reference_line, generate
 from ai_companion.store import db, migrate
 
 
 class DistributeTest(unittest.TestCase):
+    def _unload_distributor(self):
+        sys.modules.pop("ai_companion.distribute", None)
+        package = sys.modules.get("ai_companion")
+        if package is not None and hasattr(package, "distribute"):
+            delattr(package, "distribute")
+
     def setUp(self):
         import tempfile
         from pathlib import Path
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
+        module = importlib.import_module("ai_companion.distribute")
+        self.codex_reference_line = module.codex_reference_line
+        self.generate = module.generate
+        self.addCleanup(self._unload_distributor)
         self.conn = db.connect(Path(self.tmp.name) / "db")
         self.addCleanup(self.conn.close)
         migrate.ensure_schema(self.conn)
@@ -32,8 +43,8 @@ class DistributeTest(unittest.TestCase):
         skill_content = "---\nname: Live skill\n---\nbody\n"
         c.execute("INSERT INTO skill_versions VALUES('live',1,?,'hash','published','now')", (skill_content,))
         c.commit()
-        first = generate(c, "p")
-        self.assertEqual(first, generate(c, "p"))
+        first = self.generate(c, "p")
+        self.assertEqual(first, self.generate(c, "p"))
         text = first["CONTEXT.md"].decode()
         self.assertIn("project fact", text)
         self.assertNotIn("secret other project", text)
@@ -57,7 +68,7 @@ class DistributeTest(unittest.TestCase):
         # Build it only in this disposable project and resolve the sibling context.
         codex_project = Path(self.tmp.name) / "codex-project"
         codex_project.mkdir()
-        (codex_project / "AGENTS.md").write_text(codex_reference_line() + "\n", encoding="utf-8")
+        (codex_project / "AGENTS.md").write_text(self.codex_reference_line() + "\n", encoding="utf-8")
         (codex_project / "CONTEXT.md").write_bytes(first["CONTEXT.md"])
         agents_text = (codex_project / "AGENTS.md").read_text(encoding="utf-8")
         self.assertEqual(agents_text.splitlines(), ["Read CONTEXT.md for project-specific context."])
@@ -74,26 +85,24 @@ class DistributeTest(unittest.TestCase):
         # A correction adds a published version and supersedes the old; export reflects it.
         c.execute("UPDATE memory_entries SET status='superseded' WHERE memory_id='m'")
         c.execute("INSERT INTO memory_entries VALUES('m',2,'p','corrected fact','published','later')")
-        after_correction = generate(c, "p")["CONTEXT.md"].decode()
+        after_correction = self.generate(c, "p")["CONTEXT.md"].decode()
         self.assertIn("corrected fact", after_correction)
         self.assertNotIn("project fact", after_correction)
         c.execute("UPDATE memory_entries SET status='revoked' WHERE memory_id='m' AND status='published'")
-        self.assertNotIn("corrected fact", generate(c, "p")["CONTEXT.md"].decode())
+        self.assertNotIn("corrected fact", self.generate(c, "p")["CONTEXT.md"].decode())
 
     def test_rejects_global_as_project_target_and_invalid_skill(self):
         with self.assertRaises(ValueError):
-            generate(self.conn, "global")
+            self.generate(self.conn, "global")
         self.conn.execute("INSERT INTO skills(skill_id,name,scope) VALUES('bad','Bad','p')")
         self.conn.execute("INSERT INTO skill_versions VALUES('bad',1,'not a skill','hash','published','now')")
         with self.assertRaisesRegex(ValueError, "frontmatter"):
-            generate(self.conn, "p")
-
+            self.generate(self.conn, "p")
     def test_rejects_path_traversal_skill_ids(self):
         self.conn.execute("INSERT INTO skills(skill_id,name,scope) VALUES('../escape','Escape','p')")
         self.conn.execute("INSERT INTO skill_versions VALUES('../escape',1,'---\\nname: Escape\\n---\\nbody\\n','hash','published','now')")
         with self.assertRaisesRegex(ValueError, "skill_id path component"):
-            generate(self.conn, "p")
-
+            self.generate(self.conn, "p")
 
 if __name__ == "__main__":
     unittest.main()

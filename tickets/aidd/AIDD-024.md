@@ -1,6 +1,6 @@
 # AIDD-024：自動知識の配布物生成と新規セッション読込
 
-- Status：IN_REVIEW
+- Status：BLOCKED
 - 第一目標の優先順：AIDD-023 の正本・訂正契約が利用可能になった後、一時環境で新規セッション読込まで確認する。詳細は `docs/aidd/aidd-032-roadmap.md`。
 - 統合メモ（2026-11-21）：別セッションの評価ブランチでは AIDD-015。重複なし
 - Type：feature
@@ -25,7 +25,7 @@
 - [ ] テスト
 - [ ] レビュー
 - [ ] バージョン更新
-- [ ] 統合確認
+- [x] 統合確認
 - [ ] 届ける
 - [ ] 動作確認
 
@@ -33,7 +33,8 @@
 
 - project 範囲のみを対象に、CONTEXT.md・技能ファイル・manifest を決定論的な bytes として生成。実環境への書込みなし。
 - global は適格性判定未実装のため対象外。scope・訂正・無効化・skill 出力を含む対象2試験が成功。実セッション読込と global は未検証。
-- 独立レビュー MAJOR 3件：global 未対応、skill ID のパス越境、一時環境での新規セッション形式と読込の証拠不足。global は隔離を維持。path 検証と一時 projection・技能リンク読込試験を追加し対象3試験成功。実 Codex / Claude セッションは未検証。
+- 独立レビュー MAJOR 3件：global 未対応、skill ID のパス越境、一時環境での新規セッション形式と読込の証拠不足。第2周再レビューで path・一時読込・Codex 参照行は解消、global 依存の MAJOR 1件は残存。実 Codex / Claude セッションは未検証。
+- 統合確認：当初502件中1件がテスト間の import 汚染で失敗。配布テストを隔離し、再実行した `./scripts/check.sh` は502件成功。保護対象 `tests/test_cli.py` の未コミット変更を含むため HEAD 単独では再現できない。
 
 未着手。
 
@@ -57,6 +58,8 @@
 | 2026-11-22 | IN_PROGRESS → IN_REVIEW | Manager | path 検証と一時読込試験を追加し対象3試験成功。global と実セッションは未検証 |
 | 2026-11-22 | IN_REVIEW → IN_PROGRESS | Manager | 再レビューで Codex 向け形式の一時読込と global 対応が未達。第2周修正は Codex 形式に限定 |
 | 2026-11-22 | IN_PROGRESS → IN_REVIEW | Manager | Codex 参照行と一時読込試験を追加し対象3試験成功。第2周再レビュー待ち |
+| 2026-11-22 | IN_REVIEW → IN_PROGRESS | Manager | 第2周再レビューで global 依存の MAJOR 1件が残存。統合確認502件中1件が新モジュール import 状態により失敗 |
+| 2026-11-22 | IN_PROGRESS → BLOCKED | Manager | テスト間汚染を修正し全502件成功。global 判定・配布は AIDD-030 待ち、実セッション読込は未検証 |
 
 ## 完了判定
 

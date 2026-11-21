@@ -1,14 +1,14 @@
 # AIDD-033：第一目標の Mac 動作・負荷・安全確認
 
-- Status：BACKLOG
+- Status：IN_PROGRESS
 - Type：research
 - 重さ：normal
 - Manager：親セッション
-- Implementer / Reviewer：未割当 / 別担当
+- Implementer / Reviewer：aidd_dev_mid / aidd_reviewer
 - 関連する仕様 / 依存：`docs/aidd/aidd-032-roadmap.md`、AIDD-023・030・024 の対象経路
 - 目的：合成データとローカル stub を使い、収集から知識化・新規セッション読込・事後訂正までを Mac の一時環境で確認する。
 - 非対象：実ログ、外部送信・課金、実ユーザーディレクトリ変更、Pi 実機、第三者 AI による詳細評価。
-- 変更可のファイル：READY 化時に確定。
+- 変更可のファイル：`docs/aidd/AIDD-033-mac-baseline.md`、必要な新規の合成試験・測定スクリプト。既存の保護対象11ファイル・実ユーザー環境は変更禁止。
 - 受け入れ条件：
   - 自動利用、project 分離、global 検査と不確実時の隔離、訂正・無効化後の再生成を一連の経路で確認する。
   - 実行条件と使用データを明記し、処理時間・CPU・メモリ・I/O を測定し、未測定や限界を記録する。
@@ -35,6 +35,7 @@ Pi 実機と第三者 AI による詳細評価は後段。
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-21 | 起票 → BACKLOG | Manager | 承認済み第一目標の動作・負荷・安全確認を独立して追跡 |
+| 2026-11-22 | BACKLOG → READY → IN_PROGRESS | Manager | Hermes 指示により AIDD-030・024 未達を明示し、利用可能な経路に限定して先行確認 |
 
 ## 完了判定
 
