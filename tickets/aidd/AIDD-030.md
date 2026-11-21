@@ -1,6 +1,6 @@
 # AIDD-030：知識の自動反映と直接 SQL による不採用
 
-- Status：BLOCKED
+- Status：IN_PROGRESS
 - Type：feature
 - 重さ：normal
 - Manager：親セッション
@@ -52,6 +52,7 @@
 | 2026-11-21 | IN_REVIEW → IN_PROGRESS | Manager | tombstone 後 rollback の回帰テスト不足を修正 |
 | 2026-11-21 | IN_PROGRESS → IN_REVIEW | Manager | 回帰テストを追加し対象テスト11件成功 |
 | 2026-11-21 | IN_REVIEW → BLOCKED | Manager | 部分差分の重大指摘は解消、実運用の global 適格性判定器が未実装 |
+| 2026-11-22 | BLOCKED → IN_PROGRESS | Manager | AIDD-023 の再計画実装後、統合確認の保護ファイル問題を残しつつ実行可能な範囲を進める |
 
 ## 完了判定
 
