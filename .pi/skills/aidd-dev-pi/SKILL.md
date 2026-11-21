@@ -28,7 +28,7 @@ phases.md の読み替え
 **Orca のガイドを1回読んでから起動する**
 
 1. `orca skills get orchestration` を実行して手順を読む（1セッション1回）
-2. [worker-spec.md](worker-spec.md) の雛形で spec を作り `--spec-file` で渡す
+2. [worker-spec.md](worker-spec.md) の雛形で spec を作り `--spec-file` で渡す（雛形の「返却」の2行は書き換えずにそのまま入れる）
 3. worker を起動する
 
 ```sh
