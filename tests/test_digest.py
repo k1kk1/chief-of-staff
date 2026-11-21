@@ -117,6 +117,31 @@ class DigestTest(unittest.TestCase):
         self.assertTrue(closed[0]["candidate"])
         self.assertEqual(closed[0]["digest"]["outcome"], "success")
 
+    def test_results_in_other_segment_are_not_paired_or_promoted(self):
+        # §8.5: no pairing across segments; §8.4: error_resolved stays within a segment.
+        def call(cid, text="t"):
+            return {"kind": "tool_call", "payload": {"name": "Bash", "call_id": cid, "args_summary": text}}
+
+        def result(cid, outcome):
+            return {"kind": "tool_result", "payload": {"call_id": cid, "outcome": outcome}}
+        args = dict(agent_kind="claude_code", session_project_id="p",
+                    resolve_project=lambda _: "p", close_unfinished=True)
+        seg_a = [{"kind": "user_message", "payload": {"text": "go"}}, call("c1", "make test")]
+        seg_b = [{"kind": "user_message", "payload": {"text": "again"}}, result("c1", "success")]
+        self.assertEqual(build_digest(seg_a)["attempts"], ["Bash make test [result=unknown]"])
+        for decision in process_session_events(seg_a + seg_b, **args):
+            self.assertNotIn("error_resolved", decision["reasons"])
+            self.assertNotIn("[result=success]", " ".join(decision["digest"]["attempts"]) if decision["digest"] else "")
+        # failure in segment A, retry success in segment B: no cross-segment resolution.
+        fail_a = [{"kind": "user_message", "payload": {"text": "run"}}, call("f1", "make test"),
+                  result("f1", "failed")]
+        ok_b = [{"kind": "user_message", "payload": {"text": "retry"}}, call("f2", "make test"),
+                result("f2", "success")]
+        decisions = process_session_events(fail_a + ok_b, **args)
+        self.assertEqual(len(decisions), 2)
+        for decision in decisions:
+            self.assertNotIn("error_resolved", decision["reasons"])
+
     def test_triage_persists_safe_digest_job_once(self):
         with tempfile.TemporaryDirectory() as tmp:
             conn = db.connect(Path(tmp) / "db.sqlite")

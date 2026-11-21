@@ -262,6 +262,17 @@ def evaluate() -> dict:
         if templates["merged_expected_error_signatures"]:
             false_aggregation.append({"case_id": case["id"],
                                       "merged": templates["merged_expected_error_signatures"]})
+        closure_assumed = False
+        if expected is True and not digests and open_candidate:
+            # §8.4: a 30-minute idle or a herdr done/idle signal closes an unfinished range.
+            closed_decisions = process_session_events(
+                masked, agent_kind=agent_kind, session_project_id="fixture",
+                resolve_project=lambda cwd: "fixture" if cwd == "/home/user/dir1" else None,
+                novelty=False, close_unfinished=True,
+            )
+            digests = [decision["digest"] for decision in closed_decisions
+                       if decision["candidate"] and isinstance(decision.get("digest"), dict)]
+            closure_assumed = bool(digests)
         if expected is True and not digests:
             if open_candidate:
                 c_unmeasured.append({"case_id": case["id"], "reason": "candidate segment lacks a closure boundary"})
@@ -277,6 +288,11 @@ def evaluate() -> dict:
                            "note": "candidate digest is not expected for this labeled skip"}
         else:
             digest_view = {"status": "measured", **_digest_fact_result(assertions, digests)}
+            if closure_assumed:
+                digest_view["closure_assumption"] = "idle/30分無更新の合図で閉じた想定 (close_unfinished=True)"
+                digest_view["note"] = ("missing_context is true under close_unfinished; "
+                                       "the closing signal is assumed, not observed")
+                digest_view["missing_context"] = any(d.get("missing_context") for d in digests)
             c_recovered += digest_view["recovered"]
             c_total += digest_view["total"]
             if digest_view["unobservable_under_digest_contract"]:
