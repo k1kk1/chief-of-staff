@@ -58,6 +58,18 @@ def publish_proposal(conn: sqlite3.Connection, proposal_id: str, *, redactor, sh
         except (ValueError, TypeError, json.JSONDecodeError, AttributeError, InvalidProposal):
             conn.execute("UPDATE knowledge_proposals SET state='rejected' WHERE proposal_id=?", (proposal_id,))
             return "rejected"
+        # Protected skills are not auto-updated even when a global checker passes.
+        if kind == "skill_patch":
+            row = conn.execute("SELECT protected, scope FROM skills WHERE skill_id=?", (p["target_id"],)).fetchone()
+            if row is None:
+                conn.execute("UPDATE knowledge_proposals SET state='rejected' WHERE proposal_id=?", (proposal_id,))
+                return "rejected"
+            if row["scope"] != scope:
+                conn.execute("UPDATE knowledge_proposals SET state='rejected' WHERE proposal_id=?", (proposal_id,))
+                return "rejected"
+            if row["protected"]:
+                _quarantine_proposal(conn, proposal_id, "protected_skill_patch", at)
+                return "quarantined"
         # Missing, uncertain, or failing checks are quarantined, never routed to
         # human pre-approval.
         if scope == "global":
@@ -69,17 +81,6 @@ def publish_proposal(conn: sqlite3.Connection, proposal_id: str, *, redactor, sh
                 eligible = False
             if not eligible:
                 _quarantine_proposal(conn, proposal_id, "global_eligibility_unverified", at)
-                return "quarantined"
-        if kind == "skill_patch":
-            row = conn.execute("SELECT protected, scope FROM skills WHERE skill_id=?", (p["target_id"],)).fetchone()
-            if row is None:
-                conn.execute("UPDATE knowledge_proposals SET state='rejected' WHERE proposal_id=?", (proposal_id,))
-                return "rejected"
-            if row["scope"] != scope:
-                conn.execute("UPDATE knowledge_proposals SET state='rejected' WHERE proposal_id=?", (proposal_id,))
-                return "rejected"
-            if row["protected"]:
-                _quarantine_proposal(conn, proposal_id, "protected_skill_patch", at)
                 return "quarantined"
         target = p["target_id"] or p["proposal_id"]
         if conn.execute("SELECT 1 FROM knowledge_tombstones WHERE knowledge_id=?", (target,)).fetchone() or conn.execute("SELECT 1 FROM knowledge_exclusions WHERE knowledge_id=?", (target,)).fetchone():

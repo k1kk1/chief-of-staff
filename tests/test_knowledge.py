@@ -46,6 +46,10 @@ class KnowledgeTest(unittest.TestCase):
         self.assertEqual(migrate.ensure_schema(self.conn), (6, 'migrated'))
         self.assertEqual(self.conn.execute("SELECT reason FROM knowledge_quarantine WHERE proposal_id='pr'").fetchone()[0], 'legacy_pending_approval')
         self.assertEqual(self.conn.execute("SELECT state FROM knowledge_proposals WHERE proposal_id='pr'").fetchone()[0], 'pending_approval')
+        # The legacy state alone is not trusted: even a passing checker cannot bypass quarantine.
+        self.assertEqual(publish_proposal(self.conn, 'pr', redactor=REDACTOR,
+                                          shared_eligibility=lambda **_: True), 'quarantined')
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM memory_entries").fetchone()[0], 0)
         self.assertEqual(migrate.ensure_schema(self.conn), (6, 'current'))
         self.assertEqual(self.conn.execute("SELECT count(*) FROM knowledge_proposals").fetchone()[0], 1)
 
@@ -73,9 +77,12 @@ class KnowledgeTest(unittest.TestCase):
         self.assertEqual(publish_proposal(self.conn, 'pr', redactor=REDACTOR, shared_eligibility=lambda **_: True), 'approved')
 
     def test_protected_patch_is_quarantined_not_approval_requested(self):
-        self.conn.execute("INSERT INTO skills(skill_id,name,scope,protected) VALUES('locked','Locked','p',1)")
-        self.conn.execute("UPDATE knowledge_proposals SET type='skill_patch',target_id='locked',base_version=1 WHERE proposal_id='pr'")
-        self.assertEqual(publish_proposal(self.conn, 'pr', redactor=REDACTOR), 'quarantined')
+        self.conn.execute("INSERT INTO skills(skill_id,name,scope,protected) VALUES('locked','Locked','global',1)")
+        self.conn.execute("UPDATE knowledge_proposals SET type='skill_patch',target_id='locked',base_version=1,scope='global' WHERE proposal_id='pr'")
+        calls = []
+        self.assertEqual(publish_proposal(self.conn, 'pr', redactor=REDACTOR,
+                                          shared_eligibility=lambda **_: calls.append(True) or True), 'quarantined')
+        self.assertEqual(calls, [])
         self.assertEqual(self.conn.execute("SELECT reason FROM knowledge_quarantine WHERE proposal_id='pr'").fetchone()[0], 'protected_skill_patch')
         self.assertEqual(self.conn.execute("SELECT count(*) FROM skill_versions").fetchone()[0], 0)
         self.assertEqual(self.conn.execute("SELECT count(*) FROM approvals").fetchone()[0], 0)

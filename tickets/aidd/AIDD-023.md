@@ -88,6 +88,8 @@
 | 2026-11-21 | WAITING_DIRECTOR → REPLAN | Manager | オーナーが自動反映とデータ保持・不採用の2経路を決定。レビュー修正2周に達したため仕様・実装を再計画 |
 | 2026-11-22 | REPLAN → IN_PROGRESS | Manager | オーナー指示により再計画から実装・検証まで継続。旧レビューの2周上限を尊重し新計画を独立にレビュー |
 | 2026-11-22 | IN_PROGRESS → IN_REVIEW | Manager | 再計画に基づく実装と対象33試験が成功。独立レビュー待ち |
+| 2026-11-22 | IN_REVIEW → IN_PROGRESS | Manager | 再計画差分の独立レビューで MAJOR 2件。第1周の修正へ |
+| 2026-11-22 | IN_PROGRESS → IN_REVIEW | Manager | MAJOR 2件の修正と対象33試験を実施。再レビュー待ち |
 
 ## 再計画の実装記録（2026-11-22）
 
@@ -95,6 +97,7 @@
 - 既存 pending は意味を特定できないため、別テーブルに隔離を記録する。テーブル再構築は外部キーと履歴を危険にさらすため採用しない。旧行は削除しない。
 - 対象確認：`PYTHONPATH=src python3 -m unittest tests.test_knowledge tests.test_review_jobs` は33件成功。独立レビュー・統合確認は未実施。
 - 旧 state は互換性のため残し、隔離記録を優先する。隔離解除・実適格性判定は未実装。
+- 独立レビュー第1周：MAJOR 2件。global checker 成功時の protected 保護と、旧 pending 隔離の公開経路での強制を修正し対象33試験成功。再レビュー待ち。直接SQLはアプリの隔離ゲートを迂回し得る。
 
 ## 完了判定
 
