@@ -1,6 +1,6 @@
 # AIDD-033：第一目標の Mac 動作・負荷・安全確認
 
-- Status：IN_REVIEW
+- Status：BLOCKED
 - Type：research
 - 重さ：normal
 - Manager：親セッション
@@ -24,7 +24,7 @@
 
 ## 作業・検証の結果
 
-合成 fixture・一時 DB を用いた部分経路の対象60試験が成功。実行条件・単発の資源測定・未検証範囲は `docs/aidd/AIDD-033-mac-baseline.md`。global positive、配布実運用、一連 CLI、実セッション、ネットワーク監視は未検証。閾値未決のため性能の合否判定なし。
+合成 fixture・一時 DB を用いた部分経路の対象60試験が成功。実行条件・単発の資源測定・未検証範囲は `docs/aidd/AIDD-033-mac-baseline.md`。独立レビュー BLOCKER・MAJOR 0件。global positive、配布実運用、一連 CLI、実セッション、ネットワーク監視は未検証。閾値未決のため性能の合否判定なし。受け入れ条件は未達。
 
 ## 延期した確認
 
@@ -37,6 +37,7 @@ Pi 実機と第三者 AI による詳細評価は後段。
 | 2026-11-21 | 起票 → BACKLOG | Manager | 承認済み第一目標の動作・負荷・安全確認を独立して追跡 |
 | 2026-11-22 | BACKLOG → READY → IN_PROGRESS | Manager | Hermes 指示により AIDD-030・024 未達を明示し、利用可能な経路に限定して先行確認 |
 | 2026-11-22 | IN_PROGRESS → IN_REVIEW | Manager | 部分経路60試験と単発測定を記録。独立レビュー待ち |
+| 2026-11-22 | IN_REVIEW → BLOCKED | Manager | 部分確認の独立レビュー重大指摘0件。一連経路と通信不存在の確認は未実施、AIDD-030・024 依存 |
 
 ## 完了判定
 
