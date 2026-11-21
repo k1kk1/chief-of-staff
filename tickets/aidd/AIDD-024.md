@@ -1,12 +1,12 @@
 # AIDD-024：自動知識の配布物生成と新規セッション読込
 
-- Status：BACKLOG
+- Status：IN_PROGRESS
 - 第一目標の優先順：AIDD-023 の正本・訂正契約が利用可能になった後、一時環境で新規セッション読込まで確認する。詳細は `docs/aidd/aidd-032-roadmap.md`。
 - 統合メモ（2026-11-21）：別セッションの評価ブランチでは AIDD-015。重複なし
 - Type：feature
 - 重さ：normal
 - Manager：親セッション
-- Implementer / Reviewer（別の担当）：未割当 / 別担当
+- Implementer / Reviewer（別の担当）：aidd_dev_mid / aidd_reviewer
 - 関連する仕様 / 依存するチケット：AIDD-023、詳細設計 §§9, 10.5・AT-11, 14
 - 目的 / 現状と期待する動作：知識の単一正本からCodex/Claude Code向け配布物を再生成し、新規セッションが有効なproject範囲の知識を読み込める。
 - 非対象：実環境への自動上書き・herdr統合・OD-06未決事項の決定。
@@ -47,6 +47,7 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-21 | 起票 → BACKLOG | Manager | 正本から新規セッションへ知識を届ける |
+| 2026-11-22 | BACKLOG → READY → IN_PROGRESS | Manager | オーナー指示と AIDD-023 完了により、一時環境限定の配布処理を委任 |
 
 ## 完了判定
 
