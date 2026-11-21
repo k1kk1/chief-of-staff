@@ -228,7 +228,7 @@ flowchart LR
 2. 適用先の現行`version`と候補作成時の`base_version`を比較する（楽観的競合検査）。
 3. 検証を通した候補を、承認なしで自動公開する。差分・出所・操作主体を付けて新しい知識バージョンとして確定する。検証に失敗した候補は隔離し公開しない。
 4. base_versionがずれていたら競合として差し戻し、再提案を求める。無断上書きしない。
-5. protectedスキル、Global昇格、既存知識の大幅変更・統合は、`conflict`・`protected`・保留（人の判断待ち）の扱いを詳細設計 DD-Q1・Q2 の回答に従って決める（回答前は保留として自動公開しない）。
+5. `protected` スキル、Global昇格、既存知識の大幅変更・統合に関する具体的な制御は詳細設計 DD-Q1・Q2 の未決事項とする。自動公開の基本方針は要件 §0.2 に従い、未決事項を理由に旧提案の一律承認待ちを適用しない。
 6. 公開後の誤学習は、ユーザーが訂正・無効化（配布から除外・版は残す）・削除（無効化に加え再処理で復活させない記録を残す）できる。巻戻しは前版への復元でユーザー操作のみとし、**新しい復元バージョン**として記録して操作履歴を残す。システムによる自動巻戻しは含めない。物理消去は詳細設計 DD-Q5 に従う。
 
 **初期MVPの設定**：学習候補は自動作成し、検証を通したMemory/Skillは自動公開する（オーナー決定）。公開前は封じ込め（自動検査と隔離）、公開後は事後の訂正・無効化・削除と巻戻しで担保する。
@@ -261,7 +261,7 @@ flowchart LR
 |---|---|---|
 | Log Source | `discovered → active → missing/rotated → reconciled` | missingでも履歴は残す。世代変更で旧cursorを使わない |
 | Review Job | `queued → leased → completed` / `retry_wait` / `quarantined` | lease期限切れで再取得可。冪等キーは不変 |
-| Knowledge Proposal | `draft → approved（自動公開）/ pending_approval（保留）/ rejected / conflict` | 検証を通した候補は自動で`approved`へ。`pending_approval`は人の判断待ちの保留（`protected`・DD-Q1の保留を含む）。rejectedは公開不可。conflictは再評価が必要で上書きしない |
+| Knowledge Proposal | `draft → approved（自動公開）/ pending_approval（保留）/ rejected / conflict` | 検証を通した候補は自動で`approved`へ。`pending_approval`は人の判断待ちの保留（`protected`等）。`global`の具体的な適用範囲・制御はDD-Q1で未決だが、自動公開方針は要件 §0.2 に従う。rejectedは公開不可。conflictは再評価が必要で上書きしない |
 | Knowledge Version | `published → superseded/revoked` | 旧版・出所を保持。rollbackは新しい版として作る |
 | Projection | `planned → built → installed` / `failed` | 失敗時は直前の正常配布物を維持 |
 
@@ -402,7 +402,7 @@ flowchart LR
 - LLMの戻り値は型・長さ・許可された操作・対象scope・根拠を検証してから候補化する。
 - 秘匿化は**二次ストアへ保存する前**と**LLMへ送信する前**の双方で実施する。
 - 原ログの参照を表示しても、許可されたプロジェクトとソース以外を読み出せない。
-- Globalな知識・スキルへの昇格は詳細設計 DD-Q1 の回答に従う（回答前は保留）。認識不能なproject_idは隔離して配布禁止。
+- Globalな知識・スキルの適用範囲・具体的制御は詳細設計 DD-Q1 で未決。自動公開方針は要件 §0.2 に従う。認識不能なproject_idは隔離して配布禁止。
 
 ### 7.2 秘密情報の扱い
 
