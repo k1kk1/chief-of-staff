@@ -47,13 +47,20 @@ C 評価整理（2026-11-21、segment-local result 契約を反映）：出力�
 
 独立レビュー修正：§7.2 の `tool_result` 任意キー一覧に `persisted_output_size` を追加し、非負整数のみ保持、preview の `byte_count` と分離する条件を §7.2/§8.2 で統一した（Manager からの MAJOR 指摘）。再レビュー MAJOR「通常サイズ失敗出力で recurrence 用 signature がない」は、サイズ判定前に error 行/signature を抽出し対象経路テストを追加して修正。MAJOR「similar_distinct_errors の false skip」は、Manager 判断のもと暫定 `distinct_error_signatures` signal を§8.4へ追記して実装し、合成コーパスで再評価した。独立再レビューで MAJOR/BLOCKER なし。
 
+残り条件の解消（2026-11-21）
+
+- template view の保存と再読込：新規 `src/ai_companion/store/templates.py` で詳細設計 §8.3 の `log_templates` へ signature 単位で upsert
+- 再実行の件数：加算せず置換（冪等 §8.3 に加算の記述なし）
+- 対象テスト：`tests/test_template_store.py` 2件成功 `repeated_harmless_output` の41 occurrence を保存・再読込し 定型部分・例・件数・保護した差異の一致と重複なし・例の safe を確認
+- Claude `single_correction`・segment 横断の整合：AIDD-018 で評価済み（同チケットの記録を参照）
+- mask view の保存と再読込：仕様に保存先の表・列がないため未実施 「## 質問」の Q1
+
 状態遷移：2026-11-20 BACKLOG → IN_PROGRESS → IN_REVIEW（親 Manager 委任・設計同期返却・実装と対象評価返却）。`distinct_error_signatures` は合成4例だけの暫定根拠で、実データ評価は未実施。
 
 ## 延期した確認
 
-- Claude `single_correction` の C digest 評価：fixture の訂正を含む末尾区切りが閉じないため未測定。
-- segment 横断の failure/correction/retry 整合：同一 segment 内の一意な call/result 対応は評価済み。区切りをまたいだ統合評価は未実施。
-- 生成 mask/template view の DB 保存・再読込：未測定。
+- 生成 mask view の DB 保存・再読込：保存先が仕様にないため未実施（「## 質問」の Q1）
+- template view の部分入力：置換方式のため 部分的な集計を渡すと件数を上書き 複数セッションの累積は未決
 - token volume：LLM/provider 呼出しを行わない構成のため未測定。
 - 実データ評価：実ログ未使用。合成コーパス評価を実データの保証として扱わない。
 
@@ -64,6 +71,7 @@ C 評価整理（2026-11-21、segment-local result 契約を反映）：出力�
 | m11/m17 | MAJOR（初回） | `persistedOutputSize` の safe_payload 許可キー欠落 | `persisted_output_size` を optional payload 契約に追加し preview byte 数と分離 | Manager 報告：再レビューで重大指摘なし | 1 |
 | m11 recurrence | MAJOR（再レビュー） | 通常サイズの failed 本文で `mask_tool_result` が早期 return し `error_signature` がなく、triage が recurrence を数えられない | サイズ判定前に error 行/signature を付与。mask → triage の実経路テストを追加 | 独立再レビューで MAJOR/BLOCKER なし | 1 |
 | corpus skip | MAJOR（再レビュー） | `similar_distinct_errors` が期待候補なのに skip | 当初 `distinct_error_signatures`（異なる署名2種類以上、重み2）を採用。C digest 評価では novelty 未提供のため再度 skip となり、Manager 指示で重み3へ暫定調整 | 合成5例で novelty=false 再評価：false skip 0/3、false candidate 0/1、C digest 6/10。実データ評価は未実施 | 2 |
+| 2026-11-21 バッチ | MINOR 2件のみ | 評価器の note と `missing_context` の実値の食い違い・同値のテスト未固定（AIDD-018 側） | 恒久ルールにより後回し | BLOCKER/MAJOR 0件 | 0 |
 | A/B + template corpus | MAJOR/BLOCKER なし | A/B 13 assertion と5例の template 統合評価 | template 保護を含む合成5例を評価し、A/B 13/13、false aggregation 0/2 を確認 | 修正後の独立再レビュー通過。`./scripts/check.sh` 462件成功 | 0 |
 
 ## 状態の履歴
@@ -72,7 +80,32 @@ C 評価整理（2026-11-21、segment-local result 契約を反映）：出力�
 |---|---|---|---|
 | 2026-11-20 | BACKLOG → IN_PROGRESS | 担当サブエージェント | 親 Manager 委任 |
 | 2026-11-20 | IN_PROGRESS → IN_REVIEW | 担当サブエージェント | 詳細設計同期・実装と対象評価返却 |
+| 2026-11-21 | IN_REVIEW 維持 | Manager | 残り3条件のうち mask view の保存先が仕様にない（Q1） |
+
+## 質問
+
+Q1 mask view の永続化確認の扱い
+
+- 概要：mask view の保存先が仕様にないため 完了条件の決め方が必要
+- 詳細：詳細設計に mask view を保存する表・列はない 近いのは `events.safe_payload` の列コメント「P2 はマスク済み」（`src/ai_companion/store/schema.sql:62`）だけ 保存済みの安全な表現は `digests.safe_digest` と `log_templates`（今回で保存・再読込を確認済み）
+- 提案：mask view は都度生成とし 永続化確認の対象を `digests.safe_digest` と `log_templates` に限定 回答が「はい」なら AIDD-013・018 を DONE に変更（スキーマ・データの変更なし）
 
 ## 完了判定
 
-受け入れ条件：①巨大な1行/複数行のマスクと unknown の安全側保持、②単独 recurrence・skip ラベル評価、③persisted-output preview/サイズ分離と DD-08 非読込を確認済み。証拠：A/B event assertion 13/13、template API は5例で実行し保護対象の false aggregation 0/2。C の候補 digest assertion は閉じた3ケースで7/7、false skip 0/3、false candidate 0/1。skip例は生成 mask event view が3/3事実、template view が41 occurrence を保持するがDB保存・再読込は未測定。同一 segment の一意 call/result 対応は評価し、曖昧IDは unknown とする。Claude `single_correction` と区切りをまたぐ failure/correction/retry 評価は未測定。独立再レビュー MAJOR/BLOCKER 0件、統合確認 `./scripts/check.sh` 475件成功。残条件があるため IN_REVIEW を維持し DONE にしない。token volume・実データは未測定。残るリスク：合成結果は実ログの適合性を保証しない。
+**IN_REVIEW 維持 残りは Q1 の回答だけ**
+
+達成
+
+- 受け入れ条件①〜③：確認済み（前回までの記録のとおり）
+- template view の DB 保存・再読込：`tests/test_template_store.py` 2件成功
+- Claude `single_correction`・segment 横断の整合：AIDD-018 で評価済み
+- 統合確認：`./scripts/check.sh` 478件成功
+- 独立レビュー：BLOCKER/MAJOR 0件
+
+未達
+
+- mask view の DB 保存・再読込：保存先が仕様にないため未実施（Q1）
+
+未確認
+
+- token volume・実データ評価（合成コーパスに限る 実ログの適合性は保証しない）

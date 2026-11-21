@@ -38,11 +38,20 @@
 
 C評価（novelty=false）：C view を候補 digest と生成 mask/template view に分離。候補 digest は閉じた3ケースで7/7 assertion、false skip 0/3、false candidate 0/1。同一 segment・同一 call_id の一意な result 対応を評価し、曖昧な ID は unknown とする。生成 view のDB保存・再読込は未測定。Claude `single_correction` は訂正を含む末尾区切りが未閉鎖のため未測定で、segmentをまたぐ failure/correction/retry の評価も未実施。詳細は AIDD-013 の C 評価記録。
 
+残り条件の解消（2026-11-21）
+
+- Claude `single_correction`：詳細設計 §8.4 の閉鎖条件（30分無更新か herdr `done`/`idle`）を満たした想定で `close_unfinished=True` により評価 出力に「想定であり観測ではない」と明記
+- `single_correction` の結果：再現 1/3 未再現は「command change」と digest 契約上観測不能な「failure then success」
+- C 全体：候補 digest 8/10・false skip 0/3（`single_correction` は分母外）・false candidate 0/1・未測定の候補ケースなし 閾値は設定しない
+- segment 横断の整合：`tests/test_digest.py` に別 segment の call/result を対応付けず `[result=unknown]`・`error_resolved` と跨ぎ昇格なしを検証するテストを追加 src の修正は不要（§8.5 どおり）
+- 対象テスト：`tests.test_digest` 11件・`tests.test_mask_triage` 18件成功（評価器の期待値を新しい集計へ更新）
+- template view の保存・再読込：AIDD-013 で確認済み mask view は保存先が仕様にないため未実施（AIDD-013 の Q1）
+
 ## 延期した確認
 
-- Claude `single_correction` の C digest 評価：fixture に閉鎖イベントがなく区切り未確定のため未測定。
-- C view の永続化確認：生成 mask/template view の DB 保存・再読込は未測定。
-- segment 横断の整合：同一 segment 内の一意 call/result 対応と曖昧 ID の unknown を評価した。segmentをまたぐ failure/correction/retry の整合評価は未実施で、対応関係を推定しない。
+- mask view の永続化確認：保存先が仕様にないため未実施（AIDD-013 の Q1）
+- 実際の herdr `done`/`idle` とタイムアウトの経路での `single_correction`：未評価（閉鎖は想定）
+- 評価器の note の修正（MINOR 後回し）：`missing_context is true under close_unfinished` の記述が実値 false と食い違い テストでも同値は未固定
 - 実データ評価・token volume は実ログ/provider 利用なしのため未測定。数値閾値は設定しない。
 - 届ける段階は Manager のバッチ後段。
 
@@ -51,6 +60,7 @@ C評価（novelty=false）：C view を候補 digest と生成 mask/template vie
 | 指摘ID | 重要度 | 根拠・再現 | 対応 | 再レビューの結果 | 同じ原因の修正回数 |
 |---|---|---|---|---|---|
 | digest 上限 | MAJOR（初回レビュー） | シリアライズ後の digest 上限を超える入力 | サイズ上限を修正 | 2周目で MAJOR/BLOCKER なし | 1 |
+| eval note | MINOR | `scripts/fixtures/evaluate_triage.py:293-294` の note と `missing_context` の実値の食い違い §8.5 は未閉鎖時のみ true のため仕様違反ではない | 恒久ルールにより後回し | 2026-11-21 バッチで BLOCKER/MAJOR 0件 | 0 |
 
 ## 状態の履歴
 
@@ -59,7 +69,25 @@ C評価（novelty=false）：C view を候補 digest と生成 mask/template vie
 | 2026-11-21 | BACKLOG → READY | 親 Manager | AIDD-013 の未測定 C digest 評価を実装可能な範囲へ切り出し、所有範囲・依存・受入条件・確認方法を確定 |
 | 2026-11-21 | READY → IN_REVIEW | Implementer | triage/digest/store/CLI と対象テストを実装。C評価と68件の対象テストを返却 |
 | 2026-11-21 | IN_REVIEW 継続 | Implementer | C view を分離して再評価し、候補digest 7/7、false skip 0/3・false candidate 0/1。同一segmentの一意 call/result 対応・曖昧ID unknown を評価。Claude単一区切り、segment横断、DB保存・再読込は未測定 |
+| 2026-11-21 | IN_REVIEW 維持 | Manager | `single_correction` と segment 横断を評価済み 残りは mask view の保存先（AIDD-013 の Q1） |
 
 ## 完了判定
 
-受け入れ条件：safe events の区切り・project guard・冪等保存・CLI・C 評価器接続を実装。候補digest は7/7、false skip 0/3・false candidate 0/1。同一segment内の一意 call/result 対応を評価し、曖昧IDは unknown とする。独立再レビュー MAJOR/BLOCKER 0件、`./scripts/check.sh` 475件成功、版0.2.0。Claude `single_correction`、segment横断評価、生成 mask/template view のDB保存・再読込は未測定のため IN_REVIEW を維持し DONE にしない。残るリスク：評価は合成コーパスに限られ、実ログ品質は不明。実データと token volume は未測定。
+**IN_REVIEW 維持 残りは AIDD-013 の Q1 の回答だけ**
+
+達成
+
+- 受け入れ条件①〜③：区切り・project guard・digest 契約・冪等保存・`triage` CLI・C 評価器の接続を確認済み（前回までの記録のとおり）
+- Claude `single_correction`：閉鎖の想定で測定済み 再現 1/3
+- segment 横断の整合：対象テストで確認
+- 統合確認：`./scripts/check.sh` 478件成功
+- 独立レビュー：BLOCKER/MAJOR 0件 MINOR 2件は後回し
+
+未達
+
+- mask view の DB 保存・再読込：保存先が仕様にないため未実施（AIDD-013 の Q1）
+
+未確認
+
+- 実際の herdr 合図・タイムアウトでの閉鎖
+- token volume・実データ評価（合成コーパスに限る）
