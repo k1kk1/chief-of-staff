@@ -64,3 +64,7 @@ orca orchestration worker-start --agent pi \
 ## 完了報告
 
 `AGENTS.md` の「報告の形式」に従う
+
+- 書き方：`~/.claude/skills/japanese-prose-writing/SKILL.md` を読んでから書く（見出しと項目は「報告の形式」のまま）
+- あなたに求めること：番号を付け 先頭の1文で頼むことを書き 理由と提案を続けて「1. はい」で決まる内容を明記
+- 途中の報告：1文（依頼した相手と待っているもの）
