@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 import helpers  # noqa
 from ai_companion.store import db, migrate
-from ai_companion.store.knowledge import publish_proposal, delete, rollback
+from ai_companion.store.knowledge import publish_proposal, delete, exclude, rollback
 from ai_companion.normalize.redact import Redactor
 REDACTOR = Redactor(b"test-key-for-knowledge-redaction")
 
@@ -21,12 +21,12 @@ class KnowledgeTest(unittest.TestCase):
     def test_publish_and_restore_as_new_version(self):
         self.assertEqual(publish_proposal(self.conn,'pr',redactor=REDACTOR), 'approved')
         self.assertEqual(self.conn.execute("SELECT statement FROM memory_entries WHERE status='published'").fetchone()[0], 'fact')
-        self.assertEqual(self.conn.execute("SELECT knowledge_revision FROM projections WHERE target_id='p|all'").fetchone()[0], 1)
+        self.assertEqual(self.conn.execute("SELECT knowledge_revision FROM projections WHERE target_id='p|all'").fetchone()[0], self.conn.execute("SELECT MAX(approval_id) FROM approvals").fetchone()[0])
         self.assertEqual(self.conn.execute("SELECT digest_id FROM provenance WHERE knowledge_id='pr' AND version=1").fetchone()[0], 'd')
         delete(self.conn,'pr',actor='user',reason='wrong')
         self.assertEqual(self.conn.execute('SELECT count(*) FROM knowledge_tombstones').fetchone()[0],1)
         self.assertEqual(self.conn.execute("SELECT state FROM projections WHERE target_id='p|all'").fetchone()[0], 'planned')
-        self.assertEqual(self.conn.execute("SELECT knowledge_revision FROM projections WHERE target_id='p|all'").fetchone()[0], 1)
+        self.assertEqual(self.conn.execute("SELECT knowledge_revision FROM projections WHERE target_id='p|all'").fetchone()[0], self.conn.execute("SELECT MAX(approval_id) FROM approvals").fetchone()[0])
 
     def test_rollback_creates_version_provenance_and_projection(self):
         self.conn.execute("INSERT INTO memory_entries VALUES('m',1,'p','old','superseded','now')")
@@ -36,7 +36,7 @@ class KnowledgeTest(unittest.TestCase):
         self.assertEqual(self.conn.execute("SELECT statement FROM memory_entries WHERE memory_id='m' AND status='published'").fetchone()[0], 'old')
         self.assertEqual(self.conn.execute("SELECT evidence_kind FROM provenance WHERE knowledge_id='m' AND version=3").fetchone()[0], 'rollback:candidate')
         self.assertEqual(self.conn.execute("SELECT state FROM projections WHERE target_id='p|all'").fetchone()[0], 'planned')
-        self.assertEqual(self.conn.execute("SELECT knowledge_revision FROM projections WHERE target_id='p|all'").fetchone()[0], 3)
+        self.assertEqual(self.conn.execute("SELECT knowledge_revision FROM projections WHERE target_id='p|all'").fetchone()[0], self.conn.execute("SELECT MAX(approval_id) FROM approvals").fetchone()[0])
 
     def test_publish_failure_is_atomic(self):
         self.conn.execute("UPDATE knowledge_proposals SET evidence_json='{}' WHERE proposal_id='pr'")
@@ -52,6 +52,28 @@ class KnowledgeTest(unittest.TestCase):
         self.conn.execute("UPDATE knowledge_proposals SET scope='global' WHERE proposal_id='pr'")
         self.conn.execute("UPDATE digests SET project_id=NULL WHERE digest_id='d'")
         self.assertEqual(publish_proposal(self.conn,'pr',redactor=REDACTOR), 'rejected')
+
+    def test_global_requires_explicit_checker(self):
+        self.conn.execute("UPDATE knowledge_proposals SET scope='global' WHERE proposal_id='pr'")
+        self.assertEqual(publish_proposal(self.conn, 'pr', redactor=REDACTOR), 'pending_approval')
+        self.conn.execute("UPDATE knowledge_proposals SET state='draft' WHERE proposal_id='pr'")
+        self.assertEqual(publish_proposal(self.conn, 'pr', redactor=REDACTOR, shared_eligibility=lambda **_: True), 'approved')
+
+    def test_global_checker_failure_is_held(self):
+        self.conn.execute("UPDATE knowledge_proposals SET scope='global' WHERE proposal_id='pr'")
+        for checker in (lambda **_: False, lambda **_: (_ for _ in ()).throw(RuntimeError())):
+            self.conn.execute("UPDATE knowledge_proposals SET state='draft' WHERE proposal_id='pr'")
+            self.assertEqual(publish_proposal(self.conn, 'pr', redactor=REDACTOR, shared_eligibility=checker), 'pending_approval')
+            self.assertEqual(self.conn.execute('SELECT count(*) FROM memory_entries').fetchone()[0], 0)
+
+    def test_exclusion_retains_history_and_blocks_republication(self):
+        self.assertEqual(publish_proposal(self.conn, 'pr', redactor=REDACTOR), 'approved')
+        exclude(self.conn, 'pr', actor='human', reason='not useful')
+        self.assertEqual(self.conn.execute("SELECT statement FROM memory_entries WHERE memory_id='pr'").fetchone()[0], 'fact')
+        self.conn.execute("INSERT INTO knowledge_proposals VALUES('pr2',1,'memory','pr',1,'p','summary','replacement','{\"digest_id\":\"d\",\"evidence_refs\":[\"d\"]}','[]','draft','now')")
+        self.assertEqual(publish_proposal(self.conn, 'pr2', redactor=REDACTOR), 'rejected')
+        self.assertEqual(self.conn.execute("SELECT action FROM approvals ORDER BY approval_id DESC LIMIT 1").fetchone()[0], 'reject')
+        self.assertEqual(self.conn.execute("SELECT knowledge_revision FROM projections WHERE target_id='p|all'").fetchone()[0], self.conn.execute("SELECT MAX(approval_id) FROM approvals").fetchone()[0])
 
     def test_secret_candidate_is_not_published(self):
         self.conn.execute("UPDATE knowledge_proposals SET candidate_text='token=secretvalue123' WHERE proposal_id='pr'")

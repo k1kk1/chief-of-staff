@@ -1255,7 +1255,29 @@ CLI
 5. `approvals`（操作主体 `auto`）・`provenance` を同じトランザクションで記録
 6. 配布物の再生成が必要なことを `projections` に `planned` で記録
 
-事後の操作（ユーザーの CLI 実行）：`revoke`・`rollback`・訂正は版を追加するか状態を更新するだけで 旧版は残す 取り消した内容は再処理・再生成で復活させない（要件 FR-21・22 AT-19）
+事後の操作（ユーザーの CLI 実行）：`revoke`・`rollback`・訂正は版を追加するか状態を更新するだけで 旧版は残す 取り消した内容は再処理・再生成で復活させない（要件 FR-21・22 AT-19）。不採用は `knowledge_exclusions` に対象ID・actor・理由・時刻を記録し、本文・版・出所は保持する。公開処理はこの記録のあるIDを拒否する。
+
+#### 直接SQLによる不採用（schema v5）
+
+SQLite接続で次を単一トランザクションとして実行する。`:id`、`:actor`、`:reason`、`:at` は人が指定する値。監査へ本文や機密を複写しない。対象知識が存在しない場合、承認履歴が追加されない場合、または projection 行がない場合は `ROLLBACK` し、先に `knowledge_id` と scope を確認する。成功後に `COMMIT` する。
+
+```sql
+BEGIN IMMEDIATE;
+INSERT INTO knowledge_exclusions(knowledge_id, actor, reason, excluded_at)
+VALUES (:id, :actor, :reason, :at);
+UPDATE memory_entries SET status='revoked' WHERE memory_id=:id AND status='published';
+UPDATE skill_versions SET status='revoked' WHERE skill_id=:id AND status='published';
+INSERT INTO approvals(action, knowledge_id, from_version, to_version, actor, note, decided_at)
+SELECT 'reject', :id,
+       (SELECT MAX(version) FROM (SELECT version FROM memory_entries WHERE memory_id=:id UNION ALL SELECT version FROM skill_versions WHERE skill_id=:id)),
+       NULL, :actor, :reason, :at
+WHERE EXISTS (SELECT 1 FROM memory_entries WHERE memory_id=:id UNION ALL SELECT 1 FROM skill_versions WHERE skill_id=:id);
+UPDATE projections SET knowledge_revision=last_insert_rowid(), state='planned', applied_at=NULL
+WHERE target_id=(COALESCE((SELECT scope FROM memory_entries WHERE memory_id=:id LIMIT 1),
+                           (SELECT scope FROM skills WHERE skill_id=:id)) || '|all');
+```
+
+同一IDの再実行は exclusion の主キー制約で失敗する（先行成功を確認し、監査行を重複作成しない）。変更された履歴行の UPDATE/DELETE、DBファイルの直接編集、物理消去は禁止。projection revision は版番号ではなく最新 `approvals.approval_id` とする。
 
 初期設定：検証済み候補は global を含め自動公開する。公開後の不採用は知識を保持して利用対象から除外する。外部LLM・外部送信は AIDD-027 の未決を維持し、人が明示起動したAIによる判定も外部送信許可を意味しない
 

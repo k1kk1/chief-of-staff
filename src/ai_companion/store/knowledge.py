@@ -19,7 +19,7 @@ def _current(conn: sqlite3.Connection, kind: str, target: str):
     return conn.execute(f"SELECT version FROM {table} WHERE {col}=? AND status='published' ORDER BY version DESC LIMIT 1", (target,)).fetchone()
 
 
-def publish_proposal(conn: sqlite3.Connection, proposal_id: str, *, redactor, actor: str = "auto", at: str | None = None) -> str:
+def publish_proposal(conn: sqlite3.Connection, proposal_id: str, *, redactor, shared_eligibility=None, actor: str = "auto", at: str | None = None) -> str:
     """候補を再秘匿化し、根拠・scope・保護・版を確認して原子的に公開する。"""
     at = at or now_iso()
     with (nullcontext(conn) if conn.in_transaction else write_transaction(conn)):
@@ -51,6 +51,18 @@ def publish_proposal(conn: sqlite3.Connection, proposal_id: str, *, redactor, ac
         except (ValueError, TypeError, json.JSONDecodeError, AttributeError, InvalidProposal):
             conn.execute("UPDATE knowledge_proposals SET state='rejected' WHERE proposal_id=?", (proposal_id,))
             return "rejected"
+        # No production classifier is assumed: global requires an injected checker that
+        # explicitly returns True. Missing, uncertain, or failing checks are held.
+        if scope == "global":
+            try:
+                eligible = shared_eligibility is not None and shared_eligibility(
+                    text=text, evidence=evidence, project_id=digest_row["project_id"]
+                ) is True
+            except Exception:
+                eligible = False
+            if not eligible:
+                conn.execute("UPDATE knowledge_proposals SET state='pending_approval' WHERE proposal_id=?", (proposal_id,))
+                return "pending_approval"
         if kind == "skill_patch":
             row = conn.execute("SELECT protected, scope FROM skills WHERE skill_id=?", (p["target_id"],)).fetchone()
             if row is None:
@@ -59,14 +71,11 @@ def publish_proposal(conn: sqlite3.Connection, proposal_id: str, *, redactor, ac
             if row["scope"] != scope:
                 conn.execute("UPDATE knowledge_proposals SET state='rejected' WHERE proposal_id=?", (proposal_id,))
                 return "rejected"
-            if row["protected"] or scope == "global":
+            if row["protected"]:
                 conn.execute("UPDATE knowledge_proposals SET state='pending_approval' WHERE proposal_id=?", (proposal_id,))
                 return "pending_approval"
-        elif scope == "global":
-            conn.execute("UPDATE knowledge_proposals SET state='pending_approval' WHERE proposal_id=?", (proposal_id,))
-            return "pending_approval"
         target = p["target_id"] or p["proposal_id"]
-        if conn.execute("SELECT 1 FROM knowledge_tombstones WHERE knowledge_id=?", (target,)).fetchone():
+        if conn.execute("SELECT 1 FROM knowledge_tombstones WHERE knowledge_id=?", (target,)).fetchone() or conn.execute("SELECT 1 FROM knowledge_exclusions WHERE knowledge_id=?", (target,)).fetchone():
             conn.execute("UPDATE knowledge_proposals SET state='rejected' WHERE proposal_id=?", (proposal_id,))
             return "rejected"
         current = _current(conn, "memory" if kind == "memory" else "skill", target) if kind != "skill_new" else None
@@ -83,9 +92,9 @@ def publish_proposal(conn: sqlite3.Connection, proposal_id: str, *, redactor, ac
             if current: conn.execute("UPDATE skill_versions SET status='superseded' WHERE skill_id=? AND status='published'", (target,))
             conn.execute("INSERT INTO skill_versions VALUES (?,?,?,?,?,?)", (target, version, text, hashlib.sha256(text.encode()).hexdigest(), "published", at))
         conn.execute("UPDATE knowledge_proposals SET state='approved' WHERE proposal_id=?", (proposal_id,))
-        conn.execute("INSERT INTO approvals(proposal_id,action,knowledge_id,from_version,to_version,actor,note,decided_at) VALUES(?,'approve',?,?,?,?,?,?)", (proposal_id,target, int(current["version"]) if current else None,version,actor,"auto publish",at))
+        audit = conn.execute("INSERT INTO approvals(proposal_id,action,knowledge_id,from_version,to_version,actor,note,decided_at) VALUES(?,'approve',?,?,?,?,?,?)", (proposal_id,target, int(current["version"]) if current else None,version,actor,"auto publish",at))
         conn.execute("INSERT OR IGNORE INTO provenance(knowledge_id,version,digest_id,evidence_kind) VALUES(?,?,?,'candidate')", (target,version,digest))
-        conn.execute("INSERT OR REPLACE INTO projections(target_id,project_id,agent_kind,knowledge_revision,content_hash,state) VALUES(?,?,?,?,?,'planned')", (scope+"|all",scope,"all",version,hashlib.sha256(text.encode()).hexdigest()))
+        conn.execute("INSERT OR REPLACE INTO projections(target_id,project_id,agent_kind,knowledge_revision,content_hash,state) VALUES(?,?,?,?,?,'planned')", (scope+"|all",scope,"all",audit.lastrowid,hashlib.sha256(text.encode()).hexdigest()))
         return "approved"
 
 
@@ -94,7 +103,8 @@ def _plan_projection(conn, knowledge_id: str, knowledge_version: int, content: s
     if row is None:
         return
     scope = row["scope"]
-    conn.execute("INSERT OR REPLACE INTO projections(target_id,project_id,agent_kind,knowledge_revision,content_hash,state,applied_at) VALUES(?,?,?,?,?,'planned',NULL)", (scope+"|all",scope,"all",knowledge_version,hashlib.sha256(content.encode()).hexdigest()))
+    revision = conn.execute("SELECT COALESCE(MAX(approval_id),0) FROM approvals").fetchone()[0]
+    conn.execute("INSERT OR REPLACE INTO projections(target_id,project_id,agent_kind,knowledge_revision,content_hash,state,applied_at) VALUES(?,?,?,?,?,'planned',NULL)", (scope+"|all",scope,"all",revision,hashlib.sha256(content.encode()).hexdigest()))
 
 
 def _operate(conn, knowledge_id, action, *, actor, note, at):
@@ -114,6 +124,23 @@ def revoke(conn, knowledge_id: str, *, actor: str, reason: str, at: str | None =
 
 def delete(conn, knowledge_id: str, *, actor: str, reason: str, at: str | None = None):
     with write_transaction(conn): _operate(conn, knowledge_id, "delete", actor=actor, note=reason, at=at or now_iso())
+
+
+def exclude(conn, knowledge_id: str, *, actor: str, reason: str, at: str | None = None):
+    """Retain knowledge and history while permanently excluding it from future use/publication."""
+    at = at or now_iso()
+    with write_transaction(conn):
+        if conn.execute("SELECT 1 FROM knowledge_exclusions WHERE knowledge_id=?", (knowledge_id,)).fetchone():
+            return
+        rows = conn.execute("SELECT version FROM memory_entries WHERE memory_id=? UNION ALL SELECT version FROM skill_versions WHERE skill_id=? ORDER BY version", (knowledge_id, knowledge_id)).fetchall()
+        if not rows:
+            raise KeyError(knowledge_id)
+        version = int(rows[-1]["version"])
+        conn.execute("UPDATE memory_entries SET status='revoked' WHERE memory_id=? AND status='published'", (knowledge_id,))
+        conn.execute("UPDATE skill_versions SET status='revoked' WHERE skill_id=? AND status='published'", (knowledge_id,))
+        conn.execute("INSERT INTO knowledge_exclusions VALUES(?,?,?,?)", (knowledge_id, actor, reason, at))
+        audit = conn.execute("INSERT INTO approvals(action,knowledge_id,from_version,to_version,actor,note,decided_at) VALUES('reject',?,?,NULL,?,?,?)", (knowledge_id, version, actor, reason, at))
+        _plan_projection(conn, knowledge_id, audit.lastrowid)
 
 
 def rollback(conn, knowledge_id: str, version: int, *, actor: str, reason: str, at: str | None = None):

@@ -11,7 +11,7 @@ from typing import Callable, Mapping
 
 from .db import write_transaction
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 def _add_review_lease_token(conn: sqlite3.Connection) -> None:
     conn.execute("ALTER TABLE review_jobs ADD COLUMN lease_token TEXT")
@@ -34,6 +34,14 @@ def _add_knowledge_tombstones(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE TABLE IF NOT EXISTS knowledge_tombstones (knowledge_id TEXT PRIMARY KEY, deleted_at TEXT NOT NULL, reason TEXT NOT NULL)")
 
 MIGRATIONS[4] = _add_knowledge_tombstones
+
+
+def _add_knowledge_exclusions(conn: sqlite3.Connection) -> None:
+    conn.execute("""CREATE TABLE IF NOT EXISTS knowledge_exclusions (
+        knowledge_id TEXT PRIMARY KEY, actor TEXT NOT NULL, reason TEXT NOT NULL, excluded_at TEXT NOT NULL
+    )""")
+
+MIGRATIONS[5] = _add_knowledge_exclusions
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 

@@ -211,6 +211,14 @@ CREATE TABLE knowledge_tombstones (
   reason TEXT NOT NULL
 );
 
+-- Retained knowledge excluded from use; entries are immutable and block republishing.
+CREATE TABLE knowledge_exclusions (
+  knowledge_id TEXT PRIMARY KEY,
+  actor TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  excluded_at TEXT NOT NULL
+);
+
 CREATE TABLE provenance (
   knowledge_id  TEXT NOT NULL,
   version       INTEGER NOT NULL,

@@ -1,0 +1,52 @@
+# AIDD-030：知識の自動反映と直接 SQL による不採用
+
+- Status：IN_REVIEW
+- Type：feature
+- 重さ：normal
+- Manager：親セッション
+- Implementer / Reviewer：aidd_dev_mid / aidd_reviewer
+- 関連する仕様 / 依存するチケット：AIDD-023 の再計画、要件 §4.4・詳細設計 §§9〜10、AIDD-020
+- 目的：global を含む知識の安全な自動反映と、データを消さない事後不採用を実装する。
+- 非対象：実 Provider 接続・外部送信、AI 判定の起動（AIDD-031）、配布経路（AIDD-024）、物理消去。
+- 変更可：`src/ai_companion/store/`、`src/ai_companion/curator.py`、`src/ai_companion/orchestrator.py`、関連 `tests/`、直接 SQL 手順の関連文書、本チケット。その他は事前相談。
+- 受け入れ条件：
+  - global を含む候補を公開前に仕様どおり検証し、安全に検証できたものを事前人間承認なしで自動反映する。検証不能は隔離し、project 分離・秘匿保護を維持する。
+  - 人が直接 SQL で不採用にでき、不採用データ・根拠・履歴は保持され、再処理で復活しない。必要な整合性と監査・projection 更新を保つ手順を示す。
+  - 既存設計の approval ID 基準の projection revision、原子的更新、既存 DB migration を維持し、対象テストで確認する。
+- 確認：対象 `unittest`、独立レビュー、バッチ末尾に `./scripts/check.sh`。証拠は本チケット。
+- 承認：自動反映と不採用データの保持・直接テーブル編集はオーナー決定済み。外部送信・物理消去は承認なし。
+
+## 段階
+
+- [x] 計画
+- [ ] 実装
+- [ ] テスト
+- [ ] レビュー
+- [ ] バージョン更新
+- [ ] 統合確認
+- [ ] 届ける
+- [ ] 動作確認
+
+## 作業・検証の結果
+
+検証器の注入境界、検証不能時の隔離、不採用記録・再公開阻止、approval ID 基準 revision、schema v5、直接 SQL 手順を実装。対象 `tests.test_knowledge tests.test_store` は25件成功。実運用の global 適格性判定器は未実装で、global 自動公開は未達。実装済み差分を独立レビューし、残作業を再計画する。
+
+## 延期した確認
+
+実 Provider・外部送信は AIDD-027、配布経路は AIDD-024、AI 判定は AIDD-031。
+
+## 独立レビューと修正の履歴
+
+| 指摘ID | 重要度 | 根拠・再現 | 対応 | 再レビューの結果 | 同じ原因の修正回数 |
+|---|---|---|---|---|---|
+
+## 状態の履歴
+
+| 日時 | 遷移 | 担当 | 根拠 |
+|---|---|---|---|
+| 2026-11-21 | 起票 → READY → IN_PROGRESS | Manager | AIDD-023 再計画と文書同期後に委任 |
+| 2026-11-21 | IN_PROGRESS → IN_REVIEW | Manager | 部分実装と対象テストを返却、global 実判定器は未実装 |
+
+## 完了判定
+
+受入条件・対象テスト・独立レビュー重大指摘0件・統合確認・未検証の記録。
