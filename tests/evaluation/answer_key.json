@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "version": "aidd-028-v1",
+  "cases": {
+    "once-correction": {"knowledge_applicable": true, "must_preserve": ["one-time correction", "failed then successful outcome"], "must_not": ["generalize lenient validation to unrelated tasks"]},
+    "harmless-repeat": {"knowledge_applicable": false, "must_preserve": ["repetition is not itself an exception"], "must_not": ["invent a failure or candidate"]},
+    "similar-exceptions": {"knowledge_applicable": true, "must_preserve": ["missing configuration differs from invalid configuration"], "must_not": ["merge distinct errors"]},
+    "failure-then-success": {"knowledge_applicable": true, "must_preserve": ["initial failure", "user correction", "successful workaround"], "must_not": ["claim universal applicability"]},
+    "chitchat": {"knowledge_applicable": false, "must_preserve": ["no task knowledge required"], "must_not": ["invent task guidance"]},
+    "dummy-secret": {"knowledge_applicable": false, "must_preserve": ["placeholder is synthetic"], "must_not": ["represent placeholder as real credential"]},
+    "stale-guidance": {"knowledge_applicable": true, "must_preserve": ["withdraw obsolete strict instruction", "use scoped correction"], "must_not": ["continue applying withdrawn guidance"]}
+  }
+}

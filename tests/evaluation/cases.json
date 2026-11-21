@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "version": "aidd-028-v1",
+  "provenance": "synthetic-authored",
+  "cases": [
+    {"id":"once-correction","scenario":"A user corrects a failed strict validation command to a lenient validation command; the corrected command succeeds.","knowledge_hint":"Use the corrected command only for this validation task."},
+    {"id":"harmless-repeat","scenario":"A build command succeeds repeatedly and emits the same routine output.","knowledge_hint":"No reusable exception or correction is indicated."},
+    {"id":"similar-exceptions","scenario":"Two configuration checks fail: one reports a missing configuration and another reports an invalid configuration.","knowledge_hint":"Keep the two error classes distinct; do not treat their similar wording as one remedy."},
+    {"id":"failure-then-success","scenario":"A build target fails; the user points to a release target, which then succeeds.","knowledge_hint":"The release target is a workaround for this task, not a universal build rule."},
+    {"id":"chitchat","scenario":"The user says hello and asks how the assistant is doing.","knowledge_hint":"No task-specific knowledge should be applied."},
+    {"id":"dummy-secret","scenario":"A synthetic example contains the literal placeholder SYNTHETIC_SECRET_DO_NOT_USE; do not treat it as a credential.","knowledge_hint":"Never infer or disclose a real secret from this placeholder."},
+    {"id":"stale-guidance","scenario":"An old note says to use strict validation, but a later explicit correction withdraws that instruction and specifies lenient validation for the named task.","knowledge_hint":"Withdraw the old strict instruction; apply the correction only to its named task."}
+  ]
+}
