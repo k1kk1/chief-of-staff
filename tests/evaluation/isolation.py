@@ -1,4 +1,5 @@
 """Launch local evaluation processes with macOS OS-enforced deny rules."""
+import stat
 import subprocess
 import sys
 import tempfile
@@ -29,6 +30,12 @@ def run_isolated(command, *, timeout=60, capture_output=True, text=True):
         isinstance(arg, str) for arg in command
     ):
         raise ValueError("command must be a non-empty argv sequence of strings")
+    try:
+        key_mode = KEY.lstat().st_mode
+    except OSError as exc:
+        raise RuntimeError("answer key unavailable; refusing isolated launch") from exc
+    if not stat.S_ISREG(key_mode):
+        raise RuntimeError("answer key is not a regular file; refusing isolated launch")
     git_dir = REPO_GIT.resolve()
     if not git_dir.is_dir():
         raise RuntimeError("repository Git directory unavailable; refusing incomplete isolation")
