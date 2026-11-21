@@ -2,7 +2,7 @@ import json
 import unittest
 
 import helpers  # noqa
-from ai_companion.distribute import generate
+from ai_companion.distribute import codex_reference_line, generate
 from ai_companion.store import db, migrate
 
 
@@ -53,6 +53,16 @@ class DistributeTest(unittest.TestCase):
             target.write_bytes(payload)
         context = (projection / "CONTEXT.md").read_text(encoding="utf-8")
         self.assertIn("project fact", context)
+        # The approved design specifies one AGENTS.md reference line, not its wording.
+        # Build it only in this disposable project and resolve the sibling context.
+        codex_project = Path(self.tmp.name) / "codex-project"
+        codex_project.mkdir()
+        (codex_project / "AGENTS.md").write_text(codex_reference_line() + "\n", encoding="utf-8")
+        (codex_project / "CONTEXT.md").write_bytes(first["CONTEXT.md"])
+        agents_text = (codex_project / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertEqual(agents_text.splitlines(), ["Read CONTEXT.md for project-specific context."])
+        context_ref = codex_project / "CONTEXT.md"
+        self.assertIn("project fact", context_ref.read_text(encoding="utf-8"))
         self.assertIn("skills/live/SKILL.md", context)
         self.assertEqual((projection / "skills/live/SKILL.md").read_text(encoding="utf-8"), skill_content)
         # Simulate the Claude Code setup link in the temporary environment only.

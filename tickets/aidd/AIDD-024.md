@@ -55,6 +55,8 @@
 | 2026-11-22 | IN_PROGRESS → IN_REVIEW | Manager | project 限定の生成・対象2試験を実施。独立レビュー待ち |
 | 2026-11-22 | IN_REVIEW → IN_PROGRESS | Manager | 独立レビュー MAJOR 3件。安全な path と一時環境読込の修正へ。global は AIDD-030 待ち |
 | 2026-11-22 | IN_PROGRESS → IN_REVIEW | Manager | path 検証と一時読込試験を追加し対象3試験成功。global と実セッションは未検証 |
+| 2026-11-22 | IN_REVIEW → IN_PROGRESS | Manager | 再レビューで Codex 向け形式の一時読込と global 対応が未達。第2周修正は Codex 形式に限定 |
+| 2026-11-22 | IN_PROGRESS → IN_REVIEW | Manager | Codex 参照行と一時読込試験を追加し対象3試験成功。第2周再レビュー待ち |
 
 ## 完了判定
 

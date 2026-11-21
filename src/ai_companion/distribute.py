@@ -56,6 +56,15 @@ def generate(conn: sqlite3.Connection, project_id: str) -> dict[str, bytes]:
     return files
 
 
+def codex_reference_line() -> str:
+    """Return the single AGENTS.md instruction referring to the sibling CONTEXT.md.
+
+    The design specifies a one-line reference, but not a canonical wording; this
+    generated instruction is relative so it remains scoped to the project directory.
+    """
+    return "Read CONTEXT.md for project-specific context."
+
+
 def _validate_skill_id(skill_id: str) -> None:
     """Restrict IDs to a single portable path component before using them in paths."""
     if not isinstance(skill_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", skill_id):
