@@ -1,10 +1,10 @@
 # AIDD-034：global 適格性の信頼できる事実源と来歴
 
-- Status：BACKLOG
+- Status：WAITING_DIRECTOR
 - Type：research
 - 重さ：normal
 - Manager：親セッション
-- Implementer / Reviewer：未割当 / 別担当
+- Implementer / Reviewer：aidd_dev_mid（ctx_f2985059f4a0） / aidd_reviewer（ctx_fe088e8d92cf）
 - 関連する仕様 / 依存するチケット：AIDD-030、要件 §4.4、詳細設計 §§9〜10
 - 目的：global 適格性の positive 判定に使える、非機密・project 非依存の事実源と信頼境界を確認し、専用構造化 fact 型と来歴の検証可能な設計を整理する。
 - 非対象：事実源や分類保証の架空設定、外部 LLM 送信、課金、本番変更、物理削除。
@@ -15,19 +15,59 @@
 
 ## 段階
 
-- [ ] 調査
-- [ ] 報告
+- [x] 調査
+- [x] 報告
 - [ ] 判断
 
 ## 作業・検証の結果
 
-未着手。
+**確認範囲では安全な global positive 判定の事実源を確認できず 隔離を維持**
+
+- 調査範囲：リポジトリの仕様・実装・テスト・fixture とローカル実行環境の存在確認
+- 調査方法：`rg` による global・provenance・evidence_refs の検索と関連箇所の照合
+- 未確認：外部事実源の網羅的な存在調査と実ログの内容
+- 環境：macOS Darwin 27.2 arm64 / Python 3.15.2
+- 反証候補：`test -d` で `~/.codex/sessions`・`~/.claude/projects`・`~/.hermes` の存在を確認
+- 実行ファイル：`command -v` で `herdr`・`claude`・`codex` の存在を確認
+- 限界：これらを独立した非機密の共有適格性の事実源や不変来歴としては確認できない 内容は未読
+- 要件：`docs/ai-companion-requirements-v1.3.md:114,159-163` の FR-09 は元ログ範囲への追跡を要求し FR-20 は出所・根拠・機密・project 固有情報・共有適格性の自動検査と不確実時の隔離を要求
+- 候補と信頼境界：`src/ai_companion/store/knowledge.py:50-56,75-84,104` は候補が指定する digest と scope を照合するが 一般化可能性や事実性を検証しない
+- 判定：checker は呼出元の任意注入で 既定なし・例外・True 以外は隔離
+- 配布：`src/ai_companion/distribute.py:13-16` は global を除外
+- 来歴：`src/ai_companion/store/schema.sql:229-236` の provenance は通常の SQLite 行で DB 書込権限者による変更を防止・検出する保証は未確認
+- 仕様の区別：FR-20 は暗号学的な改ざん不能性を明記していない 耐改ざん設計と必要な保証水準は未決であり positive 判定の追加必須条件にはしない
+- 実装可否：事実源と検証可能な根拠が不足するため AIDD-030 の実判定と AIDD-024 の global 配布は未達
+
+検証案（未実施）
+
+- project 固有情報・秘密値の混入と他 project への漏出
+- 根拠の欠落・不正参照・scope 偽装・根拠のない一般化
+- checker の欠落・例外・不確実・不正な戻り値
+- 根拠の矛盾・失効と再処理時の隔離維持
+- 来歴に求める保証の決定後に更新・削除・改変を対象とする検証
+- いずれも合成 fixture と一時 DB で実施予定
+
+- 独立レビュー：初回 BLOCKER 0件・MAJOR 2件（調査証拠と範囲の記録不足）を対応
+- 再レビュー：BLOCKER 0件・MAJOR 0件・MINOR 1件（存在確認の再現性）を上記の確認方法と結果を追記して対応
+- Manager 確認：存在確認・`python3 --version`・`uname -srm` を再実行し上記と一致 `git diff --check` 成功
+- 未実施：対象試験・全件試験・外部通信監視 実装変更がないため本調査では試験を実施していない
+
+## 質問
+
+- 質問：安全な判定に使える実在する事実源の名称・運営主体・参照先を提示できるか
+- 必要情報：取得対象と利用許可・非機密性と project 非依存性の根拠・安定識別子・版や取得日時・主張と根拠箇所の対応・共有適格性の判断規則・更新と失効の扱い
+- 来歴：想定する改変主体と必要な追跡・改ざん検出の保証水準および信頼する管理主体を提示できるか
+- 背景：現在の digest と通常 SQLite 行だけでは共有適格性を立証できない 外部事実源の不存在までは証明していない
+- 選択肢：候補となる実在事実源と保証水準を提示する（推奨） / 確認できるまで global 隔離を継続する
+- 回答：未回答
 
 ## 状態の履歴
 
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-22 | 起票 → BACKLOG | Manager | Hermes 判断により AIDD-030 から事実源・来歴検証を分割 |
+| 2026-11-22 | BACKLOG → IN_PROGRESS → IN_REVIEW | Manager | 調査と独立レビューを実施 |
+| 2026-11-22 | IN_REVIEW → WAITING_DIRECTOR | Manager | 安全な事実源を確認できず具体情報を質問 |
 
 ## 完了判定
 
