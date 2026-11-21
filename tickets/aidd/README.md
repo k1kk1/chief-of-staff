@@ -7,13 +7,12 @@
 
 ## 次の一手
 
-AIDD-011（Pi の自走環境）はオーナーのログイン待ち（WAITING_DIRECTOR）。ログイン後に実行確認だけ行えば完了。それまでは下記の P2 準備を進めてよい。
 AIDD-008〜010 の light バッチは完了。次は P2 準備：DD-09、詳細設計 §15 の m11〜m15・m17、ラベル付き評価コーパスを起票する。
 その後 P2 の決定論的部分に進み、実 LLM 接続前に OD-04 を WAITING_DIRECTOR で質問する。
 
 ## キュー
 
-なし（AIDD-011 は WAITING_DIRECTOR）
+なし
 
 ## BACKLOG
 
@@ -27,6 +26,7 @@ AIDD-008〜010 の light バッチは完了。次は P2 準備：DD-09、詳細�
 - AIDD-006：P1 雛形（`./scripts/check.sh` 392 件成功）
 - AIDD-007：P1 の堅牢化（409 件成功 v0.1.1）
 - AIDD-008〜010：README・文書版表記・空 project の status（410 件成功）
+- AIDD-011：Pi で AIDD を自走させる環境（`scripts/pi-manager.sh`・`.pi/skills/aidd-dev-pi`）
 
 ## 未解決の引き継ぎ
 
@@ -45,3 +45,4 @@ AIDD-008〜010 の light バッチは完了。次は P2 準備：DD-09、詳細�
 | 2026-11-19 | AIDD-008〜010 完了 | light バッチ実施、次は P2 準備 |
 | 2026-11-21 | AIDD-011 を起票し着手 | オーナーが Pi での自走環境づくりを指示 |
 | 2026-11-21 | AIDD-011 を WAITING_DIRECTOR へ | オーナーが Pi のログインを後回しに指示 |
+| 2026-11-21 | AIDD-011 完了 | ログイン後の実行確認がすべて成功 |

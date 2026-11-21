@@ -6,5 +6,5 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 orca agent launch --agent pi \
-  --model openai-codex/gpt-6.1-terra --effort medium \
+  --model openai/gpt-6.1-terra --effort medium \
   --worktree current --prompt "/skill:aidd-dev-pi ${*:-再開}" --focus --json
