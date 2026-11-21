@@ -251,10 +251,31 @@ def cmd_triage(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+# Provider は未承認・未実装。テストでのみ差し替え、製品実行時は常に未設定。
+REJECT_JUDGE_FACTORY = None
+
+
 def cmd_judge_reject(args: argparse.Namespace) -> int:
-    """明示起動の判定コマンド入口。Provider 未実装のため安全に失敗する。"""
-    print("不採用判定は未対応: 判定器が設定されていないため、データは変更していません", file=sys.stderr)
-    return EXIT_ERROR
+    """人が明示実行した場合だけ注入境界を呼ぶ。通常処理はこの関数を呼ばない。"""
+    from .review.reject import judge_knowledge
+
+    paths = resolve_paths()
+    _require_home(paths)
+    with WriterLock(paths.lock):
+        conn = _open_db(paths)
+        try:
+            judge = REJECT_JUDGE_FACTORY() if REJECT_JUDGE_FACTORY is not None else None
+            result = judge_knowledge(conn, args.target_id, judge, started=True, actor="human-ai")
+        finally:
+            conn.close()
+    if result == "unavailable":
+        print("不採用判定は未対応: 実判定器が設定されていません（データは変更していません）", file=sys.stderr)
+        return EXIT_ERROR
+    if result not in ("excluded", "kept"):
+        print(f"不採用判定に失敗: {result}（データは変更していません）", file=sys.stderr)
+        return EXIT_ERROR
+    print(f"judge-reject: target={args.target_id} result={result}")
+    return EXIT_OK
 
 
 def cmd_replay(args: argparse.Namespace) -> int:

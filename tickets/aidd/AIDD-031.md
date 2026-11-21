@@ -29,7 +29,7 @@
 
 ## 作業・検証の結果
 
-明示起動型の注入境界と判定結果の ID・版・構造の検証、不採用記録を実装。`judge-reject ID` 入口は判定器未実装と明示し安全に失敗。`tests.test_cli tests.test_knowledge` は42件、`tests.test_run_noop` は6件成功。実 AI 判定は未実装、修正箇所は再レビュー待ち。
+明示起動型の注入境界と判定結果の ID・版・構造の検証、不採用記録を実装。`judge-reject ID` を DB・WriterLock 経由で判定境界へ接続し、実判定器未設定時は安全に失敗。対象テスト50件成功。実 AI 判定は未実装、修正箇所は再レビュー待ち。
 
 ## 延期した確認
 
@@ -49,6 +49,8 @@
 | 2026-11-21 | IN_PROGRESS → IN_REVIEW | Manager | 部分実装返却、対象テスト13件成功 |
 | 2026-11-21 | IN_REVIEW → IN_PROGRESS | Manager | 明示起動の実入口不足の MAJOR 1件を修正 |
 | 2026-11-21 | IN_PROGRESS → IN_REVIEW | Manager | CLI 入口と対象テストを追加、再レビュー待ち |
+| 2026-11-21 | IN_REVIEW → IN_PROGRESS | Manager | CLI と判定境界が未接続の MAJOR 1件を修正 |
+| 2026-11-21 | IN_PROGRESS → IN_REVIEW | Manager | CLI を判定境界へ接続、対象テスト50件成功 |
 
 ## 完了判定
 

@@ -123,14 +123,53 @@ class ExitCodeTest(helpers.CompanionCase):
             code, _, _ = self.cli(*argv)
             self.assertEqual(code, 2, argv)
 
+    def _add_published_knowledge(self):
+        conn = db.connect(self.home / "companion.sqlite3", create=False)
+        try:
+            conn.execute("INSERT INTO memory_entries VALUES('knowledge-1',1,'proj-a','fact','published','now')")
+        finally:
+            conn.close()
+
     def test_explicit_reject_judgement_fails_closed_without_changing_data(self):
         self.init()
+        self._add_published_knowledge()
         before = self.scalar("SELECT count(*) FROM approvals")
         code, _, err = self.cli("judge-reject", "knowledge-1")
         self.assertEqual(code, 1)
-        self.assertIn("判定器が設定されていない", err)
+        self.assertIn("実判定器が設定されていません", err)
         self.assertIn("データは変更していません", err)
         self.assertEqual(self.scalar("SELECT count(*) FROM approvals"), before)
+        self.assertEqual(self.scalar("SELECT status FROM memory_entries WHERE memory_id='knowledge-1'"), "published")
+
+    def test_explicit_reject_cli_calls_injected_fake_and_excludes(self):
+        self.init()
+        self._add_published_knowledge()
+        class Fake:
+            calls = 0
+            def judge(inner, **kwargs):
+                inner.calls += 1
+                return {"target_id": kwargs["target_id"], "version": kwargs["version"], "decision": "exclude", "reason": "obsolete"}
+        fake = Fake()
+        with mock.patch.object(cli, "REJECT_JUDGE_FACTORY", return_value=fake):
+            code, out, err = self.cli("judge-reject", "knowledge-1")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("result=excluded", out)
+        self.assertEqual(fake.calls, 1)
+        self.assertEqual(self.scalar("SELECT status FROM memory_entries WHERE memory_id='knowledge-1'"), "revoked")
+        self.assertEqual(self.scalar("SELECT count(*) FROM knowledge_exclusions WHERE knowledge_id='knowledge-1'"), 1)
+
+    def test_explicit_reject_cli_failure_leaves_data_unchanged(self):
+        self.init()
+        self._add_published_knowledge()
+        class Broken:
+            def judge(self, **kwargs): raise RuntimeError("fake failure")
+        before = self.scalar("SELECT count(*) FROM approvals")
+        with mock.patch.object(cli, "REJECT_JUDGE_FACTORY", return_value=Broken()):
+            code, _, err = self.cli("judge-reject", "knowledge-1")
+        self.assertEqual(code, 1)
+        self.assertIn("failed", err)
+        self.assertEqual(self.scalar("SELECT count(*) FROM approvals"), before)
+        self.assertEqual(self.scalar("SELECT status FROM memory_entries WHERE memory_id='knowledge-1'"), "published")
 
     def test_unknown_source_for_ingest_exits_with_2(self):
         self.init()
