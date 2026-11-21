@@ -21,8 +21,8 @@
 ## 段階
 
 - [x] 計画
-- [x] 実装
-- [x] テスト
+- [ ] 実装
+- [ ] テスト
 - [ ] レビュー
 - [ ] バージョン更新
 - [ ] 統合確認
@@ -33,6 +33,7 @@
 
 - project 範囲のみを対象に、CONTEXT.md・技能ファイル・manifest を決定論的な bytes として生成。実環境への書込みなし。
 - global は適格性判定未実装のため対象外。scope・訂正・無効化・skill 出力を含む対象2試験が成功。実セッション読込と global は未検証。
+- 独立レビュー MAJOR 3件：global 未対応、skill ID のパス越境、一時環境での新規セッション形式と読込の証拠不足。global は隔離を維持。path 検証と一時 projection・技能リンク読込試験を追加し対象3試験成功。実 Codex / Claude セッションは未検証。
 
 未着手。
 
@@ -52,6 +53,8 @@
 | 2026-11-21 | 起票 → BACKLOG | Manager | 正本から新規セッションへ知識を届ける |
 | 2026-11-22 | BACKLOG → READY → IN_PROGRESS | Manager | オーナー指示と AIDD-023 完了により、一時環境限定の配布処理を委任 |
 | 2026-11-22 | IN_PROGRESS → IN_REVIEW | Manager | project 限定の生成・対象2試験を実施。独立レビュー待ち |
+| 2026-11-22 | IN_REVIEW → IN_PROGRESS | Manager | 独立レビュー MAJOR 3件。安全な path と一時環境読込の修正へ。global は AIDD-030 待ち |
+| 2026-11-22 | IN_PROGRESS → IN_REVIEW | Manager | path 検証と一時読込試験を追加し対象3試験成功。global と実セッションは未検証 |
 
 ## 完了判定
 

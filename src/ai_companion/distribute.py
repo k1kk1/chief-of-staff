@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sqlite3
 
 
@@ -40,9 +41,11 @@ def generate(conn: sqlite3.Connection, project_id: str) -> dict[str, bytes]:
         raise ValueError("CONTEXT.md exceeds 2,000 characters")
     files = {"CONTEXT.md": context.encode("utf-8")}
     for row in skills:
+        skill_id = row["skill_id"]
+        _validate_skill_id(skill_id)
         content = row["content"]
         _validate_skill(content)
-        files[f"skills/{row['skill_id']}/SKILL.md"] = content.encode("utf-8")
+        files[f"skills/{skill_id}/SKILL.md"] = content.encode("utf-8")
     revision = conn.execute("SELECT COALESCE(MAX(approval_id),0) FROM approvals").fetchone()[0]
     manifest = {
         "knowledge_revision": revision,
@@ -51,6 +54,12 @@ def generate(conn: sqlite3.Connection, project_id: str) -> dict[str, bytes]:
     }
     files["manifest.json"] = (json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode()
     return files
+
+
+def _validate_skill_id(skill_id: str) -> None:
+    """Restrict IDs to a single portable path component before using them in paths."""
+    if not isinstance(skill_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", skill_id):
+        raise ValueError("invalid skill_id path component")
 
 
 def _validate_skill(content: str) -> None:

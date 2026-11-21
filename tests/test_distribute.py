@@ -44,6 +44,23 @@ class DistributeTest(unittest.TestCase):
         self.assertEqual(first["skills/live/SKILL.md"].decode(), skill_content)
         self.assertEqual(json.loads(first["manifest.json"])["files"], ["CONTEXT.md", "skills/live/SKILL.md"])
 
+        # Exercise a new-session-style read from a disposable projection directory.
+        from pathlib import Path
+        projection = Path(self.tmp.name) / "projection"
+        for relative, payload in first.items():
+            target = projection / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(payload)
+        context = (projection / "CONTEXT.md").read_text(encoding="utf-8")
+        self.assertIn("project fact", context)
+        self.assertIn("skills/live/SKILL.md", context)
+        self.assertEqual((projection / "skills/live/SKILL.md").read_text(encoding="utf-8"), skill_content)
+        # Simulate the Claude Code setup link in the temporary environment only.
+        claude_skill = Path(self.tmp.name) / ".claude" / "skills" / "Live"
+        claude_skill.parent.mkdir(parents=True, exist_ok=True)
+        claude_skill.symlink_to(projection / "skills/live", target_is_directory=True)
+        self.assertEqual((claude_skill / "SKILL.md").read_text(encoding="utf-8"), skill_content)
+
         # A correction adds a published version and supersedes the old; export reflects it.
         c.execute("UPDATE memory_entries SET status='superseded' WHERE memory_id='m'")
         c.execute("INSERT INTO memory_entries VALUES('m',2,'p','corrected fact','published','later')")
@@ -59,6 +76,12 @@ class DistributeTest(unittest.TestCase):
         self.conn.execute("INSERT INTO skills(skill_id,name,scope) VALUES('bad','Bad','p')")
         self.conn.execute("INSERT INTO skill_versions VALUES('bad',1,'not a skill','hash','published','now')")
         with self.assertRaisesRegex(ValueError, "frontmatter"):
+            generate(self.conn, "p")
+
+    def test_rejects_path_traversal_skill_ids(self):
+        self.conn.execute("INSERT INTO skills(skill_id,name,scope) VALUES('../escape','Escape','p')")
+        self.conn.execute("INSERT INTO skill_versions VALUES('../escape',1,'---\\nname: Escape\\n---\\nbody\\n','hash','published','now')")
+        with self.assertRaisesRegex(ValueError, "skill_id path component"):
             generate(self.conn, "p")
 
 
