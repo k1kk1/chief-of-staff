@@ -1,0 +1,66 @@
+import json
+import unittest
+
+import helpers  # noqa
+from ai_companion.distribute import generate
+from ai_companion.store import db, migrate
+
+
+class DistributeTest(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.conn = db.connect(Path(self.tmp.name) / "db")
+        self.addCleanup(self.conn.close)
+        migrate.ensure_schema(self.conn)
+        self.conn.execute("INSERT INTO projects VALUES('p','[]','project','now')")
+        self.conn.execute("INSERT INTO projects VALUES('q','[]','project','now')")
+
+    def test_deterministic_scope_filtered_and_revocations_take_effect(self):
+        c = self.conn
+        c.execute("INSERT INTO memory_entries VALUES('m',1,'p','project fact','published','now')")
+        c.execute("INSERT INTO memory_entries VALUES('other',1,'q','secret other project','published','now')")
+        c.execute("INSERT INTO memory_entries VALUES('g',1,'global','global fact','published','now')")
+        c.execute("INSERT INTO memory_entries VALUES('revoked',1,'p','do not show','revoked','now')")
+        c.execute("INSERT INTO skills(skill_id,name,scope) VALUES('s','Skill','p')")
+        c.execute("INSERT INTO skill_versions VALUES('s',1,?,?, 'published','now')",
+                  ("---\nname: Skill\n---\nbody\n", "hash"))
+        c.execute("INSERT INTO knowledge_tombstones VALUES('s','now','deleted')")
+        c.execute("INSERT INTO skills(skill_id,name,scope) VALUES('live','Live skill','p')")
+        skill_content = "---\nname: Live skill\n---\nbody\n"
+        c.execute("INSERT INTO skill_versions VALUES('live',1,?,'hash','published','now')", (skill_content,))
+        c.commit()
+        first = generate(c, "p")
+        self.assertEqual(first, generate(c, "p"))
+        text = first["CONTEXT.md"].decode()
+        self.assertIn("project fact", text)
+        self.assertNotIn("secret other project", text)
+        self.assertNotIn("global fact", text)
+        self.assertNotIn("do not show", text)
+        self.assertNotIn("skills/s", text)
+        self.assertIn("Live skill", text)
+        self.assertEqual(first["skills/live/SKILL.md"].decode(), skill_content)
+        self.assertEqual(json.loads(first["manifest.json"])["files"], ["CONTEXT.md", "skills/live/SKILL.md"])
+
+        # A correction adds a published version and supersedes the old; export reflects it.
+        c.execute("UPDATE memory_entries SET status='superseded' WHERE memory_id='m'")
+        c.execute("INSERT INTO memory_entries VALUES('m',2,'p','corrected fact','published','later')")
+        after_correction = generate(c, "p")["CONTEXT.md"].decode()
+        self.assertIn("corrected fact", after_correction)
+        self.assertNotIn("project fact", after_correction)
+        c.execute("UPDATE memory_entries SET status='revoked' WHERE memory_id='m' AND status='published'")
+        self.assertNotIn("corrected fact", generate(c, "p")["CONTEXT.md"].decode())
+
+    def test_rejects_global_as_project_target_and_invalid_skill(self):
+        with self.assertRaises(ValueError):
+            generate(self.conn, "global")
+        self.conn.execute("INSERT INTO skills(skill_id,name,scope) VALUES('bad','Bad','p')")
+        self.conn.execute("INSERT INTO skill_versions VALUES('bad',1,'not a skill','hash','published','now')")
+        with self.assertRaisesRegex(ValueError, "frontmatter"):
+            generate(self.conn, "p")
+
+
+if __name__ == "__main__":
+    unittest.main()

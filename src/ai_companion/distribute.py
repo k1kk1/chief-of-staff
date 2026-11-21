@@ -1,0 +1,60 @@
+"""Deterministic, read-only rendering of published knowledge for a project."""
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+
+
+def generate(conn: sqlite3.Connection, project_id: str) -> dict[str, bytes]:
+    """Return projection files without writing anywhere; only project-scoped knowledge is eligible.
+
+    Global knowledge is deliberately excluded until the global eligibility checker is
+    implemented (AIDD-030); this conservative policy prevents cross-project leakage.
+    """
+    if not project_id or project_id == "global":
+        raise ValueError("project_id must identify a project")
+
+    memories = conn.execute(
+        """SELECT m.memory_id, m.statement FROM memory_entries m
+           WHERE m.scope=? AND m.status='published'
+             AND NOT EXISTS (SELECT 1 FROM knowledge_tombstones t WHERE t.knowledge_id=m.memory_id)
+             AND NOT EXISTS (SELECT 1 FROM knowledge_exclusions e WHERE e.knowledge_id=m.memory_id)
+           ORDER BY m.memory_id""", (project_id,)
+    ).fetchall()
+    skills = conn.execute(
+        """SELECT s.skill_id, s.name, v.content FROM skills s
+           JOIN skill_versions v ON v.skill_id=s.skill_id AND v.status='published'
+           WHERE s.scope=?
+             AND NOT EXISTS (SELECT 1 FROM knowledge_tombstones t WHERE t.knowledge_id=s.skill_id)
+             AND NOT EXISTS (SELECT 1 FROM knowledge_exclusions e WHERE e.knowledge_id=s.skill_id)
+           ORDER BY s.skill_id""", (project_id,)
+    ).fetchall()
+
+    lines = ["# Project context", "", "## Memories"]
+    lines.extend(f"- {row['statement']}" for row in memories)
+    lines.extend(["", "## Skills"])
+    lines.extend(f"- {row['name']} (see `skills/{row['skill_id']}/SKILL.md`)" for row in skills)
+    context = "\n".join(lines) + "\n"
+    if len(context) > 2000:
+        raise ValueError("CONTEXT.md exceeds 2,000 characters")
+    files = {"CONTEXT.md": context.encode("utf-8")}
+    for row in skills:
+        content = row["content"]
+        _validate_skill(content)
+        files[f"skills/{row['skill_id']}/SKILL.md"] = content.encode("utf-8")
+    revision = conn.execute("SELECT COALESCE(MAX(approval_id),0) FROM approvals").fetchone()[0]
+    manifest = {
+        "knowledge_revision": revision,
+        "content_hash": hashlib.sha256(b"".join(k.encode() + b"\0" + files[k] for k in sorted(files))).hexdigest(),
+        "files": sorted(files),
+    }
+    files["manifest.json"] = (json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode()
+    return files
+
+
+def _validate_skill(content: str) -> None:
+    if not content or len(content) > 8000:
+        raise ValueError("invalid SKILL.md length")
+    if not content.startswith("---\n") or "\n---\n" not in content[4:]:
+        raise ValueError("SKILL.md must have frontmatter")
