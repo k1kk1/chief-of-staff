@@ -39,6 +39,8 @@ orca orchestration worker-start --agent pi \
 
 4. 起動したらターンを終える（Orca が返却で起こす ポーリングは禁止）
 
+追加の指示（`orca orchestration send` で同じ worker に作業を渡す場合）にも 雛形の「返却」の2行をそのまま付ける
+
 作業場所（防護柵2：書き込み担当は1人）
 
 - 書き込む worker が1人：`--worktree current`
@@ -68,3 +70,4 @@ orca orchestration worker-start --agent pi \
 - 書き方：`~/.claude/skills/japanese-prose-writing/SKILL.md` を読んでから書く（見出しと項目は「報告の形式」のまま）
 - あなたに求めること：番号を付け 先頭の1文で頼むことを書き 理由と提案を続けて「1. はい」で決まる内容を明記
 - 途中の報告：1文（依頼した相手と待っているもの）
+- BLOCKED にしたチケットの解除にオーナーの情報・判断が要る場合：チケットを WAITING_DIRECTOR にして「## 質問」へ書き あなたに求めることで何を頼むかを示す（「なし」にしない）
