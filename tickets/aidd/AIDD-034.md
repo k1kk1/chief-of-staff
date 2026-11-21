@@ -1,6 +1,6 @@
 # AIDD-034：global 適格性の信頼できる事実源と来歴
 
-- Status：WAITING_DIRECTOR
+- Status：BLOCKED
 - Type：research
 - 重さ：normal
 - Manager：親セッション
@@ -59,7 +59,9 @@
 - 来歴：想定する改変主体と必要な追跡・改ざん検出の保証水準および信頼する管理主体を提示できるか
 - 背景：現在の digest と通常 SQLite 行だけでは共有適格性を立証できない 外部事実源の不存在までは証明していない
 - 選択肢：候補となる実在事実源と保証水準を提示する（推奨） / 確認できるまで global 隔離を継続する
-- 回答：未回答
+- 回答（2026-11-22 Hermes）：利用許可・非機密・project 非依存性を確認できる実在事実源の名称・参照先は現時点で提示不可 確認できるまで global 隔離を継続
+- 来歴の回答：FR-20 の出所・根拠の追跡を必須とし 暗号学的改ざん不能性は追加の必須条件にしない
+- 未決：DB 書込者による改変の検知を求めるかは脅威モデル未決
 
 ## 状態の履歴
 
@@ -68,6 +70,7 @@
 | 2026-11-22 | 起票 → BACKLOG | Manager | Hermes 判断により AIDD-030 から事実源・来歴検証を分割 |
 | 2026-11-22 | BACKLOG → IN_PROGRESS → IN_REVIEW | Manager | 調査と独立レビューを実施 |
 | 2026-11-22 | IN_REVIEW → WAITING_DIRECTOR | Manager | 安全な事実源を確認できず具体情報を質問 |
+| 2026-11-22 | WAITING_DIRECTOR → BLOCKED | Manager | Hermes 回答：事実源は提示不可 隔離継続 来歴の脅威モデルは未決 |
 
 ## 完了判定
 
