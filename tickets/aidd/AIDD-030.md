@@ -1,6 +1,6 @@
 # AIDD-030：知識の自動反映と直接 SQL による不採用
 
-- Status：WAITING_DIRECTOR
+- Status：BLOCKED
 - Type：feature
 - 重さ：normal
 - Manager：親セッション
@@ -55,13 +55,14 @@
 | 2026-11-22 | BLOCKED → IN_PROGRESS | Manager | AIDD-023 の再計画実装後、統合確認の保護ファイル問題を残しつつ実行可能な範囲を進める |
 | 2026-11-22 | IN_PROGRESS → IN_REVIEW | Manager | 直接 SQL 手順と一時 DB 試験を追加。実判定器は安全な positive 根拠が未確定 |
 | 2026-11-22 | IN_REVIEW → WAITING_DIRECTOR | Manager | 独立レビュー MAJOR 1件：global 実判定器未実装。信頼できる positive 根拠の供給元を判断できず Hermes に具体案を提示 |
+| 2026-11-22 | WAITING_DIRECTOR → BLOCKED | Manager | Hermes が安全な事実源の確認まで隔離を維持し、構造化 fact と来歴を AIDD-034 へ分割すると回答 |
 
 ## 質問
 
 - 質問：global 公開の positive 判定に使う、信頼できる非機密・project 非依存の事実源をどう確保するか。
 - 背景：既存候補は自由文と自己申告の scope が中心で、候補の安全性を構造的に保証できない。全件公開は秘匿・project 分離に反し、全件隔離のままでは自動反映の受入条件を実証できない。
 - 選択肢案：① 信頼境界内の固定・非機密データ源から生成する専用構造化 fact 型と来歴を新設し、その型だけを自動公開する（推奨。具体的なデータ源と生成境界を指定） ② 安全な事実源が確保されるまで全件隔離を維持し、判定器を後続に分割する。
-- 回答：未回答（Hermes 宛）。
+- 回答（2026-11-22 Hermes）：②を選択。信頼できる事実源の確認まで global を隔離し、事実源・分類保証を架空に作らない。専用構造化 fact 型と来歴の検証は AIDD-034 に分割。AIDD-030 は未達を明記して BLOCKED を維持する。
 
 ## 今回の部分実装（2026-11-22）
 
