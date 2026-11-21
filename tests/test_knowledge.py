@@ -87,6 +87,19 @@ class KnowledgeTest(unittest.TestCase):
         self.assertEqual(self.conn.execute("SELECT count(*) FROM approvals").fetchone()[0], before_approvals)
         self.assertEqual(self.conn.execute("SELECT knowledge_revision, state FROM projections WHERE target_id='p|all'").fetchone(), before_projection)
 
+    def test_rollback_cannot_restore_tombstoned_knowledge(self):
+        self.assertEqual(publish_proposal(self.conn, 'pr', redactor=REDACTOR), 'approved')
+        delete(self.conn, 'pr', actor='human', reason='permanently retired')
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM knowledge_tombstones WHERE knowledge_id='pr'").fetchone()[0], 1)
+        before_versions = self.conn.execute("SELECT version, status, statement FROM memory_entries WHERE memory_id='pr' ORDER BY version").fetchall()
+        before_approvals = self.conn.execute("SELECT approval_id, action, knowledge_id, from_version, to_version, actor, note, decided_at FROM approvals ORDER BY approval_id").fetchall()
+        before_projection = self.conn.execute("SELECT knowledge_revision, state, content_hash, applied_at FROM projections WHERE target_id='p|all'").fetchone()
+        with self.assertRaisesRegex(ValueError, 'excluded from republishing'):
+            rollback(self.conn, 'pr', 1, actor='human', reason='restore deleted version')
+        self.assertEqual(self.conn.execute("SELECT version, status, statement FROM memory_entries WHERE memory_id='pr' ORDER BY version").fetchall(), before_versions)
+        self.assertEqual(self.conn.execute("SELECT approval_id, action, knowledge_id, from_version, to_version, actor, note, decided_at FROM approvals ORDER BY approval_id").fetchall(), before_approvals)
+        self.assertEqual(self.conn.execute("SELECT knowledge_revision, state, content_hash, applied_at FROM projections WHERE target_id='p|all'").fetchone(), before_projection)
+
     def test_secret_candidate_is_not_published(self):
         self.conn.execute("UPDATE knowledge_proposals SET candidate_text='token=secretvalue123' WHERE proposal_id='pr'")
         self.assertEqual(publish_proposal(self.conn,'pr',redactor=REDACTOR), 'rejected')

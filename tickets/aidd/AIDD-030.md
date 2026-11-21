@@ -39,7 +39,7 @@
 
 | 指摘ID | 重要度 | 根拠・再現 | 対応 | 再レビューの結果 | 同じ原因の修正回数 |
 |---|---|---|---|---|---|
-| R-01 | MAJOR | rollback が不採用済み知識を再公開 | exclusion・tombstone の存在時に拒否し回帰テスト追加 | 未実施 | 1 |
+| R-01 | MAJOR | rollback が不採用済み知識を再公開 | exclusion・tombstone の存在時に拒否し回帰テスト追加 | tombstone のテスト不足を追加、再レビュー待ち | 2 |
 
 ## 状態の履歴
 
@@ -49,6 +49,8 @@
 | 2026-11-21 | IN_PROGRESS → IN_REVIEW | Manager | 部分実装と対象テストを返却、global 実判定器は未実装 |
 | 2026-11-21 | IN_REVIEW → IN_PROGRESS | Manager | rollback が不採用済み知識を復活させる MAJOR 1件を修正 |
 | 2026-11-21 | IN_PROGRESS → IN_REVIEW | Manager | rollback を修正、対象テスト10件成功 |
+| 2026-11-21 | IN_REVIEW → IN_PROGRESS | Manager | tombstone 後 rollback の回帰テスト不足を修正 |
+| 2026-11-21 | IN_PROGRESS → IN_REVIEW | Manager | 回帰テストを追加し対象テスト11件成功 |
 
 ## 完了判定
 
