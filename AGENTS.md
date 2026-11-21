@@ -85,7 +85,8 @@
 - 4役の起動（暫定 2026-11-19）：名前付きの起動が not found の場合は general-purpose に役割ファイル（`.claude/agents/aidd_*.md`）の本文に従うよう指示し frontmatter の model・effort を明示して代替起動 結果に「代替起動」と記録
 - Pi で開発する場合（2026-11-21）：Manager は `scripts/pi-manager.sh` で起動し `.pi/skills/aidd-dev-pi` に従う 4役は Orca の worker（`--agent pi`）として起動 承認ゲートは置かない（オーナー判断）
 - Hermes の役割（2026-11-22 オーナー指示）：AIDD の Manager ではなく オーナーと対話してチケット外の指示を受ける管理役 AIDD はこれまでどおり Pi の Manager が担当
-  - Pi への指示：起動中の Manager へは `orca orchestration send`（相手は `orca agent list` で確認） 未起動なら `scripts/pi-manager.sh "<指示>"` チケット化が必要な作業は Pi へ渡す
+  - 指示の系統：オーナー → Hermes と オーナー → Pi の Manager → 4役（Pi では別セッション）の2系統 Pi の Manager は Hermes の配下ではない
+  - Pi への指示：オーナーの指示がある場合だけ送る 起動中の Manager へは `orca orchestration send`（相手は `orca agent list` で確認） 未起動なら `scripts/pi-manager.sh "<指示>"`
   - 自分で作業する場合：着手前に Git 差分と Pi の作業中チケットの所有ファイルを確認し 同じファイルを編集しない（防護柵2） コミットは自分の変更だけ 防護柵5の承認はオーナーに直接求める
   - Hermes のメモリと自動作成スキルは `~/.hermes` に置きリポジトリへ書かない 製品の実行時依存にはしない（開発の道具としてだけ使う）
 - 文章のスタイル（2026-11-21 オーナー指示）：1つの文書に1つのスタイルだけを適用し 混在は禁止
