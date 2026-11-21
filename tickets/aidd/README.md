@@ -7,13 +7,13 @@
 
 ## 次の一手
 
-AIDD-030 は実運用の global 適格性判定器が未実装のため BLOCKED。人間起動 AI 判定（AIDD-031）と安全な判定器の実現方法を調査する。
+AIDD-030 は実運用の global 適格性判定器が未実装のため BLOCKED。AIDD-031 は人間起動の判定境界を fake で実装中、実モデルは未確認。
 
 後回し：AIDD-018 の MINOR 2件（評価器の note）。詳細設計 §9.5 の DD-Q1〜Q8 は未決。実データ・token volume は未測定。OD-04 は実接続前に AIDD-027 で判断。
 
 ## キュー
 
-- なし
+- AIDD-031：人間起動 AI 判定の部分実装（IN_REVIEW）
 
 ## 承認待ち
 
@@ -25,7 +25,6 @@ AIDD-030 は実運用の global 適格性判定器が未実装のため BLOCKED�
 
 ## BACKLOG
 
-- AIDD-031：人間が起動する AI による知識の不採用判定（AIDD-030 後）
 
 - AIDD-015：OD-04 の実 provider・費用上限は未決。判断は AIDD-027 に集約
 - AIDD-021：P1テスト不安定性の切り分け

@@ -129,7 +129,7 @@ def delete(conn, knowledge_id: str, *, actor: str, reason: str, at: str | None =
 def exclude(conn, knowledge_id: str, *, actor: str, reason: str, at: str | None = None):
     """Retain knowledge and history while permanently excluding it from future use/publication."""
     at = at or now_iso()
-    with write_transaction(conn):
+    with (nullcontext(conn) if conn.in_transaction else write_transaction(conn)):
         if conn.execute("SELECT 1 FROM knowledge_exclusions WHERE knowledge_id=?", (knowledge_id,)).fetchone():
             return
         rows = conn.execute("SELECT version FROM memory_entries WHERE memory_id=? UNION ALL SELECT version FROM skill_versions WHERE skill_id=? ORDER BY version", (knowledge_id, knowledge_id)).fetchall()

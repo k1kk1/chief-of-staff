@@ -1,19 +1,24 @@
 # AIDD-031：人間が起動する AI による知識の不採用判定
 
-- Status：BACKLOG
+- Status：IN_REVIEW
 - Type：feature
 - 重さ：normal
 - Manager：親セッション
-- Implementer / Reviewer：未割当 / 別担当
+- Implementer / Reviewer：aidd_dev_mid / aidd_reviewer
 - 関連する仕様 / 依存するチケット：AIDD-023・AIDD-030、詳細設計 §§9〜10、外部接続は AIDD-027・AIDD-029
 - 目的：人間が明示的に起動した AI が知識の不採用を判定し、対象データを消さず履歴を保持する。
 - 非対象：人間が起動しない自動判定、未承認の外部 Provider 接続・データ送信、物理消去。
-- 変更可・受け入れ条件・対象テスト：AIDD-030 の結果を踏まえ READY 化時に確定。既存の安全境界と不採用契約を再利用する。
+- 変更可：`src/ai_companion/store/knowledge.py`、`src/ai_companion/review/`、`src/ai_companion/orchestrator.py`、必要最小限の明示起動の入口、関連 `tests/`。その他は事前相談。
+- 受け入れ条件：
+  - 人間の明示起動時だけ判定器を呼び、未起動では呼ばない。実 Provider 未設定時は安全に失敗する。
+  - 判定結果の対象 ID・版・構造を検証し、不採用は既存の保持・監査・再公開防止契約で原子的に記録する。不正・古い結果は適用しない。
+  - fake 判定器を使い起動・非起動・不採用・不正結果・失敗時の状態保持を対象テストで確認。実モデル接続・判定品質は未検証と明記する。
+- 対象テスト：新規判定テストと関連する知識・既存テスト。
 - 承認：人が起動する AI による自動判定と不採用データの保持はオーナー決定済み。外部送信条件は AIDD-027 で別途判断。
 
 ## 段階
 
-- [ ] 計画
+- [x] 計画
 - [ ] 実装
 - [ ] テスト
 - [ ] レビュー
@@ -24,7 +29,7 @@
 
 ## 作業・検証の結果
 
-未着手。
+明示起動型の注入境界と判定結果の ID・版・構造の検証、不採用記録を実装。`PYTHONPATH=src python3 -m unittest tests.test_knowledge` は13件成功。CLI 起動経路と実 AI 判定は未実装、独立レビュー待ち。
 
 ## 延期した確認
 
@@ -40,6 +45,8 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-21 | 起票 → BACKLOG | Manager | オーナー決定を AIDD-023 から分割 |
+| 2026-11-21 | BACKLOG → READY → IN_PROGRESS | Manager | AIDD-030 の不採用契約を利用し、明示起動・fake 判定の部分実装に着手 |
+| 2026-11-21 | IN_PROGRESS → IN_REVIEW | Manager | 部分実装返却、対象テスト13件成功 |
 
 ## 完了判定
 

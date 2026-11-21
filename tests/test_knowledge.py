@@ -4,6 +4,7 @@ from pathlib import Path
 import helpers  # noqa
 from ai_companion.store import db, migrate
 from ai_companion.store.knowledge import publish_proposal, delete, exclude, rollback
+from ai_companion.review.reject import judge_knowledge
 from ai_companion.normalize.redact import Redactor
 REDACTOR = Redactor(b"test-key-for-knowledge-redaction")
 
@@ -99,6 +100,39 @@ class KnowledgeTest(unittest.TestCase):
         self.assertEqual(self.conn.execute("SELECT version, status, statement FROM memory_entries WHERE memory_id='pr' ORDER BY version").fetchall(), before_versions)
         self.assertEqual(self.conn.execute("SELECT approval_id, action, knowledge_id, from_version, to_version, actor, note, decided_at FROM approvals ORDER BY approval_id").fetchall(), before_approvals)
         self.assertEqual(self.conn.execute("SELECT knowledge_revision, state, content_hash, applied_at FROM projections WHERE target_id='p|all'").fetchone(), before_projection)
+
+    def test_explicit_ai_judgement_is_validated_and_excludes_atomically(self):
+        publish_proposal(self.conn, 'pr', redactor=REDACTOR)
+        class Fake:
+            calls = 0
+            def judge(inner, **kwargs):
+                inner.calls += 1
+                return {"target_id": kwargs["target_id"], "version": kwargs["version"], "decision": "exclude", "reason": "obsolete"}
+        fake = Fake()
+        self.assertEqual(judge_knowledge(self.conn, 'pr', fake), 'not_started')
+        self.assertEqual(fake.calls, 0)
+        self.assertEqual(judge_knowledge(self.conn, 'pr', fake, started=True), 'excluded')
+        self.assertEqual(fake.calls, 1)
+        self.assertEqual(tuple(self.conn.execute("SELECT actor,reason FROM knowledge_exclusions WHERE knowledge_id='pr'").fetchone()), ('human-ai', 'obsolete'))
+        self.assertEqual(self.conn.execute("SELECT status FROM memory_entries WHERE memory_id='pr'").fetchone()[0], 'revoked')
+        self.assertEqual(self.conn.execute("SELECT action FROM approvals ORDER BY approval_id DESC LIMIT 1").fetchone()[0], 'reject')
+
+    def test_ai_judgement_bad_stale_and_failed_results_do_not_change_state(self):
+        publish_proposal(self.conn, 'pr', redactor=REDACTOR)
+        before = self.conn.execute("SELECT count(*) FROM approvals").fetchone()[0]
+        class Fake:
+            def __init__(self, result=None, fail=False): self.result, self.fail = result, fail
+            def judge(self, **kwargs):
+                if self.fail: raise RuntimeError('failed')
+                return self.result
+        invalid = Fake({"target_id":"other", "version":1, "decision":"exclude", "reason":"bad"})
+        failed = Fake(fail=True)
+        self.assertEqual(judge_knowledge(self.conn, 'pr', invalid, started=True), 'failed')
+        self.assertEqual(judge_knowledge(self.conn, 'pr', failed, started=True), 'failed')
+        self.assertEqual(judge_knowledge(self.conn, 'missing', invalid, started=True), 'stale')
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM approvals").fetchone()[0], before)
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM knowledge_exclusions").fetchone()[0], 0)
+        self.assertEqual(self.conn.execute("SELECT status FROM memory_entries WHERE memory_id='pr'").fetchone()[0], 'published')
 
     def test_secret_candidate_is_not_published(self):
         self.conn.execute("UPDATE knowledge_proposals SET candidate_text='token=secretvalue123' WHERE proposal_id='pr'")
