@@ -171,7 +171,10 @@ class TriageTest(unittest.TestCase):
         self.assertEqual(digest["status"], "measured")
         self.assertEqual((digest["recovered"], digest["total"]), (1, 3))
         self.assertIn("close_unfinished=True", digest["closure_assumption"])
-        self.assertIn("assumed, not observed", digest["note"])
+        self.assertEqual(digest["missing_context"], False)
+        self.assertEqual(digest["note"],
+                         "missing_context is false under close_unfinished; "
+                         "the closing signal is assumed, not observed")
         self.assertEqual(digest["missing"], ["command change"])
         self.assertTrue(single["triage"]["open_trailing_candidate"])
         self.assertTrue(single["triage"]["closed_candidate"] is False)

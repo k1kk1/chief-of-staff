@@ -290,9 +290,11 @@ def evaluate() -> dict:
             digest_view = {"status": "measured", **_digest_fact_result(assertions, digests)}
             if closure_assumed:
                 digest_view["closure_assumption"] = "idle/30分無更新の合図で閉じた想定 (close_unfinished=True)"
-                digest_view["note"] = ("missing_context is true under close_unfinished; "
-                                       "the closing signal is assumed, not observed")
                 digest_view["missing_context"] = any(d.get("missing_context") for d in digests)
+                digest_view["note"] = (
+                    f"missing_context is {str(digest_view['missing_context']).lower()} "
+                    "under close_unfinished; the closing signal is assumed, not observed"
+                )
             c_recovered += digest_view["recovered"]
             c_total += digest_view["total"]
             if digest_view["unobservable_under_digest_contract"]:
