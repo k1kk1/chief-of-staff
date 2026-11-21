@@ -26,6 +26,7 @@ from ai_companion.normalize.redact import Redactor
 from ai_companion.store.review_jobs import (
     StaleSkillPatch,
     CandidateSensitiveData,
+    InvalidEvidenceRefs,
     claim_review_job,
     fail_review_job,
     finish_review_job,
@@ -306,6 +307,18 @@ class ReviewJobTest(unittest.TestCase):
             with self.assertRaises(CandidateSensitiveData):
                 save_skill_patch_candidate(self.conn, job_id=job_id, target_id='secret-skill', base_version=1,
                     candidate_text='token=secretvalue123', scope='p', summary='update', evidence_refs=('d',),
+                    redactor=Redactor(b"test-key-for-knowledge-redaction"), created_at=NOW)
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM knowledge_proposals").fetchone()[0], 0)
+
+    def test_skill_patch_rejects_evidence_ref_outside_input_digest(self):
+        self.add_job()
+        with db.write_transaction(self.conn):
+            self.conn.execute("INSERT INTO skills(skill_id,name,scope) VALUES ('evidence-skill','A','p')")
+            self.conn.execute("INSERT INTO skill_versions VALUES ('evidence-skill',1,'base','hash','published',?)", (NOW,))
+            job_id = self.conn.execute("SELECT job_id FROM review_jobs ORDER BY job_id DESC LIMIT 1").fetchone()[0]
+            with self.assertRaises(InvalidEvidenceRefs):
+                save_skill_patch_candidate(self.conn, job_id=job_id, target_id='evidence-skill', base_version=1,
+                    candidate_text='candidate', scope='p', summary='update', evidence_refs=('digest:other',),
                     redactor=Redactor(b"test-key-for-knowledge-redaction"), created_at=NOW)
         self.assertEqual(self.conn.execute("SELECT count(*) FROM knowledge_proposals").fetchone()[0], 0)
 

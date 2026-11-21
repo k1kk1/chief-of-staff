@@ -223,7 +223,7 @@ CREATE TABLE projections (
   target_id          TEXT PRIMARY KEY,          -- project_id|agent_kind
   project_id         TEXT NOT NULL,
   agent_kind         TEXT NOT NULL,
-  knowledge_revision INTEGER NOT NULL,          -- approvals.approval_id の最大値
+  knowledge_revision INTEGER NOT NULL,          -- 対象 knowledge の公開版番号
   content_hash       TEXT NOT NULL,
   state              TEXT NOT NULL CHECK (state IN ('planned','built','installed','failed')),
   applied_at         TEXT

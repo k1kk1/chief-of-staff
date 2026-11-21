@@ -16,6 +16,7 @@ from .store.db import connect
 from .store.review_jobs import (
     ReviewJob,
     CandidateSensitiveData,
+    InvalidEvidenceRefs,
     claim_review_job,
     fail_review_job,
     finish_review_job,
@@ -137,7 +138,7 @@ def process_next_review(
         if not finished:
             return ReviewResult(state="lease_lost", raw_text=raw, job_id=job.job_id)
         return ReviewResult(state="completed", raw_text=raw, value=value, job_id=job.job_id)
-    except CandidateSensitiveData as exc:
+    except (CandidateSensitiveData, InvalidEvidenceRefs) as exc:
         with closing(connect(db_path, create=False)) as conn:
             quarantined = quarantine_review_job(conn, job, error_code=type(exc).__name__)
         return ReviewResult(state="quarantined" if quarantined else "lease_lost", job_id=job.job_id)

@@ -35,6 +35,10 @@ class CandidateSensitiveData(Exception):
     """候補の再秘匿化で検出があり、保存できない。"""
 
 
+class InvalidEvidenceRefs(Exception):
+    """根拠参照がレビュー入力の digest と一致しない。"""
+
+
 @dataclass(frozen=True)
 class SkillVersion:
     version: int
@@ -111,6 +115,8 @@ def save_skill_patch_candidate(
     ).fetchone()
     if job is None:
         raise ValueError("review job が見つからない")
+    if evidence_refs != (job["digest_id"],):
+        raise InvalidEvidenceRefs()
     if scope not in (job["project_id"], "global"):
         raise ValueError("skill_patch scope が digest の project と一致しない")
     proposal_id = "proposal:" + sha256_hex(

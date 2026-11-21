@@ -40,6 +40,9 @@ def publish_proposal(conn: sqlite3.Connection, proposal_id: str, *, redactor, ac
                 raise InvalidProposal("candidate metadata")
             evidence = json.loads(p["evidence_json"])
             digest = evidence.get("digest_id")
+            refs = evidence.get("evidence_refs")
+            if not isinstance(digest, str) or refs != [digest]:
+                raise InvalidProposal("evidence refs must name only the input digest")
             digest_row = conn.execute("SELECT project_id FROM digests WHERE digest_id=?", (digest,)).fetchone()
             if not digest_row:
                 raise InvalidProposal("missing evidence")
@@ -80,18 +83,18 @@ def publish_proposal(conn: sqlite3.Connection, proposal_id: str, *, redactor, ac
             if current: conn.execute("UPDATE skill_versions SET status='superseded' WHERE skill_id=? AND status='published'", (target,))
             conn.execute("INSERT INTO skill_versions VALUES (?,?,?,?,?,?)", (target, version, text, hashlib.sha256(text.encode()).hexdigest(), "published", at))
         conn.execute("UPDATE knowledge_proposals SET state='approved' WHERE proposal_id=?", (proposal_id,))
-        cur = conn.execute("INSERT INTO approvals(proposal_id,action,knowledge_id,from_version,to_version,actor,note,decided_at) VALUES(?,'approve',?,?,?,?,?,?)", (proposal_id,target, int(current["version"]) if current else None,version,actor,"auto publish",at))
+        conn.execute("INSERT INTO approvals(proposal_id,action,knowledge_id,from_version,to_version,actor,note,decided_at) VALUES(?,'approve',?,?,?,?,?,?)", (proposal_id,target, int(current["version"]) if current else None,version,actor,"auto publish",at))
         conn.execute("INSERT OR IGNORE INTO provenance(knowledge_id,version,digest_id,evidence_kind) VALUES(?,?,?,'candidate')", (target,version,digest))
-        conn.execute("INSERT OR REPLACE INTO projections(target_id,project_id,agent_kind,knowledge_revision,content_hash,state) VALUES(?,?,?,?,?,'planned')", (scope+"|all",scope,"all",cur.lastrowid,hashlib.sha256(text.encode()).hexdigest()))
+        conn.execute("INSERT OR REPLACE INTO projections(target_id,project_id,agent_kind,knowledge_revision,content_hash,state) VALUES(?,?,?,?,?,'planned')", (scope+"|all",scope,"all",version,hashlib.sha256(text.encode()).hexdigest()))
         return "approved"
 
 
-def _plan_projection(conn, knowledge_id: str, revision: int, content: str = "") -> None:
+def _plan_projection(conn, knowledge_id: str, knowledge_version: int, content: str = "") -> None:
     row = conn.execute("SELECT scope FROM memory_entries WHERE memory_id=? UNION SELECT scope FROM skills WHERE skill_id=? LIMIT 1", (knowledge_id, knowledge_id)).fetchone()
     if row is None:
         return
     scope = row["scope"]
-    conn.execute("INSERT OR REPLACE INTO projections(target_id,project_id,agent_kind,knowledge_revision,content_hash,state,applied_at) VALUES(?,?,?,?,?,'planned',NULL)", (scope+"|all",scope,"all",revision,hashlib.sha256(content.encode()).hexdigest()))
+    conn.execute("INSERT OR REPLACE INTO projections(target_id,project_id,agent_kind,knowledge_revision,content_hash,state,applied_at) VALUES(?,?,?,?,?,'planned',NULL)", (scope+"|all",scope,"all",knowledge_version,hashlib.sha256(content.encode()).hexdigest()))
 
 
 def _operate(conn, knowledge_id, action, *, actor, note, at):
@@ -100,8 +103,8 @@ def _operate(conn, knowledge_id, action, *, actor, note, at):
     v = int(rows[-1]["version"])
     conn.execute("UPDATE memory_entries SET status='revoked' WHERE memory_id=? AND status='published'", (knowledge_id,))
     conn.execute("UPDATE skill_versions SET status='revoked' WHERE skill_id=? AND status='published'", (knowledge_id,))
-    cur = conn.execute("INSERT INTO approvals(action,knowledge_id,from_version,to_version,actor,note,decided_at) VALUES(?,?,?,?,?,?,?)", ("revoke" if action == "delete" else action,knowledge_id,v,None,actor,note,at))
-    _plan_projection(conn, knowledge_id, cur.lastrowid)
+    conn.execute("INSERT INTO approvals(action,knowledge_id,from_version,to_version,actor,note,decided_at) VALUES(?,?,?,?,?,?,?)", ("revoke" if action == "delete" else action,knowledge_id,v,None,actor,note,at))
+    _plan_projection(conn, knowledge_id, v)
     if action == "delete": conn.execute("INSERT OR IGNORE INTO knowledge_tombstones(knowledge_id,deleted_at,reason) VALUES(?,?,?)", (knowledge_id,at,note))
 
 
@@ -127,9 +130,9 @@ def rollback(conn, knowledge_id: str, version: int, *, actor: str, reason: str, 
             v=int(conn.execute("SELECT MAX(version) FROM skill_versions WHERE skill_id=?",(knowledge_id,)).fetchone()[0])+1
             conn.execute("INSERT INTO skill_versions VALUES(?,?,?,?,?,?)", (knowledge_id,v,skill['content'],skill['content_hash'],'published',at))
         else: raise KeyError((knowledge_id,version))
-        cur = conn.execute("INSERT INTO approvals(action,knowledge_id,from_version,to_version,actor,note,decided_at) VALUES('rollback',?,?,?,?,?,?)", (knowledge_id,version,v,actor,reason,at))
+        conn.execute("INSERT INTO approvals(action,knowledge_id,from_version,to_version,actor,note,decided_at) VALUES('rollback',?,?,?,?,?,?)", (knowledge_id,version,v,actor,reason,at))
         source_rows = conn.execute("SELECT digest_id,evidence_kind FROM provenance WHERE knowledge_id=? AND version=?", (knowledge_id,version)).fetchall()
         for source in source_rows:
             conn.execute("INSERT OR IGNORE INTO provenance(knowledge_id,version,digest_id,evidence_kind) VALUES(?,?,?,?)", (knowledge_id,v,source["digest_id"],"rollback:"+source["evidence_kind"]))
         restored = mem["statement"] if mem else skill["content"]
-        _plan_projection(conn, knowledge_id, cur.lastrowid, restored)
+        _plan_projection(conn, knowledge_id, v, restored)
