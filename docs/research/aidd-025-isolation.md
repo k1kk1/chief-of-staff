@@ -1,7 +1,9 @@
-# AIDD-025 正解鍵隔離のローカル検証
+# AIDD-025 正解鍵隔離のローカル実行境界
 
-評価対象の起動は `PYTHONPATH=src python3 tests/evaluation/isolation_check.py` を使う。この検証は macOS の `/usr/bin/sandbox-exec` を必須とし、起動に失敗した場合は非隔離で代替実行しない。サンドボックスポリシーは正解鍵の読み取り、`.git` 以下の読み取り、全ネットワークアクセスを拒否し、ペルソナ入力 `run_input.json` の読み取りだけを確認するローカルstubを実行する。
+評価対象プロセスは `tests/evaluation/isolation.py` の `run_isolated(argv)` で起動する。任意の非空argvを受け付けるが、macOS `/usr/bin/sandbox-exec` のOSポリシーの下で実行し、通常実行へのフォールバックはない。macOS以外、sandbox-exec不在、Gitディレクトリ不在、引数不正時は起動前に失敗する。`tests/evaluation/isolation_check.py` は同じ起動APIでローカルstubを実行する。
 
-`python3 tests/evaluation/build_and_verify.py` は決定的入力生成・鍵ハッシュ検査を行うが、それ自体は隔離実行ではない。評価対象の実行を将来追加する場合も、対象プロセスを `sandbox-exec` のポリシー内で起動し、通常実行へのフォールバックを禁止すること。
+ポリシーは正解鍵ファイルの読み取り、リポジトリのGitデータ読み取り、全ネットワークを拒否する。stubは `run_input.json` を読み取り、鍵とGit設定の直接読取、鍵へのシンボリックリンク読取、鍵のハードリンク作成、localhost接続がOSに拒否されることを検証する。評価対象が非ゼロ終了した場合、呼出側は失敗として扱い、非隔離再試行をしない。
 
-検証例（macOS 27.2, Python 3.15.2）：生成検証成功、stubは入力を読み、OSポリシーによる鍵読み取り拒否を確認、ネットワーク拒否ポリシーで終了。外部プロバイダ・通信は使用していない。`sandbox-exec` はmacOS固有かつ非推奨のAPIであり、他OSでは未実装。OS更新後や別ホストでの有効性は未検証のため、実行前に同じ否定テストを再実施する。
+脅威モデルと限界：OSポリシーは、指定された正解鍵のパスを通じた読み取りと本リポジトリGitデータへのアクセスを隔離プロセスから拒否する。これはホスト全体を読み取り不可にするサンドボックスではなく、`allow default` のため対象プロセスはそれ以外のホストファイルを読め、ファイル作成もできる。評価対象を信頼できない任意コードとして扱う場合、別コピー・別経路に鍵が存在しないことを運用側で保証する必要があり、この実装は他の複製やホスト秘密まで保護すると主張しない。任意コマンドの子プロセスも同じsandbox制約を継承するが、システムの別の脆弱性やsandbox-exec自体の不具合は対象外。
+
+検証コマンド：`python3 tests/evaluation/build_and_verify.py`、`python3 tests/evaluation/isolation_check.py`、`python3 -m unittest discover -s tests/evaluation -p 'test_isolation.py' -v`。現在のmacOS 27.2 / Python 3.15.2で入力読取成功、鍵/Git/リンク経由アクセス拒否、ネットワーク拒否、境界未提供時のフェイルクローズを確認した。外部通信・プロバイダ・インストールは不使用。`sandbox-exec` はmacOS固有かつ非推奨であり、別OS・別ホスト・将来のOS更新後は未検証。
