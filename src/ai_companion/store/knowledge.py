@@ -146,6 +146,8 @@ def exclude(conn, knowledge_id: str, *, actor: str, reason: str, at: str | None 
 def rollback(conn, knowledge_id: str, version: int, *, actor: str, reason: str, at: str | None = None):
     at = at or now_iso()
     with write_transaction(conn):
+        if conn.execute("SELECT 1 FROM knowledge_exclusions WHERE knowledge_id=?", (knowledge_id,)).fetchone() or conn.execute("SELECT 1 FROM knowledge_tombstones WHERE knowledge_id=?", (knowledge_id,)).fetchone():
+            raise ValueError(f"knowledge is excluded from republishing: {knowledge_id}")
         mem = conn.execute("SELECT * FROM memory_entries WHERE memory_id=? AND version=?", (knowledge_id, version)).fetchone()
         skill = conn.execute("SELECT * FROM skill_versions WHERE skill_id=? AND version=?", (knowledge_id, version)).fetchone()
         if mem:

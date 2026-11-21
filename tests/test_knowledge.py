@@ -75,6 +75,18 @@ class KnowledgeTest(unittest.TestCase):
         self.assertEqual(self.conn.execute("SELECT action FROM approvals ORDER BY approval_id DESC LIMIT 1").fetchone()[0], 'reject')
         self.assertEqual(self.conn.execute("SELECT knowledge_revision FROM projections WHERE target_id='p|all'").fetchone()[0], self.conn.execute("SELECT MAX(approval_id) FROM approvals").fetchone()[0])
 
+    def test_rollback_cannot_restore_excluded_knowledge(self):
+        self.assertEqual(publish_proposal(self.conn, 'pr', redactor=REDACTOR), 'approved')
+        exclude(self.conn, 'pr', actor='human', reason='do not republish')
+        before_versions = self.conn.execute("SELECT version, status, statement FROM memory_entries WHERE memory_id='pr' ORDER BY version").fetchall()
+        before_approvals = self.conn.execute("SELECT count(*) FROM approvals").fetchone()[0]
+        before_projection = self.conn.execute("SELECT knowledge_revision, state FROM projections WHERE target_id='p|all'").fetchone()
+        with self.assertRaisesRegex(ValueError, 'excluded from republishing'):
+            rollback(self.conn, 'pr', 1, actor='human', reason='restore old version')
+        self.assertEqual(self.conn.execute("SELECT version, status, statement FROM memory_entries WHERE memory_id='pr' ORDER BY version").fetchall(), before_versions)
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM approvals").fetchone()[0], before_approvals)
+        self.assertEqual(self.conn.execute("SELECT knowledge_revision, state FROM projections WHERE target_id='p|all'").fetchone(), before_projection)
+
     def test_secret_candidate_is_not_published(self):
         self.conn.execute("UPDATE knowledge_proposals SET candidate_text='token=secretvalue123' WHERE proposal_id='pr'")
         self.assertEqual(publish_proposal(self.conn,'pr',redactor=REDACTOR), 'rejected')
