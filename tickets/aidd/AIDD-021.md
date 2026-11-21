@@ -1,11 +1,11 @@
 # AIDD-021：P1テスト不安定性の切り分け
 
-- Status：BACKLOG
+- Status：BLOCKED
 - 統合メモ（2026-11-21）：別セッションの評価ブランチでは AIDD-012。重複なし
 - Type：bugfix
 - 重さ：normal
 - Manager：親セッション
-- Implementer / Reviewer（別の担当）：未割当 / 別担当
+- Implementer / Reviewer（別の担当）：aidd_dev_mid / aidd_reviewer
 - 関連する仕様 / 依存するチケット：AIDD-007、AIDD-020後の詳細設計、`./scripts/check.sh`
 - 目的 / 現状と期待する動作：P1の既存テストに不安定性があるとの報告を受け、P2着手前に再現可能な原因を特定し、実装不具合または試験環境依存を切り分けて安定した差分確認の基準を作る。
 - 非対象：新機能追加、根拠のない試験緩和、全件テスト・Lint・ビルド（バッチ後段）。
@@ -30,7 +30,9 @@
 
 ## 作業・検証の結果
 
-未着手。
+AIDD-007 の記録と履歴から元の不安定な対象・条件・失敗ログは特定できなかった。代表として P1 堅牢化の `tests.test_hardening` を選び、`PYTHONPATH=src python3 -m unittest tests.test_hardening` を3回実行し、各回16件成功。元の事象の再現ではない。
+
+解除条件：元の失敗対象・実行条件または失敗ログが得られること。修正・回帰テスト・独立レビュー・全件確認は未実施。
 
 ## 延期した確認
 
@@ -46,6 +48,8 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-21 | 起票 → BACKLOG | Manager | P2評価前にP1の試験信頼性を確認 |
+| 2026-11-21 | BACKLOG → READY → IN_PROGRESS | Manager | 判断不要の独立作業として調査を委任 |
+| 2026-11-21 | IN_PROGRESS → BLOCKED | Manager | 元の失敗対象・条件・ログを特定できず、受け入れ条件を確認できない |
 
 ## 完了判定
 
