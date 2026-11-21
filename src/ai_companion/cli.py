@@ -251,6 +251,12 @@ def cmd_triage(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_judge_reject(args: argparse.Namespace) -> int:
+    """明示起動の判定コマンド入口。Provider 未実装のため安全に失敗する。"""
+    print("不採用判定は未対応: 判定器が設定されていないため、データは変更していません", file=sys.stderr)
+    return EXIT_ERROR
+
+
 def cmd_replay(args: argparse.Namespace) -> int:
     paths = resolve_paths()
     _require_home(paths)
@@ -369,6 +375,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("status", help="取込の状況を表示する（本文は表示しない）")
     p.add_argument("--project", metavar="ID", help="project で絞り込む")
     p.set_defaults(func=cmd_status)
+
+    p = sub.add_parser("judge-reject", help="知識の不採用を明示的に判定する（現在は判定器未実装）")
+    p.add_argument("target_id", metavar="ID", help="対象知識 ID")
+    p.set_defaults(func=cmd_judge_reject)
 
     p = sub.add_parser("replay", help="生ログから取込を見直す（既存の events は残る）")
     p.add_argument("--source", required=True, metavar="ID", help="ソース ID")

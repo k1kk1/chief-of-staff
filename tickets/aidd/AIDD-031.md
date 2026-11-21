@@ -29,7 +29,7 @@
 
 ## 作業・検証の結果
 
-明示起動型の注入境界と判定結果の ID・版・構造の検証、不採用記録を実装。`PYTHONPATH=src python3 -m unittest tests.test_knowledge` は13件成功。CLI 起動経路と実 AI 判定は未実装、独立レビュー待ち。
+明示起動型の注入境界と判定結果の ID・版・構造の検証、不採用記録を実装。`judge-reject ID` 入口は判定器未実装と明示し安全に失敗。`tests.test_cli tests.test_knowledge` は42件、`tests.test_run_noop` は6件成功。実 AI 判定は未実装、修正箇所は再レビュー待ち。
 
 ## 延期した確認
 
@@ -47,6 +47,8 @@
 | 2026-11-21 | 起票 → BACKLOG | Manager | オーナー決定を AIDD-023 から分割 |
 | 2026-11-21 | BACKLOG → READY → IN_PROGRESS | Manager | AIDD-030 の不採用契約を利用し、明示起動・fake 判定の部分実装に着手 |
 | 2026-11-21 | IN_PROGRESS → IN_REVIEW | Manager | 部分実装返却、対象テスト13件成功 |
+| 2026-11-21 | IN_REVIEW → IN_PROGRESS | Manager | 明示起動の実入口不足の MAJOR 1件を修正 |
+| 2026-11-21 | IN_PROGRESS → IN_REVIEW | Manager | CLI 入口と対象テストを追加、再レビュー待ち |
 
 ## 完了判定
 

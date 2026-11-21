@@ -123,6 +123,15 @@ class ExitCodeTest(helpers.CompanionCase):
             code, _, _ = self.cli(*argv)
             self.assertEqual(code, 2, argv)
 
+    def test_explicit_reject_judgement_fails_closed_without_changing_data(self):
+        self.init()
+        before = self.scalar("SELECT count(*) FROM approvals")
+        code, _, err = self.cli("judge-reject", "knowledge-1")
+        self.assertEqual(code, 1)
+        self.assertIn("判定器が設定されていない", err)
+        self.assertIn("データは変更していません", err)
+        self.assertEqual(self.scalar("SELECT count(*) FROM approvals"), before)
+
     def test_unknown_source_for_ingest_exits_with_2(self):
         self.init()
         code, _, err = self.cli("ingest", "--source", "src:nope")
