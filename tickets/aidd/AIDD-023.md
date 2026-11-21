@@ -101,7 +101,7 @@
 - 対象確認：`PYTHONPATH=src python3 -m unittest tests.test_knowledge tests.test_review_jobs` は33件成功。独立レビュー・統合確認は未実施。
 - 旧 state は互換性のため残し、隔離記録を優先する。隔離解除・実適格性判定は未実装。
 - 独立レビュー第1周：MAJOR 2件を修正、再レビュー重大指摘0件。直接SQLはアプリの隔離ゲートを迂回し得る。
-- 統合確認：当初 `./scripts/check.sh` は498件中1件失敗。Hermes が保護対象 `tests/test_cli.py:106` の期待値だけを同期し、Python 3.15 で compileall・unittest discover 全498件成功と報告。該当テスト1件は Manager も成功を確認。同ファイルは未コミットのまま保持。
+- 統合確認：当初 `./scripts/check.sh` は498件中1件失敗。Hermes が保護対象 `tests/test_cli.py:106` の期待値だけを同期し、Python 3.15 で compileall・unittest discover 全498件成功と報告。該当テスト1件は Manager も成功を確認。同ファイルは未コミットのまま保持。**HEAD 単独では旧期待値のため全件成功を再現できず、完了判定の統合確認は未コミット変更に依存する。**
 - 動作確認：一時 DB を使う knowledge・review_jobs 対象33試験と CLI init 対象試験が成功。実データ・実 Provider・配布読込は未検証。
 
 ## 完了判定

@@ -1,6 +1,6 @@
 # AIDD-030：知識の自動反映と直接 SQL による不採用
 
-- Status：IN_PROGRESS
+- Status：IN_REVIEW
 - Type：feature
 - 重さ：normal
 - Manager：親セッション
@@ -53,6 +53,13 @@
 | 2026-11-21 | IN_PROGRESS → IN_REVIEW | Manager | 回帰テストを追加し対象テスト11件成功 |
 | 2026-11-21 | IN_REVIEW → BLOCKED | Manager | 部分差分の重大指摘は解消、実運用の global 適格性判定器が未実装 |
 | 2026-11-22 | BLOCKED → IN_PROGRESS | Manager | AIDD-023 の再計画実装後、統合確認の保護ファイル問題を残しつつ実行可能な範囲を進める |
+| 2026-11-22 | IN_PROGRESS → IN_REVIEW | Manager | 直接 SQL 手順と一時 DB 試験を追加。実判定器は安全な positive 根拠が未確定 |
+
+## 今回の部分実装（2026-11-22）
+
+- 直接 SQL 不採用の手順と一時 DB 回帰試験を追加。対象34試験成功。独立レビュー待ち。
+- 現行の自由文候補には機密分類・project 非依存性・複数 project 根拠を構造的に保証する来歴がなく、scope 等の自己申告だけでは安全な positive 集合を作れないため隔離を維持。
+- 代案：信頼境界内で生成した専用の構造化 fact 型と保証されたデータ源・来歴を持つ候補のみ positive とする。新たなスキーマ・根拠設計が必要で、未実装。実判定器と global の安全な公開は未検証。
 
 ## 完了判定
 

@@ -96,6 +96,45 @@ class KnowledgeTest(unittest.TestCase):
             self.assertEqual(self.conn.execute('SELECT count(*) FROM memory_entries').fetchone()[0], 0)
         self.assertEqual(publish_proposal(self.conn, 'pr', redactor=REDACTOR, shared_eligibility=lambda **_: True), 'quarantined')
 
+    def test_documented_direct_sql_exclusion_retains_state_and_blocks_revival(self):
+        c = self.conn
+        c.execute("INSERT INTO memory_entries VALUES('m',1,'p','retained fact','published','now')")
+        c.execute("INSERT INTO provenance VALUES('m',1,'d','candidate')")
+        c.execute("INSERT INTO projections VALUES('p|all','p','all',0,'old-hash','built','now')")
+        c.commit()
+
+        # Execute the documented direct-SQL procedure against this temporary DB.
+        c.execute("BEGIN IMMEDIATE")
+        rows = c.execute("""SELECT 'memory' AS kind, memory_id AS id, scope FROM memory_entries WHERE memory_id=?
+                           UNION ALL SELECT 'skill', skill_id, scope FROM skills WHERE skill_id=?""", ('m', 'm')).fetchall()
+        self.assertEqual([tuple(row) for row in rows], [('memory', 'm', 'p')])
+        self.assertEqual(c.execute("SELECT 1 FROM knowledge_exclusions WHERE knowledge_id=?", ('m',)).fetchone(), None)
+        c.execute("INSERT INTO knowledge_exclusions VALUES(?,?,?,?)", ('m', 'human', 'incorrect', 'later'))
+        c.execute("UPDATE memory_entries SET status='revoked' WHERE memory_id=? AND status='published'", ('m',))
+        c.execute("UPDATE skill_versions SET status='revoked' WHERE skill_id=? AND status='published'", ('m',))
+        c.execute("""INSERT INTO approvals(action, knowledge_id, from_version, to_version, actor, note, decided_at)
+                     SELECT 'reject', ?, (SELECT MAX(version) FROM (
+                       SELECT version FROM memory_entries WHERE memory_id=?
+                       UNION ALL SELECT version FROM skill_versions WHERE skill_id=?
+                     )), NULL, ?, ?, ?""", ('m', 'm', 'm', 'human', 'incorrect', 'later'))
+        self.assertEqual(c.execute("SELECT changes()").fetchone()[0], 1)
+        c.execute("""UPDATE projections SET knowledge_revision=(SELECT MAX(approval_id) FROM approvals),
+                     state='planned', applied_at=NULL WHERE target_id=(COALESCE(
+                     (SELECT scope FROM memory_entries WHERE memory_id=? LIMIT 1),
+                     (SELECT scope FROM skills WHERE skill_id=?)) || '|all')""", ('m', 'm'))
+        self.assertEqual(c.execute("SELECT changes()").fetchone()[0], 1)
+        c.commit()
+
+        self.assertEqual(tuple(c.execute("SELECT statement,status FROM memory_entries WHERE memory_id='m'").fetchone()), ('retained fact', 'revoked'))
+        self.assertEqual(c.execute("SELECT count(*) FROM provenance WHERE knowledge_id='m'").fetchone()[0], 1)
+        self.assertEqual(c.execute("SELECT knowledge_revision FROM projections WHERE target_id='p|all'").fetchone()[0], c.execute("SELECT MAX(approval_id) FROM approvals").fetchone()[0])
+        c.execute("INSERT INTO knowledge_proposals VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                  ('pr-m', 1, 'memory', 'm', 1, 'p', 'summary', 'replacement',
+                   '{"digest_id":"d","evidence_refs":["d"]}', '[]', 'draft', 'now'))
+        self.assertEqual(publish_proposal(c, 'pr-m', redactor=REDACTOR), 'rejected')
+        with self.assertRaisesRegex(ValueError, 'excluded from republishing'):
+            rollback(c, 'm', 1, actor='human', reason='restore')
+
     def test_exclusion_retains_history_and_blocks_republication(self):
         self.assertEqual(publish_proposal(self.conn, 'pr', redactor=REDACTOR), 'approved')
         exclude(self.conn, 'pr', actor='human', reason='not useful')
