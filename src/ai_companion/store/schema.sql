@@ -205,6 +205,12 @@ CREATE TABLE approvals (
   decided_at   TEXT NOT NULL
 );
 
+CREATE TABLE knowledge_tombstones (
+  knowledge_id TEXT PRIMARY KEY,
+  deleted_at TEXT NOT NULL,
+  reason TEXT NOT NULL
+);
+
 CREATE TABLE provenance (
   knowledge_id  TEXT NOT NULL,
   version       INTEGER NOT NULL,
