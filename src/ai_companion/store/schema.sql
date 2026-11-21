@@ -165,6 +165,13 @@ CREATE TABLE knowledge_proposals (
   created_at     TEXT NOT NULL
 );
 
+-- Separate classification preserves the legacy proposal state CHECK and history.
+CREATE TABLE knowledge_quarantine (
+  proposal_id TEXT PRIMARY KEY REFERENCES knowledge_proposals(proposal_id),
+  reason TEXT NOT NULL,
+  quarantined_at TEXT NOT NULL
+);
+
 CREATE TABLE memory_entries (
   memory_id  TEXT NOT NULL,
   version    INTEGER NOT NULL,

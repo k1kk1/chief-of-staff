@@ -13,6 +13,11 @@ class InvalidProposal(ValueError):
     """候補検証に失敗。"""
 
 
+def _quarantine_proposal(conn: sqlite3.Connection, proposal_id: str, reason: str, at: str) -> None:
+    conn.execute("INSERT OR IGNORE INTO knowledge_quarantine(proposal_id, reason, quarantined_at) VALUES(?,?,?)",
+                 (proposal_id, reason, at))
+
+
 def _current(conn: sqlite3.Connection, kind: str, target: str):
     table = "memory_entries" if kind == "memory" else "skill_versions"
     col = "memory_id" if kind == "memory" else "skill_id"
@@ -26,6 +31,8 @@ def publish_proposal(conn: sqlite3.Connection, proposal_id: str, *, redactor, sh
         p = conn.execute("SELECT * FROM knowledge_proposals WHERE proposal_id=?", (proposal_id,)).fetchone()
         if p is None:
             raise KeyError(proposal_id)
+        if conn.execute("SELECT 1 FROM knowledge_quarantine WHERE proposal_id=?", (proposal_id,)).fetchone():
+            return "quarantined"
         if p["state"] not in ("draft", "pending_approval"):
             return p["state"]
         text, kind, scope = p["candidate_text"], p["type"], p["scope"]
@@ -51,8 +58,8 @@ def publish_proposal(conn: sqlite3.Connection, proposal_id: str, *, redactor, sh
         except (ValueError, TypeError, json.JSONDecodeError, AttributeError, InvalidProposal):
             conn.execute("UPDATE knowledge_proposals SET state='rejected' WHERE proposal_id=?", (proposal_id,))
             return "rejected"
-        # No production classifier is assumed: global requires an injected checker that
-        # explicitly returns True. Missing, uncertain, or failing checks are held.
+        # Missing, uncertain, or failing checks are quarantined, never routed to
+        # human pre-approval.
         if scope == "global":
             try:
                 eligible = shared_eligibility is not None and shared_eligibility(
@@ -61,8 +68,8 @@ def publish_proposal(conn: sqlite3.Connection, proposal_id: str, *, redactor, sh
             except Exception:
                 eligible = False
             if not eligible:
-                conn.execute("UPDATE knowledge_proposals SET state='pending_approval' WHERE proposal_id=?", (proposal_id,))
-                return "pending_approval"
+                _quarantine_proposal(conn, proposal_id, "global_eligibility_unverified", at)
+                return "quarantined"
         if kind == "skill_patch":
             row = conn.execute("SELECT protected, scope FROM skills WHERE skill_id=?", (p["target_id"],)).fetchone()
             if row is None:
@@ -72,8 +79,8 @@ def publish_proposal(conn: sqlite3.Connection, proposal_id: str, *, redactor, sh
                 conn.execute("UPDATE knowledge_proposals SET state='rejected' WHERE proposal_id=?", (proposal_id,))
                 return "rejected"
             if row["protected"]:
-                conn.execute("UPDATE knowledge_proposals SET state='pending_approval' WHERE proposal_id=?", (proposal_id,))
-                return "pending_approval"
+                _quarantine_proposal(conn, proposal_id, "protected_skill_patch", at)
+                return "quarantined"
         target = p["target_id"] or p["proposal_id"]
         if conn.execute("SELECT 1 FROM knowledge_tombstones WHERE knowledge_id=?", (target,)).fetchone() or conn.execute("SELECT 1 FROM knowledge_exclusions WHERE knowledge_id=?", (target,)).fetchone():
             conn.execute("UPDATE knowledge_proposals SET state='rejected' WHERE proposal_id=?", (proposal_id,))
@@ -94,7 +101,8 @@ def publish_proposal(conn: sqlite3.Connection, proposal_id: str, *, redactor, sh
         conn.execute("UPDATE knowledge_proposals SET state='approved' WHERE proposal_id=?", (proposal_id,))
         audit = conn.execute("INSERT INTO approvals(proposal_id,action,knowledge_id,from_version,to_version,actor,note,decided_at) VALUES(?,'approve',?,?,?,?,?,?)", (proposal_id,target, int(current["version"]) if current else None,version,actor,"auto publish",at))
         conn.execute("INSERT OR IGNORE INTO provenance(knowledge_id,version,digest_id,evidence_kind) VALUES(?,?,?,'candidate')", (target,version,digest))
-        conn.execute("INSERT OR REPLACE INTO projections(target_id,project_id,agent_kind,knowledge_revision,content_hash,state) VALUES(?,?,?,?,?,'planned')", (scope+"|all",scope,"all",audit.lastrowid,hashlib.sha256(text.encode()).hexdigest()))
+        revision = conn.execute("SELECT COALESCE(MAX(approval_id),0) FROM approvals").fetchone()[0]
+        conn.execute("INSERT OR REPLACE INTO projections(target_id,project_id,agent_kind,knowledge_revision,content_hash,state) VALUES(?,?,?,?,?,'planned')", (scope+"|all",scope,"all",revision,hashlib.sha256(text.encode()).hexdigest()))
         return "approved"
 
 

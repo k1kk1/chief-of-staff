@@ -11,7 +11,7 @@ from typing import Callable, Mapping
 
 from .db import write_transaction
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 def _add_review_lease_token(conn: sqlite3.Connection) -> None:
     conn.execute("ALTER TABLE review_jobs ADD COLUMN lease_token TEXT")
@@ -42,6 +42,20 @@ def _add_knowledge_exclusions(conn: sqlite3.Connection) -> None:
     )""")
 
 MIGRATIONS[5] = _add_knowledge_exclusions
+
+
+def _add_knowledge_quarantine(conn: sqlite3.Connection) -> None:
+    conn.execute("""CREATE TABLE IF NOT EXISTS knowledge_quarantine (
+        proposal_id TEXT PRIMARY KEY REFERENCES knowledge_proposals(proposal_id),
+        reason TEXT NOT NULL, quarantined_at TEXT NOT NULL
+    )""")
+    # Legacy pending rows have no reliable distinction between uncertainty and
+    # human-requested approval; quarantine them without changing proposal history.
+    conn.execute("""INSERT INTO knowledge_quarantine(proposal_id,reason,quarantined_at)
+        SELECT proposal_id,'legacy_pending_approval',created_at
+        FROM knowledge_proposals WHERE state='pending_approval'""")
+
+MIGRATIONS[6] = _add_knowledge_quarantine
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 

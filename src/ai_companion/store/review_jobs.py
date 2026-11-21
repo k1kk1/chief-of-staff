@@ -124,7 +124,9 @@ def save_skill_patch_candidate(
     )[:16]
     evidence = json.dumps({"digest_id": job["digest_id"], "evidence_refs": list(evidence_refs)},
                           ensure_ascii=False, separators=(",", ":"))
-    state = "pending_approval" if scope == "global" else "draft"
+    # Scope eligibility is checked by publish_proposal; uncertain global proposals
+    # enter safety quarantine there, never a human pre-approval queue.
+    state = "draft"
     conn.execute(
         """INSERT INTO knowledge_proposals
            (proposal_id, job_id, type, target_id, base_version, scope, summary, candidate_text,

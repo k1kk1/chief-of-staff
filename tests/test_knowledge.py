@@ -39,6 +39,16 @@ class KnowledgeTest(unittest.TestCase):
         self.assertEqual(self.conn.execute("SELECT state FROM projections WHERE target_id='p|all'").fetchone()[0], 'planned')
         self.assertEqual(self.conn.execute("SELECT knowledge_revision FROM projections WHERE target_id='p|all'").fetchone()[0], self.conn.execute("SELECT MAX(approval_id) FROM approvals").fetchone()[0])
 
+    def test_legacy_pending_migrates_to_quarantine_and_migration_is_idempotent(self):
+        self.conn.execute("UPDATE knowledge_proposals SET state='pending_approval' WHERE proposal_id='pr'")
+        self.conn.execute("DROP TABLE knowledge_quarantine")
+        self.conn.execute("UPDATE meta SET value='5' WHERE key='schema_version'")
+        self.assertEqual(migrate.ensure_schema(self.conn), (6, 'migrated'))
+        self.assertEqual(self.conn.execute("SELECT reason FROM knowledge_quarantine WHERE proposal_id='pr'").fetchone()[0], 'legacy_pending_approval')
+        self.assertEqual(self.conn.execute("SELECT state FROM knowledge_proposals WHERE proposal_id='pr'").fetchone()[0], 'pending_approval')
+        self.assertEqual(migrate.ensure_schema(self.conn), (6, 'current'))
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM knowledge_proposals").fetchone()[0], 1)
+
     def test_publish_failure_is_atomic(self):
         self.conn.execute("UPDATE knowledge_proposals SET evidence_json='{}' WHERE proposal_id='pr'")
         self.assertEqual(publish_proposal(self.conn,'pr',redactor=REDACTOR), 'rejected')
@@ -56,16 +66,28 @@ class KnowledgeTest(unittest.TestCase):
 
     def test_global_requires_explicit_checker(self):
         self.conn.execute("UPDATE knowledge_proposals SET scope='global' WHERE proposal_id='pr'")
-        self.assertEqual(publish_proposal(self.conn, 'pr', redactor=REDACTOR), 'pending_approval')
+        self.assertEqual(publish_proposal(self.conn, 'pr', redactor=REDACTOR), 'quarantined')
+        self.assertEqual(self.conn.execute("SELECT reason FROM knowledge_quarantine WHERE proposal_id='pr'").fetchone()[0], 'global_eligibility_unverified')
+        self.conn.execute("DELETE FROM knowledge_quarantine WHERE proposal_id='pr'")
         self.conn.execute("UPDATE knowledge_proposals SET state='draft' WHERE proposal_id='pr'")
         self.assertEqual(publish_proposal(self.conn, 'pr', redactor=REDACTOR, shared_eligibility=lambda **_: True), 'approved')
+
+    def test_protected_patch_is_quarantined_not_approval_requested(self):
+        self.conn.execute("INSERT INTO skills(skill_id,name,scope,protected) VALUES('locked','Locked','p',1)")
+        self.conn.execute("UPDATE knowledge_proposals SET type='skill_patch',target_id='locked',base_version=1 WHERE proposal_id='pr'")
+        self.assertEqual(publish_proposal(self.conn, 'pr', redactor=REDACTOR), 'quarantined')
+        self.assertEqual(self.conn.execute("SELECT reason FROM knowledge_quarantine WHERE proposal_id='pr'").fetchone()[0], 'protected_skill_patch')
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM skill_versions").fetchone()[0], 0)
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM approvals").fetchone()[0], 0)
 
     def test_global_checker_failure_is_held(self):
         self.conn.execute("UPDATE knowledge_proposals SET scope='global' WHERE proposal_id='pr'")
         for checker in (lambda **_: False, lambda **_: (_ for _ in ()).throw(RuntimeError())):
+            self.conn.execute("DELETE FROM knowledge_quarantine WHERE proposal_id='pr'")
             self.conn.execute("UPDATE knowledge_proposals SET state='draft' WHERE proposal_id='pr'")
-            self.assertEqual(publish_proposal(self.conn, 'pr', redactor=REDACTOR, shared_eligibility=checker), 'pending_approval')
+            self.assertEqual(publish_proposal(self.conn, 'pr', redactor=REDACTOR, shared_eligibility=checker), 'quarantined')
             self.assertEqual(self.conn.execute('SELECT count(*) FROM memory_entries').fetchone()[0], 0)
+        self.assertEqual(publish_proposal(self.conn, 'pr', redactor=REDACTOR, shared_eligibility=lambda **_: True), 'quarantined')
 
     def test_exclusion_retains_history_and_blocks_republication(self):
         self.assertEqual(publish_proposal(self.conn, 'pr', redactor=REDACTOR), 'approved')
