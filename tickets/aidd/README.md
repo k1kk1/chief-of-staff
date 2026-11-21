@@ -33,9 +33,11 @@ AIDD-014/015/017 は完了。AIDD-013 と AIDD-018 は IN_REVIEW を維持する
 - AIDD-008〜010：README・文書版表記・空 project の status（410 件成功）
 - AIDD-011：DD-09 Hermes 参考ロジックの抽象仕様を記録（独立レビュー合格、統合確認410件）
 - AIDD-012：合成ラベル付き評価コーパスを固定（対象テスト51件、独立レビュー合格、統合確認410件。実データ評価は未実施）
+- AIDD-019：Pi で AIDD を自走させる環境（`scripts/pi-manager.sh`・`.pi/skills/aidd-dev-pi`）
 
 ## 未解決の引き継ぎ
 
+- Pi の拡張（書き込み禁止の場所・不可逆な操作の拒否・handoff・notify）は 2026-11-21 オーナー判断で見送り 必要になった時に再提案
 - 4役の effort は medium（Claude Code・Codex とも 2026-11-19 オーナー決定）委任は範囲を狭く（AGENTS.md の恒久ルール）
 - 推奨（未承認）：OD-01 はまず Mac / OD-09 herdr 統合は入れない / D-05 は MVP で全件人間承認
 - P2 着手前に対応：詳細設計 §15 の m11〜m12・m14〜m15・m17。DD-09 記録済み、固定コーパス作成済み（実データでの評価・閾値設定は未実施）
@@ -57,3 +59,6 @@ AIDD-014/015/017 は完了。AIDD-013 と AIDD-018 は IN_REVIEW を維持する
 | 2026-11-21 | AIDD-017 完了、AIDD-013 は IN_REVIEW 維持 | AT-16・合成5例の A/B/template 評価と独立レビューを確認。`./scripts/check.sh` 462件成功。C digest の重要事実再現・token volume・実データ評価は未測定で、次は digest 実装・統合 |
 | 2026-11-21 | AIDD-018 READY 起票 | safe events から digest・judge job を生成する実装範囲と C 評価を切り出し、AIDD-013 の未測定項目へ接続 |
 | 2026-11-21 | AIDD-013/018 の再評価・再レビュー・統合確認を反映、両者 IN_REVIEW 維持 | 候補 digest 7/7、false skip 0/3、false candidate 0/1。独立再レビュー MAJOR/BLOCKER 0件、`./scripts/check.sh` 475件成功。Claude single_correction、segment横断、生成 mask/template view のDB保存・再読込は未測定。具体的な次の一手を記録 |
+| 2026-11-21 | AIDD-019（Pi 環境 別セッションでは AIDD-011）を起票し着手 | オーナーが Pi での自走環境づくりを指示 |
+| 2026-11-21 | AIDD-019 を WAITING_DIRECTOR へ | オーナーが Pi のログインを後回しに指示 |
+| 2026-11-21 | AIDD-019 完了 | ログイン後の実行確認がすべて成功 |

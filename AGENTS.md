@@ -83,6 +83,7 @@
 - 4役の effort（2026-11-19 オーナー決定）：dev_mid・dev_junior・reviewer は medium（トークン節約）
 - 委任の範囲（2026-11-19）：レビューは差分と受け入れ条件だけ 再計測・ファジング・実ログの読み取りは指示時のみ 1周目の修正は MAJOR 以上だけ 返却は30行以内
 - 4役の起動（暫定 2026-11-19）：名前付きの起動が not found の場合は general-purpose に役割ファイル（`.claude/agents/aidd_*.md`）の本文に従うよう指示し frontmatter の model・effort を明示して代替起動 結果に「代替起動」と記録
+- Pi で開発する場合（2026-11-21）：Manager は `scripts/pi-manager.sh` で起動し `.pi/skills/aidd-dev-pi` に従う 4役は Orca の worker（`--agent pi`）として起動 承認ゲートは置かない（オーナー判断）
 
 - 追加するルール：再発した具体的な問題に有効なものだけを短く
 - このファイルの長い工程マニュアル化は禁止
