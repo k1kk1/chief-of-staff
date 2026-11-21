@@ -1,6 +1,6 @@
 # AIDD-030：知識の自動反映と直接 SQL による不採用
 
-- Status：IN_REVIEW
+- Status：BLOCKED
 - Type：feature
 - 重さ：normal
 - Manager：親セッション
@@ -29,7 +29,7 @@
 
 ## 作業・検証の結果
 
-検証器の注入境界、検証不能時の隔離、不採用記録・再公開阻止、approval ID 基準 revision、schema v5、直接 SQL 手順を実装。対象 `tests.test_knowledge tests.test_store` は25件成功。実運用の global 適格性判定器は未実装で、global 自動公開は未達。実装済み差分を独立レビューし、残作業を再計画する。
+検証器の注入境界、検証不能時の隔離、不採用記録・再公開阻止、approval ID 基準 revision、schema v5、直接 SQL 手順を実装。部分差分の独立再レビューは BLOCKER・MAJOR 0件。`./scripts/check.sh` は schema 版のテスト修正前に491件中1件失敗、修正後491件成功（テスト修正は未レビュー）。実運用の global 適格性判定器は未実装で、global 自動公開は未達。解除条件：実判定器の選定・実装と安全性確認。
 
 ## 延期した確認
 
@@ -39,7 +39,7 @@
 
 | 指摘ID | 重要度 | 根拠・再現 | 対応 | 再レビューの結果 | 同じ原因の修正回数 |
 |---|---|---|---|---|---|
-| R-01 | MAJOR | rollback が不採用済み知識を再公開 | exclusion・tombstone の存在時に拒否し回帰テスト追加 | tombstone のテスト不足を追加、再レビュー待ち | 2 |
+| R-01 | MAJOR | rollback が不採用済み知識を再公開 | exclusion・tombstone の存在時に拒否し回帰テスト追加 | 解消、BLOCKER・MAJOR 0件 | 2 |
 
 ## 状態の履歴
 
@@ -51,6 +51,7 @@
 | 2026-11-21 | IN_PROGRESS → IN_REVIEW | Manager | rollback を修正、対象テスト10件成功 |
 | 2026-11-21 | IN_REVIEW → IN_PROGRESS | Manager | tombstone 後 rollback の回帰テスト不足を修正 |
 | 2026-11-21 | IN_PROGRESS → IN_REVIEW | Manager | 回帰テストを追加し対象テスト11件成功 |
+| 2026-11-21 | IN_REVIEW → BLOCKED | Manager | 部分差分の重大指摘は解消、実運用の global 適格性判定器が未実装 |
 
 ## 完了判定
 

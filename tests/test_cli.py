@@ -103,7 +103,7 @@ class InitTest(helpers.CompanionCase):
 
     def test_schema_version_and_tables_after_init(self):
         self.ok("init")
-        self.assertEqual(self.scalar("SELECT value FROM meta WHERE key = 'schema_version'"), "4")
+        self.assertEqual(self.scalar("SELECT value FROM meta WHERE key = 'schema_version'"), "5")
         self.assertIn("lease_token", {row[1] for row in self.q("PRAGMA table_info(review_jobs)")})
         self.assertIsNotNone(self.scalar("SELECT 1 FROM sqlite_master WHERE name = 'triage_decisions'"))
         self.assertIsNone(self.scalar("SELECT 1 FROM sqlite_master WHERE name = 'search_index'"))
