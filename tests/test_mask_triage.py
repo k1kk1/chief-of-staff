@@ -153,7 +153,11 @@ class TriageTest(unittest.TestCase):
                          "partially_measured")
         self.assertEqual(report["false_skip"]["candidate_cases_expected"], 4)
         self.assertEqual(report["false_skip"]["candidate_case_denominator"], 3)
-        self.assertEqual(report["important_fact_reproduction"]["C_mask_template_triage"]["recovered"], 7)
+        self.assertEqual(report["important_fact_reproduction"]["C_mask_template_triage"]["recovered"], 8)
+        c_total = report["important_fact_reproduction"]["C_mask_template_triage"]
+        self.assertEqual(c_total["total"], 10)
+        self.assertEqual(c_total["candidate_cases_unmeasured"], [])
+        self.assertEqual(report["false_skip"]["unmeasured_candidate_cases"], [])
         self.assertFalse(report["novelty"]["assumed_novel"])
         cases = {case["id"]: case for case in report["cases"]}
         for case in cases.values():
@@ -163,7 +167,12 @@ class TriageTest(unittest.TestCase):
             self.assertEqual(case["template_integration"]["status"], "executed")
         single = cases["single_correction"]
         single_c = single["important_fact_reproduction"]["C_mask_template_triage"]
-        self.assertEqual(single_c["candidate_digest"]["status"], "unmeasured")
+        digest = single_c["candidate_digest"]
+        self.assertEqual(digest["status"], "measured")
+        self.assertEqual((digest["recovered"], digest["total"]), (1, 3))
+        self.assertIn("close_unfinished=True", digest["closure_assumption"])
+        self.assertIn("assumed, not observed", digest["note"])
+        self.assertEqual(digest["missing"], ["command change"])
         self.assertTrue(single["triage"]["open_trailing_candidate"])
         self.assertTrue(single["triage"]["closed_candidate"] is False)
         self.assertTrue(cases["single_correction"]["triage"]["open_trailing_segment"])
