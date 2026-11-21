@@ -1,6 +1,6 @@
 # AIDD-018：P2 Triage から digest・judge job までを接続
 
-- Status：IN_REVIEW
+- Status：DONE
 - Type：feature
 - 重さ：normal
 - Manager：親セッション
@@ -25,7 +25,7 @@
 - [x] レビュー
 - [x] バージョン更新（P2 共通版 0.2.0 を確認）
 - [x] 統合確認
-- [ ] 届ける
+- [x] 届ける（main のコミット済み作業ツリー）
 - [ ] 動作確認（対象外：CLI に GUI がなく、固定 fixture と一時 DB の動作確認で代替）
 
 ## 作業・検証の結果
@@ -49,7 +49,6 @@ C評価（novelty=false）：C view を候補 digest と生成 mask/template vie
 
 ## 延期した確認
 
-- mask view の永続化確認：保存先が仕様にないため未実施（AIDD-013 の Q1）
 - 実際の herdr `done`/`idle` とタイムアウトの経路での `single_correction`：未評価（閉鎖は想定）
 - 評価器の note の修正（MINOR 後回し）：`missing_context is true under close_unfinished` の記述が実値 false と食い違い テストでも同値は未固定
 - 実データ評価・token volume は実ログ/provider 利用なしのため未測定。数値閾値は設定しない。
@@ -70,10 +69,11 @@ C評価（novelty=false）：C view を候補 digest と生成 mask/template vie
 | 2026-11-21 | READY → IN_REVIEW | Implementer | triage/digest/store/CLI と対象テストを実装。C評価と68件の対象テストを返却 |
 | 2026-11-21 | IN_REVIEW 継続 | Implementer | C view を分離して再評価し、候補digest 7/7、false skip 0/3・false candidate 0/1。同一segmentの一意 call/result 対応・曖昧ID unknown を評価。Claude単一区切り、segment横断、DB保存・再読込は未測定 |
 | 2026-11-21 | IN_REVIEW 維持 | Manager | `single_correction` と segment 横断を評価済み 残りは mask view の保存先（AIDD-013 の Q1） |
+| 2026-11-21 | IN_REVIEW → DONE | Manager | AIDD-013 の Q1 の回答（mask view は都度生成） |
 
 ## 完了判定
 
-**IN_REVIEW 維持 残りは AIDD-013 の Q1 の回答だけ**
+**DONE（2026-11-21）AIDD-013 の Q1 の回答で mask view は都度生成と確定し 残り条件を解消**
 
 達成
 
@@ -82,10 +82,7 @@ C評価（novelty=false）：C view を候補 digest と生成 mask/template vie
 - segment 横断の整合：対象テストで確認
 - 統合確認：`./scripts/check.sh` 478件成功
 - 独立レビュー：BLOCKER/MAJOR 0件 MINOR 2件は後回し
-
-未達
-
-- mask view の DB 保存・再読込：保存先が仕様にないため未実施（AIDD-013 の Q1）
+- mask view：保存対象外（AIDD-013 の Q1 の回答） 永続化は `digests.safe_digest` と `log_templates` で確認済み
 
 未確認
 

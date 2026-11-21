@@ -1,6 +1,6 @@
 # AIDD-013：P2 マスキング・Triage の境界を堅牢化（m11・m17）
 
-- Status：IN_REVIEW
+- Status：DONE
 - Type：feature
 - 重さ：normal
 - Manager：親セッション
@@ -24,7 +24,7 @@
 - [x] レビュー
 - [x] バージョン更新
 - [x] 統合確認
-- [ ] 届ける
+- [x] 届ける（main のコミット済み作業ツリー）
 - [ ] 動作確認（対象外：CLI に GUI がなく、固定 fixture と一時 DB の動作確認で代替）
 
 ## 作業・検証の結果
@@ -59,7 +59,6 @@ C 評価整理（2026-11-21、segment-local result 契約を反映）：出力�
 
 ## 延期した確認
 
-- 生成 mask view の DB 保存・再読込：保存先が仕様にないため未実施（「## 質問」の Q1）
 - template view の部分入力：置換方式のため 部分的な集計を渡すと件数を上書き 複数セッションの累積は未決
 - token volume：LLM/provider 呼出しを行わない構成のため未測定。
 - 実データ評価：実ログ未使用。合成コーパス評価を実データの保証として扱わない。
@@ -81,6 +80,7 @@ C 評価整理（2026-11-21、segment-local result 契約を反映）：出力�
 | 2026-11-20 | BACKLOG → IN_PROGRESS | 担当サブエージェント | 親 Manager 委任 |
 | 2026-11-20 | IN_PROGRESS → IN_REVIEW | 担当サブエージェント | 詳細設計同期・実装と対象評価返却 |
 | 2026-11-21 | IN_REVIEW 維持 | Manager | 残り3条件のうち mask view の保存先が仕様にない（Q1） |
+| 2026-11-21 | IN_REVIEW → DONE | Manager | Q1 の回答（mask view は都度生成） |
 
 ## 質問
 
@@ -89,10 +89,11 @@ Q1 mask view の永続化確認の扱い
 - 概要：mask view の保存先が仕様にないため 完了条件の決め方が必要
 - 詳細：詳細設計に mask view を保存する表・列はない 近いのは `events.safe_payload` の列コメント「P2 はマスク済み」（`src/ai_companion/store/schema.sql:62`）だけ 保存済みの安全な表現は `digests.safe_digest` と `log_templates`（今回で保存・再読込を確認済み）
 - 提案：mask view は都度生成とし 永続化確認の対象を `digests.safe_digest` と `log_templates` に限定 回答が「はい」なら AIDD-013・018 を DONE に変更（スキーマ・データの変更なし）
+- 回答（2026-11-21 オーナー）：提案のとおり 都度生成とし 永続化確認の対象は `digests.safe_digest` と `log_templates`
 
 ## 完了判定
 
-**IN_REVIEW 維持 残りは Q1 の回答だけ**
+**DONE（2026-11-21）Q1 の回答で mask view は都度生成と確定し 残り条件を解消**
 
 達成
 
@@ -101,10 +102,7 @@ Q1 mask view の永続化確認の扱い
 - Claude `single_correction`・segment 横断の整合：AIDD-018 で評価済み
 - 統合確認：`./scripts/check.sh` 478件成功
 - 独立レビュー：BLOCKER/MAJOR 0件
-
-未達
-
-- mask view の DB 保存・再読込：保存先が仕様にないため未実施（Q1）
+- mask view：保存対象外（Q1 の回答） 永続化は `digests.safe_digest` と `log_templates` で確認済み
 
 未確認
 

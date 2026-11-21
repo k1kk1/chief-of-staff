@@ -7,17 +7,14 @@
 
 ## 次の一手
 
-AIDD-013 と AIDD-018 は IN_REVIEW を維持する。残り条件は AIDD-013 の Q1（mask view の永続化確認の扱い）の回答だけ。「はい」なら両チケットを DONE に変更する（スキーマ・データの変更なし）。今回の評価で Claude `single_correction` は閉鎖の想定で再現 1/3、C 全体は候補 digest 8/10・false skip 0/3・false candidate 0/1。segment 横断の非対応付けと `log_templates` の保存・再読込はテストで確認済み。`./scripts/check.sh` 478件成功、独立レビュー BLOCKER/MAJOR 0件（MINOR 2件は AIDD-018 に記録して後回し）。Q1 の回答後は AIDD-016（P3 着手前）。実データ・token volume は未測定。OD-04 は実接続前に AIDD-027 で判断。知識は承認なしで自動取り込み・事後に訂正・削除（2026-11-21 オーナー決定）。評価ブランチ由来の AIDD-020〜029 は BACKLOG。
+AIDD-013 と AIDD-018 は完了（Q1 の回答：mask view は都度生成 永続化確認は `digests.safe_digest` と `log_templates`）。次は AIDD-016（自動取り込み前提の protect・restore 設計 P3 着手前）。後回しの MINOR 2件（評価器の note と `missing_context` の実値の食い違い）は AIDD-018 に記録。実データ・token volume は未測定。OD-04 は実接続前に AIDD-027 で判断。知識は承認なしで自動取り込み・事後に訂正・削除（2026-11-21 オーナー決定）。評価ブランチ由来の AIDD-020〜029 は BACKLOG。
 
 ## キュー
 
-- AIDD-013：Q1 の回答後に完了判定（IN_REVIEW）
-- AIDD-018：AIDD-013 の Q1 の回答後に完了判定（IN_REVIEW）
 - AIDD-016：自動取り込み前提の protect・restore 設計を確定（m13 P3 着手前。P2 のブロッカーではない）
 
 ## 承認待ち
 
-- AIDD-013 の Q1：mask view の永続化確認の扱い（AIDD-018 も同じ回答で判定）
 - AIDD-027：LLM提供元・送信可能データ範囲・費用上限（OD-04 詳細はチケットの「質問」）
 
 ## BACKLOG
@@ -41,6 +38,8 @@ AIDD-013 と AIDD-018 は IN_REVIEW を維持する。残り条件は AIDD-013 �
 - AIDD-007：P1 の堅牢化（409 件成功 v0.1.1）
 - AIDD-008〜010：README・文書版表記・空 project の status（410 件成功）
 - AIDD-011：DD-09 Hermes 参考ロジックの抽象仕様を記録（独立レビュー合格、統合確認410件）
+- AIDD-013：P2 マスキング・Triage の境界（template view の保存・再読込 mask view は都度生成）
+- AIDD-018：Triage から digest・judge job までの接続（C 評価 8/10・false skip 0/3・false candidate 0/1 合成コーパスのみ）
 - AIDD-012：合成ラベル付き評価コーパスを固定（対象テスト51件、独立レビュー合格、統合確認410件。実データ評価は未実施）
 - AIDD-019：Pi で AIDD を自走させる環境（`scripts/pi-manager.sh`・`.pi/skills/aidd-dev-pi`）
 - AIDD-022：取り下げ（AIDD-013・017・018 と重複）
@@ -82,3 +81,4 @@ AIDD-013 と AIDD-018 は IN_REVIEW を維持する。残り条件は AIDD-013 �
 | 2026-11-21 | 3セッション（AI-Companion・Pi 導入・評価）を統合 | 番号の衝突を解消：Pi の 011→019、評価の 011〜020→020〜029。重複・衝突は各チケットの「統合メモ」 |
 | 2026-11-21 | 知識の自動取り込みを確定し D-05 を取り下げ AIDD-016 の範囲変更・022 取り下げ・028 縮小 | オーナー回答（1 はい／2 一任）|
 | 2026-11-21 | AIDD-013/018 の残り条件を評価し IN_REVIEW 維持 Q1 を起票 | `single_correction`・segment 横断・`log_templates` 保存を確認 mask view の保存先が仕様にない `./scripts/check.sh` 478件成功 レビュー BLOCKER/MAJOR 0件 |
+| 2026-11-21 | AIDD-013/018 完了 | オーナーが Q1 の提案（mask view は都度生成）を承認 |
