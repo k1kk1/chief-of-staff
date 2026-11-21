@@ -44,6 +44,16 @@
 - 既知の差異：global の検証不能時に `pending_approval` を使用し、protected skill_patch も同状態となる。projection revision について実装と schema コメントに差異がある。契約と移行を整理するまで状態名や保存形式を確定しない。
 - 今回は読み取り調査のみ。対象テスト、統合確認、判定器の実動作は未検証。従来の実装・テスト結果は上記に残し、再計画後の段階は未完了とする。
 
+### 候補生成・保存契約の追加調査（2026-11-22）
+
+- 候補経路：`store/digests.py:67-94` は候補から digest と queued judge job を作成。`store/review_jobs.py:83-137,205-238` は候補を保存し、fenced transaction 内で draft のみ公開処理へ渡す。global の候補は初期状態から `pending_approval` のため、この経路も再計画の対象。
+- 正本：`store/knowledge.py:22-167` が公開・事後操作と監査・projection を扱う。`store/db.py:57-74` は transaction の例外時に rollback。詳細設計 §10 の確定契約は、自動公開と事後不採用の保持、監査の原子性、再公開防止、projection revision = 最大 `approvals.approval_id`。
+- 状態の差異：`schema.sql:153-238` に `quarantined` はなく、global 判定不能・失敗と protected skill_patch は `pending_approval` を使う。隔離と人の事前承認待ちを区別する仕様に対して、保存状態と候補生成経路の両方を見直す必要がある。新状態か別記録か、既存 pending の意味を判別できない場合の移行先は未決。
+- revision の差異：`schema.sql:234` のコメントは知識版を示す一方、詳細設計 §10 と直接 SQL は approval ID の最大値を指定する。公開時と事後操作時の書込、既存 DB と関連テストを同じ契約で確認する。
+- 直接 SQL：詳細設計 §10.5 は除外・revoked・監査・projection の SQL 例と、対象不存在・承認履歴なし・projection 行なしの場合の rollback 条件を示す。実動作は未検証。対象不存在や部分更新を成功としない具体的な検証方法を計画に含める。実データの直接編集は実施しない。
+- 実装順の案：①状態遷移・正本・事後操作と保護の境界を整理 ②schema v5 からの移行と既存 pending の扱いを設計 ③候補生成・全書込・直接 SQL と revision を統一 ④旧 DB、rollback、複数 project、再処理と再公開防止を対象試験で確認。AIDD-030 は実判定器と不確実時の隔離、AIDD-024 は有効な scope の配布・次セッション読込を扱う案。
+- 未決：隔離表現、protected の自動更新、除外解除、移行規則、判定方式・閾値、DDL・認可。確定方針と提案を混同せず、データ消去など承認が必要な操作は実施しない。対象試験・旧 DB 移行・直接 SQL の実動作は未検証。追加調査の独立レビューは BLOCKER・MAJOR 0件、MINOR 1件（直接 SQL の記述）を訂正。訂正の再レビューは未実施。REPLAN を継続。
+
 ## 延期した確認
 
 統合確認はバッチ後段。配布先での読込はAIDD-024。
