@@ -7,11 +7,11 @@
 
 ## 次の一手
 
-AIDD-013 と AIDD-018 は完了（Q1 の回答：mask view は都度生成 永続化確認は `digests.safe_digest` と `log_templates`）。次は AIDD-016（自動取り込み前提の protect・restore 設計 P3 着手前）。後回しの MINOR 2件（評価器の note と `missing_context` の実値の食い違い）は AIDD-018 に記録。実データ・token volume は未測定。OD-04 は実接続前に AIDD-027 で判断。知識は承認なしで自動取り込み・事後に訂正・削除（2026-11-21 オーナー決定）。評価ブランチ由来の AIDD-020〜029 は BACKLOG。
+AIDD-013・016・018 は完了。キューは空。AIDD-016 で詳細設計 §9.5 に未決のオーナー判断 Q1〜Q8（推奨案つき 未承認）を列挙した。P3 着手前に Q1〜Q8 の判断と AIDD-020（上位文書・詳細設計の旧文言の同期 §9.6 の一覧と §9.1 の優先関係の MINOR を含む）が必要。次は AIDD-020 の READY 化を推奨。AIDD-018 の MINOR 2件（評価器の note）は後回し。実データ・token volume は未測定。OD-04 は実接続前に AIDD-027 で判断。
 
 ## キュー
 
-- AIDD-016：自動取り込み前提の protect・restore 設計を確定（m13 P3 着手前。P2 のブロッカーではない）
+- なし（次は AIDD-020 の READY 化を推奨）
 
 ## 承認待ち
 
@@ -38,6 +38,7 @@ AIDD-013 と AIDD-018 は完了（Q1 の回答：mask view は都度生成 永�
 - AIDD-007：P1 の堅牢化（409 件成功 v0.1.1）
 - AIDD-008〜010：README・文書版表記・空 project の status（410 件成功）
 - AIDD-011：DD-09 Hermes 参考ロジックの抽象仕様を記録（独立レビュー合格、統合確認410件）
+- AIDD-016：自動取り込み前提の protect・restore 設計（詳細設計 §9.1〜9.6 未決 Q1〜Q8）
 - AIDD-013：P2 マスキング・Triage の境界（template view の保存・再読込 mask view は都度生成）
 - AIDD-018：Triage から digest・judge job までの接続（C 評価 8/10・false skip 0/3・false candidate 0/1 合成コーパスのみ）
 - AIDD-012：合成ラベル付き評価コーパスを固定（対象テスト51件、独立レビュー合格、統合確認410件。実データ評価は未実施）
@@ -82,3 +83,4 @@ AIDD-013 と AIDD-018 は完了（Q1 の回答：mask view は都度生成 永�
 | 2026-11-21 | 知識の自動取り込みを確定し D-05 を取り下げ AIDD-016 の範囲変更・022 取り下げ・028 縮小 | オーナー回答（1 はい／2 一任）|
 | 2026-11-21 | AIDD-013/018 の残り条件を評価し IN_REVIEW 維持 Q1 を起票 | `single_correction`・segment 横断・`log_templates` 保存を確認 mask view の保存先が仕様にない `./scripts/check.sh` 478件成功 レビュー BLOCKER/MAJOR 0件 |
 | 2026-11-21 | AIDD-013/018 完了 | オーナーが Q1 の提案（mask view は都度生成）を承認 |
+| 2026-11-21 | AIDD-016 完了 キューは空 | 受け入れ条件を自動取り込み方針へ書き直して執筆 独立レビュー BLOCKER/MAJOR 0件 |
