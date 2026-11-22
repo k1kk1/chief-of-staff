@@ -21,6 +21,9 @@
 
 ## 作業・検証の結果
 
+- ローカル生成境界の調査：`docs/research/aidd-034-local-generator-boundary.md`。候補は呼出元由来の自由文で、作者性と開示可能値域を保証できない。fail-closed extractor は設計候補に留まり、失効伝播・migration も未成立。
+- 対象試験10件、作業ツリーの統合確認516件成功。独立レビュー BLOCKER・MAJOR・MINOR 各0件。実データ・生産 positive・失効伝播・migration は未検証。global の隔離を継続。
+
 **確認範囲では安全な global positive 判定の事実源を確認できず 隔離を維持**
 
 - 調査範囲：リポジトリの仕様・実装・テスト・fixture とローカル実行環境の存在確認
@@ -116,6 +119,9 @@
 | 2026-11-22 | BLOCKED → IN_PROGRESS | Manager | 生産境界・開示適格性・独立根拠・失効と migration の到達可能な安全範囲を再検討 |
 | 2026-11-22 | IN_PROGRESS → IN_REVIEW | Manager | 境界調査と対象試験10件の結果を受領 独立レビュー待ち |
 | 2026-11-22 | IN_REVIEW → BLOCKED | Manager | 独立レビュー指摘0件 統合516件成功 生産 positive と失効・migration は未成立 |
+| 2026-11-22 | BLOCKED → IN_PROGRESS | Manager | オーナー指示によりローカル生成器の境界と extractor の成立可能性を再調査 |
+| 2026-11-22 | IN_PROGRESS → IN_REVIEW | Manager | 生成境界の調査結果と対象試験を受領 独立レビュー待ち |
+| 2026-11-22 | IN_REVIEW → BLOCKED | Manager | 独立レビュー指摘0件 統合516件成功 安全な開示根拠と失効・migration は未成立 |
 
 ## 完了判定
 
