@@ -1,6 +1,6 @@
 # AIDD-036：Mac の会話データから知識化する経路
 
-- Status：BLOCKED
+- Status：REPLAN
 - Type：feature
 - 重さ：normal
 - Manager：Pi Manager
@@ -25,6 +25,9 @@
 - [ ] 動作確認
 
 ## 作業・検証の結果
+
+- 隔離 Triage の試作は2周修正後も、任意 sandbox profile の個別例外を排除できない重大指摘が残存。実 DB に適用せず、試作 `scripts/mac_private_triage.py` と `tests/test_mac_private_triage.py` は未コミット・使用禁止。
+- 合成 DB コピー上の Triage は `tests/test_private_triage_stage.py` で確認。統合確認は575件中1件失敗・2件 skip（`tests/test_cli.py` の run log 期待値）。Triage・知識生成の実データ適用は未実施。
 
 - `scripts/mac_private_session_ingest.py` で Mac の実会話1件を通信拒否 sandbox 経由で新規隔離 DB に取込み、1697イベント保存。記録：`docs/research/mac-private-session-run.md`。保存先は `/tmp/mac-private-session-BTpXw2/isolated.sqlite`（一時領域のため永続保存は保証されない）。
 - 独立再レビュー重大指摘0件、実取込報告の独立レビュー重大指摘0件。作業ツリー統合555件成功（2件 skip）。Triage・ローカル知識生成・効果検証は未実施。
@@ -64,6 +67,9 @@
 | 2026-11-22 | BLOCKED → IN_PROGRESS | Manager | 継続指示を受け実データ向け単一入力・sandbox 境界を実装 |
 | 2026-11-22 | IN_PROGRESS → IN_REVIEW | Manager | 単一取込と sandbox の実データ向け経路・合成試験を受領 独立レビュー待ち |
 | 2026-11-22 | IN_REVIEW → BLOCKED | Manager | 独立レビュー重大指摘0件 実会話1件1697イベント保存 統合555件成功 Triage と生成器は未成立 |
+| 2026-11-22 | BLOCKED → IN_PROGRESS | Manager | 継続指示を受け隔離 Triage 経路と合成検証を実装 |
+| 2026-11-22 | IN_PROGRESS → IN_REVIEW | Manager | 合成 DB の隔離 Triage と対照試験を受領 独立レビュー待ち |
+| 2026-11-22 | IN_REVIEW → REPLAN | Manager | 2周後も sandbox profile の信頼境界に重大指摘が残存 統合試験1件失敗 |
 
 ## 完了判定
 
