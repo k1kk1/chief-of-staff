@@ -26,6 +26,10 @@
 
 ## 作業・検証の結果
 
+- 実会話1件を格納した DB から固定 sandbox で Triage 完了。元 DB・sidecar fingerprint 不変、project digest 3件・review job 3件、global 各0件。結果 DB：`/var/folders/bk/9vw_ymfd79g4s6lg26jh7ch00000gn/T/mac-private-triage-snapshot-_n1bzadt/output/triage/triage.sqlite3`（一時領域のため永続保存は保証されない）。
+- WAL backup の read snapshot 固定で複数ページの反復を修正し、合成試験18件成功・独立レビュー重大指摘0件。作業ツリー統合603件成功（2件 skip）。知識候補生成と効果検証は未実施。
+- 一般的なローカル推論器・モデルは未検出。Apple FoundationModels の公開 API は利用可能だが、モデル状態は `modelNotReady`。その原因と、実データ処理に必要なサービス側の通信境界は未確認。
+
 - `scripts/mac_triage_trusted_launcher.py` は親 launcher に固定 policy を持つ合成専用経路。WAL backup と通信・読書き対照の対象試験5件成功。独立再レビュー重大指摘0件、作業ツリー統合585件成功（2件 skip）。実 DB 向けではない。
 
 - 隔離 Triage の試作は2周修正後も、任意 sandbox profile の個別例外を排除できない重大指摘が残存。実 DB に適用せず、試作 `scripts/mac_private_triage.py` と `tests/test_mac_private_triage.py` は未コミット・使用禁止。
@@ -50,7 +54,7 @@
 
 ## 延期した確認
 
-- Triage の通信遮断・読み書き範囲の検証、知識生成・保存、効果検証。実データの全経路・未知の通信経路の安全性。
+- 知識生成・保存、効果検証。実データの全経路・未知の通信経路の安全性。
 
 ## 状態の履歴
 
@@ -73,6 +77,7 @@
 | 2026-11-22 | IN_PROGRESS → IN_REVIEW | Manager | 合成 DB の隔離 Triage と対照試験を受領 独立レビュー待ち |
 | 2026-11-22 | IN_REVIEW → REPLAN | Manager | 2周後も sandbox profile の信頼境界に重大指摘が残存 統合試験1件失敗 |
 | 2026-11-22 | REPLAN → IN_PROGRESS | Manager | 信頼 launcher の合成試験と独立再レビューが完了 実 DB 向けの限定経路に継続 |
+| 2026-11-22 | IN_PROGRESS → IN_REVIEW → IN_PROGRESS | Manager | 実 Triage 3 digest・3 job を確認し ローカル知識生成の実現可能性を調査 |
 
 ## 完了判定
 
