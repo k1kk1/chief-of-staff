@@ -26,6 +26,9 @@
 
 ## 作業・検証の結果
 
+- `scripts/mac_single_sandbox_ingest.py` で単一取込と sandbox を接続。合成試験で localhost 接続の許可・拒否対照、許可外読書き拒否、混在入力拒否、既存 DB 保持を確認。対象試験4件（1件 skip）。
+- 独立レビュー BLOCKER・MAJOR 0件、MINOR 1件（process 許可範囲）。作業ツリー統合547件成功（2件 skip）。実会話、未試験の通信経路と知識生成は未検証。
+
 - `scripts/mac_single_session_ingest.py` に単一入力のスナップショット・session 検証・新規 DB 限定を追加。合成試験6件成功。失敗時の部分 DB は削除せず残す。
 - 独立再レビュー BLOCKER・MAJOR 0件。作業ツリー統合543件成功（1件 skip）。sandbox との接続、実会話取込、実データの安全性、知識生成は未検証。
 
@@ -52,6 +55,9 @@
 | 2026-11-22 | BLOCKED → IN_PROGRESS | Manager | 継続指示を受け単一会話の選定・隔離取込の安全境界を実装 |
 | 2026-11-22 | IN_PROGRESS → IN_REVIEW | Manager | 単一会話取込の合成試験を受領 独立レビュー待ち |
 | 2026-11-22 | IN_REVIEW → BLOCKED | Manager | 単一入力の合成試験と独立再レビュー完了 統合543件成功 sandbox 接続と生成器は未成立 |
+| 2026-11-22 | BLOCKED → IN_PROGRESS | Manager | 継続指示を受け単一取込と sandbox の接続を合成データで検証 |
+| 2026-11-22 | IN_PROGRESS → IN_REVIEW | Manager | 合成 sandbox 統合試験の結果を受領 独立レビュー待ち |
+| 2026-11-22 | IN_REVIEW → BLOCKED | Manager | 独立レビュー重大指摘0件 統合547件成功 実データ用境界と生成器は未成立 |
 
 ## 完了判定
 
