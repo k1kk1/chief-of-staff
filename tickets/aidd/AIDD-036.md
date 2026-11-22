@@ -27,7 +27,7 @@
 ## 作業・検証の結果
 
 - 隔離 Triage の試作は2周修正後も、任意 sandbox profile の個別例外を排除できない重大指摘が残存。実 DB に適用せず、試作 `scripts/mac_private_triage.py` と `tests/test_mac_private_triage.py` は未コミット・使用禁止。
-- 合成 DB コピー上の Triage は `tests/test_private_triage_stage.py` で確認。統合確認は575件中1件失敗・2件 skip（`tests/test_cli.py` の run log 期待値）。Triage・知識生成の実データ適用は未実施。
+- 合成 DB コピー上の Triage と未 checkpoint WAL の backup は `tests/test_private_triage_stage.py`・`tests/test_triage_wal_snapshot.py` で確認。run log 試験の日付境界による偽失敗と WAL 試験の discover 時ハングを修正し、作業ツリー統合580件成功・2件 skip。Triage・知識生成の実データ適用は未実施。
 
 - `scripts/mac_private_session_ingest.py` で Mac の実会話1件を通信拒否 sandbox 経由で新規隔離 DB に取込み、1697イベント保存。記録：`docs/research/mac-private-session-run.md`。保存先は `/tmp/mac-private-session-BTpXw2/isolated.sqlite`（一時領域のため永続保存は保証されない）。
 - 独立再レビュー重大指摘0件、実取込報告の独立レビュー重大指摘0件。作業ツリー統合555件成功（2件 skip）。Triage・ローカル知識生成・効果検証は未実施。
