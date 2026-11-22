@@ -26,6 +26,9 @@
 
 ## 作業・検証の結果
 
+- `scripts/mac_private_session_ingest.py` で Mac の実会話1件を通信拒否 sandbox 経由で新規隔離 DB に取込み、1697イベント保存。記録：`docs/research/mac-private-session-run.md`。保存先は `/tmp/mac-private-session-BTpXw2/isolated.sqlite`（一時領域のため永続保存は保証されない）。
+- 独立再レビュー重大指摘0件、実取込報告の独立レビュー重大指摘0件。作業ツリー統合555件成功（2件 skip）。Triage・ローカル知識生成・効果検証は未実施。
+
 - `scripts/mac_single_sandbox_ingest.py` で単一取込と sandbox を接続。合成試験で localhost 接続の許可・拒否対照、許可外読書き拒否、混在入力拒否、既存 DB 保持を確認。対象試験4件（1件 skip）。
 - 独立レビュー BLOCKER・MAJOR 0件、MINOR 1件（process 許可範囲）。作業ツリー統合547件成功（2件 skip）。実会話、未試験の通信経路と知識生成は未検証。
 
@@ -37,12 +40,12 @@
 
 - `scripts/mac_single_session_trial.py` は固定された合成 fixture 一件だけを新規 DB に取り込む実験用経路。実データ用ではない。
 - 対象試験6件成功。独立再レビュー BLOCKER・MAJOR 0件。作業ツリー統合534件成功。
-- 実データ取込、OS による通信遮断、ローカル生成器、候補の生成・保存と効果検証は未実施。実データへの適用と global 隔離解除は禁止。
+- 当時は実データ取込、OS による通信遮断、ローカル生成器、候補の生成・保存と効果検証が未実施。global 隔離解除は禁止。
 - 取込検討の経緯と残る安全条件：`docs/research/mac-conversation-ingest-trial.md`。
 
 ## 延期した確認
 
-- 通信遮断と読み書き範囲の実機検証、実データ取込、知識生成・保存、効果検証。
+- Triage の通信遮断・読み書き範囲の検証、知識生成・保存、効果検証。実データの全経路・未知の通信経路の安全性。
 
 ## 状態の履歴
 
@@ -58,6 +61,9 @@
 | 2026-11-22 | BLOCKED → IN_PROGRESS | Manager | 継続指示を受け単一取込と sandbox の接続を合成データで検証 |
 | 2026-11-22 | IN_PROGRESS → IN_REVIEW | Manager | 合成 sandbox 統合試験の結果を受領 独立レビュー待ち |
 | 2026-11-22 | IN_REVIEW → BLOCKED | Manager | 独立レビュー重大指摘0件 統合547件成功 実データ用境界と生成器は未成立 |
+| 2026-11-22 | BLOCKED → IN_PROGRESS | Manager | 継続指示を受け実データ向け単一入力・sandbox 境界を実装 |
+| 2026-11-22 | IN_PROGRESS → IN_REVIEW | Manager | 単一取込と sandbox の実データ向け経路・合成試験を受領 独立レビュー待ち |
+| 2026-11-22 | IN_REVIEW → BLOCKED | Manager | 独立レビュー重大指摘0件 実会話1件1697イベント保存 統合555件成功 Triage と生成器は未成立 |
 
 ## 完了判定
 
