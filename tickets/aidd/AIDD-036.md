@@ -1,6 +1,6 @@
 # AIDD-036：Mac の会話データから知識化する経路
 
-- Status：REPLAN
+- Status：IN_PROGRESS
 - Type：feature
 - 重さ：normal
 - Manager：Pi Manager
@@ -25,6 +25,8 @@
 - [ ] 動作確認
 
 ## 作業・検証の結果
+
+- `scripts/mac_triage_trusted_launcher.py` は親 launcher に固定 policy を持つ合成専用経路。WAL backup と通信・読書き対照の対象試験5件成功。独立再レビュー重大指摘0件、作業ツリー統合585件成功（2件 skip）。実 DB 向けではない。
 
 - 隔離 Triage の試作は2周修正後も、任意 sandbox profile の個別例外を排除できない重大指摘が残存。実 DB に適用せず、試作 `scripts/mac_private_triage.py` と `tests/test_mac_private_triage.py` は未コミット・使用禁止。
 - 合成 DB コピー上の Triage と未 checkpoint WAL の backup は `tests/test_private_triage_stage.py`・`tests/test_triage_wal_snapshot.py` で確認。run log 試験の日付境界による偽失敗と WAL 試験の discover 時ハングを修正し、作業ツリー統合580件成功・2件 skip。Triage・知識生成の実データ適用は未実施。
@@ -70,6 +72,7 @@
 | 2026-11-22 | BLOCKED → IN_PROGRESS | Manager | 継続指示を受け隔離 Triage 経路と合成検証を実装 |
 | 2026-11-22 | IN_PROGRESS → IN_REVIEW | Manager | 合成 DB の隔離 Triage と対照試験を受領 独立レビュー待ち |
 | 2026-11-22 | IN_REVIEW → REPLAN | Manager | 2周後も sandbox profile の信頼境界に重大指摘が残存 統合試験1件失敗 |
+| 2026-11-22 | REPLAN → IN_PROGRESS | Manager | 信頼 launcher の合成試験と独立再レビューが完了 実 DB 向けの限定経路に継続 |
 
 ## 完了判定
 
