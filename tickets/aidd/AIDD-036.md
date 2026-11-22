@@ -26,6 +26,9 @@
 
 ## 作業・検証の結果
 
+- `scripts/mac_sandbox_trial.py` は合成 fixture 限定。Mac 上の対照試験で sandbox 外・通信許可時の localhost 接続成功と通信拒否時の接続失敗、範囲外書込の拒否を確認。インターネット経路・実データの安全性は未検証。
+- 対象試験3件（1件 skip）、合成取込12 events。独立再レビュー BLOCKER・MAJOR 0件。作業ツリー統合537件成功（1件 skip）。
+
 - `scripts/mac_single_session_trial.py` は固定された合成 fixture 一件だけを新規 DB に取り込む実験用経路。実データ用ではない。
 - 対象試験6件成功。独立再レビュー BLOCKER・MAJOR 0件。作業ツリー統合534件成功。
 - 実データ取込、OS による通信遮断、ローカル生成器、候補の生成・保存と効果検証は未実施。実データへの適用と global 隔離解除は禁止。
@@ -40,6 +43,9 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-22 | IN_PROGRESS → IN_REVIEW → BLOCKED | Manager | 合成 fixture 限定経路を実装し独立再レビュー・統合確認。実データ用の安全境界とローカル生成器は未成立 |
+| 2026-11-22 | BLOCKED → IN_PROGRESS | Manager | 継続指示を受け OS 通信遮断と実データ用安全境界を検証 |
+| 2026-11-22 | IN_PROGRESS → IN_REVIEW | Manager | 合成 sandbox 経路と対象試験を受領 独立レビュー待ち |
+| 2026-11-22 | IN_REVIEW → BLOCKED | Manager | sandbox 合成試験と独立再レビュー完了 統合537件成功 実データ用境界と生成器は未成立 |
 
 ## 完了判定
 
