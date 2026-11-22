@@ -1,6 +1,6 @@
 # AIDD-036：Mac の会話データから知識化する経路
 
-- Status：IN_PROGRESS
+- Status：WAITING_DIRECTOR
 - Type：feature
 - 重さ：normal
 - Manager：Pi Manager
@@ -25,6 +25,9 @@
 - [ ] 動作確認
 
 ## 作業・検証の結果
+
+- `scripts/apple_local_model_probe.swift` は FoundationModels の公開 API を使う固定合成入力専用の試作。モデル未準備時は fail closed。型検査と対象4試験成功、独立レビュー指摘0件。OS サービスの通信や実生成は未検証。
+- 作業ツリー統合607件成功（2件 skip）。実会話を生成モデルに渡していない。FoundationModels の準備状態は `modelNotReady` で原因は不明。ローカル推論器・モデルは他に確認できなかった。
 
 - 実会話1件を格納した DB から固定 sandbox で Triage 完了。元 DB・sidecar fingerprint 不変、project digest 3件・review job 3件、global 各0件。結果 DB：`/var/folders/bk/9vw_ymfd79g4s6lg26jh7ch00000gn/T/mac-private-triage-snapshot-_n1bzadt/output/triage/triage.sqlite3`（一時領域のため永続保存は保証されない）。
 - WAL backup の read snapshot 固定で複数ページの反復を修正し、合成試験18件成功・独立レビュー重大指摘0件。作業ツリー統合603件成功（2件 skip）。知識候補生成と効果検証は未実施。
@@ -56,6 +59,13 @@
 
 - 知識生成・保存、効果検証。実データの全経路・未知の通信経路の安全性。
 
+## 質問
+
+- 質問：Mac のローカル知識生成に Apple Foundation Models を優先し、必要なシステム設定の確認と、無料のモデル準備・ダウンロードに進んでよいか。
+- 背景：現在の公開 API の状態は `modelNotReady`。設定・端末・モデル準備のどれが原因かは未確定。会話データは外部に送らず、課金や実データのモデル入力は別途条件を確認する。
+- 選択肢案：はい（推奨：設定状態と公開要件を確認し、必要なら無料モデルを準備）；いいえ（ローカルモデルの利用可能な別手段が得られるまで待つ）。
+- 回答：未回答。
+
 ## 状態の履歴
 
 | 日時 | 遷移 | 担当 | 根拠 |
@@ -78,6 +88,7 @@
 | 2026-11-22 | IN_REVIEW → REPLAN | Manager | 2周後も sandbox profile の信頼境界に重大指摘が残存 統合試験1件失敗 |
 | 2026-11-22 | REPLAN → IN_PROGRESS | Manager | 信頼 launcher の合成試験と独立再レビューが完了 実 DB 向けの限定経路に継続 |
 | 2026-11-22 | IN_PROGRESS → IN_REVIEW → IN_PROGRESS | Manager | 実 Triage 3 digest・3 job を確認し ローカル知識生成の実現可能性を調査 |
+| 2026-11-22 | IN_PROGRESS → WAITING_DIRECTOR | Manager | 利用可能なローカルモデルがなく FoundationModels の準備・選定について確認 |
 
 ## 完了判定
 
