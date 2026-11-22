@@ -21,6 +21,9 @@
 
 ## 作業・検証の結果
 
+- 固定入力候補の比較：`docs/research/aidd-034-fixed-input-candidates.md`。評価 corpus、匿名化 fixture、合成 gate は具体的な検査命題を持つが、共有知識としての有用性、開示許諾・非 project 性・独立性を立証できない。
+- 独立レビュー指摘0件。文書調査のため試験は未実施。実データの開示適格性・失効伝播・migration は未検証。global は隔離を継続。
+
 - 完成に向けた実現可能性：`docs/research/aidd-034-completion-feasibility.md`。現行資産では実用的な非 project 入力・生成主体・開示値域が未確立。将来の設計条件・失効と migration の検証案を整理し、推測による接続を行わない。
 - 独立レビュー指摘0件、対象試験10件、作業ツリーの統合確認528件成功。生産 positive・実データの開示適格性・失効伝播・migration・独立根拠は未検証。
 
@@ -128,6 +131,9 @@
 | 2026-11-22 | BLOCKED → IN_PROGRESS | Manager | オーナーの継続指示を受け安全な根拠の具体的な実現可能性を検討 |
 | 2026-11-22 | IN_PROGRESS → IN_REVIEW | Manager | 実現可能性の検討結果と対象試験を受領 独立レビュー待ち |
 | 2026-11-22 | IN_REVIEW → BLOCKED | Manager | 独立レビュー指摘0件 統合528件成功 安全な入力・開示根拠・失効と migration は未成立 |
+| 2026-11-22 | BLOCKED → IN_PROGRESS | Manager | 再開指示を受け固定入力と具体的命題の候補を探索 |
+| 2026-11-22 | IN_PROGRESS → IN_REVIEW | Manager | 固定入力候補の比較を受領 独立レビュー待ち |
+| 2026-11-22 | IN_REVIEW → BLOCKED | Manager | 独立レビュー指摘0件 候補の開示根拠と独立性は未成立 |
 
 ## 完了判定
 
