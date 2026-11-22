@@ -91,6 +91,16 @@
 - 未実装：失効・撤回の伝播と再処理後の復活防止 DB migration 合成モデルで生産状態遷移を保証できないため見送り
 - 次の一手：実在する生成境界と開示適格性の成立条件を検討し 失効と migration の安全な設計・検証を別途進める
 
+## 生産境界の再検討結果
+
+- 調査成果：`docs/research/aidd-034-next-boundary.md` 実在する自由文生成経路と開示・独立性・失効・migration の未達条件を記録
+- 判定：安全な global positive は未成立 生産隔離を維持し AIDD-030・024・033 に接続しない
+- 対象試験：隔離回帰と合成ゲートの計10件成功
+- 独立レビュー：BLOCKER・MAJOR・MINOR 各0件
+- 統合確認：`./scripts/check.sh` 516件成功 保護対象の未コミット差分を含む作業ツリーで実施 HEAD 単独は未検証
+- 未検証：実データの開示適格性と独立根拠 失効伝播と migration の実装・動作
+- 次の一手：実在するローカル生成器の観測対象・作者性・入力範囲を特定し 開示可能な値域と拒否側に倒れる extractor の成立可能性を検討
+
 ## 状態の履歴
 
 | 日時 | 遷移 | 担当 | 根拠 |
@@ -103,6 +113,9 @@
 | 2026-11-22 | IN_PROGRESS → IN_REVIEW | Manager | 計画と合成 fixture 回帰試験5件を受領、独立レビュー待ち |
 | 2026-11-22 | IN_REVIEW → BLOCKED | Manager | レビュー重大指摘0件、統合507件成功。実在の安全な候補生成境界と開示適格性は未成立 |
 | 2026-11-22 | BLOCKED → IN_PROGRESS → IN_REVIEW → BLOCKED | Manager | 合成限定モデルと独立レビュー 統合512件成功 生産の信頼境界と失効・migration は未成立 |
+| 2026-11-22 | BLOCKED → IN_PROGRESS | Manager | 生産境界・開示適格性・独立根拠・失効と migration の到達可能な安全範囲を再検討 |
+| 2026-11-22 | IN_PROGRESS → IN_REVIEW | Manager | 境界調査と対象試験10件の結果を受領 独立レビュー待ち |
+| 2026-11-22 | IN_REVIEW → BLOCKED | Manager | 独立レビュー指摘0件 統合516件成功 生産 positive と失効・migration は未成立 |
 
 ## 完了判定
 
