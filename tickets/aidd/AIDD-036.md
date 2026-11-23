@@ -1,6 +1,6 @@
 # AIDD-036：Mac の会話データから知識化する経路
 
-- Status：WAITING_DIRECTOR
+- Status：IN_PROGRESS
 - Type：feature
 - 重さ：normal
 - Manager：Pi Manager
@@ -26,12 +26,12 @@
 
 ## 作業・検証の結果
 
-- `scripts/apple_local_model_probe.swift` は FoundationModels の公開 API を使う固定合成入力専用の試作。モデル未準備時は fail closed。型検査と対象4試験成功、独立レビュー指摘0件。OS サービスの通信や実生成は未検証。
-- 作業ツリー統合607件成功（2件 skip）。実会話を生成モデルに渡していない。FoundationModels の準備状態は `modelNotReady` で原因は不明。ローカル推論器・モデルは他に確認できなかった。
+- FoundationModels の公開 API で固定合成入力の生成に成功。設定変更・手動ダウンロードは行っていない。過去の `modelNotReady` の原因と OS サービスの通信は未確認。実会話は生成モデルに渡していない。
+- `scripts/apple_local_model_probe.swift` は固定合成入力専用。型検査と対象4試験成功、独立レビュー指摘0件。作業ツリー統合607件成功（2件 skip）。
 
 - 実会話1件を格納した DB から固定 sandbox で Triage 完了。元 DB・sidecar fingerprint 不変、project digest 3件・review job 3件、global 各0件。結果 DB：`/var/folders/bk/9vw_ymfd79g4s6lg26jh7ch00000gn/T/mac-private-triage-snapshot-_n1bzadt/output/triage/triage.sqlite3`（一時領域のため永続保存は保証されない）。
 - WAL backup の read snapshot 固定で複数ページの反復を修正し、合成試験18件成功・独立レビュー重大指摘0件。作業ツリー統合603件成功（2件 skip）。知識候補生成と効果検証は未実施。
-- 一般的なローカル推論器・モデルは未検出。Apple FoundationModels の公開 API は利用可能だが、モデル状態は `modelNotReady`。その原因と、実データ処理に必要なサービス側の通信境界は未確認。
+- 当初、一般的なローカル推論器・モデルは未検出、FoundationModels は `modelNotReady` だった。その後の合成生成は成功したが、当初状態の原因とサービス側の通信境界は未確認。
 
 - `scripts/mac_triage_trusted_launcher.py` は親 launcher に固定 policy を持つ合成専用経路。WAL backup と通信・読書き対照の対象試験5件成功。独立再レビュー重大指摘0件、作業ツリー統合585件成功（2件 skip）。実 DB 向けではない。
 
@@ -62,9 +62,9 @@
 ## 質問
 
 - 質問：Mac のローカル知識生成に Apple Foundation Models を優先し、必要なシステム設定の確認と、無料のモデル準備・ダウンロードに進んでよいか。
-- 背景：現在の公開 API の状態は `modelNotReady`。設定・端末・モデル準備のどれが原因かは未確定。会話データは外部に送らず、課金や実データのモデル入力は別途条件を確認する。
+- 背景：質問時点では公開 API の状態が `modelNotReady` で、原因は未確定だった。その後、合成入力の生成に成功。会話データは外部に送らず、課金や実データのモデル入力は別途条件を確認する。
 - 選択肢案：はい（推奨：設定状態と公開要件を確認し、必要なら無料モデルを準備）；いいえ（ローカルモデルの利用可能な別手段が得られるまで待つ）。
-- 回答：未回答。
+- 回答：2026-11-22 オーナー「はい」。Apple Foundation Models を優先し、必要な設定確認・無料モデルの準備を進める。会話の外部送信・課金は行わない。
 
 ## 状態の履歴
 
@@ -89,6 +89,7 @@
 | 2026-11-22 | REPLAN → IN_PROGRESS | Manager | 信頼 launcher の合成試験と独立再レビューが完了 実 DB 向けの限定経路に継続 |
 | 2026-11-22 | IN_PROGRESS → IN_REVIEW → IN_PROGRESS | Manager | 実 Triage 3 digest・3 job を確認し ローカル知識生成の実現可能性を調査 |
 | 2026-11-22 | IN_PROGRESS → WAITING_DIRECTOR | Manager | 利用可能なローカルモデルがなく FoundationModels の準備・選定について確認 |
+| 2026-11-22 | WAITING_DIRECTOR → IN_PROGRESS | Manager | オーナーが Apple Foundation Models の設定確認・無料モデル準備を承認 |
 
 ## 完了判定
 
