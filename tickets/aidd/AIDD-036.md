@@ -1,6 +1,6 @@
 # AIDD-036：Mac の会話データから知識化する経路
 
-- Status：IN_PROGRESS
+- Status：WAITING_DIRECTOR
 - Type：feature
 - 重さ：normal
 - Manager：Pi Manager
@@ -25,6 +25,9 @@
 - [ ] 動作確認
 
 ## 作業・検証の結果
+
+- 実入力 DB・Triage 済み DB を新規の永続領域へそれぞれ sandbox snapshot。整合性検査成功、root/dir 0700・DB 0600。作成順に基づく保存先：入力 `/Users/kikki/.mac-private-db-preservation-pq__z4w8/sqlite-snapshot-h3b07dn9/snapshot.sqlite3`、Triage `/Users/kikki/.mac-private-db-preservation-pq__z4w8/sqlite-snapshot-w51dmkzr/snapshot.sqlite3`。別媒体へのバックアップは未実施。
+- 実施前後に存在した元 DB・sidecar の fingerprint は一致。不在から新規作成された sidecar の有無は未検証。記録：`docs/research/mac-private-db-preservation.md`。
 
 - 合成入力で FoundationModels の生成から候補保存を試作し、対象試験6件成功。拒否状態の transaction 指摘は独立検証で誤りと判明し、レビュー担当が撤回（重大指摘0件）。拒否状態は一時 DB の寿命内だけで確認し、恒久監査ではない。作業ツリー統合621件成功（2件 skip）。
 - OS サービスを含む通信境界は未検証。実会話のモデル入力・知識候補の生成は未実施。
@@ -69,6 +72,13 @@
 - 選択肢案：はい（推奨：設定状態と公開要件を確認し、必要なら無料モデルを準備）；いいえ（ローカルモデルの利用可能な別手段が得られるまで待つ）。
 - 回答：2026-11-22 オーナー「はい」。Apple Foundation Models を優先し、必要な設定確認・無料モデルの準備を進める。会話の外部送信・課金は行わない。
 
+### 追加の質問：OS サービスを含む通信隔離
+
+- 質問：実会話を外部送信しないため、専用のオフライン仮想環境を準備・検証してよいか。
+- 背景：呼出元の sandbox は OS サービスによる代理通信まで制御できない。現状はユーザーの通常通信を妨げず外部通信を遮断できる経路が未確認。仮想環境で FoundationModels が動くかも未検証。
+- 選択肢案：はい（推奨：無料の専用環境を調査・準備し、まず合成データで確認）；いいえ（実会話のモデル入力は保留）。管理者認証・課金・既存環境の変更が必要な場合は別途確認する。
+- 回答：未回答。
+
 ## 状態の履歴
 
 | 日時 | 遷移 | 担当 | 根拠 |
@@ -95,6 +105,7 @@
 | 2026-11-22 | WAITING_DIRECTOR → IN_PROGRESS | Manager | オーナーが Apple Foundation Models の設定確認・無料モデル準備を承認 |
 | 2026-11-22 | IN_PROGRESS → IN_REVIEW → REPLAN | Manager | 合成候補保存の独立レビュー2周後も transaction 境界に重大指摘が残存 |
 | 2026-11-22 | REPLAN → IN_PROGRESS | Manager | transaction の独立検証とレビュー担当の指摘撤回により合成候補保存を確認 |
+| 2026-11-22 | IN_PROGRESS → WAITING_DIRECTOR | Manager | OS サービスを含む通信隔離経路が未成立 専用仮想環境の準備を確認 |
 
 ## 完了判定
 
