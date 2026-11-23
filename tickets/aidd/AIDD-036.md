@@ -33,7 +33,14 @@
 - 独立再レビュー `ctx_ccf0127f0408`：パス制限の修正で BLOCKER 0件・MAJOR 0件。
 - Manager の取得前確認：`scripts/offline_vm_probe.swift` の空き容量検査が取得先 HTTPS URL を参照。合成 URL で容量 `nil`、ローカル home の file URL で容量を取得できることを確認。現実装は容量を0として拒否するためローカル保存先の検査へ差し戻し。復元イメージ本体の GET は未実施。
 - 容量検査の修正返却 `ctx_76265f8cbf28`：検証済みのローカル保存先で空き容量を検査。承認根拠の HEAD 値 25,595,954,706 bytes を超える応答は拒否。対象 unittest 2件・Swift ビルド・self-test の成功報告を受領。
-- 容量検査の独立再レビュー `ctx_73f48681118b`：BLOCKER 0件・MAJOR 0件。公式 restore image の取得段階に限り実行可。VM の準備・インストール・起動経路は未実装で別レビュー。
+- 容量検査の独立再レビュー `ctx_73f48681118b`：BLOCKER 0件・MAJOR 0件。公式 restore image の取得段階に限り実行可。
+- 専用 VM インストール経路 `ctx_779f046482cc`：新規 launcher・合成 unittest 2件・Swift ビルド・self-test の成功報告を受領。実 IPSW を使うインストールは独立レビュー待ち。公式イメージ取得は別担当 `ctx_23c09320f236` の返却待ち。
+- VM インストーラ初回レビュー `ctx_8eab7d82bd8f`：重大指摘0件。Manager の実行前確認で取得領域の直下に入力を限定できていないことと再起動用ハードウェアモデル・マシン ID を保存していないことを確認し差し戻し。SDK が指定する VM 操作の main queue への明示拘束も確認対象。ホスト側のインストーラ通信は未確認で許可を推定しない。
+- VM インストーラ修正 `ctx_7857ecaa70f0`：入力を取得領域直下へ限定し起動に必要な構成と成功状態を排他保存。VM 操作を main queue に拘束。対象 unittest 2件・Swift ビルド・self-test の成功報告を受領。実インストールは未実施。
+- VM インストーラ再レビュー `ctx_023f2a006cd5`：BLOCKER 0件・MAJOR 1件。manifest の状態更新が先頭を上書きし CPU 値と完了判定を壊すため実行不可。
+- VM インストーラ最終修正 `ctx_33fef4a2160a`：manifest を不変としインストール API の成功後だけ排他マーカーを作成。欠落・途中書込・改変を拒否する合成試験 2件と Swift ビルド・self-test の成功報告を受領。
+- VM インストーラ最終再レビュー `ctx_eceb3fc424f4`：BLOCKER 0件・MAJOR 0件。ホスト OS サービスを含む隔離条件は未成立のため実インストール不可。通常起動は未実装。無料かつ既存環境を変更しない検証経路を `ctx_313763e6aeac` で調査中。
+- 統合確認：`1ef6e80` のクリーンな一時複製にインストーラ差分を追加して `./scripts/check.sh` を実行。593件中590件成功・2件 skip・1件失敗。`test_schema_version_and_tables_after_init` の期待値5と実値6の不一致は差分なしの `1ef6e80` でも再現。既存の未コミット差分には手を加えず統合ゲート未達。
 - 実行ゲート：公式 restore image の取得はオーナー承認済み。管理者認証・課金・既存環境変更は別途承認。安全境界成立までは実会話・実 DB のモデル・VM 入力禁止、global 隔離を継続。
 
 - オーナーの Apple FM 有効化後、公開 API による合成生成と合成候補保存が成功。対象10試験成功、独立レビュー重大指摘0件。記録：`docs/research/apple-fm-enabled-check.md`。
@@ -128,6 +135,12 @@
 | 2026-11-24 | IN_REVIEW → IN_PROGRESS | Manager | 取得前確認で保存先の容量検査が成立しないことを確認 最終修正枠で対応 |
 | 2026-11-24 | IN_PROGRESS → IN_REVIEW | Manager | ローカル保存先容量と取得量上限の修正を受領 |
 | 2026-11-24 | IN_REVIEW → IN_PROGRESS | Manager | 容量検査の再レビュー重大指摘0件 公式イメージ取得に着手 |
+| 2026-11-24 | IN_PROGRESS → IN_REVIEW | Manager | 並行で実装した専用 VM インストーラを受領 実行前の独立レビューへ |
+| 2026-11-24 | IN_REVIEW → IN_PROGRESS | Manager | インストーラの入力境界・再利用に必要な構成保存を差し戻し |
+| 2026-11-24 | IN_PROGRESS → IN_REVIEW | Manager | インストーラの入力境界・構成保存・main queue の修正を受領 |
+| 2026-11-24 | IN_REVIEW → IN_PROGRESS | Manager | manifest の完了判定に重大指摘1件 最終修正枠へ |
+| 2026-11-24 | IN_PROGRESS → IN_REVIEW | Manager | インストール完了マーカーの修正を受領 |
+| 2026-11-24 | IN_REVIEW → IN_PROGRESS | Manager | 最終再レビュー重大指摘0件 ホスト通信隔離の調査へ |
 
 ## 完了判定
 
