@@ -1,6 +1,6 @@
 # AIDD-036：Mac の会話データから知識化する経路
 
-- Status：WAITING_DIRECTOR
+- Status：IN_PROGRESS
 - Type：feature
 - 重さ：normal
 - Manager：Pi Manager
@@ -25,6 +25,16 @@
 - [ ] 動作確認
 
 ## 作業・検証の結果
+
+- Orca 引継ぎ：Run `run_b97c92b5973e` の `run-use` 成功。`coordinator_handle` は `null` だが Run 宛ての確認メッセージ `msg_eec26787abd8` は新 Manager チャットに自動配送。
+- 実装返却：`task_3a71deec4b8a` / `ctx_88b305555f49` は `succeeded`。取得 launcher・対象 unittest 2件・Swift ビルド・self-test の成功報告を受領。実取得・VM インストールは未実施。独立レビュー対象は `scripts/offline_vm_probe.swift`・`tests/test_offline_vm_probe.py`・`docs/research/offline-vm-feasibility.md` の未コミット3ファイル。
+- 初回独立レビュー `ctx_91474449b81a`：BLOCKER 0件・MAJOR 1件。`scripts/offline_vm_probe.swift:186-197` の Apple CDN URL に restore image のパス制限がないため実取得不可。
+- 修正返却 `ctx_ca94bdd6b499`：Apple 公式 API の公開メタデータ照会1回で観測したパス形状の許可条件を追加。対象 unittest 2件・Swift ビルド・self-test の成功報告を受領。復元イメージ URL への HEAD/GET なし。
+- 独立再レビュー `ctx_ccf0127f0408`：パス制限の修正で BLOCKER 0件・MAJOR 0件。
+- Manager の取得前確認：`scripts/offline_vm_probe.swift` の空き容量検査が取得先 HTTPS URL を参照。合成 URL で容量 `nil`、ローカル home の file URL で容量を取得できることを確認。現実装は容量を0として拒否するためローカル保存先の検査へ差し戻し。復元イメージ本体の GET は未実施。
+- 容量検査の修正返却 `ctx_76265f8cbf28`：検証済みのローカル保存先で空き容量を検査。承認根拠の HEAD 値 25,595,954,706 bytes を超える応答は拒否。対象 unittest 2件・Swift ビルド・self-test の成功報告を受領。
+- 容量検査の独立再レビュー `ctx_73f48681118b`：BLOCKER 0件・MAJOR 0件。公式 restore image の取得段階に限り実行可。VM の準備・インストール・起動経路は未実装で別レビュー。
+- 実行ゲート：公式 restore image の取得はオーナー承認済み。管理者認証・課金・既存環境変更は別途承認。安全境界成立までは実会話・実 DB のモデル・VM 入力禁止、global 隔離を継続。
 
 - オーナーの Apple FM 有効化後、公開 API による合成生成と合成候補保存が成功。対象10試験成功、独立レビュー重大指摘0件。記録：`docs/research/apple-fm-enabled-check.md`。
 - OS サービスの通信と仮想環境の実効性は未検証。実会話をモデルに渡しておらず、知識化と効果検証は未実施。
@@ -80,7 +90,7 @@
 - 質問：実会話を外部送信しないため、専用のオフライン仮想環境を準備・検証してよいか。
 - 背景：呼出元の sandbox は OS サービスによる代理通信まで制御できない。現状はユーザーの通常通信を妨げず外部通信を遮断できる経路が未確認。仮想環境で FoundationModels が動くかも未検証。
 - 選択肢案：はい（推奨：無料の専用環境を調査・準備し、まず合成データで確認）；いいえ（実会話のモデル入力は保留）。管理者認証・課金・既存環境の変更が必要な場合は別途確認する。
-- 回答：オーナーが Apple FM を有効化。仮想環境の準備可否への回答は未取得。まず実データを使わず合成検証を進める。
+- 回答：2026-11-22 オーナー「はい」。無料の専用オフライン仮想環境を調査・準備し合成データで確認する。管理者認証・課金・既存環境変更が必要な場合は別途確認する。
 
 ## 状態の履歴
 
@@ -111,6 +121,13 @@
 | 2026-11-22 | IN_PROGRESS → WAITING_DIRECTOR | Manager | OS サービスを含む通信隔離経路が未成立 専用仮想環境の準備を確認 |
 | 2026-11-22 | WAITING_DIRECTOR → IN_PROGRESS | Manager | オーナーが Apple FM を有効化 合成データの利用可能性を確認 |
 | 2026-11-22 | IN_PROGRESS → WAITING_DIRECTOR | Manager | 合成生成・保存と独立レビュー完了 実会話用の仮想通信隔離について回答待ち |
+| 2026-11-22 | WAITING_DIRECTOR → IN_PROGRESS | Manager | オーナーが無料の専用オフライン仮想環境の準備・検証を承認 |
+| 2026-11-24 | IN_PROGRESS → IN_REVIEW | Manager | 公式 restore image 取得段階の実装を受領 実行前の独立安全レビューへ |
+| 2026-11-24 | IN_REVIEW → IN_PROGRESS | Manager | URL パス制限の重大指摘1件を差し戻し 取得・VM 起動は保留 |
+| 2026-11-24 | IN_PROGRESS → IN_REVIEW | Manager | 公式メタデータを根拠とするパス制限の修正を受領 |
+| 2026-11-24 | IN_REVIEW → IN_PROGRESS | Manager | 取得前確認で保存先の容量検査が成立しないことを確認 最終修正枠で対応 |
+| 2026-11-24 | IN_PROGRESS → IN_REVIEW | Manager | ローカル保存先容量と取得量上限の修正を受領 |
+| 2026-11-24 | IN_REVIEW → IN_PROGRESS | Manager | 容量検査の再レビュー重大指摘0件 公式イメージ取得に着手 |
 
 ## 完了判定
 
