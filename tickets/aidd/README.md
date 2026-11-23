@@ -7,7 +7,7 @@
 
 ## 次の一手
 
-AIDD-036：Mac 実会話1件の隔離 Triage で project digest・job 各3件、Apple FoundationModels で合成生成を確認。合成データで候補生成・保存を接続し、実会話を扱う前に OS サービスの通信境界を確認する。DB は一時領域にあり詳細はチケット参照。
+AIDD-036：Mac 実会話1件の隔離 Triage と FoundationModels の合成生成を確認。合成候補保存の transaction 境界を再計画し、実会話を扱う前に OS サービスの通信境界を確認する。DB は一時領域にあり詳細はチケット参照。
 
 AIDD-034 の global 隔離は継続。固定命題をオーナーに列挙させることを前提とせず、安全な共有・失効・migration を引き続き検討する。
 
@@ -23,11 +23,11 @@ AIDD-034 の global 隔離は継続。固定命題をオーナーに列挙させ
 
 ## REPLAN
 
-- なし
+- AIDD-036：合成候補保存の拒否状態・transaction 境界に重大指摘が残り再計画。OS サービス通信境界も未確認
 
 ## IN_PROGRESS
 
-- AIDD-036：FoundationModels の合成生成成功。合成データによる知識候補生成・保存を検討中
+- なし
 
 ## IN_REVIEW
 
@@ -163,3 +163,4 @@ AIDD-034 の global 隔離は継続。固定命題をオーナーに列挙させ
 | 2026-11-22 | AIDD-036 を WAITING_DIRECTOR | FoundationModels は modelNotReady 合成専用 probe を追加しモデル準備の可否を確認 |
 | 2026-11-22 | AIDD-036 を再開 | Apple Foundation Models の設定確認・無料モデル準備をオーナーが承認 |
 | 2026-11-22 | AIDD-036 FoundationModels の合成生成を確認 | 設定変更・手動取得なし 独立再レビュー重大指摘0件 OS サービス通信は未検証 |
+| 2026-11-22 | AIDD-036 合成候補保存を REPLAN | 独立レビュー2周後も transaction に重大指摘1件 統合621件成功（2件 skip） |

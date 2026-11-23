@@ -1,6 +1,6 @@
 # AIDD-036：Mac の会話データから知識化する経路
 
-- Status：IN_PROGRESS
+- Status：REPLAN
 - Type：feature
 - 重さ：normal
 - Manager：Pi Manager
@@ -25,6 +25,9 @@
 - [ ] 動作確認
 
 ## 作業・検証の結果
+
+- 合成入力で FoundationModels の生成から候補保存を試作し、対象試験6件成功。独立レビュー2周後も、拒否状態の永続化と transaction 境界に MAJOR 1件が残り、試作は未コミット・使用禁止。作業ツリー統合621件成功（2件 skip）は同指摘の解消を意味しない。
+- OS サービスを含む通信境界は未検証。実会話のモデル入力・知識候補の生成は未実施。
 
 - FoundationModels の公開 API で固定合成入力の生成に成功。設定変更・手動ダウンロードは行っていない。過去の `modelNotReady` の原因と OS サービスの通信は未確認。実会話は生成モデルに渡していない。
 - `scripts/apple_local_model_probe.swift` は固定合成入力専用。型検査と対象4試験成功、独立レビュー指摘0件。作業ツリー統合607件成功（2件 skip）。
@@ -90,6 +93,7 @@
 | 2026-11-22 | IN_PROGRESS → IN_REVIEW → IN_PROGRESS | Manager | 実 Triage 3 digest・3 job を確認し ローカル知識生成の実現可能性を調査 |
 | 2026-11-22 | IN_PROGRESS → WAITING_DIRECTOR | Manager | 利用可能なローカルモデルがなく FoundationModels の準備・選定について確認 |
 | 2026-11-22 | WAITING_DIRECTOR → IN_PROGRESS | Manager | オーナーが Apple Foundation Models の設定確認・無料モデル準備を承認 |
+| 2026-11-22 | IN_PROGRESS → IN_REVIEW → REPLAN | Manager | 合成候補保存の独立レビュー2周後も transaction 境界に重大指摘が残存 |
 
 ## 完了判定
 
