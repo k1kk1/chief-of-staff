@@ -34,7 +34,7 @@ PYTHONPATH=src python3 -m ai_companion status
 
 ## learn（会話から知識を作る）
 
-`learn` は取込・triage のあと、Pi の `openai/gpt-6-luna` に 1 件ずつ判定させ、検証を通った project の知識（memory）だけを公開します。`--limit` の既定は 5 件で、公開・学習なし・失敗の件数を表示します。`daily_token_budget` に達すると停止します（終了コード 4）。
+`learn` は取込・triage のあと、Pi の `openai/gpt-6-luna` に 1 件ずつ判定させ、検証を通った project の知識（memory）だけを公開します。`--limit` の既定は 5 件で、公開・学習なし・失敗の件数を表示します。`daily_token_budget` に達すると停止します（終了コード 4）。失敗は種別（`PiUsageLimit`・`PiTimeout`・`PiUnavailable`・`PiExit`・`PiNoResponse`・`validation`）ごとの件数を表示します（応答本文・Pi のエラー文は出しません）。Pi の利用上限では、その job を試行回数を増やさず queued に戻して次の job を呼ばずに停止し（終了コード 4）、上限の解除後に `learn` を再実行すると続きから再開します。
 
 `~/.ai-companion/config.toml` の設定（`init` の既定は `none` のままで、`none` では Pi を起動しません。`pi` コマンドが必要です）。
 

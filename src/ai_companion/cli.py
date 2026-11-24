@@ -283,6 +283,12 @@ def cmd_learn(args: argparse.Namespace) -> int:
             fields = {"published": report.published, "no_learn": report.no_learn, "failed": report.failed,
                       "processed": report.processed, "tokens": report.input_tokens + report.output_tokens,
                       "elapsed_ms": report.elapsed_ms, "stopped": report.stopped}
+            if report.failures:
+                print("learn: 失敗の種別 " + " ".join(f"{k}={v}" for k, v in sorted(report.failures.items())))
+            if report.stopped == "usage_limit":
+                print("learn: Pi の利用上限に達したため停止 この job は失敗に数えない"
+                      " 上限の解除後に learn を再実行すると続きから再開する")
+                code = EXIT_BUDGET
             if report.stopped == "budget":
                 print("learn: 日次トークン上限（review.daily_token_budget）に達したため停止")
                 code = EXIT_BUDGET

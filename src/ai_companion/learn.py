@@ -15,10 +15,11 @@ from pathlib import Path
 
 from .config import Config
 from .orchestrator import process_next_review
+from .review.pi_provider import PiError
 from .review.provider import Provider
 from .review.validate import InvalidReviewResponse, validate_response
 from .store.db import connect, write_transaction
-from .store.review_jobs import ReviewJob
+from .store.review_jobs import ReviewJob, requeue_after_usage_limit
 from .util import now_iso, sha256_hex
 
 
@@ -35,7 +36,8 @@ class LearnReport:
     input_tokens: int = 0
     output_tokens: int = 0
     elapsed_ms: int = 0
-    stopped: str = "limit"        # limit / idle / budget
+    stopped: str = "limit"        # limit / idle / budget / usage_limit
+    failures: dict = field(default_factory=dict)   # 種別（例外のクラス名）→ 件数
 
 
 def estimate_tokens(text: str) -> int:
@@ -52,6 +54,7 @@ class _Measured:
 
     def reset(self) -> None:
         self.elapsed_ms, self.input_tokens, self.output_tokens, self.called = 0, 0, 0, False
+        self.error_kind: str | None = None
 
     def complete(self, prompt: str) -> str:
         self.called = True
@@ -59,6 +62,10 @@ class _Measured:
         self.input_tokens = estimate_tokens(prompt)
         try:
             raw = self.inner.complete(prompt)
+        except PiError as exc:        # 応答がない失敗は Pi の usage があればその値 なければ 0
+            self.error_kind = type(exc).__name__
+            self.input_tokens, self.output_tokens = exc.usage or (0, 0)
+            raise
         finally:
             self.elapsed_ms = int((time.monotonic() - start) * 1000)
         usage = getattr(self.inner, "last_usage", None)
@@ -169,6 +176,15 @@ def run_learn(db_path: Path | str, cfg: Config, provider: Provider, redactor, *,
         if result.state in ("idle", "pending"):
             report.stopped = "idle"
             break
+        if measured.error_kind == "PiUsageLimit" and result.job_id:
+            with closing(connect(db_path, create=False)) as conn:
+                requeue_after_usage_limit(conn, result.job_id)
+            report.input_tokens += measured.input_tokens
+            report.output_tokens += measured.output_tokens
+            _record(db_path, "learn", f"job:{result.job_id}:usage_limit", measured.input_tokens,
+                    measured.output_tokens, 0, measured.elapsed_ms)
+            report.stopped = "usage_limit"
+            break
         report.processed += 1
         outcome = "failed"
         if result.state == "completed":
@@ -186,6 +202,8 @@ def run_learn(db_path: Path | str, cfg: Config, provider: Provider, redactor, *,
             report.no_learn += 1
         elif outcome == "failed":
             report.failed += 1
+            kind = measured.error_kind or ("validation" if result.state == "quarantined" else result.state)
+            report.failures[kind] = report.failures.get(kind, 0) + 1
         report.input_tokens += measured.input_tokens
         report.output_tokens += measured.output_tokens
         _record(db_path, "learn", f"job:{result.job_id}:{outcome}", measured.input_tokens,

@@ -18,7 +18,33 @@ STDIN_INSTRUCTION = "上の入力を規則に従って判定し JSON だけを�
 
 
 class PiError(RuntimeError):
-    """Pi の失敗。メッセージは理由コードだけ。"""
+    """Pi の失敗。メッセージは理由コードだけ。usage は Pi が返した（input, output）があるときだけ。"""
+    usage: tuple[int, int] | None = None
+
+
+class PiUsageLimit(PiError):
+    """利用上限（job を消費せず 上限の解除後に再実行する）。"""
+
+
+class PiTimeout(PiError):
+    pass
+
+
+class PiUnavailable(PiError):
+    pass
+
+
+class PiExit(PiError):
+    pass
+
+
+class PiNoResponse(PiError):
+    pass
+
+
+def _is_usage_limit(message: object) -> bool:
+    """errorMessage は種別の判定だけに使い 保存・表示しない。"""
+    return isinstance(message, str) and "usage limit" in message.lower()
 
 
 class PiProvider:
@@ -46,11 +72,11 @@ class PiProvider:
                 done = subprocess.run(self.argv(), input=prompt.encode("utf-8"), capture_output=True,
                                       timeout=self.timeout, cwd=cwd, shell=False, check=False)
             except subprocess.TimeoutExpired:
-                raise PiError("pi_timeout") from None
+                raise PiTimeout("pi_timeout") from None
             except OSError:
-                raise PiError("pi_unavailable") from None
+                raise PiUnavailable("pi_unavailable") from None
         if done.returncode != 0:
-            raise PiError(f"pi_exit_{done.returncode}")
+            raise PiExit(f"pi_exit_{done.returncode}")
         text, usage = parse_json_events(done.stdout)
         self.last_usage = usage
         return text
@@ -71,8 +97,16 @@ def parse_json_events(stdout: bytes) -> tuple[str, tuple[int, int] | None]:
         if (isinstance(event, dict) and event.get("type") == "message_end" and isinstance(message, dict)
                 and message.get("role") == "assistant"):
             final = message
-    if final is None or final.get("stopReason") in ("error", "aborted"):
-        raise PiError("pi_no_response")
+    if final is None:
+        raise PiNoResponse("pi_no_response")
+    usage = _usage_of(final)
+    if final.get("stopReason") in ("error", "aborted"):
+        if _is_usage_limit(final.get("errorMessage")):
+            error: PiError = PiUsageLimit("pi_usage_limit")
+        else:
+            error = PiNoResponse("pi_no_response")
+        error.usage = usage
+        raise error
     content = final.get("content")
     if isinstance(content, str):
         text = content
@@ -82,11 +116,17 @@ def parse_json_events(stdout: bytes) -> tuple[str, tuple[int, int] | None]:
     else:
         text = ""
     if not text.strip():
-        raise PiError("pi_no_response")
+        error = PiNoResponse("pi_no_response")
+        error.usage = usage
+        raise error
+    return text.strip(), usage
+
+
+def _usage_of(final: dict) -> tuple[int, int] | None:
     usage = None
     raw = final.get("usage")
     if isinstance(raw, dict):
         i, o = raw.get("input"), raw.get("output")
         if all(isinstance(v, int) and not isinstance(v, bool) and v >= 0 for v in (i, o)) and (i or o):
             usage = (i, o)
-    return text.strip(), usage
+    return usage

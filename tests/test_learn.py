@@ -21,6 +21,11 @@ open(os.environ["FAKE_PI_LOG"], "a").write(json.dumps(sys.argv[1:]) + "\n")
 mode = os.environ.get("FAKE_PI_MODE", "ok")
 if mode == "exit1":
     sys.stderr.write("SECRET-BODY"); sys.exit(1)
+if mode in ("limit", "noresp"):
+    err = {"role": "assistant", "content": [], "stopReason": "error", "usage": {"input": 0, "output": 0}}
+    if mode == "limit":
+        err["errorMessage"] = "LIMIT-SECRET The ChatGPT user has reached their Subscription Sharing usage limit."
+    print(json.dumps({"type": "message_end", "message": err})); sys.exit(0)
 digest = re.search(r"digest_id: (\S+)", prompt).group(1)
 project = re.search(r"project_id: (\S+)", prompt).group(1)
 if mode == "invalid":
@@ -119,6 +124,33 @@ class LearnCommandTest(LearnBase):
                 conn.execute("UPDATE review_jobs SET state='queued', next_attempt_at=NULL, attempt=0")
                 conn.commit()
 
+    def test_failure_kinds_are_counted_without_tokens_or_message(self):
+        self.stage_candidate()
+        self.provider_config()
+        with mock.patch.dict(os.environ, {"FAKE_PI_MODE": "noresp"}):
+            code, out, err = self.cli("learn")
+        self.assertEqual(code, 0, err)
+        self.assertIn("失敗の種別 PiNoResponse=1", out)
+        self.assertIn("tokens=0", out)
+        self.assertNotIn("LIMIT-SECRET", out + " ".join(str(r["error"]) for r in self.q("SELECT error FROM review_jobs")))
+
+    def test_usage_limit_requeues_job_stops_and_resumes(self):
+        self.stage_candidate(2)
+        self.provider_config()
+        with mock.patch.dict(os.environ, {"FAKE_PI_MODE": "limit"}):
+            code, out, err = self.cli("learn")
+        self.assertEqual(code, 4, err)
+        self.assertIn("stopped=usage_limit", out)
+        self.assertIn("failed=0", out)
+        self.assertIn("続きから再開", out)
+        self.assertNotIn("LIMIT-SECRET", out)
+        self.assertEqual(len(self.pi_log.read_text().splitlines()), 1)          # 次の job は呼ばない
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM review_jobs WHERE state='queued' AND attempt=0 "
+                                     "AND next_attempt_at IS NULL AND error IS NULL"), 2)
+        code, out, err = self.cli("learn")                                      # 解除後（同じ job から再開）
+        self.assertEqual(code, 0, err)
+        self.assertIn("published=2", out)
+
     def test_learn_none_is_counted(self):
         self.stage_candidate()
         self.provider_config()
@@ -167,6 +199,16 @@ class MetricsAndProviderTest(LearnBase):
         for bad in (b"", b'{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"error"}}\n'):
             with self.assertRaises(PiError):
                 parse_json_events(bad)
+
+    def test_pi_error_subclasses_and_usage(self):
+        from ai_companion.review.pi_provider import PiNoResponse, PiUsageLimit
+        ev = lambda extra: (b'{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"error",'
+                            b'"usage":{"input":7,"output":0}' + extra + b'}}\n')
+        with self.assertRaises(PiUsageLimit) as ctx:
+            parse_json_events(ev(b',"errorMessage":"usage limit reached"'))
+        self.assertEqual(ctx.exception.usage, (7, 0))
+        with self.assertRaises(PiNoResponse):
+            parse_json_events(ev(b',"errorMessage":"other"'))
 
     def test_pi_provider_timeout_and_exit_are_code_only(self):
         provider = PiProvider("m", timeout=0.01, command=str(self.bin / "pi"))

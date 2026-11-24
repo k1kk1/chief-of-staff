@@ -270,6 +270,17 @@ def fail_review_job(
         return state
 
 
+def requeue_after_usage_limit(conn: sqlite3.Connection, job_id: str, *, error_code: str = "PiUsageLimit") -> bool:
+    """利用上限で失敗した job を queued に戻し 試行回数を1減らす（上限は job の失敗ではない）。"""
+    with write_transaction(conn):
+        cur = conn.execute(
+            """UPDATE review_jobs SET state='queued', attempt=MAX(attempt-1, 0), next_attempt_at=NULL, error=NULL,
+                      lease_token=NULL, lease_until=NULL, updated_at=?
+               WHERE job_id=? AND state IN ('retry_wait','quarantined') AND error=?""",
+            (now_iso(), job_id, error_code))
+        return cur.rowcount == 1
+
+
 def quarantine_review_job(
     conn: sqlite3.Connection, job: ReviewJob, *, error_code: str, now: str | None = None
 ) -> bool:

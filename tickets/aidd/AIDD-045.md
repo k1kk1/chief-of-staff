@@ -1,6 +1,6 @@
 # AIDD-045：`learn` が止まった理由を見て 上限の解除後に続きから再開できる
 
-- Status：IN_PROGRESS
+- Status：DONE
 - Type：bugfix
 - 重さ：light
 - Manager：Claude Code の親セッション
@@ -19,15 +19,18 @@
 
 ## 段階
 
-- [ ] 修正
-- [ ] 簡易確認
-- [ ] レビュー
-- [ ] 統合確認
-- [ ] 届ける
+- [x] 修正
+- [x] 簡易確認
+- [x] レビュー
+- [x] 統合確認
+- [x] 届ける
 
 ## 作業・検証の結果
 
-未着手
+- 実装：種別ごとの例外 失敗件数の表示 利用上限での job の復帰と停止（0.3.1）
+- テスト：対象71件成功 全件 `./scripts/check.sh` 673件成功（2件 skip）
+- レビュー：BLOCKER 0件・MAJOR 0件・MINOR 2件（実害なし）
+- 未検証：修正後の実際の Pi（上限の解除後に `learn --limit 1` で確認）
 
 ## 独立レビューと修正の履歴
 
@@ -39,7 +42,9 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-24 | 起票 → READY → IN_PROGRESS | Manager | 初回利用の不具合 aidd_dev_junior へ委任 |
+| 2026-11-24 | IN_PROGRESS → IN_REVIEW | Manager | 実装返却 対象71件成功 |
+| 2026-11-24 | IN_REVIEW → DONE | Manager | 簡易レビュー BLOCKER・MAJOR 0件 全件673件成功 |
 
 ## 完了判定
 
-未完了
+受け入れ条件3つを Mock とレビューで確認 実際の Pi は未検証
