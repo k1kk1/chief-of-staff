@@ -26,6 +26,15 @@
 
 ## 作業・検証の結果
 
+- REPLAN 再開：停止証拠の世代誤認を避ける方式を再設計し、合成試験と独立レビューを先行する。実 VM は安全ゲート成立まで起動しない。
+- 実装返却：running 再観測で停止証拠を破棄する合成状態機械と回帰試験を追加。対象12件・Swift self-test 成功の報告。実 VM 未起動。
+- 独立レビュー：BLOCKER 0・MAJOR 1。起動 timeout 後、遅延成功の監督がない。合成状態機械と実経路は未接続。実 VM 起動禁止を維持し修正へ。
+- 1周目修正：安全な監督が未成立のため `--boot` を VM 生成前に拒否。対象13件・Swift self-test 成功の報告。実起動の達成ではない。
+- 独立再レビュー：拒否に対し BLOCKER・MAJOR 各0件。`scripts/offline_vm_boot.swift:128-132` で VM 生成前に拒否するが、起動可能な安全ゲートは未成立。実 VM・実データは引き続き禁止。
+- Python 3.15 統合確認：絶対パスの PYTHONPATH 指定で 646件成功、2件 skip（`/tmp/aidd036-integration-python315.log`）。最初の PYTHONPATH 未指定実行は subprocess の import エラー1件。既知の UNKNOWN/REPEATED 失敗は今回再現せず。
+- 実現可能性：SDK の `VZVirtualMachine.h:215-249` は start の完了期限・キャンセルを保証せず、stop は Running / Paused が対象。期限内終了と遅延開始後の停止を両立できる根拠が未確認。`scripts/offline_vm_boot.swift:130-132` の安全拒否を維持し再計画。
+- Done when 照合：合成上の世代誤認対策は対象試験・独立レビュー済み。実起動経路は安全拒否のみで未達。専用 VM の起動・停止実測、ホスト OS サービスを含む通信境界、実会話の知識化・効果検証は未実施。global 隔離を維持。現段階で追加のオーナー判断は不要。実データ前に通信境界が確立せず、ホスト切断等の操作が必要になった場合は都度判断を求める。
+
 - Orca 引継ぎ：Run `run_b97c92b5973e` の `run-use` 成功。`coordinator_handle` は `null` だが Run 宛ての確認メッセージ `msg_eec26787abd8` は新 Manager チャットに自動配送。
 - 実装返却：`task_3a71deec4b8a` / `ctx_88b305555f49` は `succeeded`。取得 launcher・対象 unittest 2件・Swift ビルド・self-test の成功報告を受領。実取得・VM インストールは未実施。独立レビュー対象は `scripts/offline_vm_probe.swift`・`tests/test_offline_vm_probe.py`・`docs/research/offline-vm-feasibility.md` の未コミット3ファイル。
 - 初回独立レビュー `ctx_91474449b81a`：BLOCKER 0件・MAJOR 1件。`scripts/offline_vm_probe.swift:186-197` の Apple CDN URL に restore image のパス制限がないため実取得不可。
@@ -169,6 +178,8 @@
 | 2026-11-24 | IN_REVIEW → IN_PROGRESS | Manager | 限定初回起動の再評価で時間制限と停止処理に重大指摘1件 |
 | 2026-11-24 | IN_PROGRESS → IN_REVIEW | Manager | 限定起動の時間制限・停止処理修正を受領 |
 | 2026-11-24 | IN_REVIEW → REPLAN | Manager | 2周後も start timeout と遅延成功の競合に重大指摘 実 VM 起動を保留 |
+
+| 2026-11-24 | REPLAN → IN_PROGRESS → IN_REVIEW → IN_PROGRESS → IN_REVIEW → IN_PROGRESS → REPLAN | Manager | 合成回帰と独立レビュー後、起動前拒否を維持。実起動の安全監督は未成立 |
 
 ## 完了判定
 
