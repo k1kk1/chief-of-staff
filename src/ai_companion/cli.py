@@ -26,7 +26,7 @@ from .normalize.redact import Redactor, load_key
 from .replay import SourceNotFound, reingest_stale, replay_source
 from .util import clean_str, truncate_chars
 from .store.db import LockBusy, WriterLock, append_hint, connect
-from .store.migrate import SchemaError, current_version, ensure_schema
+from .store.migrate import SCHEMA_VERSION, SchemaError, current_version, ensure_schema
 from .trigger.reconcile import discover
 
 EXIT_OK, EXIT_ERROR, EXIT_CONFIG, EXIT_LOCKED, EXIT_BUDGET = 0, 1, 2, 3, 4
@@ -57,8 +57,19 @@ def _open_db(paths: Paths, *, query_only: bool = False):
     conn = connect(paths.db, query_only=query_only, create=False)
     try:
         if query_only:
-            if current_version(conn) is None:
+            version = current_version(conn)
+            if version is None:
                 raise ConfigError("DB が初期化されていない（先に init を実行する）")
+            if version < SCHEMA_VERSION:
+                # 古い版は読む前に移行する（ロックを取り 読み書きで開いて移行し 読み取り専用で開き直す）。
+                conn.close()
+                with WriterLock(paths.lock):
+                    migrating = connect(paths.db, create=False)
+                    try:
+                        ensure_schema(migrating)
+                    finally:
+                        migrating.close()
+                conn = connect(paths.db, query_only=True, create=False)
         else:
             ensure_schema(conn)
     except BaseException:
@@ -303,22 +314,50 @@ def cmd_knowledge_list(args: argparse.Namespace) -> int:
     conn = _open_db(paths, query_only=True)
     try:
         rows = conn.execute(
-            """SELECT 'memory' AS kind, m.memory_id AS id, m.version, m.scope, m.statement AS text, p.digest_id
+            """SELECT 'memory' AS kind, m.memory_id AS id, m.version, m.scope, m.statement AS text, p.digest_id,
+                      COALESCE(o.origin,'auto') AS origin
                FROM memory_entries m LEFT JOIN provenance p ON p.knowledge_id=m.memory_id AND p.version=m.version
+               LEFT JOIN knowledge_origins o ON o.knowledge_id=m.memory_id AND o.version=m.version
                WHERE m.status='published'
                UNION ALL
-               SELECT 'skill', s.skill_id, v.version, s.scope, s.name, p.digest_id
+               SELECT 'skill', s.skill_id, v.version, s.scope, s.name, p.digest_id, COALESCE(o.origin,'auto')
                FROM skill_versions v JOIN skills s ON s.skill_id=v.skill_id
                LEFT JOIN provenance p ON p.knowledge_id=v.skill_id AND p.version=v.version
+               LEFT JOIN knowledge_origins o ON o.knowledge_id=v.skill_id AND o.version=v.version
                WHERE v.status='published'
                ORDER BY 4, 2""").fetchall()
     finally:
         conn.close()
+    if getattr(args, "origin", None):
+        rows = [r for r in rows if r["origin"] == args.origin]
     for row in rows:
         text = " ".join(str(row["text"]).split())
-        print(f'{row["kind"]} {row["id"]} v{row["version"]} scope={row["scope"]} digest={row["digest_id"] or "-"}')
+        label = "手動" if row["origin"] == "manual" else "自動"
+        print(f'{row["kind"]} {row["id"]} v{row["version"]} {label} scope={row["scope"]} digest={row["digest_id"] or "-"}')
         print(f"  {text}")
     print(f"knowledge: published={len(rows)}")
+    return EXIT_OK
+
+
+def cmd_knowledge_add(args: argparse.Namespace) -> int:
+    from . import session_start as ss
+    from .store.knowledge import add_manual
+    paths = resolve_paths()
+    _require_home(paths)
+    cfg = load_config(paths.config)
+    project_id = ss.resolve_project(cfg, args.project, os.getcwd())
+    redactor = _redactor(paths)
+    with WriterLock(paths.lock):
+        conn = _open_db(paths)
+        try:
+            try:
+                kid, version = add_manual(conn, project_id, args.text, redactor=redactor,
+                                          author=" ".join(args.by.split()) or "owner", note=args.note)
+            except ValueError as exc:
+                raise ConfigError(str(exc)) from None
+        finally:
+            conn.close()
+    print(f"knowledge add: id={kid} v{version} project={project_id} origin=manual")
     return EXIT_OK
 
 
@@ -359,9 +398,10 @@ def cmd_start(args: argparse.Namespace) -> int:
     conn = _open_db(paths, query_only=True)
     try:
         items = ss.published_items(conn, project_id)
+        origins = ss.origin_labels(conn, items)
     finally:
         conn.close()
-    instructions = ss.build_instructions(project_id, items) if items else None
+    instructions = ss.build_instructions(project_id, items, origins) if items else None
     if args.print_only:
         print(instructions if instructions else f"（project {project_id} の公開中の知識は 0 件 渡す内容なし）")
         return EXIT_OK
@@ -551,7 +591,15 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("knowledge", help="公開中の知識を扱う")
     ksub = p.add_subparsers(dest="knowledge_command", required=True, metavar="<action>")
     kp = ksub.add_parser("list", help="公開中の知識と由来の digest を表示する")
+    kp.add_argument("--origin", choices=("manual", "auto"), help="由来で絞る（manual=手動 auto=自動）")
     kp.set_defaults(func=cmd_knowledge_list)
+
+    kp = ksub.add_parser("add", help="知識を手動で追加して公開する（300文字まで 秘匿化の対象は拒否）")
+    kp.add_argument("text", metavar="文", help="知識の文")
+    kp.add_argument("--project", metavar="ID", help="project ID（省略時は cwd から決める）")
+    kp.add_argument("--by", default="owner", metavar="作成者", help="作成者（既定 owner）")
+    kp.add_argument("--note", metavar="根拠", help="根拠・メモ")
+    kp.set_defaults(func=cmd_knowledge_add)
 
     kp = ksub.add_parser("revoke", help="公開中の知識を理由付きで取り消す（次の start に含まれず 次の learn で再提案しない）")
     kp.add_argument("knowledge_id", metavar="ID", help="知識 ID（knowledge list で確認）")

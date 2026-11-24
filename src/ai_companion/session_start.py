@@ -46,7 +46,21 @@ def published_items(conn: sqlite3.Connection, project_id: str) -> list[tuple[str
     return items
 
 
-def build_instructions(project_id: str, items: list[tuple[str, str, str]]) -> str:
+def origin_labels(conn: sqlite3.Connection, items: list[tuple[str, str, str]]) -> dict[str, str]:
+    """知識 ID → 'manual' / 'auto'（現在公開中の版）。行が無ければ auto。"""
+    out: dict[str, str] = {}
+    for _kind, kid, _text in items:
+        row = conn.execute(
+            """SELECT o.origin FROM knowledge_origins o
+               WHERE o.knowledge_id=? AND o.version=(
+                 SELECT MAX(version) FROM (SELECT version FROM memory_entries WHERE memory_id=? AND status='published'
+                   UNION ALL SELECT version FROM skill_versions WHERE skill_id=? AND status='published'))""",
+            (kid, kid, kid)).fetchone()
+        out[kid] = row["origin"] if row else "auto"
+    return out
+
+
+def build_instructions(project_id: str, items: list[tuple[str, str, str]], origins: dict[str, str] | None = None) -> str:
     lines = [
         f"以下は project「{project_id}」で公開中の知識（過去の作業から学習したもの）。",
         "利用者の現在の指示とリポジトリの規則を常に優先する。",
@@ -54,7 +68,8 @@ def build_instructions(project_id: str, items: list[tuple[str, str, str]]) -> st
         "",
     ]
     for kind, kid, text in items:
-        lines.append(f"- [{kind} {kid}] " + " ".join(str(text).split()))
+        label = "手動" if (origins or {}).get(kid) == "manual" else "自動"
+        lines.append(f"- [{kind} {kid} {label}] " + " ".join(str(text).split()))
     return "\n".join(lines) + "\n"
 
 

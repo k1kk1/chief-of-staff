@@ -182,6 +182,17 @@ CREATE TABLE memory_entries (
   PRIMARY KEY (memory_id, version)
 );
 
+-- 知識の版ごとの由来（手動 / 自動）。memory_entries の列を増やさないための別表。
+CREATE TABLE knowledge_origins (
+  knowledge_id TEXT NOT NULL,
+  version      INTEGER NOT NULL,
+  origin       TEXT NOT NULL CHECK (origin IN ('manual','auto')),
+  author       TEXT NOT NULL,
+  note         TEXT,
+  created_at   TEXT NOT NULL,
+  PRIMARY KEY (knowledge_id, version)
+);
+
 CREATE TABLE skills (
   skill_id  TEXT PRIMARY KEY,
   name      TEXT NOT NULL,

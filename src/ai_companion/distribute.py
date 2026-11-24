@@ -57,6 +57,10 @@ def generate(conn: sqlite3.Connection, project_id: str, *, include_evidence: boo
                 (knowledge_id, version),
             ).fetchall()
             refs = []
+            origin = conn.execute("SELECT origin,author,note FROM knowledge_origins WHERE knowledge_id=? AND version=?", (knowledge_id, version)).fetchone()
+            if origin is not None and origin["origin"] == "manual":
+                evidence[knowledge_id] = [{"knowledge_version": version, "origin": "manual", "author": origin["author"], "note": origin["note"]}]
+                continue
             for source in provenance:
                 if source["project_id"] != project_id:
                     raise ValueError("provenance project mismatch")

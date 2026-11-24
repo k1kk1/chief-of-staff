@@ -11,7 +11,7 @@ from typing import Callable, Mapping
 
 from .db import write_transaction
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 def _add_review_lease_token(conn: sqlite3.Connection) -> None:
     conn.execute("ALTER TABLE review_jobs ADD COLUMN lease_token TEXT")
@@ -56,6 +56,19 @@ def _add_knowledge_quarantine(conn: sqlite3.Connection) -> None:
         FROM knowledge_proposals WHERE state='pending_approval'""")
 
 MIGRATIONS[6] = _add_knowledge_quarantine
+
+def _add_knowledge_origins(conn: sqlite3.Connection) -> None:
+    conn.execute("""CREATE TABLE IF NOT EXISTS knowledge_origins (
+        knowledge_id TEXT NOT NULL, version INTEGER NOT NULL,
+        origin TEXT NOT NULL CHECK (origin IN ('manual','auto')),
+        author TEXT NOT NULL, note TEXT, created_at TEXT NOT NULL,
+        PRIMARY KEY (knowledge_id, version)
+    )""")
+    # 既存の版はすべて自動で作られたものとして埋める。
+    conn.execute("INSERT OR IGNORE INTO knowledge_origins SELECT memory_id,version,'auto','auto',NULL,created_at FROM memory_entries")
+    conn.execute("INSERT OR IGNORE INTO knowledge_origins SELECT skill_id,version,'auto','auto',NULL,created_at FROM skill_versions")
+
+MIGRATIONS[7] = _add_knowledge_origins
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 

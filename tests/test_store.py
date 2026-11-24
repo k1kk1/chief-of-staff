@@ -47,9 +47,9 @@ class SchemaTest(unittest.TestCase):
         conn = db.connect(self.tmp / "x.sqlite3")
         self.addCleanup(conn.close)
         self.assertIsNone(migrate.current_version(conn))
-        self.assertEqual(migrate.ensure_schema(conn), (6, "created"))
-        self.assertEqual(migrate.ensure_schema(conn), (6, "current"))
-        self.assertEqual(migrate.current_version(conn), 6)
+        self.assertEqual(migrate.ensure_schema(conn), (7, "created"))
+        self.assertEqual(migrate.ensure_schema(conn), (7, "current"))
+        self.assertEqual(migrate.current_version(conn), 7)
         self.assertIn("lease_token", {row[1] for row in conn.execute("PRAGMA table_info(review_jobs)")})
         self.assertIn("triage_decisions", {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")})
 
@@ -60,14 +60,14 @@ class SchemaTest(unittest.TestCase):
         self.assertNotIn("lease_token", {row[1] for row in conn.execute("PRAGMA table_info(review_jobs)")})
         self.assertEqual(migrate.ensure_schema(conn, target=2), (2, "migrated"))
         self.assertIn("lease_token", {row[1] for row in conn.execute("PRAGMA table_info(review_jobs)")})
-        self.assertEqual(migrate.ensure_schema(conn), (6, "migrated"))
+        self.assertEqual(migrate.ensure_schema(conn), (7, "migrated"))
 
     def test_schema_v2_migration_preserves_existing_rows(self):
         conn = db.connect(self.tmp / "v2-preserve.sqlite3")
         self.addCleanup(conn.close)
         migrate.ensure_schema(conn, target=2)
         conn.execute("INSERT INTO projects VALUES ('keep','[]','project','now')")
-        self.assertEqual(migrate.ensure_schema(conn), (6, "migrated"))
+        self.assertEqual(migrate.ensure_schema(conn), (7, "migrated"))
         self.assertEqual(conn.execute("SELECT project_id FROM projects").fetchone()[0], "keep")
         self.assertEqual(conn.execute("SELECT count(*) FROM triage_decisions").fetchone()[0], 0)
 

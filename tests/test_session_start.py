@@ -146,5 +146,107 @@ class SessionEndToEndTest(StartBase):
         self.assertNotIn("revoked_knowledge", prompts.read_text().split("=====")[0])
 
 
+class ManualKnowledgeTest(StartBase):
+    TEXT = "手動で追加した決まり事"
+
+    def add(self, *extra, text=None):
+        return self.cli("knowledge", "add", text or self.TEXT, "--project", "proj-a", *extra)
+
+    def test_add_publishes_records_origin_and_starts_with_label(self):
+        self.init()
+        code, out, _ = self.add("--note", "根拠メモ")
+        self.assertEqual(code, 0)
+        kid = self.scalar("SELECT memory_id FROM memory_entries")
+        self.assertTrue(kid.startswith("manual:"))
+        self.assertEqual(self.q("SELECT origin,author,note FROM knowledge_origins WHERE knowledge_id=? AND version=1", kid)[0][:], ("manual", "owner", "根拠メモ"))
+        self.assertEqual(self.scalar("SELECT count(*) FROM knowledge_proposals"), 0)
+        self.assertEqual(self.scalar("SELECT count(*) FROM review_jobs"), 0)
+        self.assertEqual(self.scalar("SELECT state FROM projections WHERE target_id='proj-a|all'"), "planned")
+        self.assertEqual(self.scalar("SELECT actor FROM approvals WHERE action='approve' AND proposal_id IS NULL"), "owner")
+        self.assertEqual(self.run_start("--project", "proj-a").returncode, 0)
+        self.assertIn(f"[memory {kid} 手動] {self.TEXT}", self.codex_args()[1])
+
+    def test_add_rejects_long_empty_secret_duplicate_and_bad_project(self):
+        self.init()
+        self.assertEqual(self.add(text="あ" * 301)[0], 2)
+        self.assertEqual(self.add(text="   ")[0], 2)
+        self.assertEqual(self.add(text="key sk-abcdefghijklmnopqrstuvwxyz0123456789ABCD")[0], 2)
+        self.assertEqual(self.scalar("SELECT count(*) FROM memory_entries"), 0)
+        self.assertEqual(self.add()[0], 0)
+        self.assertEqual(self.add()[0], 2)   # 公開中の同じ文
+        self.assertEqual(self.cli("knowledge", "add", "x", "--project", "nope")[0], 2)
+
+    def test_revoke_then_readd_and_revoked_section(self):
+        self.init()
+        self.ok("knowledge", "add", self.TEXT, "--project", "proj-a", "--by", "me")
+        kid = self.scalar("SELECT memory_id FROM memory_entries")
+        self.ok("knowledge", "revoke", kid, "--reason", "古い")
+        from ai_companion import learn
+        conn = sqlite3.connect(self.home / "companion.sqlite3")
+        conn.row_factory = sqlite3.Row
+        self.assertIn(self.TEXT, learn.revoked_section(conn, "proj-a", "base", 100000))
+        conn.close()
+        self.assertEqual(self.run_start("--project", "proj-a").returncode, 0)
+        self.assertEqual(self.codex_args(), [])
+        self.ok("knowledge", "add", self.TEXT, "--project", "proj-a")
+        self.assertEqual(self.scalar("SELECT max(version) FROM memory_entries WHERE memory_id=?", kid), 2)
+        self.assertEqual(self.scalar("SELECT origin FROM knowledge_origins WHERE knowledge_id=? AND version=2", kid), "manual")
+
+    def test_list_shows_and_filters_origin_and_auto_start_label(self):
+        mid = self.learn_one()
+        self.ok("knowledge", "add", self.TEXT, "--project", "proj-a")
+        self.assertEqual(self.scalar("SELECT origin FROM knowledge_origins WHERE knowledge_id=?", mid), "auto")
+        out = self.ok("knowledge", "list")
+        self.assertIn("手動", out)
+        self.assertIn("自動", out)
+        manual = self.ok("knowledge", "list", "--origin", "manual")
+        self.assertIn(self.TEXT, manual)
+        self.assertNotIn(mid, manual)
+        self.assertIn("published=1", self.ok("knowledge", "list", "--origin", "auto"))
+        res = self.run_start("--project", "proj-a")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn(f"[memory {mid} 自動]", self.codex_args()[1])
+
+    def test_schema6_db_is_migrated_on_read_only_commands(self):
+        self.init()
+        conn = sqlite3.connect(self.home / "companion.sqlite3")
+        conn.execute("INSERT INTO memory_entries VALUES('old1',1,'proj-a','古い知識','published','t')")
+        conn.execute("DROP TABLE knowledge_origins")
+        conn.execute("UPDATE meta SET value='6' WHERE key='schema_version'")
+        conn.commit()
+        conn.close()
+        out = self.ok("knowledge", "list")
+        self.assertIn("自動", out)
+        self.assertEqual(self.scalar("SELECT value FROM meta WHERE key='schema_version'"), "7")
+        self.assertEqual(self.scalar("SELECT origin FROM knowledge_origins WHERE knowledge_id='old1'"), "auto")
+
+    def test_schema6_db_start_print(self):
+        self.init()
+        conn = sqlite3.connect(self.home / "companion.sqlite3")
+        conn.execute("INSERT INTO memory_entries VALUES('old1',1,'proj-a','古い知識','published','t')")
+        conn.execute("DROP TABLE knowledge_origins")
+        conn.execute("UPDATE meta SET value='6' WHERE key='schema_version'")
+        conn.commit()
+        conn.close()
+        self.assertIn("[memory old1 自動]", self.ok("start", "codex", "--project", "proj-a", "--print"))
+
+    def test_rollback_inherits_origin_and_evidence_allows_manual(self):
+        from ai_companion import distribute
+        from ai_companion.store import db
+        from ai_companion.store.knowledge import rollback
+        self.init()
+        self.ok("knowledge", "add", self.TEXT, "--project", "proj-a", "--note", "n")
+        kid = self.scalar("SELECT memory_id FROM memory_entries")
+        conn = db.connect(self.home / "companion.sqlite3", create=False)
+        try:
+            rollback(conn, kid, 1, actor="owner", reason="r")
+            self.assertEqual(conn.execute("SELECT origin FROM knowledge_origins WHERE knowledge_id=? AND version=2", (kid,)).fetchone()[0], "manual")
+            files = distribute.generate(conn, "proj-a", include_evidence=True)
+        finally:
+            conn.close()
+        ev = json.loads(files["evidence.json"])[kid]
+        self.assertEqual((ev[0]["origin"], ev[0]["note"], ev[0]["knowledge_version"]), ("manual", "n", 2))
+
+
 if __name__ == "__main__":
     unittest.main()

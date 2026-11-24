@@ -1,6 +1,6 @@
 # AIDD-046：`knowledge add` で知識を手動追加し 自動追加と見分ける
 
-- Status：IN_PROGRESS
+- Status：DONE
 - Type：feature
 - 重さ：normal
 - Manager：Claude Code の親セッション
@@ -20,29 +20,36 @@
 ## 段階
 
 - [x] 計画
-- [ ] 実装
-- [ ] テスト
-- [ ] レビュー
-- [ ] バージョン更新
-- [ ] 統合確認
-- [ ] 届ける
-- [ ] 動作確認
+- [x] 実装
+- [x] テスト
+- [x] レビュー
+- [x] バージョン更新（0.4.0）
+- [ ] 統合確認（047 とまとめて実施）
+- [x] 届ける
+- [x] 動作確認（Mock の自動 E2E 実 DB の一時コピーで `knowledge list`・`status`）
 
 ## 作業・検証の結果
 
-未着手
+- 実装：`knowledge add`・`knowledge_origins`（schema 7）・`--origin`・読み取り前の移行
+- テスト：対象106件成功（担当と Manager） 全件は047とまとめて実施
+- レビュー：1周目 MAJOR 1件 → 修正 → 2周目 BLOCKER 0件・MAJOR 0件
+- 既知の問題：手動と自動で同じ文が重複し得る 書込み中は古い版の読み取りが終了コード3
 
 ## 独立レビューと修正の履歴
 
 | 指摘ID | 重要度 | 根拠・再現 | 対応 | 再レビューの結果 | 同じ原因の修正回数 |
 |---|---|---|---|---|---|
+| R1 | MAJOR | 表なしの schema 6 の DB で `knowledge list` が OperationalError 実 DB のコピーで再現 | 読み取り専用で開く前に移行 | 解消 | 1 |
 
 ## 状態の履歴
 
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-24 | 起票 → READY → IN_PROGRESS | Manager | オーナー承認 aidd_dev_mid へ委任 |
+| 2026-11-24 | IN_PROGRESS → IN_REVIEW | Manager | 実装返却 対象104件成功 |
+| 2026-11-24 | IN_REVIEW → IN_PROGRESS | Manager | MAJOR 1件 修正1周目 |
+| 2026-11-24 | IN_PROGRESS → IN_REVIEW → DONE | Manager | 再レビュー BLOCKER・MAJOR 0件 |
 
 ## 完了判定
 
-未完了
+受け入れ条件3つを対象テスト・自動 E2E・レビューで確認 全件確認は047とまとめて実施
