@@ -17,7 +17,11 @@ class SyntheticKnowledgeDemoTests(unittest.TestCase):
             result["memory_count"] = conn.execute("SELECT count(*) FROM memory_entries").fetchone()[0]
             conn.close()
             result["status"] = status
-        demo.persist("再起動要否を確認する", "project", _observe=observe)
+        output = demo.persist("再起動要否を確認する", "project", _observe=observe)
+        self.assertIn("CONTEXT.md", output)
+        self.assertIn("再起動要否を確認する", output)
+        self.assertIn("EVIDENCE", output)
+        self.assertIn("evidence_refs:", output)
         self.assertEqual(tuple(result["proposal"])[0:2], ("synthetic-project", "再起動要否を確認する"))
         evidence = json.loads(result["proposal"][2])
         self.assertTrue(evidence["digest_id"].startswith("digest:"))

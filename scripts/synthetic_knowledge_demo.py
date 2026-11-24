@@ -21,7 +21,7 @@ def _synthetic_log(cwd: str) -> bytes:
     return (json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
 
 
-def persist(candidate_text: str, scope: str, *, _observe=None) -> None:
+def persist(candidate_text: str, scope: str, *, _observe=None) -> str:
     """Persist only beneath a temporary directory exclusively created by this call."""
     if (scope != "project" or not isinstance(candidate_text, str) or not candidate_text.strip()
             or len(candidate_text) > 300):
@@ -96,11 +96,36 @@ def persist(candidate_text: str, scope: str, *, _observe=None) -> None:
             context = projection["CONTEXT.md"].decode("utf-8")
             if candidate_text not in context or "other project secret" in context or "expired synthetic fact" in context:
                 raise RuntimeError("project distribution scope or revocation filter failed")
+            reader_program = """
+import json, sys
+from ai_companion.store.db import connect
+from ai_companion.distribute import generate
+c = connect(sys.argv[1], query_only=True, create=False)
+assert c.execute("SELECT count(*) FROM memory_entries WHERE memory_id IN ('other-memory','expired-memory')").fetchone()[0] == 2
+files = generate(c, 'synthetic-project')
+rows = c.execute("SELECT m.memory_id, m.statement, p.digest_id, d.safe_digest FROM memory_entries m JOIN provenance p ON p.knowledge_id=m.memory_id AND p.version=m.version JOIN digests d ON d.digest_id=p.digest_id WHERE m.scope='synthetic-project' AND m.status='published'").fetchall()
+assert len(rows) == 1 and rows[0]['statement'] in files['CONTEXT.md'].decode()
+print('CONTEXT.md')
+print(files['CONTEXT.md'].decode(), end='')
+print('EVIDENCE')
+for row in rows:
+    digest = json.loads(row['safe_digest'])
+    refs = digest.get('evidence_refs')
+    assert isinstance(refs, list) and refs
+    print(f"- knowledge: {row['statement']}")
+    print(f"  digest: {row['digest_id']}")
+    print(f"  evidence_refs: {json.dumps(refs, ensure_ascii=False)}")
+c.close()
+"""
             reader = subprocess.run(
-                [sys.executable, "-c", "import sys; from ai_companion.store.db import connect; from ai_companion.distribute import generate; c=connect(sys.argv[1], query_only=True, create=False); assert c.execute(\"SELECT count(*) FROM memory_entries WHERE memory_id IN ('other-memory','expired-memory')\").fetchone()[0] == 2; print(generate(c, 'synthetic-project')['CONTEXT.md'].decode()); c.close()", str(db_path)],
+                [sys.executable, "-c", reader_program, str(db_path)],
                 cwd=ROOT, capture_output=True, text=True, timeout=30)
-            if reader.returncode or candidate_text not in reader.stdout or "other project secret" in reader.stdout or "expired synthetic fact" in reader.stdout:
-                raise RuntimeError("separate-process project read failed")
+            output = reader.stdout.strip()
+            if (reader.returncode or candidate_text not in output or "EVIDENCE" not in output
+                    or "evidence_refs:" not in output or "other project secret" in output
+                    or "expired synthetic fact" in output):
+                raise RuntimeError("separate-process project/evidence read failed")
+            return output
         finally:
             if conn.in_transaction:
                 conn.rollback()
@@ -119,8 +144,7 @@ def run(generator=None) -> str:
         raise ValueError("invalid model output") from None
     if not isinstance(value, dict) or set(value) != {"scope", "candidate"}:
         raise ValueError("invalid model output")
-    persist(value["candidate"], value["scope"])
-    return "fixed synthetic log ingested, triaged, published, and read in a separate process"
+    return persist(value["candidate"], value["scope"])
 
 
 if __name__ == "__main__":
