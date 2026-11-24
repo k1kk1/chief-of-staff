@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import time
+import unicodedata
 from contextlib import closing
 from dataclasses import dataclass, field
 from math import ceil
@@ -31,6 +32,7 @@ class LearnReport:
     published: int = 0
     no_learn: int = 0
     failed: int = 0
+    duplicate: int = 0
     processed: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
@@ -44,6 +46,12 @@ def estimate_tokens(text: str) -> int:
     return ceil(len(text) / 3)
 
 
+DUPLICATE_RESPONSE = '{"action":"learn_none","proposals":[],"needs_evidence":[]}'
+PUBLISHED_MAX_ITEMS = 20
+EXTRA_DUPLICATE_JOBS = 50       # モデルを呼ばない重複 job を 1 回の learn で処理する上限（limit に加える）
+_CONTENT_KEYS = ("utterances", "final_report", "attempts")
+
+
 class _Measured:
     """Provider の応答時間とトークンを 1 呼出ごとに記録する。本文は保持しない。"""
 
@@ -55,6 +63,7 @@ class _Measured:
         self.elapsed_ms, self.input_tokens, self.output_tokens, self.called = 0, 0, 0, False
         self.error_kind: str | None = None
         self.usage_limit = False
+        self.duplicate = False        # 同じ要約が処理済み: Provider を呼ばず learn_none を返す
 
     def origin(self) -> tuple[str | None, str | None, str | None]:
         """公開する版へ残す（実行役名, モデル名, effort）。実際のモデルが分かればそれ 無ければ要求したモデル。"""
@@ -64,6 +73,8 @@ class _Measured:
                 getattr(inner, "effort", None))
 
     def complete(self, prompt: str) -> str:
+        if self.duplicate:
+            return DUPLICATE_RESPONSE
         self.called = True
         start = time.monotonic()
         self.input_tokens = estimate_tokens(prompt)
@@ -125,6 +136,49 @@ def revoked_section(conn, project_id: str, base: str, max_input_tokens: int) -> 
     return text
 
 
+def published_section(conn, project_id: str, base: str, max_input_tokens: int) -> str:
+    """公開中の project の memory を新しい順に最大20件 入力へ加える節（上限を超える分は後ろから減らす）。"""
+    rows = conn.execute(
+        """SELECT statement FROM memory_entries WHERE scope=? AND status='published'
+           ORDER BY created_at DESC, memory_id LIMIT ?""", (project_id, PUBLISHED_MAX_ITEMS)).fetchall()
+    header = "\npublished_knowledge: 公開済み。同じ意味の内容を再び提案しない\n"
+    text = base
+    for index, row in enumerate(rows):
+        candidate = text + (header if index == 0 else "") + f"- {_flat(row['statement'])}\n"
+        if estimate_tokens(candidate) > max_input_tokens:
+            break
+        text = candidate
+    return text
+
+
+def content_key(safe_digest: str) -> str | None:
+    """発話・最終報告・操作から作る内容キー。3項目が空・旧形式・JSON でない要約は None（除外の対象外）。"""
+    try:
+        data = json.loads(safe_digest)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(data, dict) or not any(k in data for k in ("utterances", "final_report")):
+        return None
+    view = {k: data.get(k) for k in _CONTENT_KEYS}
+    if not any(view.values()):
+        return None
+    return sha256_hex(json.dumps(view, ensure_ascii=False, sort_keys=True, separators=(",", ":")))
+
+
+def has_completed_duplicate(conn, project_id: str, digest_id: str, key: str) -> bool:
+    """同じ project の別 digest で 同じ内容キーの job がすでに completed か。"""
+    rows = conn.execute(
+        """SELECT DISTINCT d.safe_digest FROM digests d JOIN review_jobs j ON j.digest_id=d.digest_id
+           WHERE d.project_id=? AND d.digest_id<>? AND j.state='completed'""", (project_id, digest_id)).fetchall()
+    return any(content_key(r["safe_digest"]) == key for r in rows)
+
+
+def normalize_statement(text: object) -> str:
+    """NFKC・連続空白を1つ・前後の空白と末尾の句点（。 .）を除く。"""
+    out = " ".join(unicodedata.normalize("NFKC", str(text or "")).split())
+    return out.rstrip("。.").strip()
+
+
 def tokens_used_today(conn) -> int:
     row = conn.execute(
         """SELECT COALESCE(SUM(COALESCE(input_tokens,0)+COALESCE(output_tokens,0)),0) FROM audit_metrics
@@ -153,10 +207,17 @@ def run_learn(db_path: Path | str, cfg: Config, provider: Provider, redactor, *,
                                (job.digest_id,)).fetchone()
             if row is None or not row["project_id"]:
                 raise ValueError("digest が無いか project が未解決")
+            key = content_key(row["safe_digest"])
+            if key and has_completed_duplicate(conn, row["project_id"], job.digest_id, key):
+                measured.duplicate = True
+                text = f"project_id: {row['project_id']}\ndigest_id: {job.digest_id}\n"
+                ctx.update(digest_id=job.digest_id, project_id=row["project_id"], text=text)
+                return text
             text = build_input(job.digest_id, row["project_id"], row["safe_digest"])
             if estimate_tokens(text) > max_input:
                 raise InputTooLarge()
             text = revoked_section(conn, row["project_id"], text, max_input)
+            text = published_section(conn, row["project_id"], text, max_input)
         ctx.update(digest_id=job.digest_id, project_id=row["project_id"], text=text)
         return text
 
@@ -169,7 +230,16 @@ def run_learn(db_path: Path | str, cfg: Config, provider: Provider, redactor, *,
         return result
 
     def persist(conn, job: ReviewJob, result) -> None:
+        seen = {normalize_statement(r["statement"]) for r in conn.execute(
+            "SELECT statement FROM memory_entries WHERE scope=? AND status='published'", (ctx["project_id"],))}
+        ctx["dups"] = ctx["new"] = 0
         for p in result.proposals:
+            norm = normalize_statement(p.candidate_text)
+            if norm in seen:
+                ctx["dups"] += 1
+                continue
+            seen.add(norm)
+            ctx["new"] += 1
             proposal_id = "proposal:" + sha256_hex(f"{job.idempotency_key}|propose_memory||{p.candidate_text}")[:16]
             evidence = json.dumps({"digest_id": job.digest_id, "evidence_refs": [job.digest_id]},
                                   ensure_ascii=False, separators=(",", ":"))
@@ -182,7 +252,8 @@ def run_learn(db_path: Path | str, cfg: Config, provider: Provider, redactor, *,
                  json.dumps(list(p.uncertainties), ensure_ascii=False), now_iso()))
 
     budget = cfg.review.daily_token_budget
-    for _ in range(limit):
+    model_calls = 0
+    while model_calls < limit and report.processed < limit + EXTRA_DUPLICATE_JOBS:
         with closing(connect(db_path, create=False)) as conn:
             if tokens_used_today(conn) >= budget:
                 report.stopped = "budget"
@@ -204,16 +275,22 @@ def run_learn(db_path: Path | str, cfg: Config, provider: Provider, redactor, *,
             report.stopped = "usage_limit"
             break
         report.processed += 1
+        if measured.called:
+            model_calls += 1
         outcome = "failed"
-        if result.state == "completed":
+        if result.state == "completed" and measured.duplicate:
+            outcome = "duplicate"
+            report.duplicate += 1
+        elif result.state == "completed":
             if result.value.proposals:
                 with closing(connect(db_path, create=False)) as conn:
                     approved = conn.execute(
                         "SELECT COUNT(*) FROM knowledge_proposals WHERE job_id=? AND state='approved'",
                         (result.job_id,)).fetchone()[0]
-                outcome = "published" if approved else "failed"
-                if approved:
-                    report.published += approved
+                dups = ctx.get("dups", 0)
+                outcome = "published" if approved else ("duplicate" if dups and not ctx.get("new") else "failed")
+                report.published += approved
+                report.duplicate += dups
             else:
                 outcome = "no_learn"
         if outcome == "no_learn":
@@ -228,6 +305,7 @@ def run_learn(db_path: Path | str, cfg: Config, provider: Provider, redactor, *,
                 measured.output_tokens, 0 if outcome != "failed" else 1, measured.elapsed_ms)
     report.elapsed_ms = int((time.monotonic() - started) * 1000)
     _record(db_path, "learn_run",
-            f"published={report.published} no_learn={report.no_learn} failed={report.failed}",
+            f"published={report.published} no_learn={report.no_learn} failed={report.failed}"
+            f" duplicate={report.duplicate}",
             report.input_tokens, report.output_tokens, 0, report.elapsed_ms)
     return report

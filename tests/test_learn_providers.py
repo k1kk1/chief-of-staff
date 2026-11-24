@@ -21,7 +21,7 @@ def answer():
     digest = re.search(r"digest_id: (\S+)", prompt).group(1)
     project = re.search(r"project_id: (\S+)", prompt).group(1)
     return json.dumps({"action": "propose_memory", "proposals": [{"type": "memory", "target_id": None, "scope": project,
-        "summary": "s", "candidate_text": "設定を変えたら再読込の要否を確認する。", "evidence_refs": [digest],
+        "summary": "s", "candidate_text": "設定を変えたら再読込の要否を確認する。" + digest[-4:], "evidence_refs": [digest],
         "uncertainties": []}], "needs_evidence": []})
 '''
 FAKE_CLAUDE = _COMMON + r'''
@@ -53,7 +53,7 @@ class ProviderBase(LearnBase):
             path = self.bin / name
             path.write_text("#!/usr/bin/env python3\n" + body)
             path.chmod(path.stat().st_mode | stat.S_IXUSR)
-        patcher = mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "k", "OPENAI_API_KEY": "k", "CODEX_API_KEY": "k"})
+        patcher = mock.patch.dict(os.environ, {"FAKE_PI_UNIQUE": "1", "ANTHROPIC_API_KEY": "k", "OPENAI_API_KEY": "k", "CODEX_API_KEY": "k"})
         patcher.start()
         self.addCleanup(patcher.stop)
 

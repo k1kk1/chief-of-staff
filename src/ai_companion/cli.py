@@ -306,7 +306,7 @@ def cmd_learn(args: argparse.Namespace) -> int:
                 raise ConfigError(str(exc)) from None
             report = run_learn(paths.db, cfg, provider, redactor, limit=args.limit)
             fields = {"published": report.published, "no_learn": report.no_learn, "failed": report.failed,
-                      "processed": report.processed, "tokens": report.input_tokens + report.output_tokens,
+                      "duplicate": report.duplicate, "processed": report.processed, "tokens": report.input_tokens + report.output_tokens,
                       "elapsed_ms": report.elapsed_ms, "stopped": report.stopped,
                       "provider": provider.name, "model": provider.model, "effort": provider.effort or "-"}
             if report.failures:

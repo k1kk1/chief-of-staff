@@ -38,7 +38,8 @@ elif mode == "skill":
         "summary": "s", "candidate_text": "x", "evidence_refs": [digest], "uncertainties": []}], "needs_evidence": []})
 else:
     text = json.dumps({"action": "propose_memory", "proposals": [{"type": "memory", "target_id": None, "scope": project,
-        "summary": "設定変更後の確認", "candidate_text": "設定を変えたら再読込の要否を確認する。", "evidence_refs": [digest],
+        "summary": "設定変更後の確認", "candidate_text": "設定を変えたら再読込の要否を確認する。" + (digest[-4:] if os.environ.get("FAKE_PI_UNIQUE") else ""),
+        "evidence_refs": [digest],
         "uncertainties": []}], "needs_evidence": []})
 msg = {"role": "assistant", "content": [{"type": "text", "text": text}], "stopReason": "stop",
        "usage": {"input": 120, "output": 30, "totalTokens": 150}}
@@ -70,11 +71,13 @@ class LearnBase(helpers.CompanionCase):
     def provider_config(self, provider="pi", extra=""):
         self.write_config(extra=f'\n[review]\nprovider = "{provider}"\n{extra}')
 
-    def stage_candidate(self, n=1):
+    def stage_candidate(self, n=1, same=False):
+        """n 件の候補。same=True は発話が同じ要約（AIDD-049 の重複）にする。"""
         self.init()
         for i in range(n):
             self.stage_codex("codex_fix_after_error.jsonl", session=f"56d2d9fa-eb0e-5f95-91ce-3b72dced9b2{i}",
-                             replace={"56d2d9fa-eb0e-5f95-91ce-3b72dced9b2f": f"56d2d9fa-eb0e-5f95-91ce-3b72dced9b2{i}"},
+                             replace={"56d2d9fa-eb0e-5f95-91ce-3b72dced9b2f": f"56d2d9fa-eb0e-5f95-91ce-3b72dced9b2{i}",
+                                      "ビルドして。": "ビルドして。" if same or i == 0 else f"ビルドして{i}。"},
                              date=f"2026/01/0{i + 1}")
 
     def run_cli_learn(self, *args):
@@ -170,7 +173,8 @@ class LearnCommandTest(LearnBase):
                                      "AND next_attempt_at IS NULL AND error IS NULL"), 2)
         code, out, err = self.cli("learn")                                      # 解除後（同じ job から再開）
         self.assertEqual(code, 0, err)
-        self.assertIn("published=2", out)
+        self.assertIn("published=1", out)                                       # 2件目は同じ要約（AIDD-049）
+        self.assertIn("duplicate=1", out)
 
     def test_learn_none_is_counted(self):
         self.stage_candidate()
@@ -240,6 +244,97 @@ class MetricsAndProviderTest(LearnBase):
         self.assertTrue(provider.rules_path.is_file())
 
 
+class LearnDuplicateTest(LearnBase):     # AIDD-049
+    def pi_calls(self):
+        return len(self.pi_log.read_text().splitlines()) if self.pi_log.exists() else 0
+
+    def test_same_summary_skips_model_and_counts_duplicate(self):
+        self.stage_candidate(2, same=True)
+        self.provider_config()
+        out = self.ok("learn")
+        self.assertEqual(self.pi_calls(), 1)
+        self.assertIn("duplicate=1", out)
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM review_jobs WHERE state='completed'"), 2)
+        rows = [r["job_ref"] for r in self.q("SELECT job_ref FROM audit_metrics WHERE job_kind='learn'")]
+        self.assertTrue(any(r.endswith(":duplicate") for r in rows))
+        self.assertEqual(self.scalar("SELECT SUM(input_tokens+output_tokens) FROM audit_metrics WHERE job_ref LIKE '%:duplicate'"), 0)
+
+    def test_content_key_excludes_empty_legacy_and_differs(self):
+        from ai_companion.learn import content_key
+        self.assertIsNone(content_key(json.dumps({"utterances": [], "final_report": "", "attempts": []})))
+        self.assertIsNone(content_key(json.dumps({"goal": "g", "attempts": ["a"]})))
+        self.assertIsNone(content_key("not json"))
+        a = content_key(json.dumps({"utterances": ["u"], "final_report": "r", "attempts": [{"a": 1, "b": 2}]}))
+        b = content_key(json.dumps({"attempts": [{"b": 2, "a": 1}], "final_report": "r", "utterances": ["u"], "outcome": "x"}))
+        self.assertEqual(a, b)
+        self.assertNotEqual(a, content_key(json.dumps({"utterances": ["u2"], "final_report": "r", "attempts": []})))
+
+    def test_same_statement_is_not_saved_and_counted(self):
+        self.stage_candidate(2, same=True)
+        self.provider_config()
+        self.ok("knowledge", "add", "設定を変えたら再読込の要否を確認する", "--project", "proj-a")
+        out = self.ok("learn", "--limit", "1")
+        self.assertIn("published=0 no_learn=0 failed=0 duplicate=1", out)
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM memory_entries WHERE status='published'"), 1)
+
+    def test_normalize_statement_and_mixed_response(self):
+        from ai_companion.learn import normalize_statement
+        self.assertEqual(normalize_statement(" 設定を　変える。 "), normalize_statement("設定を 変える"))
+        self.assertEqual(normalize_statement("Ａ  b."), "A b")
+        self.stage_candidate()
+        self.ok("run")
+        self.ok("triage")
+        project = self.scalar("SELECT project_id FROM digests")
+        self.ok("knowledge", "add", "既存の知識", "--project", project)
+
+        class Mixed:
+            def complete(self, prompt):
+                d = re.search(r"digest_id: (\S+)", prompt).group(1)
+                item = lambda t: {"type": "memory", "target_id": None, "scope": project, "summary": "s",
+                                  "candidate_text": t, "evidence_refs": [d], "uncertainties": []}
+                return json.dumps({"action": "propose_memory", "needs_evidence": [],
+                                   "proposals": [item(" 既存の知識 。"), item("新しい知識。"), item("新しい知識")]})
+
+        cfg = load_config(self.home / "config.toml")
+        report = run_learn(self.home / "companion.sqlite3", cfg, Mixed(), Redactor(load_key(self.home / "redact.key")))
+        self.assertEqual((report.published, report.duplicate, report.failed), (1, 2, 0))
+
+    def test_published_knowledge_is_in_input_and_validate_matches(self):
+        self.stage_candidate()
+        self.provider_config()
+        self.ok("run")
+        self.ok("triage")
+        project = self.scalar("SELECT project_id FROM digests")
+        for i in range(22):
+            self.ok("knowledge", "add", f"知識{i:02d}", "--project", project)
+        self.ok("learn")
+        prompt = open(str(self.pi_log) + ".prompt").read()
+        self.assertIn("published_knowledge: 公開済み。同じ意味の内容を再び提案しない", prompt)
+        self.assertEqual(prompt.count("- 知識"), 20)
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM review_jobs WHERE state='completed'"), 1)
+
+    def test_published_section_drops_from_the_back_when_over_limit(self):
+        from ai_companion.learn import published_section
+        self.stage_candidate()
+        self.ok("run")
+        self.ok("triage")
+        from contextlib import closing
+        from ai_companion.store.db import connect
+        project = self.scalar("SELECT project_id FROM digests")
+        self.ok("knowledge", "add", "一つ目", "--project", project)
+        self.ok("knowledge", "add", "二つ目", "--project", project)
+        with closing(connect(self.home / "companion.sqlite3", create=False)) as conn:
+            full = published_section(conn, project, "base\n", 10000)
+            self.assertEqual(full.count("\n- "), 2)
+            self.assertEqual(published_section(conn, project, "base\n", 1), "base\n")
+
+    def test_skill_rules_exclude_transient_state(self):
+        from ai_companion.review.pi_provider import PiProvider
+        text = PiProvider("m", command="pi").rules_path.read_text(encoding="utf-8")
+        self.assertIn("進行中の作業", text)
+        self.assertIn("published_knowledge", text)
+
+
 class LearnEndToEndTest(LearnBase):
     def test_synthetic_log_to_learn_to_knowledge_list(self):
         self.stage_candidate()
@@ -252,6 +347,14 @@ class LearnEndToEndTest(LearnBase):
         self.assertIn(f"digest={digest}", listing)
         self.assertIn("scope=proj-a", listing)
         self.assertIn("published=1", listing)
+
+    def test_second_same_summary_does_not_call_pi_and_knowledge_is_in_input(self):   # AIDD-049
+        self.stage_candidate(2, same=True)
+        self.provider_config()
+        out = self.ok("learn")
+        self.assertIn("published=1 no_learn=0 failed=0 duplicate=1", out)
+        self.assertEqual(len(self.pi_log.read_text().splitlines()), 1)
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM review_jobs WHERE state='completed'"), 2)
 
 
 if __name__ == "__main__":
