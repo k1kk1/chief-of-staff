@@ -77,7 +77,8 @@
 
 比較した案
 
-- OpenAI API：`gpt-6.2-sol` 2 / 10、`gpt-5.4-nano` 0.20 / 1.25 review は同額 judge は Haiku が安価 保持は監視ログ最大30日 2社目の評価者として後日の候補
+- OpenAI API：`gpt-6.2-sol` 2 / 10、`gpt-6-luna` 0.10 / 0.50（Haiku 5.5 と同額） 保持は監視ログ最大30日 詳細は「改訂案」
+- 訂正（2026-11-24）：初版は `gpt-6-luna` を見落とし `gpt-5.4-nano` と比較 「judge は Haiku が安価」を撤回
 - ローカル限定（Apple Foundation Models）：合成の生成は AIDD-038 で実証 課金・OS サービスの通信は未検証 上限到達時の代替候補
 - Claude Code・Codex のサブスクリプション経由：利用条件と費用計測を未確認のため不採用
 
@@ -87,6 +88,25 @@
 - 保持：公式資料間で記述が異なる「既定で会話内容を保持しない」と「30日以内に削除」安全側の最大30日で計画
 - 例外：安全系の検知時は最大2年 法令上の保持あり
 - 出典：<https://platform.claude.com/docs/en/about-claude/pricing> <https://platform.claude.com/docs/en/manage-claude/api-and-data-retention> <https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data> <https://developers.openai.com/api/docs/pricing> <https://developers.openai.com/api/docs/guides/your-data>
+
+### 改訂案（2026-11-24 オーナーの検討依頼 未承認）
+
+**軽量モデルとスキル形式のルールで動かし Pi 経由の `gpt-6-luna` を第一候補にする**
+
+| 項目 | 改訂案 |
+|---|---|
+| judge・review | `gpt-6-luna`（Pi の非対話起動） |
+| merge・Skill 候補の再レビュー | `claude-sonnet-5-5`（API キー） |
+| ルール | judge / review / merge ごとに SKILL.md 形式で管理 本文を `--system-prompt` で必ず渡す |
+| 認証 | API キー（ChatGPT の OAuth は合成データの試行に限る） |
+| 実行 | 1ジョブ1プロセス ツールなし セッション保存なし 自動再試行なし |
+
+- コード側の担当：JSON 契約・文字数・根拠 ID・scope・再秘匿化・予算（モデルへ委ねない）
+- 起動の候補：`pi -p --mode json --no-session --no-tools --no-mcp --no-extensions --no-skills --no-context-files --no-approve --offline --system-prompt <file> --model openai/gpt-6-luna --thinking low`
+- 試算（件数の仮定は同じ）：全て luna は1日0.025 USD（30日0.74） merge だけ Sonnet は1日0.076 USD（30日2.28）
+- 設計の変更：Pi は新しい外部実行依存 詳細設計 §2 の `urllib.request` と異なるため採用時に改訂
+- 未検証：luna の日本語での判定品質・上記引数の組合せ・API キーと OAuth の優先順・出力上限の強制
+- 出典：Pi 1.6.0 同梱の `docs/cli.md`・`docs/skills.md`・`docs/security.md`・`docs/settings.md` <https://developers.openai.com/api/docs/pricing.md> <https://developers.openai.com/codex/noninteractive.md> <https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan> <https://code.claude.com/docs/en/legal-and-compliance>
 
 回答してほしい項目
 
@@ -100,6 +120,7 @@
 |---|---|---|---|
 | 2026-11-21 | 起票 → WAITING_DIRECTOR | Manager | OD-04、外部送信と課金条件の判断が必要 |
 | 2026-11-24 | WAITING_DIRECTOR 継続 | Manager | オーナー指示で提案を記載 回答待ち |
+| 2026-11-24 | WAITING_DIRECTOR 継続 | Manager | 軽量モデルと Pi の改訂案を追記 luna の比較を訂正 |
 
 ## 完了判定
 
