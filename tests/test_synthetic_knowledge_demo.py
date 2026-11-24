@@ -19,7 +19,9 @@ class SyntheticKnowledgeDemoTests(unittest.TestCase):
             result["status"] = status
         demo.persist("再起動要否を確認する", "project", _observe=observe)
         self.assertEqual(tuple(result["proposal"])[0:2], ("synthetic-project", "再起動要否を確認する"))
-        self.assertIn("synthetic-digest", result["proposal"][2])
+        evidence = json.loads(result["proposal"][2])
+        self.assertTrue(evidence["digest_id"].startswith("digest:"))
+        self.assertEqual(evidence["evidence_refs"], [evidence["digest_id"]])
         self.assertEqual(result["proposal"][3], "approved")
         self.assertEqual(result["status"], "approved")
         self.assertEqual(result["memory_count"], 1)

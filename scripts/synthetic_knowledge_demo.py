@@ -8,7 +8,17 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SCENARIO = "架空のCLIツールで設定ファイルを変更した後、再起動が必要と判明した。"
+SCENARIO = "違う。架空CLIの設定変更後は再起動の要否を確認する。"
+
+
+def _synthetic_log(cwd: str) -> bytes:
+    """Fixed Claude Code-shaped JSONL; this fixture never reads a real session."""
+    record = {
+        "type": "user", "sessionId": "synthetic-session", "cwd": cwd,
+        "timestamp": "2026-01-01T00:00:00Z", "version": "synthetic-v1",
+        "origin": {"kind": "human"}, "message": {"content": SCENARIO},
+    }
+    return (json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
 
 
 def persist(candidate_text: str, scope: str, *, _observe=None) -> None:
@@ -16,10 +26,13 @@ def persist(candidate_text: str, scope: str, *, _observe=None) -> None:
     if (scope != "project" or not isinstance(candidate_text, str) or not candidate_text.strip()
             or len(candidate_text) > 300):
         raise ValueError("invalid candidate")
-    from ai_companion.store.db import connect
-    from ai_companion.store.migrate import ensure_schema
+    from ai_companion.config import parse_config
+    from ai_companion.ingest import run_ingest
     from ai_companion.normalize.redact import Redactor
+    from ai_companion.store.db import connect
+    from ai_companion.store.digests import triage_events
     from ai_companion.store.knowledge import publish_proposal
+    from ai_companion.store.migrate import ensure_schema
     with tempfile.TemporaryDirectory(prefix="synthetic-knowledge-") as temp:
         root = Path(temp)
         info = root.lstat()
@@ -32,17 +45,36 @@ def persist(candidate_text: str, scope: str, *, _observe=None) -> None:
         conn = connect(db_path, create=False)
         try:
             ensure_schema(conn)
-            conn.execute("INSERT INTO projects(project_id,paths_json,scope,created_at) VALUES('synthetic-project','[]','project','2026-01-01T00:00:00Z')")
-            conn.execute("INSERT INTO sessions(session_id,agent_kind,native_session_id,project_id,first_seen_at,last_seen_at) VALUES('synthetic-session','claude_code','synthetic-session','synthetic-project','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')")
-            conn.execute("INSERT INTO digests VALUES(?,?,?,?,?,?,?,?,?,?)",
-                         ("synthetic-digest", "synthetic-session", "synthetic-project", "e1", "e1", 1.0,
-                          "[]", json.dumps({"text": SCENARIO}), "synthetic-v1", "2026-01-01T00:00:00Z"))
-            conn.execute("INSERT INTO review_jobs(idempotency_key,digest_id,tier,priority,state,created_at,updated_at) VALUES(?,?, 'judge',1,'queued',?,?)",
-                         ("synthetic-job", "synthetic-digest", "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"))
-            job_id = conn.execute("SELECT job_id FROM review_jobs WHERE idempotency_key='synthetic-job'").fetchone()[0]
+            project_dir = root / "project"
+            project_dir.mkdir(mode=0o700)
+            log_root = root / "logs"
+            log_root.mkdir(mode=0o700)
+            log_path = log_root / "synthetic-session.jsonl"
+            log_path.write_bytes(_synthetic_log(str(project_dir)))
+            os.chmod(log_path, 0o600)
+            cfg = parse_config({
+                "projects": [{"id": "synthetic-project", "paths": [str(project_dir)]}],
+                "sources": {"claude_code": {"root": str(log_root), "globs": ["*.jsonl"]}},
+                "ingest": {"max_read_bytes": 65536, "max_line_bytes": 32768, "max_body_bytes": 4096},
+            })
+            conn.execute("INSERT INTO projects(project_id,paths_json,scope,created_at) VALUES(?,?,?,?)",
+                         ("synthetic-project", json.dumps([str(project_dir)]), "project", "2026-01-01T00:00:00Z"))
+            conn.execute("INSERT INTO sessions(session_id,agent_kind,native_session_id,project_id,cwd,first_seen_at,last_seen_at) VALUES(?,?,?,?,?,?,?)",
+                         ("synthetic-session", "claude_code", "synthetic-session", "synthetic-project",
+                          str(project_dir), "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"))
+            conn.execute("INSERT INTO log_sources(source_id,agent_kind,path,session_id,availability) VALUES(?,?,?,?, 'active')",
+                         ("synthetic-source", "claude_code", str(log_path), "synthetic-session"))
+            ingest_report = run_ingest(conn, cfg, Redactor(os.urandom(32)))
+            if ingest_report.errors or ingest_report.total("events") < 1:
+                raise RuntimeError("synthetic fixture ingest failed")
+            triage_report = triage_events(conn, cfg.projects)
+            digest = conn.execute("SELECT * FROM digests WHERE session_id='synthetic-session'").fetchone()
+            if not digest or triage_report["candidates"] < 1:
+                raise RuntimeError("synthetic fixture triage produced no candidate digest")
+            job_id = conn.execute("SELECT job_id FROM review_jobs WHERE digest_id=?", (digest["digest_id"],)).fetchone()[0]
+            evidence = {"digest_id": digest["digest_id"], "evidence_refs": [digest["digest_id"]]}
             conn.execute("INSERT INTO knowledge_proposals(proposal_id,job_id,type,scope,summary,candidate_text,evidence_json,state,created_at) VALUES(?,?, 'memory',?,'synthetic candidate',?,?, 'draft','2026-01-01T00:00:00Z')",
-                         ("synthetic-proposal", job_id, "synthetic-project", candidate_text,
-                          json.dumps({"digest_id":"synthetic-digest","evidence_refs":["synthetic-digest"]})))
+                         ("synthetic-proposal", job_id, "synthetic-project", candidate_text, json.dumps(evidence)))
             status = publish_proposal(conn, "synthetic-proposal", redactor=Redactor(os.urandom(32)))
             if _observe is not None:
                 _observe(db_path, status)
@@ -82,7 +114,7 @@ def run(generator=None) -> str:
     if not isinstance(value, dict) or set(value) != {"scope", "candidate"}:
         raise ValueError("invalid model output")
     persist(value["candidate"], value["scope"])
-    return "synthetic candidate persisted; model output was not fixed"
+    return "fixed synthetic log ingested, triaged, published, and read in a separate process"
 
 
 if __name__ == "__main__":
