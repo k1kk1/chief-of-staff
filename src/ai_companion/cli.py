@@ -251,6 +251,70 @@ def cmd_triage(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_learn(args: argparse.Namespace) -> int:
+    """discover → ingest → triage → Provider（Pi）→ 検証 → 公開。provider が none なら Provider は作らない。"""
+    from .learn import run_learn
+    from .review.provider import make_provider
+    paths = resolve_paths()
+    _require_home(paths)
+    cfg = load_config(paths.config)
+    redactor = _redactor(paths)
+    if cfg.review.provider == "fake":
+        raise ConfigError('learn は review.provider = "pi" だけに対応する（fake は試験用）')
+    with WriterLock(paths.lock):
+        conn = _open_db(paths)
+        try:
+            found = discover(conn, cfg)
+            reingest_stale(conn, cfg, redactor)
+            ingested = run_ingest(conn, cfg, redactor)
+            triaged = triage_events(conn, cfg.projects)
+        finally:
+            conn.close()
+        _print_kv("ingest", _ingest_fields(ingested))
+        _print_kv("triage", triaged)
+        code = EXIT_ERROR if (found.errors or ingested.errors) else EXIT_OK
+        if cfg.review.provider == "none":
+            print("learn: review.provider = none のため Pi は起動しない")
+            fields: dict = {"provider": "none"}
+        else:
+            provider = make_provider(cfg.review.provider, model=cfg.review.model("review") or None)
+            report = run_learn(paths.db, cfg, provider, redactor, limit=args.limit)
+            fields = {"published": report.published, "no_learn": report.no_learn, "failed": report.failed,
+                      "processed": report.processed, "tokens": report.input_tokens + report.output_tokens,
+                      "elapsed_ms": report.elapsed_ms, "stopped": report.stopped}
+            if report.stopped == "budget":
+                print("learn: 日次トークン上限（review.daily_token_budget）に達したため停止")
+                code = EXIT_BUDGET
+    _print_kv("learn", fields)
+    write_run_log(paths, cfg.timezone, "learn", fields, code)
+    return code
+
+
+def cmd_knowledge_list(args: argparse.Namespace) -> int:
+    paths = resolve_paths()
+    _require_home(paths)
+    conn = _open_db(paths, query_only=True)
+    try:
+        rows = conn.execute(
+            """SELECT 'memory' AS kind, m.memory_id AS id, m.version, m.scope, m.statement AS text, p.digest_id
+               FROM memory_entries m LEFT JOIN provenance p ON p.knowledge_id=m.memory_id AND p.version=m.version
+               WHERE m.status='published'
+               UNION ALL
+               SELECT 'skill', s.skill_id, v.version, s.scope, s.name, p.digest_id
+               FROM skill_versions v JOIN skills s ON s.skill_id=v.skill_id
+               LEFT JOIN provenance p ON p.knowledge_id=v.skill_id AND p.version=v.version
+               WHERE v.status='published'
+               ORDER BY 4, 2""").fetchall()
+    finally:
+        conn.close()
+    for row in rows:
+        text = " ".join(str(row["text"]).split())
+        print(f'{row["kind"]} {row["id"]} v{row["version"]} scope={row["scope"]} digest={row["digest_id"] or "-"}')
+        print(f"  {text}")
+    print(f"knowledge: published={len(rows)}")
+    return EXIT_OK
+
+
 # Provider は未承認・未実装。テストでのみ差し替え、製品実行時は常に未設定。
 REJECT_JUDGE_FACTORY = None
 
@@ -386,6 +450,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("triage", help="保存済み safe events から digest と judge job を作る（LLM は呼ばない）")
     p.set_defaults(func=cmd_triage)
+
+    p = sub.add_parser("learn", help="取込 → triage → Pi → 検証 → 公開 を1回実行する（既定は5件まで）")
+    p.add_argument("--limit", type=_positive_int, default=5, metavar="N", help="1 回で処理する job の上限（既定 5）")
+    p.set_defaults(func=cmd_learn)
+
+    p = sub.add_parser("knowledge", help="公開中の知識を扱う")
+    ksub = p.add_subparsers(dest="knowledge_command", required=True, metavar="<action>")
+    kp = ksub.add_parser("list", help="公開中の知識と由来の digest を表示する")
+    kp.set_defaults(func=cmd_knowledge_list)
 
     p = sub.add_parser("hint", help="herdr などの合図を hints へ追記する（ロックを取らない）")
     p.add_argument("name", help="購読名（ドット表記 例 pane.agent_status_changed）")

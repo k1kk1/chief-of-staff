@@ -1,6 +1,6 @@
 # AIDD-042：`learn` で会話から知識ができる
 
-- Status：IN_PROGRESS
+- Status：DONE
 - Type：feature
 - 重さ：normal
 - Manager：Claude Code の親セッション
@@ -20,17 +20,21 @@
 ## 段階
 
 - [x] 計画
-- [ ] 実装
-- [ ] テスト
-- [ ] レビュー
-- [ ] バージョン更新
-- [ ] 統合確認
-- [ ] 届ける
-- [ ] 動作確認
+- [x] 実装
+- [x] テスト
+- [x] レビュー
+- [ ] バージョン更新（043 とまとめて実施）
+- [ ] 統合確認（043 とまとめて実施）
+- [x] 届ける
+- [x] 動作確認（偽の `pi` を使う自動 E2E）
 
 ## 作業・検証の結果
 
-未着手
+- 実装：`src/ai_companion/learn.py`・`review/pi_provider.py`・`review/rules/learn/SKILL.md`・`cli.py` の `learn` と `knowledge list`
+- テスト：`tests.test_learn tests.test_cli tests.test_config tests.test_review_jobs tests.test_review_provider` 91件成功（担当と Manager）
+- レビュー：BLOCKER 0件・MAJOR 0件・MINOR 3件
+- 未検証：実際の Pi・モデルの呼出（ユーザーの初回利用で確認）
+- 既知の問題：Pi の自動再試行をフラグで止められない `learn` 中は書き込みロックを保持 入力超過の job を再試行 日次の境界は UTC
 
 ## 独立レビューと修正の履歴
 
@@ -43,7 +47,9 @@
 |---|---|---|---|
 | 2026-11-24 | 起票 → BACKLOG | Manager | 層別の旧版を利用者の操作単位へ書き直し |
 | 2026-11-24 | BACKLOG → READY → IN_PROGRESS | Manager | オーナー承認 aidd_dev_mid へ委任 |
+| 2026-11-24 | IN_PROGRESS → IN_REVIEW | Manager | 実装返却 対象91件成功（担当の報告） |
+| 2026-11-24 | IN_REVIEW → DONE | Manager | 独立レビュー BLOCKER・MAJOR 0件 |
 
 ## 完了判定
 
-未完了
+受け入れ条件3つを対象テストとレビューで確認 実機の Pi は未検証 全件確認とバージョン更新は043とまとめて実施

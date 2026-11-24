@@ -240,8 +240,8 @@ def parse_config(data: dict, *, require_projects: bool = True) -> Config:
 def _parse_review(data: dict) -> ReviewDef:
     table = _table(data, "review")
     provider = table.get("provider", "none")
-    if not isinstance(provider, str) or provider not in ("none", "fake"):
-        raise ConfigError("review.provider は OD-04 決定前は 'none' または 'fake' のみ")
+    if not isinstance(provider, str) or provider not in ("none", "fake", "pi"):
+        raise ConfigError("review.provider は 'none' / 'fake' / 'pi' のいずれか")
     limits = {name: _positive_int(table, name, default, "review.") for name, default in (
         ("max_concurrent", 1), ("daily_token_budget", 200000), ("judge_max_input_tokens", 1500),
         ("review_max_input_tokens", 4000), ("merge_max_input_tokens", 12000),
@@ -396,7 +396,7 @@ enabled = true
 command = "herdr"
 
 [review]
-provider = "none"               # none / fake（OD-04 未決のため実 provider は設定不可）
+provider = "none"               # none / fake / pi（pi は learn が Pi を呼ぶ モデルは [review.models] の review 未設定なら openai/gpt-6-luna）
 max_concurrent = 1
 daily_token_budget = 200000     # 未検証 placeholder。料金・支出上限の根拠にしない
 judge_max_input_tokens = 1500

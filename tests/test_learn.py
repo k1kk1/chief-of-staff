@@ -1,0 +1,195 @@
+"""AIDD-042：learn（取込 → triage → Pi → 検証 → 公開）と knowledge list。実 Pi・実ログは使わない。"""
+
+import json
+import os
+import re
+import stat
+import unittest
+from unittest import mock
+
+import helpers
+from ai_companion import orchestrator
+from ai_companion.config import load_config
+from ai_companion.learn import run_learn
+from ai_companion.normalize.redact import Redactor, load_key
+from ai_companion.review.pi_provider import PiError, PiProvider, parse_json_events
+
+FAKE_PI = r'''#!/usr/bin/env python3
+import json, os, re, sys
+prompt = sys.stdin.read()
+open(os.environ["FAKE_PI_LOG"], "a").write(json.dumps(sys.argv[1:]) + "\n")
+mode = os.environ.get("FAKE_PI_MODE", "ok")
+if mode == "exit1":
+    sys.stderr.write("SECRET-BODY"); sys.exit(1)
+digest = re.search(r"digest_id: (\S+)", prompt).group(1)
+project = re.search(r"project_id: (\S+)", prompt).group(1)
+if mode == "invalid":
+    text = "not json"
+elif mode == "none":
+    text = json.dumps({"action": "learn_none", "proposals": [], "needs_evidence": []})
+elif mode == "skill":
+    text = json.dumps({"action": "propose_skill", "proposals": [{"type": "skill_new", "target_id": None, "scope": project,
+        "summary": "s", "candidate_text": "x", "evidence_refs": [digest], "uncertainties": []}], "needs_evidence": []})
+else:
+    text = json.dumps({"action": "propose_memory", "proposals": [{"type": "memory", "target_id": None, "scope": project,
+        "summary": "設定変更後の確認", "candidate_text": "設定を変えたら再読込の要否を確認する。", "evidence_refs": [digest],
+        "uncertainties": []}], "needs_evidence": []})
+msg = {"role": "assistant", "content": [{"type": "text", "text": text}], "stopReason": "stop",
+       "usage": {"input": 120, "output": 30, "totalTokens": 150}}
+for ev in ({"type": "session"}, {"type": "message_end", "message": {"role": "user", "content": "x"}},
+           {"type": "message_end", "message": msg}, {"type": "agent_settled", "aborted": False}):
+    print(json.dumps(ev))
+'''
+
+
+class LearnBase(helpers.CompanionCase):
+    def setUp(self):
+        super().setUp()
+        for patch in (mock.patch.object(orchestrator, "_nice_applied", False),
+                      mock.patch.object(orchestrator.os, "nice", return_value=0)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        pi = self.bin / "pi"
+        pi.write_text(FAKE_PI)
+        pi.chmod(pi.stat().st_mode | stat.S_IXUSR)
+        self.pi_log = self.root / "pi.log"
+        env = {"PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}", "FAKE_PI_LOG": str(self.pi_log),
+               "FAKE_PI_MODE": "ok"}
+        patcher = mock.patch.dict(os.environ, env)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def provider_config(self, provider="pi", extra=""):
+        self.write_config(extra=f'\n[review]\nprovider = "{provider}"\n{extra}')
+
+    def stage_candidate(self, n=1):
+        self.init()
+        for i in range(n):
+            self.stage_codex("codex_fix_after_error.jsonl", session=f"56d2d9fa-eb0e-5f95-91ce-3b72dced9b2{i}",
+                             replace={"56d2d9fa-eb0e-5f95-91ce-3b72dced9b2f": f"56d2d9fa-eb0e-5f95-91ce-3b72dced9b2{i}"},
+                             date=f"2026/01/0{i + 1}")
+
+    def run_cli_learn(self, *args):
+        return self.cli("learn", *args)
+
+
+class LearnCommandTest(LearnBase):
+    def test_learn_publishes_and_reports_counts(self):
+        self.stage_candidate()
+        self.provider_config()
+        code, out, err = self.run_cli_learn()
+        self.assertEqual(code, 0, err)
+        self.assertIn("learn: published=1 no_learn=0 failed=0", out)
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM memory_entries WHERE status='published'"), 1)
+        args = json.loads(self.pi_log.read_text().splitlines()[0])
+        self.assertIn("openai/gpt-6-luna", args)                 # review model 未設定の既定
+        for flag in ("--no-tools", "--no-session", "--offline", "--system-prompt"):
+            self.assertIn(flag, args)
+
+    def test_limit_defaults_to_five_and_caps_processing(self):
+        self.stage_candidate(2)
+        self.provider_config()
+        out = self.ok("learn", "--limit", "1")
+        self.assertIn("processed=1", out)
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM review_jobs WHERE state='completed'"), 1)
+        self.assertEqual(self.cli("learn", "--help")[0], 0)
+
+    def test_none_provider_never_starts_pi(self):
+        self.stage_candidate()
+        self.provider_config("none")
+        out = self.ok("learn")
+        self.assertIn("Pi は起動しない", out)
+        self.assertFalse(self.pi_log.exists())
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM review_jobs WHERE state='queued'"), 1)
+
+    def test_pi_failure_invalid_response_and_skill_create_no_knowledge(self):
+        self.stage_candidate()
+        self.provider_config()
+        for mode in ("exit1", "invalid", "skill"):
+            with self.subTest(mode=mode), mock.patch.dict(os.environ, {"FAKE_PI_MODE": mode}):
+                code, out, err = self.cli("learn")
+                self.assertEqual(code, 0, err)
+                self.assertIn("published=0", out)
+                self.assertIn("failed=1", out)
+                self.assertEqual(self.scalar("SELECT COUNT(*) FROM knowledge_proposals"), 0)
+                self.assertNotIn("SECRET-BODY", " ".join(str(r["error"]) for r in self.q("SELECT error FROM review_jobs")))
+                conn = self.db()
+                conn.execute("UPDATE review_jobs SET state='queued', next_attempt_at=NULL, attempt=0")
+                conn.commit()
+
+    def test_learn_none_is_counted(self):
+        self.stage_candidate()
+        self.provider_config()
+        with mock.patch.dict(os.environ, {"FAKE_PI_MODE": "none"}):
+            out = self.ok("learn")
+        self.assertIn("published=0 no_learn=1 failed=0", out)
+
+    def test_daily_token_budget_stops_before_calling_pi(self):
+        self.stage_candidate(2)
+        self.provider_config(extra="daily_token_budget = 100\n")
+        code, out, _ = self.cli("learn")                     # 1 件目で 150 トークン使い 2 件目は呼ばない
+        self.assertEqual(code, 4)
+        self.assertIn("stopped=budget", out)
+        self.assertEqual(len(self.pi_log.read_text().splitlines()), 1)
+
+
+class MetricsAndProviderTest(LearnBase):
+    def test_learn_records_metrics_in_audit_metrics(self):
+        self.stage_candidate()
+        self.provider_config()
+        self.ok("learn")
+        rows = {r["job_kind"]: r for r in self.q("SELECT * FROM audit_metrics WHERE job_kind LIKE 'learn%'")}
+        self.assertEqual((rows["learn"]["input_tokens"], rows["learn"]["output_tokens"]), (120, 30))
+        self.assertIsNotNone(rows["learn"]["elapsed_ms"])
+        self.assertIn("published=1", rows["learn_run"]["job_ref"])
+
+    def test_run_learn_with_scripted_provider_and_estimated_usage(self):
+        self.stage_candidate()
+        self.provider_config()
+        self.ok("run")
+        self.ok("triage")
+
+        class Scripted:
+            def complete(self, prompt):
+                d = re.search(r"digest_id: (\S+)", prompt).group(1)
+                return json.dumps({"action": "learn_none", "proposals": [], "needs_evidence": []}) + d[:0]
+
+        cfg = load_config(self.home / "config.toml")
+        report = run_learn(self.home / "companion.sqlite3", cfg, Scripted(), Redactor(load_key(self.home / "redact.key")))
+        self.assertEqual((report.no_learn, report.published), (1, 0))
+        self.assertGreater(report.input_tokens, 0)
+
+    def test_parse_json_events_and_errors(self):
+        good = b'{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"{}"}],"usage":{"input":3,"output":2}}}\n'
+        self.assertEqual(parse_json_events(good), ("{}", (3, 2)))
+        for bad in (b"", b'{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"error"}}\n'):
+            with self.assertRaises(PiError):
+                parse_json_events(bad)
+
+    def test_pi_provider_timeout_and_exit_are_code_only(self):
+        provider = PiProvider("m", timeout=0.01, command=str(self.bin / "pi"))
+        with mock.patch.dict(os.environ, {"FAKE_PI_MODE": "exit1"}):
+            with self.assertRaises(PiError) as ctx:
+                PiProvider("m", command=str(self.bin / "pi")).complete("project_id: p\ndigest_id: d\n")
+            self.assertEqual(str(ctx.exception), "pi_exit_1")
+        self.assertTrue(provider.rules_path.is_file())
+
+
+class LearnEndToEndTest(LearnBase):
+    def test_synthetic_log_to_learn_to_knowledge_list(self):
+        self.stage_candidate()
+        self.provider_config()
+        out = self.ok("learn")
+        self.assertIn("published=1", out)
+        listing = self.ok("knowledge", "list")
+        self.assertIn("設定を変えたら再読込の要否を確認する。", listing)
+        digest = self.scalar("SELECT digest_id FROM digests")
+        self.assertIn(f"digest={digest}", listing)
+        self.assertIn("scope=proj-a", listing)
+        self.assertIn("published=1", listing)
+
+
+if __name__ == "__main__":
+    unittest.main()

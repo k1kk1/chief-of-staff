@@ -32,6 +32,27 @@ PYTHONPATH=src python3 -m ai_companion run
 PYTHONPATH=src python3 -m ai_companion status
 ```
 
+## learn（会話から知識を作る）
+
+`learn` は取込・triage のあと、Pi の `openai/gpt-6-luna` に 1 件ずつ判定させ、検証を通った project の知識（memory）だけを公開します。`--limit` の既定は 5 件で、公開・学習なし・失敗の件数を表示します。`daily_token_budget` に達すると停止します（終了コード 4）。
+
+`~/.ai-companion/config.toml` の設定（`init` の既定は `none` のままで、`none` では Pi を起動しません。`pi` コマンドが必要です）。
+
+```toml
+[review]
+provider = "pi"
+
+[review.models]
+review = "openai/gpt-6-luna"   # 省略時も同じ
+```
+
+```sh
+PYTHONPATH=src python3 -m ai_companion learn --limit 5
+PYTHONPATH=src python3 -m ai_companion knowledge list   # 公開中の知識と由来の digest
+```
+
+応答時間・トークン・件数は `audit_metrics`（`learn` と `learn_run`）に記録します。Pi 1.6.0 の自動再試行は設定ファイルでしか止められず、`learn` はユーザー設定を書き換えないため止めていません（既知の問題）。
+
 開発用の統合確認は `./scripts/check.sh` です。
 
 ## 仕様書の参照順序

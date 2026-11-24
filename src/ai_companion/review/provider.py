@@ -26,7 +26,7 @@ class FakeProvider:
         return self.response
 
 
-def make_provider(name: str, *, fake_response: str | None = None) -> Provider | None:
+def make_provider(name: str, *, fake_response: str | None = None, model: str | None = None) -> Provider | None:
     """設定名から Provider を作る。none は provider を作らず、未知名は拒否する。"""
     if name == "none":
         return None
@@ -34,4 +34,7 @@ def make_provider(name: str, *, fake_response: str | None = None) -> Provider | 
         if fake_response is None:
             raise ValueError("fake provider にはテストから固定 response を渡す必要がある")
         return FakeProvider(fake_response)
-    raise ValueError("OD-04 決定前に利用できる provider は none / fake のみ")
+    if name == "pi":
+        from .pi_provider import DEFAULT_MODEL, PiProvider
+        return PiProvider(model or DEFAULT_MODEL)
+    raise ValueError("利用できる provider は none / fake / pi のみ")

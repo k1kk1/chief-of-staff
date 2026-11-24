@@ -1,6 +1,6 @@
 # AIDD-043：知識付きで Codex を始め 誤りを取り消せる
 
-- Status：READY
+- Status：IN_PROGRESS
 - Type：feature
 - 重さ：normal
 - Manager：Claude Code の親セッション
@@ -19,7 +19,7 @@
 
 ## 段階
 
-- [ ] 計画
+- [x] 計画
 - [ ] 実装
 - [ ] テスト
 - [ ] レビュー
@@ -43,6 +43,7 @@
 |---|---|---|---|
 | 2026-11-24 | 起票 → BACKLOG | Manager | 層別の旧版を利用者の操作単位へ書き直し |
 | 2026-11-24 | BACKLOG → READY | Manager | オーナー承認 042 の完了後に着手 |
+| 2026-11-24 | READY → IN_PROGRESS | Manager | 042 完了 aidd_dev_mid へ委任 |
 
 ## 完了判定
 

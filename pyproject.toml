@@ -19,4 +19,4 @@ version = { attr = "ai_companion.__version__" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-ai_companion = ["store/schema.sql"]
+ai_companion = ["store/schema.sql", "review/rules/learn/SKILL.md"]
