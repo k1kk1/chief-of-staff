@@ -27,9 +27,11 @@
 ## 作業・検証の結果
 
 - `scripts/project_knowledge_context.py`：明示指定 DB を read-only で開き project 知識と出所参照を出力
+- `scripts/project_knowledge_session.py`：同じ project 知識を Codex / Claude Code の初回プロンプトへ貼り付ける形式で出力 自動起動・自動注入は行わない
+- 独立レビュー `ctx_33df8c58f732`：BLOCKER 0件・MAJOR 0件 時間経過での自動期限切れは確定仕様ではないため初回指摘を撤回
 - 確認：`py_compile` と `--help` は実装担当が成功を報告 DB 動作は未検証
 - 独立再レビュー `ctx_1314995587de`：前回重大指摘を解消 出所参照そのものの存在・内容は独立検証しないと明示
-- 未完：Mock DB での機能確認 実セッションへの接続 根拠そのものの検証
+- 未完：Mock DB での機能確認 実セッションへの自動接続 根拠そのものの検証
 - 完成まで統合テストを実行しない 実会話・実 DB の自動読取は行っていない
 
 ## 状態の履歴
