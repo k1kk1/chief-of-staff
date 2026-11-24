@@ -103,7 +103,7 @@ c.close()
 """
             child=subprocess.run([sys.executable,"-c",reader,str(db),digest_id],cwd=ROOT,capture_output=True,text=True,timeout=30)
             if child.returncode or f"PROVENANCE_DIGEST {digest_id}" not in child.stdout or candidate not in child.stdout: raise RuntimeError("別プロセスのproject/evidence読取失敗")
-            return f"ACTUAL_MODEL_OUTPUT\n{raw}\nMODEL_INPUT_DIGEST {digest_id}\nSAVED_PROVENANCE_DIGEST {saved['digest_id']}\nMODEL_COST no charge\nHOST_SERVICE_COMMUNICATION unverified\n{child.stdout}"
+            return f"ACTUAL_MODEL_OUTPUT\n{raw}\nMODEL_INPUT_DIGEST {digest_id}\nSAVED_PROVENANCE_DIGEST {saved['digest_id']}\nMODEL_BILLING unverified\nHOST_SERVICE_COMMUNICATION unverified\n{child.stdout}"
         finally:
             if conn.in_transaction: conn.rollback()
             conn.close()
