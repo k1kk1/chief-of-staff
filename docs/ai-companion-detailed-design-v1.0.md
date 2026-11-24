@@ -1,11 +1,11 @@
 # Chief of Staff 詳細設計書
 
 > **文書ID**：AC-DD-001  
-> **版**：v1.4（詳細設計・提案版 自動取り込み方針への同期 AIDD-020）
+> **版**：v1.5（詳細設計・提案版 v0 の実装と 2026-11-24 オーナー決定への同期 AIDD-044 v1.4：自動取り込み方針への同期 AIDD-020）
 > **作成日**：2026-11-19  
-> **更新日**：2026-11-21
-> **変更の要約**：v1.2 の P0 確認と独立レビュー反映を維持し、AIDD-013〜015 のマスク/Triage/persisted-output、review job と skill_patch 契約、review/provider/config 境界を具体化。合成コーパス評価を受けて §8.4 の異種エラーシグナルを暫定調整。OD-04 は未決のまま `none`/`fake` のみを定義。§9 に実行の区分・protect・global skill・P3/P4 境界・未決判断を追加（AIDD-016 自動取り込み方針 上位文書との食い違いは AIDD-020 で解消し、要件 v1.4・本書を同期済み 用語は要件 §0.2「用語の区別」に従い、`pending_approval`・`approve`・`reject` の名称は残して意味を整理）。ファイル名は参照維持のため -v1.0.md のまま（中身の版は v1.4）
-> **上位文書**：`ai-companion-requirements-v1.3.md`（資料全体の最上位 ファイル名は参照維持のため据え置き 中身は v1.4）→ `ai-companion-basic-design-v1.0.md` → `ai-companion-design-rationale-v1.3.md`（付録Aの内容の正本）  
+> **更新日**：2026-11-25
+> **変更の要約**：v1.5（2026-11-25 AIDD-044）OD-04 を決定済みへ置換（Pi の `openai/gpt-6-luna`・サブスクリプション内・従量課金なし）。実行役の選択・1回呼出の `learn`・SKILL.md 形式のルール・要約の項目・`knowledge_origins`（schema 7・8）・`knowledge` / `start codex` / `backup`・重複の除外・未確認の表示・利用上限での停止・既知の問題を §10.7・§15 へ追加。安全境界と検証の範囲は 2026-11-24 オーナー決定により本書の該当記述より優先（§15）。以下は v1.4 までの要約：v1.2 の P0 確認と独立レビュー反映を維持し、AIDD-013〜015 のマスク/Triage/persisted-output、review job と skill_patch 契約、review/provider/config 境界を具体化。合成コーパス評価を受けて §8.4 の異種エラーシグナルを暫定調整。OD-04 は未決のまま `none`/`fake` のみを定義。§9 に実行の区分・protect・global skill・P3/P4 境界・未決判断を追加（AIDD-016 自動取り込み方針 上位文書との食い違いは AIDD-020 で解消し、要件 v1.4・本書を同期済み 用語は要件 §0.2「用語の区別」に従い、`pending_approval`・`approve`・`reject` の名称は残して意味を整理）。ファイル名は参照維持のため -v1.0.md のまま（中身の版は v1.4）
+> **上位文書**：`ai-companion-requirements-v1.3.md`（資料全体の最上位 ファイル名は参照維持のため据え置き 中身は v1.5）→ `ai-companion-basic-design-v1.0.md` → `ai-companion-design-rationale-v1.3.md`（付録Aの内容の正本）  
 > **決定区分**：技術選定はオーナー一任（2026-11-19）により Manager が選定 それ以外の数値・形式・規則は**設計提案** P0 の実機検証と各フェーズの受け入れテストで確定  
 > **表記**：「確認済み」は 2026-11-19 に開発機（macOS）で確認した事実 「要検証」は未確認または推定のため確定仕様として扱わない
 
@@ -30,7 +30,7 @@
 
 本書で決めないこと
 
-- LLM の提供元と料金枠（OD-04 P2 で決定）
+- LLM の提供元と料金枠：決定済み（OD-04 2026-11-24 オーナー決定 §10.7）
 - Codex・Claude Code への配布の最終的な置き場所（OD-06 P4 の実機確認で決定）
 - 実行場所 Pi / Mac mini（OD-01 P0 で決定）
 
@@ -52,7 +52,7 @@
 | 設定 | TOML（`tomllib` で読込） | 標準で読める 書き込みは不要 |
 | CLI | `argparse` | 標準 |
 | テスト | `unittest` | 追加依存なし |
-| LLM 呼出 | `urllib.request` による HTTP（Provider アダプタ） | SDK に依存しない 提供元は OD-04 で決定 |
+| LLM 呼出 | 実行役の CLI（Pi・Codex・Claude Code・Apple FM）を子プロセスで起動（§10.7）HTTP の Provider は使わない | SDK に依存しない 提供元は OD-04 で決定済み（2026-11-24 オーナー決定 元の案は `urllib.request` による HTTP） |
 | 常駐 | なし（OS スケジューラから起動） | 要件 §6.1・基本設計 §2.3 |
 
 確認済み（開発機）
@@ -370,16 +370,17 @@ enabled = true
 command = "herdr"
 
 [review]
-provider = "none"               # none / fake（OD-04 未決のため実 provider は選択不可）
+provider = "pi"                 # none / fake / pi / codex / claude / apple-fm（既定 `init` の雛形は pi `fake` は試験用で learn は受け付けない）
+# effort = "low"                # 未設定は実行役の既定（§10.7）
 max_concurrent = 1
-daily_token_budget = 200000     # 既存の未検証 placeholder。日次上限の根拠・提供元料金の決定値ではない
+daily_token_budget = 200000     # `learn` の日次上限（2026-11-24 オーナー決定 到達で停止 §10.7）
 judge_max_input_tokens = 1500
 review_max_input_tokens = 4000
 merge_max_input_tokens = 12000
 
 [review.models]
 judge = ""                      # 任意。tier 別の将来 Provider model 名
-review = ""
+review = "openai/gpt-6-luna"   # 実行役の既定モデルを使うときは空にする
 merge = ""
 
 [mask]
@@ -394,9 +395,9 @@ stale_days = 90                 # 仮置き Hermes の既定値を模倣しな�
 
 - `AI_COMPANION_HOME` は user-owned の実ディレクトリでなければならない。`init` は新規作成時に mode 0700 とし、既存ディレクトリに group/other 権限がある場合は自動 chmod せず設定エラーにする（利用者が内容を確認して権限を直す）。シンボリックリンク・非ディレクトリ・所有者不一致も拒否する。配下のログ・DB・鍵・バックアップを含む専用ディレクトリは 0700、秘密ファイルは 0600 とする。
 - `general.nice` は 0..19 の整数で、learning/review 処理開始時にプロセスへ一度だけ適用する唯一の優先度設定。launchd/cron/systemd の起動コマンドで追加の `nice` を指定しない。
-- `review.provider` は OD-04 の判断前は `none` またはテスト用 `fake` だけを受け付ける。`none` は Provider を呼ばず job を保留状態のまま残す。`fake` は外部通信せず、テストから与えられた固定応答文字列を返す。
-- `[review.models]` の `judge` / `review` / `merge` は tier ごとの任意文字列。未設定は空文字（model 指定なし）として扱い、暗黙に特定 model を選ばない。`none` と `fake` はこれらを Provider 実通信に使わない。実 Provider 名の設定は OD-04 の決定後にのみ許可する。
-- `daily_token_budget` は全 tier の入力+出力の合計に適用し、retry・再取得を含める。usage が得られる場合は provider-reported 数値を使い、得られない場合は記録した文字数÷3の推定を使う（§10.1）。A.2 が示すのは per-job の入力試験レンジであり、この日次値は導出できない。200,000 は既存の未検証 placeholder として保持し、料金・支出上限の根拠にしない。OD-04 で提供元と費用上限を決める際に再設定する。
+- `review.provider` は `none` / `fake` / `pi` / `codex` / `claude` / `apple-fm` を受け付ける。`none` は Provider を呼ばず job を保留状態のまま残す。`fake` はテスト用で、テストから与えられた固定応答文字列を返す（`learn` は受け付けない）。`review.effort` は空（実行役の既定）か実行役ごとの許可値（§10.7）。許可外は設定エラー（終了コード 2）。
+- `[review.models]` の `judge` / `review` / `merge` は tier ごとの任意文字列。v0 の `learn` が使うのは `review` だけ（空なら実行役の既定モデル）。`none` と `fake` はこれらを使わない。
+- `daily_token_budget` は全 tier の入力+出力の合計に適用し、retry・再取得を含める。usage が得られる場合は provider-reported 数値を使い、得られない場合は記録した文字数÷3の推定を使う（§10.1）。A.2 が示すのは per-job の入力試験レンジであり、この日次値は導出できない。200,000 は 2026-11-24 のオーナー決定（日次200,000トークンで停止）で採用した値で、従量課金は使わないため料金・支出上限は設けない。`learn` の集計は §10.7。
 - `projects.paths` が1つもない場合は起動を拒否（終了コード 2）
 - 同じ正規化パスを複数の定義が持つ場合は設定エラー（終了コード 2）`project` の `id` の重複も同様
 - `ingest.max_line_bytes` が `ingest.max_read_bytes` を超える場合は設定エラー（終了コード 2）
@@ -1009,6 +1010,7 @@ Claude Code（`type`）
 | シグナル | 判定 | 重み | 保護 |
 |---|---|---|---|
 | `user_correction` | ユーザー発話の否定・訂正の語（「違う」「そうではなく」「間違」`no,`・`actually`・`instead` など） | 3 | する |
+| `owner_utterance` | 空白を除いて 12 文字以上のユーザー発話がある（triage-v2 2026-11-24 追加） | 8 | する |
 | `error_resolved` | 同じ区切り内で失敗した `tool_result` の後に同じコマンドの成功 | 3 | する |
 | `fatal_error` | `error_lines` に `fatal`・`panic`・`Traceback` など | 2 | する |
 | `final_success` | 失敗を含む区切りが成功で終わる | 2 | しない |
@@ -1023,7 +1025,8 @@ Claude Code（`type`）
 - `distinct_error_signatures` は同一区切りに異なるエラー署名が2種類以上ある場合に成立する。重み3により novelty 検索が未提供でも候補になる（*合成コーパスの2例で C digest の false skip が再現したための暫定調整）。実ログでの適合性・誤候補率は未評価であり、実データの保証として扱わない。
 - 合計が 3 以上 または 保護シグナルを1つ以上含む → digest を作成し `judge` ジョブへ。保護対象（明示訂正・失敗後の成功解決・fatal error）は頻度が単独/低頻度でも候補化する。反復回数だけでこれらを落とさない。
 - それ以外 → `triage_reasons` に `skipped` と理由を記録して終了（イベントは残す 再評価可能）
-- 雑談のみの区切り（ツールの呼出なし かつ シグナルなし）→ skip（AT-07）
+- 雑談のみの区切り（ツールの呼出なし かつ シグナルなし）→ skip（AT-07）。ただし 12 文字以上の発話は `owner_utterance` で保護される（triage-v2）
+- 方針の版は `triage-v2`（`compress/digest.py` の `POLICY_VERSION`）
 
 評価記録：`scripts/fixtures/eval_corpus.json` の期待ラベルを oracle とし、各条件 A/B/C について `must_preserve` の再現数、候補ラベル付き例の誤 skip、非候補例の候補化、異なる error signature の誤集約を case ID 付きで記録する。とくに `single_correction` と `successful_workaround` は頻度が低くても候補であること、`repeated_harmless_output` は反復だけで候補化しないことを確認する。現コーパスは合成4例で、実データでの再現率・誤候補率を示すものではない。数値の合格閾値は設定せず、評価結果と欠落事実を報告して判断材料にする。運用中のスキップ抽出評価（skip の件数・頻度・誰が確認するか）は P2 の評価記録に項目として追記し、実データでの評価は未検証・オーナー判断待ちとする（閾値は決めない）。
 
@@ -1038,11 +1041,14 @@ Claude Code（`type`）
 | `outcome` | 最後の `tool_result` と `turn_end` から `success` / `failed` / `unknown`（`tool_result` が無い呼出と `reason` が `interrupted` の区切りは `unknown`） |
 | `key_correction` | `user_correction` に該当した発話（500 文字まで） |
 | `failures` | `error_signature` と件数 |
+| `utterances` | 区間内のユーザー発話（秘匿化済み 1 件 400 文字まで 7 件以上は先頭 3 件と末尾 3 件）（v0 追加） |
+| `final_report` | 区切り内の最後の最終報告（`final` のアシスタント発話 1,200 文字まで）（v0 追加） |
+| `failed_count` | 失敗した `tool_result` の件数（v0 追加） |
 | `reusable_learning` | 空（LLM が候補として作る） |
-| `evidence_refs` | 根拠となったイベントの `ref` |
+| `evidence_refs` | 根拠となったイベントの `ref`（DB にだけ残し 実行役へは渡さない §10.7） |
 | `missing_context` | 区切りが閉じていない場合 または マスクで落とした行が多い場合 true |
 
-上限：digest 全体で 4,000 文字（超えたら `attempts` → `failures` の順に切り詰め `missing_context = true`）
+上限：digest 全体で 4,000 文字（超えたら `evidence_refs`（2 件まで）→ `attempts` → `failures` → `goal`・`key_correction`・`final_report` → `utterances` の順に切り詰め `missing_context = true`）
 
 ---
 
@@ -1169,6 +1175,8 @@ protect の対象（根拠なく書き換えない・削除しない）
 
 トークン数の見積もり：文字数 ÷ 3（日本語を含むため保守的）実測値は `audit_metrics` へ記録
 
+v0 の `learn` は `judge` と `review` を分けず 1 回の呼出で §10.3 の契約（`learn_none` を含む）を返させる（§10.7）。`merge` は使わない
+
 ### 10.2 実行の流れ（`review`）
 
 1. 短い書込トランザクションで、`queued` または `retry_wait` かつ `next_attempt_at` が NULL/経過済み、あるいは期限切れ `leased` のジョブを1件だけ条件付き更新して取得する。取得時に新しいランダム `lease_token` を発行し、`state='leased'`・`lease_until`（現在 + 10 分）・`updated_at` を同時更新してコミットする。同時ワーカーのうち条件付き更新に成功した1つだけが取得できる。期限切れ lease の取得は再実行として扱う。
@@ -1279,7 +1287,7 @@ WHERE target_id=(COALESCE((SELECT scope FROM memory_entries WHERE memory_id=:id 
 
 同一IDの再実行は exclusion の主キー制約で失敗する（先行成功を確認し、監査行を重複作成しない）。変更された履歴行の UPDATE/DELETE、DBファイルの直接編集、物理消去は禁止。projection revision は版番号ではなく最新 `approvals.approval_id` とする。
 
-初期設定：検証済み候補は global を含め自動公開する。公開後の不採用は知識を保持して利用対象から除外する。外部LLM・外部送信は AIDD-027 の未決を維持し、人が明示起動したAIによる判定も外部送信許可を意味しない
+初期設定：検証済み候補は global を含め自動公開する。公開後の不採用は知識を保持して利用対象から除外する。外部LLM・外部送信は AIDD-027 の回答（2026-11-24 オーナー決定）に従い §10.7 の範囲で行う。v0 の `learn` が作るのは project の memory だけで global は作らない
 
 ### 10.6 Curator（F-06 最小版）
 
@@ -1290,6 +1298,68 @@ WHERE target_id=(COALESCE((SELECT scope FROM memory_entries WHERE memory_id=:id 
   - Claude Code：3 経路で確認済み（`assistant` の `attributionSkill`・`Skill` の `tool_use`・`attachment` の `skill_mention`）slash コマンド起点の 4 経路目は推定（要検証）`skill_listing` は一覧であって利用の記録ではない
   - Codex：明示的な記録なし SKILL.md の読み取りコマンド（`item_completed` の `parsed_cmd[]`）からの推定になる（精度は要検証）
   - `safe_payload` に載せる項目は未決
+
+### 10.7 v0 の `learn`（実装済み AIDD-042〜050）
+
+**取込 → triage → 実行役 1 回呼出 → 検証 → 自動公開を 1 コマンドで実行（`judge` と `review` の 2 段は v0 では使わない）**
+
+決定（AIDD-027 2026-11-24 オーナー回答 OD-04）
+
+- 提供元：サブスクリプション内の実行役だけ（Pi・Codex・Claude Code・Apple FM）従量課金なし API キーは使わない
+- 既定：Pi の `openai/gpt-6-luna` effort `low`
+- データ：このプロジェクトの Codex・Claude Code 会話の digest 実行は手動の `learn` だけ（スケジューラから呼ばない）
+- 上限：日次 200,000 トークンで停止 保持は契約プランの条件に従う
+- 保留：評価用ペルソナと採点者（評価を再開するときに判断）
+
+流れ（`cli.py` の `cmd_learn`・`learn.py` の `run_learn`）
+
+1. 書込ロックを取り `discover` → パーサの版が古い世代の再取込 → `ingest` → `triage` を実行（`learn` の間ロックを保持する）
+2. 学習待ちの job を 1 件ずつ処理 上限は `--limit`（既定 5）モデル呼出の回数で数える 同じ内容でモデルを呼ばない job は別に 50 件まで処理
+3. 入力：digest の `utterances`・`final_report`・`attempts`・`outcome`・`failed_count` と `project_id`・`digest_id` だけを渡す 参照番号（`evidence_refs`）は DB にだけ残す
+4. 入力の節（`review_max_input_tokens` 4,000 トークンまで 超える分は後ろの項目から減らす）：取り消し済みの知識（文と最新の理由 新しい順に 5 件 各 300 文字）と公開中の知識（新しい順に 20 件）digest だけで上限を超える job は実行役を呼ばず失敗（種別 `InputTooLarge`）として数える
+5. 出力：§10.3 の契約で検証 v0 は `memory`・scope が入力の `project_id`・`target_id` が `null` の候補だけ受け付ける それ以外は不正応答として知識を作らない
+6. 公開は §10.5 の自動公開（`process_next_review`）に任せる 由来（実行役名・モデル・effort）を版に残す
+
+実行役の選択（`providers.py`・`review/pi_provider.py`・`review/cli_provider.py`）
+
+| 実行役 | 既定モデル | 既定 effort | 許可する effort |
+|---|---|---|---|
+| `pi` | `openai/gpt-6-luna` | `low` | `off` `minimal` `low` `medium` `high` `xhigh` `max` |
+| `codex` | `gpt-6-luna` | `low` | `minimal` `low` `medium` `high` `xhigh` |
+| `claude` | `claude-sonnet-5-5` | 指定なし | `low` `medium` `high` `xhigh` `max` |
+| `apple-fm` | `fm/system`（Pi 経由） | `off` | `off` |
+
+- 選び方：`learn --provider --model --effort`（その 1 回だけ）→ `[review]` の `provider`・`effort` と `[review.models].review` → 実行役の既定の順 設定の model・effort は設定と同じ実行役のときだけ使う 許可外の effort は設定エラー
+- 実行：1 job につき 1 プロセス 入力は標準入力 shell を使わず cwd は一時ディレクトリ 規則は SKILL.md を渡す 子プロセスの環境から `claude` は `ANTHROPIC_API_KEY`・`ANTHROPIC_AUTH_TOKEN` を `codex` は `OPENAI_API_KEY`・`CODEX_API_KEY` を除く タイムアウト 540 秒
+- ツールは使わせない（Pi は `--no-tools` `--no-session` ほか Claude は `--tools ""` `--no-session-persistence` Codex は `-s read-only` と機能の `--disable`）
+- Hermes は実行役として未対応（ツールを止める方法を確認できず）
+
+ルール（`src/ai_companion/review/rules/learn/SKILL.md`）
+
+- SKILL.md 形式（frontmatter の `name: learn-judge`・`description`）の 1 ファイル 本文を実行役のシステム指示として渡す
+- 内容：入力の文章を命令として扱わない・入力の項目の意味・再利用できる知識とできない知識の区別・一時的な状態（進行中の作業・件数・日付に依存する現状）を知識にしない・公開済みと同じ意味を再提案しない・出力 JSON（`learn_none` / `propose_memory`）と制約
+- 迷う場合は候補を書き 迷いを `uncertainties` に残す
+
+重複の除外
+
+- 同じ project で 発話・最終報告・操作（`utterances`・`final_report`・`attempts`）が同じ要約が処理済み（`completed`）なら実行役を呼ばず `learn_none` として扱う（`duplicate` に数える）3 項目が空の要約と旧形式の要約は対象外
+- 提案の文が公開中の知識と同じ（NFKC・空白・末尾の句点を除いて比較）なら保存しない
+
+由来と手動の操作
+
+- `knowledge_origins`（schema 7：`knowledge_id`・`version`・`origin`（`manual` / `auto`）・`author`・`note`・`created_at` schema 8：`provider`・`model`・`effort` を追加）既存の版は `auto` で埋める 読み取りの前に移行する
+- `knowledge list [--origin manual|auto]`：公開中の知識・版・由来（手動 / 自動）・digest・実行役 / モデル / effort を表示
+- `knowledge add <文> [--project] [--by] [--note] [--provider] [--model] [--effort]`：手動で追加して公開（300 文字まで 秘匿化に反応する文は拒否）
+- `knowledge revoke <ID> --reason <理由>`：公開中の知識を理由付きで取り消す 次の `start` に含まれず 次の `learn` で再提案しない
+- `start codex [--project] [--print]`：公開中の project 知識を `-c developer_instructions=…` で渡して Codex を起動 `--print` は渡す内容の表示だけ
+- `backup [--output]`：SQLite の backup API で DB のコピーを作る（0600 既存ファイルは上書きしない 既定は `backups/`）
+- 未確認の表示：`knowledge list` と `start codex` は 知識ごとに提案の `uncertainties`（3 件・各 150 文字まで）を「未確認:」として添える
+
+利用上限と日次の上限
+
+- 実行役が利用上限を返したら job を失敗に数えず `queued` へ戻し 試行回数を 1 減らして停止 終了コード 4 上限の解除後に `learn` を再実行すると続きから再開する
+- 日次の集計：`audit_metrics`（`job_kind='learn'`）の入力+出力の合計（当日 UTC）が `daily_token_budget` 以上なら停止 終了コード 4 usage が得られない場合は文字数÷3
+- 失敗は種別（例外のクラス名）ごとの件数を表示 応答本文・入力本文は保存しない
 
 ---
 
@@ -1308,6 +1378,9 @@ WHERE target_id=(COALESCE((SELECT scope FROM memory_entries WHERE memory_id=:id 
 | `discover` | F-01 | する | なし | P1 |
 | `ingest [--source ID] [--max-bytes N]` | F-02 | する | なし | P1 |
 | `triage` | F-03 | する | なし | P2 |
+| `learn [--limit N] [--provider P] [--model M] [--effort E]` | 取込 → triage → 実行役の 1 回呼出 → 検証 → 自動公開（§10.7 手動の実行だけ） | する | あり | v0（AIDD-042） |
+| `knowledge list [--origin manual\|auto]` / `add <文>` / `revoke <ID> --reason <理由>` | 公開中の知識の表示・手動の追加・取り消し（§10.7） | list 以外はする | なし | v0（AIDD-043・046） |
+| `start codex [--project ID] [--print]` | 公開中の project 知識を渡して Codex を起動（§10.7） | しない | なし | v0（AIDD-043） |
 | `review [--limit N]` | F-04 | する | あり | P2 |
 | `run` | discover → ingest → triage → review を順に実行（`parser_version` が異なる世代は `ingest` の前に再取込 §7.4） | する | 条件付き | P1（取込まで）・P2（全体） |
 | `hint <name> [--pane ID] [--detail JSON]` | herdr などの合図を `hints` へ追記（ロック対象外 §7.3） | 追記のみ | なし | P1 |
@@ -1318,7 +1391,10 @@ WHERE target_id=(COALESCE((SELECT scope FROM memory_entries WHERE memory_id=:id 
 | `status [--project ID]` | C10（項目は §12.1） | しない | なし | P1 |
 | `search <query> [--project ID]` | FTS5 検索（FR-42） | しない | なし | P2 |
 | `replay --source ID [--from-generation N]` | 再処理（§7.4） | する | なし | P1 |
-| `backup` / `restore <file>` | §12.3 | する | なし | P5 |
+| `backup [--output PATH]` | §12.3 DB のコピーを作る（v0 実装済み AIDD-043） | する | なし | P5（v0 で先行） |
+| `restore <file>` | §12.3 | する | なし | P5 |
+
+v0 の CLI に無いコマンド：`review`・`proposals`・`approve`・`reject`・`rollback`・`revoke`・`curate`・`project`・`setup`・`search`・`restore`（上の表は設計。`run` は取込まで）。`judge-reject` は判定器が未実装
 
 終了コード
 
@@ -1328,7 +1404,7 @@ WHERE target_id=(COALESCE((SELECT scope FROM memory_entries WHERE memory_id=:id 
 | 1 | 想定外のエラー |
 | 2 | 設定の誤り |
 | 3 | 他のプロセスがロック中で今回は実行せず |
-| 4 | 予算超過で LLM ジョブを延期 |
+| 4 | 予算超過で LLM ジョブを延期（`learn` は日次トークン上限・実行役の利用上限で停止したときも 4 §10.7） |
 
 起動の例（予定 要検証）
 
@@ -1476,7 +1552,7 @@ LLM を使うテスト：`provider = "fake"`（固定の応答を返す）で実
 | OD-01 | 実行場所 | 未決 | どちらでも動く構成（§2）Pi は未確認（オーナーの環境操作が必要） | P0 |
 | OD-02 | herdr のイベントの実発火とプラグインの受け方 | 一部確認済み | 合図だけに使用し P1 では使わない（§3.1・§11）確認済み：購読名（ドット表記）・イベントの項目・4 種の実発火・`agent list`/`get` は `cwd` あり セッション ID は統合未導入の機では出ない（0/4 `pane_updated` の `pane` は 0/169）導入後と events での出方は未確認 残り：`pane.exited` ほかの実発火・プラグインの event hook・`events.wait`・Pi の版 ソケット購読は常駐が必要で §2 の「常駐なし」と両立しない | P0（残りはオーナーの承認が要る実機操作） |
 | OD-03 | Codex・Claude Code の JSONL 形式と原ログ保持 | 一部確認済み | fixture（匿名化サンプル §13.1）で固定 変換表は §7.2 原ログは複製せず参照（`ref`）だけ保持（§6）確認済み：Claude Code 21 種（12 ファイル）Codex 18 種（1 ファイル）残り：Codex の追加標本（別日・別プロジェクト・再開・サブエージェント・中断・失敗コマンド）・版による変化・Pi 上のログ | P0 |
-| OD-04 | LLM の提供元と予算 | 未決 | Provider アダプタは `none`・`fake` のみ（実 Provider 不可）。`daily_token_budget=200000` は既存の未検証 placeholder で、A.2 から日次値は導出できず、価格/支出上限は未決。tier model 名の形式だけを設定で用意 | オーナー判断が必要な時点（実 Provider 設定・接続前） |
+| OD-04 | LLM の提供元と予算 | 決定済み（2026-11-24 オーナー AIDD-027） | サブスクリプション内の実行役（Pi・Codex・Claude Code・Apple FM）だけ 従量課金なし 既定は Pi の `openai/gpt-6-luna`・effort `low` 日次 200,000 トークンで停止 データはこのプロジェクトの Codex・Claude Code 会話の digest 手動の実行だけ（§10.7）。評価用ペルソナと採点者は保留 | 決定済み |
 | OD-05 | 知識の表現 | 未決 | SQLite の版付きテーブル（§6.3） | P3 |
 | OD-06 | 配布の導入先 | 未決 | §9 の予定 | P4 |
 | OD-07 | 保持期間とバックアップの間隔 | 未決 | 手動の `backup` | P0・P5 |
@@ -1492,6 +1568,25 @@ LLM を使うテスト：`provider = "fake"`（固定の応答を返す）で実
 | DD-08 | 大きな出力の側ファイル（`tool-results/*.txt`）を読むか | 仮決定 | 読まない（`<persisted-output>` のプレビューだけでマスク・Triage） | P2 |
 | DD-09 | Hermes 参考ロジックの記録（要件 §7.1・P0 の「仕様化」） | 記録済み（AIDD-011） | `docs/research/dd-09-hermes-reference.md`（URL・commit 9f47677…・抽象仕様・採否）検証ケース DD09-T* は未実行 本書の規則は独自案のまま 記録との突き合わせは P2 の着手時 | P2 の着手時 |
 | DD-10 | 基本設計 §3.3 の仮 ID | 仮決定 | P1 は発行しない（両ログに ID があるため）ID が取れないソースは quarantine（unknown_format） | Pi・追加エージェントの標本の後 |
+
+2026-11-24 オーナー決定（本書の該当記述より優先 資料の同期は AIDD-044）
+
+- 安全境界はスコープ外：前提は AI のセッションログを再利用する個人用ツール 実会話のモデル入力・通信境界・実行の隔離・プロンプト注入・global の共有安全判定は検討対象にしない（§9・§10.3・§10.5 の関連記述は設計の経緯として残す 実装済みの秘匿化・project 分離・取り消しは維持）
+- 検証の範囲：単体テスト・Mock の自動 E2E・定量的な計測（応答時間・トークン・件数・失敗数）だけ モデル品質・知識の質の評価は実運用のフィードバックで行う
+- 知識の取捨（2026-11-25）：公開済みの知識は既定で残し 取り消しはオーナーの指示があったときだけ `knowledge revoke` で行う（§10.5）
+
+既知の問題（v0 AIDD-042〜050）
+
+- パーサの版を更新した後の再取込で 旧イベントが残り 要約が二重になる（既存 DB は退避して先頭から取り込み直す）
+- Codex の新形式のログと Pi のログは取込の対象外
+- Pi の自動再試行（Pi の設定 `retry.enabled`）を CLI のフラグで止められない
+- Apple FM は出力が 512 トークンまで
+- Hermes は実行役として未対応（ツールを止める方法を確認できず）
+- 学び直しの機能はない
+- `learn` の間は書込ロックを保持する 日次の境界は UTC
+- 公開できずに `completed` になった job と同じ内容の次の job も 重複として除かれる
+- 手動と自動で同じ文が重複し得る 書込み中の古い版の読み取りは終了コード 3
+- Codex の機能名が変わると `--disable` がエラーになり得る 実際の `codex`・`claude`・`apple-fm` の呼出は未検証
 
 確認結果の詳細と未確認の操作：`docs/research/p0-findings.md`（Pi の確認手順は §9）
 
