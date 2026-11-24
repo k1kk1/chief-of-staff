@@ -448,6 +448,26 @@ def cmd_start(args: argparse.Namespace) -> int:
     return EXIT_OK  # 到達しない
 
 
+def cmd_hook_context(args: argparse.Namespace) -> int:
+    """SessionStart フック：何があっても何も出さず 0 で終える（失敗の詳細も出さない）。"""
+    from . import claude_hook
+    return claude_hook.run_context()
+
+
+def cmd_hook_install(args: argparse.Namespace) -> int:
+    from . import claude_hook
+    path = claude_hook.install(args.project_dir)
+    print(f"hook install: {path}")
+    return EXIT_OK
+
+
+def cmd_hook_uninstall(args: argparse.Namespace) -> int:
+    from . import claude_hook
+    path, removed = claude_hook.uninstall(args.project_dir)
+    print(f"hook uninstall: {path}" if removed else f"hook uninstall: 自分のフックは見つからない（変更なし）: {path}")
+    return EXIT_OK
+
+
 def cmd_backup(args: argparse.Namespace) -> int:
     import sqlite3
     import time
@@ -652,6 +672,18 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--project", metavar="ID", help="project ID（省略時は cwd から決める）")
     sp.add_argument("--print", dest="print_only", action="store_true", help="渡す内容を表示して起動しない")
     sp.set_defaults(func=cmd_start)
+
+    p = sub.add_parser("hook", help="Claude Code の SessionStart フックで project 知識を渡す（install / uninstall / context）")
+    hsub = p.add_subparsers(dest="hook_action", required=True, metavar="<action>")
+    hp = hsub.add_parser("context", help="フックから呼ばれる：公開中の知識を SessionStart の JSON で出す（失敗しても何も出さない）")
+    hp.add_argument("agent", choices=("claude",))
+    hp.set_defaults(func=cmd_hook_context)
+    for name, fn, text in (("install", cmd_hook_install, "<project>/.claude/settings.local.json へフックを追加する"),
+                           ("uninstall", cmd_hook_uninstall, "自分のフックだけを外す")):
+        hp = hsub.add_parser(name, help=text)
+        hp.add_argument("agent", choices=("claude",))
+        hp.add_argument("--project-dir", metavar="PATH", help="対象のフォルダ（既定は cwd）")
+        hp.set_defaults(func=fn)
 
     p = sub.add_parser("backup", help="DB のコピーを作る（SQLite backup API 権限 0600 既存ファイルは上書きしない）")
     p.add_argument("--output", metavar="PATH", help="出力先（既定は backups/ 配下）")

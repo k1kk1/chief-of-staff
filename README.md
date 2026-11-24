@@ -94,6 +94,18 @@ ai_companion backup [--output PATH]              # DB のコピー（既定は ~
 - 渡す内容は「利用者の現在の指示とリポジトリの規則が優先する」旨と、各知識の id を含む。
 - 取り消した知識は次の `start codex` に含まれず、文と理由が同じ project の次の `learn` の入力に「再提案しない知識」として入る（新しい順に最大 5 件）。
 
+### Claude Code に自動で渡す（SessionStart フック）
+
+```sh
+ai_companion hook install claude [--project-dir PATH]     # <project>/.claude/settings.local.json へ追加（既定は cwd 許可 project の中だけ）
+ai_companion hook uninstall claude [--project-dir PATH]   # 自分のフックだけを外す
+```
+
+- 入れたあとは Claude Code を普段どおり起動するだけで、`startup` / `clear` / `compact` のたびにその project の公開中の知識（新しい順・最大9,000文字）が文脈に加わる。`resume` は保存済みの文脈が再生されるので対象外。
+- 入ったかどうかは Claude Code の `/hooks` で確認できる。設定ファイルには端末固有の絶対パスが入るので `.gitignore` 済み。
+- DB なし・知識 0 件・許可 project の外・古い schema・例外のときは何も出さずに終わる（DB の移行・書込み・ロックはしない）。
+- 外すときは `hook uninstall claude`。誤った知識は `knowledge revoke` で取り消せば次の起動から入らない。
+
 開発用の統合確認は `./scripts/check.sh` です。
 
 ## 仕様書の参照順序
