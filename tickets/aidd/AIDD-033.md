@@ -1,6 +1,6 @@
 # AIDD-033：第一目標の Mac 動作・負荷・安全確認
 
-- Status：BLOCKED
+- Status：BACKLOG
 - Type：research
 - 重さ：normal
 - Manager：親セッション
@@ -38,6 +38,7 @@ Pi 実機と第三者 AI による詳細評価は後段。
 | 2026-11-22 | BACKLOG → READY → IN_PROGRESS | Manager | Hermes 指示により AIDD-030・024 未達を明示し、利用可能な経路に限定して先行確認 |
 | 2026-11-22 | IN_PROGRESS → IN_REVIEW | Manager | 部分経路60試験と単発測定を記録。独立レビュー待ち |
 | 2026-11-22 | IN_REVIEW → BLOCKED | Manager | 部分確認の独立レビュー重大指摘0件。一連経路と通信不存在の確認は未実施、AIDD-030・024 依存 |
+| 2026-11-24 | BLOCKED → BACKLOG | Manager | 安全境界をスコープ外とするオーナー決定 通信監視と global の条件を除外 v0 の後に再検討 |
 
 ## 完了判定
 

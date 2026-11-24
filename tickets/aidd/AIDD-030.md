@@ -1,6 +1,6 @@
 # AIDD-030：知識の自動反映と直接 SQL による不採用
 
-- Status：BLOCKED
+- Status：取り下げ
 - Type：feature
 - 重さ：normal
 - Manager：親セッション
@@ -56,6 +56,7 @@
 | 2026-11-22 | IN_PROGRESS → IN_REVIEW | Manager | 直接 SQL 手順と一時 DB 試験を追加。実判定器は安全な positive 根拠が未確定 |
 | 2026-11-22 | IN_REVIEW → WAITING_DIRECTOR | Manager | 独立レビュー MAJOR 1件：global 実判定器未実装。信頼できる positive 根拠の供給元を判断できず Hermes に具体案を提示 |
 | 2026-11-22 | WAITING_DIRECTOR → BLOCKED | Manager | Hermes が安全な事実源の確認まで隔離を維持し、構造化 fact と来歴を AIDD-034 へ分割すると回答 |
+| 2026-11-24 | BLOCKED → 取り下げ | Manager | 安全境界をスコープ外とするオーナー決定 global は v0 で扱わない |
 
 ## 質問
 

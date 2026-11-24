@@ -1,6 +1,6 @@
 # AIDD-024：自動知識の配布物生成と新規セッション読込
 
-- Status：BLOCKED
+- Status：BACKLOG
 - 第一目標の優先順：AIDD-023 の正本・訂正契約が利用可能になった後、一時環境で新規セッション読込まで確認する。詳細は `docs/aidd/aidd-032-roadmap.md`。
 - 統合メモ（2026-11-21）：別セッションの評価ブランチでは AIDD-015。重複なし
 - Type：feature
@@ -60,6 +60,7 @@
 | 2026-11-22 | IN_PROGRESS → IN_REVIEW | Manager | Codex 参照行と一時読込試験を追加し対象3試験成功。第2周再レビュー待ち |
 | 2026-11-22 | IN_REVIEW → IN_PROGRESS | Manager | 第2周再レビューで global 依存の MAJOR 1件が残存。統合確認502件中1件が新モジュール import 状態により失敗 |
 | 2026-11-22 | IN_PROGRESS → BLOCKED | Manager | テスト間汚染を修正し全502件成功。global 判定・配布は AIDD-030 待ち、実セッション読込は未検証 |
+| 2026-11-24 | BLOCKED → BACKLOG | Manager | 安全境界をスコープ外とするオーナー決定 project 部分は実装済み global 配布は v0 の後に再検討 |
 
 ## 完了判定
 

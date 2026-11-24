@@ -1,6 +1,6 @@
 # AIDD-034：global 適格性の構造化候補と来歴
 
-- Status：BLOCKED
+- Status：取り下げ
 - Type：research
 - 重さ：normal
 - Manager：親セッション
@@ -134,6 +134,7 @@
 | 2026-11-22 | BLOCKED → IN_PROGRESS | Manager | 再開指示を受け固定入力と具体的命題の候補を探索 |
 | 2026-11-22 | IN_PROGRESS → IN_REVIEW | Manager | 固定入力候補の比較を受領 独立レビュー待ち |
 | 2026-11-22 | IN_REVIEW → BLOCKED | Manager | 独立レビュー指摘0件 候補の開示根拠と独立性は未成立 |
+| 2026-11-24 | BLOCKED → 取り下げ | Manager | 安全境界をスコープ外とするオーナー決定 |
 
 ## 完了判定
 

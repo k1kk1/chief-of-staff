@@ -1,6 +1,6 @@
 # AIDD-029：承認済みLLM Provider接続と外部通信ガード
 
-- Status：BACKLOG
+- Status：取り下げ
 - 統合メモ（2026-11-21）：別セッションの評価ブランチでは AIDD-020。AIDD-015（review provider 境界）の上に実装する
 - Type：feature
 - 重さ：normal
@@ -46,6 +46,7 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-21 | 起票 → BACKLOG | Manager | AIDD-026に実Provider接続の依存が必要とのレビュー |
+| 2026-11-24 | BACKLOG → 取り下げ | Manager | AIDD-042 へ置き換え |
 
 ## 完了判定
 

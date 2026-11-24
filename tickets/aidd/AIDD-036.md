@@ -1,6 +1,6 @@
 # AIDD-036：Mac の会話データから知識化する経路
 
-- Status：REPLAN
+- Status：取り下げ
 - Type：feature
 - 重さ：normal
 - Manager：Pi Manager
@@ -180,6 +180,7 @@
 | 2026-11-24 | IN_REVIEW → REPLAN | Manager | 2周後も start timeout と遅延成功の競合に重大指摘 実 VM 起動を保留 |
 
 | 2026-11-24 | REPLAN → IN_PROGRESS → IN_REVIEW → IN_PROGRESS → IN_REVIEW → IN_PROGRESS → REPLAN | Manager | 合成回帰と独立レビュー後、起動前拒否を維持。実起動の安全監督は未成立 |
+| 2026-11-24 | REPLAN → 取り下げ | Manager | 安全境界をスコープ外とするオーナー決定 実会話の知識化は AIDD-042〜044 で実施 VM の試作と記録は残置 |
 
 ## 完了判定
 
