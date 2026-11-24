@@ -1,6 +1,6 @@
 # AIDD-036：Mac の会話データから知識化する経路
 
-- Status：WAITING_DIRECTOR
+- Status：REPLAN
 - Type：feature
 - 重さ：normal
 - Manager：Pi Manager
@@ -44,7 +44,16 @@
 - 公式イメージ取得 `ctx_23c09320f236`：1回の実行で終了コード0。HEAD・GET の Content-Length と保存サイズは 25,595,954,706 bytes で一致。保存先 `~/Library/Application Support/ChiefOfStaff/OfflineVM/db9fd439-2f18-43a2-b8c7-0f4134f2ee84/restore.ipsw`。Manager がユーザー所有・ファイル0600・親0700・保存サイズを再確認。
 - 取得時ローカル SHA-256：`233e85a09887579d47d0b195e7db72be7f204261059c6946f719acf6b300814f`。再利用時の同一性照合用。Apple 署名・公表チェックサムとの照合は未検証。
 - 統合確認：`1ef6e80` のクリーンな一時複製にインストーラ差分を追加して `./scripts/check.sh` を実行。593件中590件成功・2件 skip・1件失敗。`test_schema_version_and_tables_after_init` の期待値5と実値6の不一致は差分なしの `1ef6e80` でも再現。既存の未コミット差分には手を加えず統合ゲート未達。
-- 実行ゲート：公式 restore image の取得はオーナー承認済み。管理者認証・課金・既存環境変更は別途承認。安全境界成立までは実会話・実 DB のモデル・VM 入力禁止、global 隔離を継続。
+- 合成検証用 VM のインストール `ctx_a227153bf473`：終了コード0。公式 IPSW の保存サイズ・権限・SHA-256 一致、専用 bundle の完了 marker 確認。保存先 `~/Library/Application Support/ChiefOfStaff/OfflineVM/install-98362b63-b38f-47c2-ab07-40d78eebf1ca.bundle`。NIC・共有・socket・USB は構成上なし。ホスト OS サービス・ゲストの通信、通常起動、Foundation Models は未検証。
+- 専用 VM 起動経路 `ctx_364d46b4d5b9`：保存済み構成の復元と合成 self-test、対象 unittest 3件・Swift ビルド成功の報告を受領。通常起動は未実施で独立レビュー待ち。
+- 起動経路初回レビュー `ctx_99645c01d280`：BLOCKER 0件・MAJOR 1件。OS setup・認証・規約同意等が必要な場合の停止条件が文書に不足。修正と再レビューまで起動不可。
+- 起動経路の停止条件修正 `ctx_f84c7ae99b1d`：認証・規約・課金等の停止条件を文書に追加。初回 setup を事前判定できない場合も停止。独立再レビュー待ち。
+- 起動の限定再評価 `ctx_1c873b1e825c`：BLOCKER 0件・MAJOR 1件。起動後に制限時間と明示停止がなく画面も確認できない。自動同意・入力は確認されず。無操作の初回起動を行う前に停止処理の修正と独立レビューが必要。
+- 限定起動の修正 `ctx_5e007fa2d6bb`：start と stop の期限・停止確認を追加。合成 failure injection、対象 unittest 4件・Swift ビルド・self-test の成功報告を受領。実 VM の起動・停止は未検証。
+- 限定起動の第2周再レビュー `ctx_390f793d3889`：BLOCKER 0件・MAJOR 1件。start の timeout 後に遅延成功する場合の停止確認が不十分。実 VM 起動は禁止。修正上限に達したため lifecycle の安全な制御方式を再計画。
+- lifecycle 再計画調査 `ctx_25bc5a7a3bf8`：SDK は Starting 状態の stop を保証せず、callback の取消・永久未完了時の強制終了も明記しない。期限後の遅延成功を追跡する合成状態機械を試作したが、再レビュー2周後も `running → stop-success:1 → running → stopped:1` で古い停止証拠を誤認する MAJOR 1件が残存。実 VM 未接続・実行禁止。試作5ファイルは未コミットで保護。
+- 次の方針：修正上限に達したため合成状態機械を再計画。終了条件を簡素化するか、専用 VM に障害が生じた場合の回復条件を明確化し、別単位で独立レビューする。実 VM の起動・モデル検証・通信遮断は未実施。
+- 実行ゲート：公式 restore image の取得はオーナー承認済み。合成専用 VM インストールは完了。管理者認証・課金・既存環境変更は別途承認。安全境界成立までは実会話・実 DB のモデル・VM 入力禁止、global 隔離を継続。
 
 - オーナーの Apple FM 有効化後、公開 API による合成生成と合成候補保存が成功。対象10試験成功、独立レビュー重大指摘0件。記録：`docs/research/apple-fm-enabled-check.md`。
 - OS サービスの通信と仮想環境の実効性は未検証。実会話をモデルに渡しておらず、知識化と効果検証は未実施。
@@ -108,7 +117,7 @@
 - 背景：NIC を付けなくてもホスト OS サービスの通信有無は未確認。外部経路を残した試験は不可。切断中は Orca へのオンライン連絡も途切れるため、切断前に手順を渡しローカルで実施する必要がある
 - 選択肢案：はい（推奨：Wi-Fi・Ethernet・テザリング等をすべて切断できる場合に限り実施し終了後に復帰）；いいえ（インストールを保留）
 - 実行条件：専用新規領域と公式 IPSW のみ。実会話・実 DB を使わない。通常ゲスト起動は対象外。全外部経路の遮断を確認できない場合や通信・管理者認証・同意・課金を要求された場合は停止。試験中の外部経路遮断は再接続後の無通信を保証しない
-- 回答：未取得。公式イメージ取得とローカルハッシュ計算は完了
+- 回答：2026-11-24 オーナーは VM 内の通信無効化を優先し本当に必要なテストだけを指示。ホストの全通信遮断は合成専用インストールの前提としない。実会話・実 DB の投入前にはホスト OS サービスを含む安全境界の検証が必要。
 
 ## 状態の履歴
 
@@ -153,6 +162,13 @@
 | 2026-11-24 | IN_PROGRESS → IN_REVIEW | Manager | インストール完了マーカーの修正を受領 |
 | 2026-11-24 | IN_REVIEW → IN_PROGRESS | Manager | 最終再レビュー重大指摘0件 ホスト通信隔離の調査へ |
 | 2026-11-24 | IN_PROGRESS → WAITING_DIRECTOR | Manager | ホスト全体の通信遮断は未成立 オーナー操作による一時切断を確認 公式イメージ取得は継続 |
+| 2026-11-24 | WAITING_DIRECTOR → IN_PROGRESS | Manager | オーナー指示で合成専用の必要最小限試験へ変更 ホスト全体の切断は実データ投入の前提検証から分離 |
+| 2026-11-24 | IN_PROGRESS → IN_REVIEW | Manager | 専用 VM の起動経路を受領 実行前の独立レビューへ |
+| 2026-11-24 | IN_REVIEW → IN_PROGRESS | Manager | 起動時の認証・規約等の停止条件に重大指摘1件 |
+| 2026-11-24 | IN_PROGRESS → IN_REVIEW | Manager | 起動時の停止条件修正を受領 |
+| 2026-11-24 | IN_REVIEW → IN_PROGRESS | Manager | 限定初回起動の再評価で時間制限と停止処理に重大指摘1件 |
+| 2026-11-24 | IN_PROGRESS → IN_REVIEW | Manager | 限定起動の時間制限・停止処理修正を受領 |
+| 2026-11-24 | IN_REVIEW → REPLAN | Manager | 2周後も start timeout と遅延成功の競合に重大指摘 実 VM 起動を保留 |
 
 ## 完了判定
 
