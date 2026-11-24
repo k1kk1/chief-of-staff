@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import helpers  # noqa: F401
 from ai_companion.project_projection import publish
@@ -24,6 +25,7 @@ class ProjectProjectionTest(unittest.TestCase):
         self.conn.execute("INSERT INTO projects VALUES('project-b','[]','project','now')")
         self.conn.execute("INSERT INTO memory_entries VALUES('a',1,'project-a','Synthetic A','published','now')")
         self.conn.execute("INSERT INTO memory_entries VALUES('b',1,'project-b','Synthetic B','published','now')")
+        self.conn.execute("INSERT INTO memory_entries VALUES('g',1,'global','Synthetic global','published','now')")
         self.root = base / "managed"
         self.root.mkdir()
 
@@ -34,6 +36,7 @@ class ProjectProjectionTest(unittest.TestCase):
                                 env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")})
         self.assertIn("Synthetic A", result.stdout)
         self.assertNotIn("Synthetic B", result.stdout)
+        self.assertNotIn("Synthetic global", result.stdout)
         self.conn.execute("UPDATE memory_entries SET status='revoked' WHERE memory_id='a'")
         publish(self.conn, "project-a", self.root)
         self.assertNotIn("Synthetic A", current.joinpath("CONTEXT.md").read_text())
@@ -61,6 +64,16 @@ class ProjectProjectionTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "symlinks are not allowed"):
             publish(self.conn, "project-a", self.root)
         self.assertEqual(os.readlink(current), old_link)
+
+    def test_current_replace_failure_preserves_old_current(self):
+        current = publish(self.conn, "project-a", self.root)
+        old_link = os.readlink(current)
+        self.conn.execute("UPDATE memory_entries SET statement='Synthetic A updated' WHERE memory_id='a'")
+        with patch("ai_companion.project_projection.os.replace", side_effect=OSError("synthetic replace failure")):
+            with self.assertRaisesRegex(OSError, "synthetic replace failure"):
+                publish(self.conn, "project-a", self.root)
+        self.assertEqual(os.readlink(current), old_link)
+        self.assertIn("Synthetic A", current.joinpath("CONTEXT.md").read_text())
 
     def test_failed_generation_preserves_old_current(self):
         current = publish(self.conn, "project-a", self.root)

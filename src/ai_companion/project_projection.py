@@ -76,8 +76,16 @@ def publish(conn: sqlite3.Connection, project_id: str, management_root: str | Pa
             destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             with destination.open("xb") as stream:
                 stream.write(data)
-        os.replace(stage, target)
+        # Exclusive mkdir reserves the version name; unlike replacing a directory,
+        # it cannot overwrite a concurrently installed release.
+        target.mkdir(mode=0o700)
         installed = True
+        try:
+            for child in stage.iterdir():
+                os.rename(child, target / child.name)
+        finally:
+            if stage.exists():
+                shutil.rmtree(stage)
         temporary_link = base / f".current-{os.getpid()}-{next(tempfile._get_candidate_names())}"
         os.symlink(f"releases/{version}", temporary_link)
         try:
