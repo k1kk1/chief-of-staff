@@ -70,6 +70,36 @@ def build_input(digest_id: str, project_id: str, safe_digest: str) -> str:
     return f"project_id: {project_id}\ndigest_id: {digest_id}\ndigest:\n{safe_digest}\n"
 
 
+REVOKED_MAX_ITEMS = 5
+REVOKED_MAX_CHARS = 300
+
+
+def _flat(text: object) -> str:
+    return " ".join(str(text or "").split())[:REVOKED_MAX_CHARS]
+
+
+def revoked_section(conn, project_id: str, base: str, max_input_tokens: int) -> str:
+    """取り消し済みの知識（文と最新の理由）を新しい順に最大5件 入力へ加える節。
+
+    digest を優先し 上限（max_input_tokens）を超える分は後ろの項目から減らす。
+    """
+    rows = conn.execute(
+        """SELECT m.statement, a.note FROM approvals a JOIN memory_entries m ON m.memory_id=a.knowledge_id
+           WHERE a.action='revoke' AND m.scope=? AND m.status='revoked'
+             AND m.version=(SELECT MAX(version) FROM memory_entries WHERE memory_id=m.memory_id)
+             AND a.approval_id=(SELECT MAX(approval_id) FROM approvals WHERE knowledge_id=m.memory_id AND action='revoke')
+           ORDER BY a.approval_id DESC LIMIT ?""", (project_id, REVOKED_MAX_ITEMS)).fetchall()
+    header = "\nrevoked_knowledge: 利用者が誤りとして取り消した知識 同じ内容を再び提案しない\n"
+    text = base
+    for index, row in enumerate(rows):
+        item = f"- statement: {_flat(row['statement'])}\n  reason: {_flat(row['note'])}\n"
+        candidate = text + (header if index == 0 else "") + item
+        if estimate_tokens(candidate) > max_input_tokens:
+            break
+        text = candidate
+    return text
+
+
 def tokens_used_today(conn) -> int:
     row = conn.execute(
         """SELECT COALESCE(SUM(COALESCE(input_tokens,0)+COALESCE(output_tokens,0)),0) FROM audit_metrics
@@ -96,11 +126,12 @@ def run_learn(db_path: Path | str, cfg: Config, provider: Provider, redactor, *,
         with closing(connect(db_path, create=False)) as conn:
             row = conn.execute("SELECT project_id, safe_digest FROM digests WHERE digest_id=?",
                                (job.digest_id,)).fetchone()
-        if row is None or not row["project_id"]:
-            raise ValueError("digest が無いか project が未解決")
-        text = build_input(job.digest_id, row["project_id"], row["safe_digest"])
-        if estimate_tokens(text) > max_input:
-            raise InputTooLarge()
+            if row is None or not row["project_id"]:
+                raise ValueError("digest が無いか project が未解決")
+            text = build_input(job.digest_id, row["project_id"], row["safe_digest"])
+            if estimate_tokens(text) > max_input:
+                raise InputTooLarge()
+            text = revoked_section(conn, row["project_id"], text, max_input)
         ctx.update(digest_id=job.digest_id, project_id=row["project_id"], text=text)
         return text
 

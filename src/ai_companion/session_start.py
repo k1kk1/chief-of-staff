@@ -1,0 +1,71 @@
+"""start codex：公開中の project 知識を Codex の developer_instructions として渡す（AIDD-043）。
+
+利用者の設定・AGENTS.md・CLAUDE.md・~/.codex は書き換えない。-c は起動中の 1 回限りの上書き。
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+
+from .config import Config, ConfigError
+
+KEY = "developer_instructions"
+
+
+def resolve_project(cfg: Config, project: str | None, cwd: str) -> str:
+    """--project があれば許可 project に含まれることを確かめ 無ければ cwd から決める。"""
+    if project:
+        if project not in cfg.project_ids():
+            raise ConfigError(f"許可 project に無い: {project}")
+        return project
+    hit = cfg.resolve_project(cwd)
+    if hit is None:
+        raise ConfigError("cwd から project を決められない（--project を指定するか config の paths を確認する）")
+    return hit[0].id
+
+
+def published_items(conn: sqlite3.Connection, project_id: str) -> list[tuple[str, str, str]]:
+    """(種別, id, 文または名前)。公開中・tombstone / exclusion 無しの project 知識だけ（distribute.generate と同じ条件）。"""
+    items: list[tuple[str, str, str]] = []
+    for row in conn.execute(
+            """SELECT m.memory_id AS id, m.statement AS text FROM memory_entries m
+               WHERE m.scope=? AND m.status='published'
+                 AND NOT EXISTS (SELECT 1 FROM knowledge_tombstones t WHERE t.knowledge_id=m.memory_id)
+                 AND NOT EXISTS (SELECT 1 FROM knowledge_exclusions e WHERE e.knowledge_id=m.memory_id)
+               ORDER BY m.memory_id""", (project_id,)):
+        items.append(("memory", row["id"], row["text"]))
+    for row in conn.execute(
+            """SELECT s.skill_id AS id, s.name AS text FROM skills s
+               JOIN skill_versions v ON v.skill_id=s.skill_id AND v.status='published'
+               WHERE s.scope=?
+                 AND NOT EXISTS (SELECT 1 FROM knowledge_tombstones t WHERE t.knowledge_id=s.skill_id)
+                 AND NOT EXISTS (SELECT 1 FROM knowledge_exclusions e WHERE e.knowledge_id=s.skill_id)
+               ORDER BY s.skill_id""", (project_id,)):
+        items.append(("skill", row["id"], row["text"]))
+    return items
+
+
+def build_instructions(project_id: str, items: list[tuple[str, str, str]]) -> str:
+    lines = [
+        f"以下は project「{project_id}」で公開中の知識（過去の作業から学習したもの）。",
+        "利用者の現在の指示とリポジトリの規則を常に優先する。",
+        "誤りがあれば利用者が `ai_companion knowledge revoke <id> --reason <理由>` で取り消せる。",
+        "",
+    ]
+    for kind, kid, text in items:
+        lines.append(f"- [{kind} {kid}] " + " ".join(str(text).split()))
+    return "\n".join(lines) + "\n"
+
+
+def toml_string(text: str) -> str:
+    """TOML の基本文字列へ。json.dumps は制御文字を \\uXXXX にするので足りないのは DEL だけ。"""
+    safe = text.encode("utf-8", "replace").decode("utf-8")
+    return json.dumps(safe, ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
+def codex_argv(instructions: str | None, extra: list[str]) -> list[str]:
+    argv = ["codex"]
+    if instructions:
+        argv += ["-c", f"{KEY}={toml_string(instructions)}"]
+    return argv + list(extra)

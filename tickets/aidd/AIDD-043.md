@@ -1,6 +1,6 @@
 # AIDD-043：知識付きで Codex を始め 誤りを取り消せる
 
-- Status：IN_PROGRESS
+- Status：DONE
 - Type：feature
 - 重さ：normal
 - Manager：Claude Code の親セッション
@@ -20,17 +20,23 @@
 ## 段階
 
 - [x] 計画
-- [ ] 実装
-- [ ] テスト
-- [ ] レビュー
-- [ ] バージョン更新
-- [ ] 統合確認
-- [ ] 届ける
-- [ ] 動作確認
+- [x] 実装
+- [x] テスト
+- [x] レビュー
+- [x] バージョン更新（0.3.0）
+- [x] 統合確認
+- [x] 届ける
+- [x] 動作確認（偽の `pi`・`codex` を使う自動 E2E）
 
 ## 作業・検証の結果
 
-未着手
+- 実装：`src/ai_companion/session_start.py`・`cli.py` の `start codex`・`knowledge revoke`・`backup`・`learn.py` の取り消し理由の入力
+- テスト：対象69件成功 全件 `./scripts/check.sh` 678件成功（2件 skip 未追跡の `tests/test_mac_private_triage.py` を含む作業ツリー）
+- Codex への渡し方：`codex -c developer_instructions=… debug prompt-input`（モデル呼出なし）で developer メッセージに入ることを確認
+- 初回手順：一時 HOME で init → 設定 → `start codex --print`・`knowledge list`・`backup` が成功（知識0件）
+- README：v0 は Codex の会話だけのため `[sources.claude_code]` の無効化を手順に追加
+- レビュー：BLOCKER 0件・MAJOR 0件・MINOR 2件（全件テスト後の README 1行は未レビュー）
+- 未検証：実際の Pi・モデルの呼出と対話の Codex（ユーザーの初回利用で確認）
 
 ## 独立レビューと修正の履歴
 
@@ -44,7 +50,9 @@
 | 2026-11-24 | 起票 → BACKLOG | Manager | 層別の旧版を利用者の操作単位へ書き直し |
 | 2026-11-24 | BACKLOG → READY | Manager | オーナー承認 042 の完了後に着手 |
 | 2026-11-24 | READY → IN_PROGRESS | Manager | 042 完了 aidd_dev_mid へ委任 |
+| 2026-11-24 | IN_PROGRESS → IN_REVIEW | Manager | 実装返却 対象69件成功 |
+| 2026-11-24 | IN_REVIEW → DONE | Manager | 独立レビュー BLOCKER・MAJOR 0件 全件678件成功 |
 
 ## 完了判定
 
-未完了
+受け入れ条件3つを対象テスト・自動 E2E・レビューで確認 実機の Pi と対話の Codex は未検証

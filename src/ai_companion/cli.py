@@ -14,6 +14,7 @@ import os
 import secrets
 import sys
 import traceback
+from pathlib import Path
 from typing import Callable
 
 from . import __version__
@@ -315,6 +316,92 @@ def cmd_knowledge_list(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_knowledge_revoke(args: argparse.Namespace) -> int:
+    from .store.knowledge import revoke
+    reason = " ".join(args.reason.split())
+    if not reason:
+        raise ConfigError("--reason は空にできない")
+    paths = resolve_paths()
+    _require_home(paths)
+    redactor = _redactor(paths)
+    reason = redactor.redact_text(reason)[0]
+    with WriterLock(paths.lock):
+        conn = _open_db(paths)
+        try:
+            exists = conn.execute("SELECT 1 FROM memory_entries WHERE memory_id=? UNION ALL SELECT 1 FROM skill_versions WHERE skill_id=?",
+                                  (args.knowledge_id, args.knowledge_id)).fetchone()
+            if exists is None:
+                raise ConfigError(f"存在しない id: {args.knowledge_id}")
+            live = conn.execute("SELECT 1 FROM memory_entries WHERE memory_id=? AND status='published' UNION ALL SELECT 1 FROM skill_versions WHERE skill_id=? AND status='published'",
+                                (args.knowledge_id, args.knowledge_id)).fetchone()
+            if live is None:
+                raise ConfigError(f"公開中でない（取り消し済みなど）: {args.knowledge_id}")
+            revoke(conn, args.knowledge_id, actor="owner", reason=reason)
+        finally:
+            conn.close()
+    print(f"knowledge revoke: id={args.knowledge_id}")
+    return EXIT_OK
+
+
+def cmd_start(args: argparse.Namespace) -> int:
+    """公開中の project 知識を渡して Codex を起動する。DB を閉じ ロックを持たない状態で exec する。"""
+    from . import session_start as ss
+    paths = resolve_paths()
+    _require_home(paths)
+    cfg = load_config(paths.config)
+    project_id = ss.resolve_project(cfg, args.project, os.getcwd())
+    conn = _open_db(paths, query_only=True)
+    try:
+        items = ss.published_items(conn, project_id)
+    finally:
+        conn.close()
+    instructions = ss.build_instructions(project_id, items) if items else None
+    if args.print_only:
+        print(instructions if instructions else f"（project {project_id} の公開中の知識は 0 件 渡す内容なし）")
+        return EXIT_OK
+    argv = ss.codex_argv(instructions, getattr(args, "passthrough", []))
+    sys.stdout.flush()
+    try:
+        os.execvp(argv[0], argv)
+    except OSError as exc:
+        raise ConfigError(f"codex を起動できない: {exc.strerror}") from None
+    return EXIT_OK  # 到達しない
+
+
+def cmd_backup(args: argparse.Namespace) -> int:
+    import sqlite3
+    import time
+    paths = resolve_paths()
+    _require_home(paths)
+    conn = _open_db(paths, query_only=True)
+    try:
+        if args.output:
+            dest = Path(args.output).expanduser()
+        else:
+            if not paths.backups.exists():
+                paths.backups.mkdir(mode=0o700)
+            dest = paths.backups / time.strftime("companion-%Y%m%dT%H%M%SZ.sqlite3", time.gmtime())
+        if not dest.parent.is_dir():
+            raise ConfigError(f"出力先のディレクトリが無い: {dest.parent}")
+        try:
+            os.close(os.open(dest, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        except FileExistsError:
+            raise ConfigError(f"既に存在する（上書きしない）: {dest}") from None
+        out = sqlite3.connect(str(dest))
+        try:
+            conn.backup(out)
+        except BaseException:
+            out.close()
+            dest.unlink(missing_ok=True)
+            raise
+        out.close()
+        os.chmod(dest, 0o600)
+    finally:
+        conn.close()
+    print(f"backup: path={dest} bytes={dest.stat().st_size}")
+    return EXIT_OK
+
+
 # Provider は未承認・未実装。テストでのみ差し替え、製品実行時は常に未設定。
 REJECT_JUDGE_FACTORY = None
 
@@ -460,6 +547,22 @@ def build_parser() -> argparse.ArgumentParser:
     kp = ksub.add_parser("list", help="公開中の知識と由来の digest を表示する")
     kp.set_defaults(func=cmd_knowledge_list)
 
+    kp = ksub.add_parser("revoke", help="公開中の知識を理由付きで取り消す（次の start に含まれず 次の learn で再提案しない）")
+    kp.add_argument("knowledge_id", metavar="ID", help="知識 ID（knowledge list で確認）")
+    kp.add_argument("--reason", required=True, metavar="理由", help="取り消す理由")
+    kp.set_defaults(func=cmd_knowledge_revoke)
+
+    p = sub.add_parser("start", help="公開中の project 知識を渡してエージェントを起動する（-- の後ろは codex へそのまま渡す）")
+    ssub = p.add_subparsers(dest="start_agent", required=True, metavar="<agent>")
+    sp = ssub.add_parser("codex", help="Codex を起動する")
+    sp.add_argument("--project", metavar="ID", help="project ID（省略時は cwd から決める）")
+    sp.add_argument("--print", dest="print_only", action="store_true", help="渡す内容を表示して起動しない")
+    sp.set_defaults(func=cmd_start)
+
+    p = sub.add_parser("backup", help="DB のコピーを作る（SQLite backup API 権限 0600 既存ファイルは上書きしない）")
+    p.add_argument("--output", metavar="PATH", help="出力先（既定は backups/ 配下）")
+    p.set_defaults(func=cmd_backup)
+
     p = sub.add_parser("hint", help="herdr などの合図を hints へ追記する（ロックを取らない）")
     p.add_argument("name", help="購読名（ドット表記 例 pane.agent_status_changed）")
     p.add_argument("--pane", metavar="ID", help="ペイン ID")
@@ -483,7 +586,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
+    argv = list(sys.argv[1:] if argv is None else argv)
+    passthrough: list[str] = []
+    if "--" in argv:
+        index = argv.index("--")
+        argv, passthrough = argv[:index], argv[index + 1:]
     args = parser.parse_args(argv)
+    args.passthrough = passthrough
     func: Callable[[argparse.Namespace], int] = args.func
     try:
         return func(args)

@@ -53,6 +53,29 @@ PYTHONPATH=src python3 -m ai_companion knowledge list   # 公開中の知識と�
 
 応答時間・トークン・件数は `audit_metrics`（`learn` と `learn_run`）に記録します。Pi 1.6.0 の自動再試行は設定ファイルでしか止められず、`learn` はユーザー設定を書き換えないため止めていません（既知の問題）。
 
+## はじめての利用
+
+`ai_companion` は `PYTHONPATH=src python3 -m ai_companion` の略です。
+
+1. `init`：`~/.ai-companion/` に DB・`config.toml`・`redact.key` を作る。
+2. `config.toml` を編集する：`[[projects]]` の `id` と `paths` を実際の project に合わせ、`[sources.claude_code]` を `enabled = false` にし（v0 は Codex の会話だけ）、`[review]` に `provider = "pi"` を書く（上の設定例）。
+3. `learn`：取込・triage のあと Pi で知識を作る。
+4. `knowledge list`：公開された知識と id を確認する。
+5. `start codex`：その project の知識を渡して Codex を起動する。
+6. 誤りがあれば `knowledge revoke <id> --reason <理由>` で取り消す。
+
+```sh
+ai_companion start codex                         # cwd が config の paths 内にある project の知識を渡す
+ai_companion start codex --project my-project -- --model gpt-x   # -- の後ろは codex へそのまま渡す
+ai_companion start codex --print                 # 渡す内容を表示するだけ（起動しない）
+ai_companion knowledge revoke <id> --reason "もう当てはまらない"
+ai_companion backup [--output PATH]              # DB のコピー（既定は ~/.ai-companion/backups/ 権限 0600 上書きしない）
+```
+
+- `start codex` は `codex -c developer_instructions=...` で渡す。利用者の設定・`AGENTS.md`・`CLAUDE.md`・`~/.codex` は書き換えない。知識が 0 件なら何も渡さずに起動する。
+- 渡す内容は「利用者の現在の指示とリポジトリの規則が優先する」旨と、各知識の id を含む。
+- 取り消した知識は次の `start codex` に含まれず、文と理由が同じ project の次の `learn` の入力に「再提案しない知識」として入る（新しい順に最大 5 件）。
+
 開発用の統合確認は `./scripts/check.sh` です。
 
 ## 仕様書の参照順序
