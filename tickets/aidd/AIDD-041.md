@@ -1,6 +1,6 @@
 # AIDD-041：レビュー応答の検証
 
-- Status：IN_PROGRESS
+- Status：取り下げ
 - Type：feature
 - 重さ：normal
 - Implementer / Reviewer：aidd_dev_mid / aidd_reviewer（別 worker）
@@ -34,3 +34,4 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-24 | 新規 → IN_PROGRESS | Manager | 応答検証器を実装し独立再レビュー 接続は未完 |
+| 2026-11-24 | IN_PROGRESS → 取り下げ | Manager | 残りを 042 へ統合 実装は継続して使用 |

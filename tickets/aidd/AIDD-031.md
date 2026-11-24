@@ -1,6 +1,6 @@
 # AIDD-031：人間が起動する AI による知識の不採用判定
 
-- Status：BLOCKED
+- Status：取り下げ
 - Type：feature
 - 重さ：normal
 - Manager：親セッション
@@ -53,6 +53,7 @@
 | 2026-11-21 | IN_REVIEW → IN_PROGRESS | Manager | CLI と判定境界が未接続の MAJOR 1件を修正 |
 | 2026-11-21 | IN_PROGRESS → IN_REVIEW | Manager | CLI を判定境界へ接続、対象テスト50件成功 |
 | 2026-11-21 | IN_REVIEW → BLOCKED | Manager | 部分差分の重大指摘は解消、実 AI 判定器・提供条件は未決 |
+| 2026-11-24 | BLOCKED → 取り下げ | Manager | 不採用は 043 の取り消しで代替 AI による判定は v0 の後に新しく起票 |
 
 ## 完了判定
 

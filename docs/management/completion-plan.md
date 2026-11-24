@@ -8,4 +8,4 @@
 - 要件定義・基本設計・詳細設計に基づく順序：`docs/management/development-roadmap.md`
 - 安全境界はスコープ外（`AGENTS.md` の恒久ルール 2026-11-24 オーナー決定）
 - v0 は project 知識だけ global は扱わない
-- v0 の範囲：Codex の会話 → 取込 → 知識化 → 次のセッション（AIDD-042〜044）
+- v0 の範囲：Codex の会話 → 取込 → 知識化 → 次のセッション（AIDD-042・043）

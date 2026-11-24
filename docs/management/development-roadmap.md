@@ -71,8 +71,8 @@
 - P1〜P2：収集・正規化・秘匿化・triage・digest の基盤あり 全仕様の完成は未確認
 - project 知識：生成・保存・根拠付き projection の合成経路あり 実セッション接続は未完
 - AIDD-039：DONE
-- AIDD-030・034・036：安全境界のスコープ外化により取り下げ
-- AIDD-027：製品分は回答済み 評価分は AIDD-026 で判断
+- 検証のチケット7件（021・025・026・028・033・034・036）：削除（復元元 `e479b4b`）
+- AIDD-027：製品分は回答済み 評価分は評価を再開する時に判断
 - 詳細設計 §9.5 DD-Q1〜Q8：未決
 
 ## 根拠
@@ -81,4 +81,4 @@
 - 基本設計：`docs/ai-companion-basic-design-v1.0.md` §1〜§4・P0〜P5
 - 詳細設計：`docs/ai-companion-detailed-design-v1.0.md` §4・§7〜§12・§15
 - 実装：`src/ai_companion/` の収集・知識管理・project projection
-- 状態：`tickets/aidd/README.md`・`tickets/aidd/AIDD-036.md`〜`AIDD-039.md`
+- 状態：`tickets/aidd/README.md`（未完了は AIDD-042〜044）

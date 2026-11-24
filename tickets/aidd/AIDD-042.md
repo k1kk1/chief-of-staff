@@ -1,20 +1,21 @@
-# AIDD-042：Pi 経由の Provider
+# AIDD-042：`learn` で会話から知識ができる
 
 - Status：BACKLOG
 - Type：feature
 - 重さ：normal
-- Manager：親セッション
+- Manager：1セッションだけ（着手時に決定）
 - Implementer / Reviewer（別の担当）：aidd_dev_mid / aidd_reviewer
-- 関連する仕様 / 依存するチケット：AIDD-015・027（AIDD-029 の置き換え）
-- 目的 / 現状と期待する動作：Pi の非対話起動で `gpt-6-luna` を呼ぶ Provider を追加する 現状は none / fake だけ
-- 非対象：安全境界の検証（`AGENTS.md` の恒久ルール）・global・merge・API キー
-- 変更可のファイル / 変更禁止のファイル：変更可 `src/ai_companion/review/provider.py`・新規 `src/ai_companion/review/pi_provider.py`・`src/ai_companion/config.py`・`src/ai_companion/cli.py` の設定雛形・関連テスト・詳細設計 §2・§5.1・OD-04・AIDD-027 未決の記述がある資料・本チケット / 変更禁止 その他
+- 関連する仕様 / 依存するチケット：AIDD-027・041（実装済み） 判断ルールは SKILL.md 形式で同梱し `--system-prompt` で渡す
+- 目的：コマンド1回で このプロジェクトの Codex 会話から project 知識を作り 一覧で見る
+- 現状：取込・triage・job の取得・検証器・自動公開は実装済み Provider・プロンプト・候補の保存・コマンドがない
+- 非対象：安全境界の検証・global・merge・Skill の生成（memory だけ）・judge と review の2段呼出（v0 は1回の呼出で `learn_none` も判定）
+- 変更可のファイル / 変更禁止のファイル：変更可 `src/ai_companion/review/`・`src/ai_companion/orchestrator.py`・`src/ai_companion/config.py`・`src/ai_companion/cli.py`・新規 `src/ai_companion/learn.py`・`pyproject.toml`・関連テスト / 変更禁止 その他
 - 受け入れ条件：
-  - `complete(prompt) -> str` の契約で応答を返し 終了コード異常・timeout は例外にする
-  - ツール・MCP・拡張・スキル探索・セッション保存なしで起動し 1回だけ呼ぶ
-  - 日次トークン上限で停止し 設定未指定時は起動しない
-- 検証コマンド / 想定する結果 / 証拠の保存先：対象の単体・Mock テスト / 成功 / 本チケット
-- ユーザー承認が必要な判断 / 既存の承認：着手の承認待ち モデル入力とサブスクリプション利用は AIDD-027 で承認済み
+  - `learn` 1回で 取込 → triage → Pi の `gpt-6-luna` → 検証 → 公開 まで進み 公開・学習なし・失敗の件数を表示（1回の上限は既定5件）
+  - 不正な応答や Pi の失敗では知識を作らず次の job へ進み 日次トークン上限で停止
+  - `knowledge list` で公開中の知識と由来の digest を表示
+- 検証：対象の単体・Mock テスト（テスト数は増やしすぎず 受け入れ条件ごとに1〜3件）
+- 承認：着手の承認待ち モデル入力とサブスクリプション利用は AIDD-027 で承認済み
 
 ## 段階
 
@@ -31,10 +32,6 @@
 
 未着手
 
-## 延期した確認
-
-なし
-
 ## 独立レビューと修正の履歴
 
 | 指摘ID | 重要度 | 根拠・再現 | 対応 | 再レビューの結果 | 同じ原因の修正回数 |
@@ -44,7 +41,7 @@
 
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
-| 2026-11-24 | 起票 → BACKLOG | Manager | v0 の縦断 着手の承認待ち |
+| 2026-11-24 | 起票 → BACKLOG | Manager | 層別の旧版を利用者の操作単位へ書き直し |
 
 ## 完了判定
 

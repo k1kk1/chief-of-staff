@@ -1,6 +1,6 @@
 # AIDD-040：project 知識の次セッション向け読出し
 
-- Status：IN_PROGRESS
+- Status：取り下げ
 - Type：feature
 - 重さ：normal
 - Manager：Pi
@@ -39,3 +39,4 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-24 | 新規 → IN_PROGRESS | Manager | project 知識の読出しコードを実装し独立レビュー Mock 動作確認は未実施 |
+| 2026-11-24 | IN_PROGRESS → 取り下げ | Manager | 残りを 043 へ統合 実装は継続して使用 |
