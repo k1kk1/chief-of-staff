@@ -58,7 +58,7 @@ PYTHONPATH=src python3 -m ai_companion knowledge list   # 公開中の知識と�
 `ai_companion` は `PYTHONPATH=src python3 -m ai_companion` の略です。
 
 1. `init`：`~/.ai-companion/` に DB・`config.toml`・`redact.key` を作る。
-2. `config.toml` を編集する：`[[projects]]` の `id` と `paths` を実際の project に合わせ、`[sources.claude_code]` を `enabled = false` にし（v0 は Codex の会話だけ）、`[review]` に `provider = "pi"` を書く（上の設定例）。
+2. `config.toml` を編集する：`[[projects]]` の `id` と `paths` を実際の project に合わせ、`[review]` に `provider = "pi"` を書く（上の設定例）。
 3. `learn`：取込・triage のあと Pi で知識を作る。
 4. `knowledge list`：公開された知識と id を確認する。
 5. `start codex`：その project の知識を渡して Codex を起動する。
