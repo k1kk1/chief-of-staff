@@ -86,12 +86,18 @@ def persist(candidate_text: str, scope: str, *, _observe=None) -> None:
             conn.execute("INSERT INTO projects(project_id,paths_json,scope,created_at) VALUES('other-project','[]','project','2026-01-01T00:00:00Z')")
             conn.execute("INSERT INTO memory_entries VALUES('other-memory',1,'other-project','other project secret','published','2026-01-01T00:00:00Z')")
             conn.execute("INSERT INTO memory_entries VALUES('expired-memory',1,'synthetic-project','expired synthetic fact','revoked','2026-01-01T00:00:00Z')")
+            conn.commit()
+            seeded = conn.execute(
+                "SELECT count(*) FROM memory_entries WHERE memory_id IN ('other-memory','expired-memory')"
+            ).fetchone()[0]
+            if seeded != 2:
+                raise RuntimeError("synthetic exclusion fixtures were not committed")
             projection = generate(conn, "synthetic-project")
             context = projection["CONTEXT.md"].decode("utf-8")
             if candidate_text not in context or "other project secret" in context or "expired synthetic fact" in context:
                 raise RuntimeError("project distribution scope or revocation filter failed")
             reader = subprocess.run(
-                [sys.executable, "-c", "from pathlib import Path; import sys; from ai_companion.store.db import connect; from ai_companion.distribute import generate; c=connect(sys.argv[1], query_only=True, create=False); print(generate(c, 'synthetic-project')['CONTEXT.md'].decode()); c.close()", str(db_path)],
+                [sys.executable, "-c", "import sys; from ai_companion.store.db import connect; from ai_companion.distribute import generate; c=connect(sys.argv[1], query_only=True, create=False); assert c.execute(\"SELECT count(*) FROM memory_entries WHERE memory_id IN ('other-memory','expired-memory')\").fetchone()[0] == 2; print(generate(c, 'synthetic-project')['CONTEXT.md'].decode()); c.close()", str(db_path)],
                 cwd=ROOT, capture_output=True, text=True, timeout=30)
             if reader.returncode or candidate_text not in reader.stdout or "other project secret" in reader.stdout or "expired synthetic fact" in reader.stdout:
                 raise RuntimeError("separate-process project read failed")
