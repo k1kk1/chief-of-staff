@@ -1,0 +1,48 @@
+# AIDD-046：`knowledge add` で知識を手動追加し 自動追加と見分ける
+
+- Status：IN_PROGRESS
+- Type：feature
+- 重さ：normal
+- Manager：Claude Code の親セッション
+- Implementer / Reviewer（別の担当）：aidd_dev_mid / aidd_reviewer
+- 関連する仕様 / 依存するチケット：AIDD-042・043 schema 7
+- 目的：手動で知識を登録し 手動と自動の区別をデータとして持つ
+- 現状：登録コマンドがない 由来は `approvals.actor` からの推測だけ
+- 非対象：安全境界・モデル品質・知識の質の評価・global・Skill の手動追加・編集
+- 変更可のファイル / 変更禁止のファイル：変更可 `src/ai_companion/store/`・`src/ai_companion/cli.py`・`src/ai_companion/session_start.py`・`src/ai_companion/distribute.py`・`README.md`・関連テスト / 変更禁止 その他
+- 受け入れ条件：
+  - `knowledge add "<文>" [--project ID] [--by 作成者] [--note 根拠]` で公開され 次の `start codex` に含まれ `knowledge revoke` で取り消せる（300文字まで 秘匿化の対象は拒否）
+  - 由来を新しい表 `knowledge_origins`（知識 ID・版・`manual` / `auto`・作成者・根拠・日時）に保存し 手動・自動・巻戻しのすべての版に記録する schema 7 への移行で既存の知識は `auto`
+  - `knowledge list` と `start codex` に手動 / 自動を表示し `knowledge list --origin manual|auto` で絞れる
+- 検証：対象の単体テスト（受け入れ条件ごとに1〜3件）と移行のテスト Mock の自動 E2E は既存の1本に追加
+- 承認：2026-11-24 オーナー「2 はい 手動追加 自動追加が判別できるようなデータ構造」
+
+## 段階
+
+- [x] 計画
+- [ ] 実装
+- [ ] テスト
+- [ ] レビュー
+- [ ] バージョン更新
+- [ ] 統合確認
+- [ ] 届ける
+- [ ] 動作確認
+
+## 作業・検証の結果
+
+未着手
+
+## 独立レビューと修正の履歴
+
+| 指摘ID | 重要度 | 根拠・再現 | 対応 | 再レビューの結果 | 同じ原因の修正回数 |
+|---|---|---|---|---|---|
+
+## 状態の履歴
+
+| 日時 | 遷移 | 担当 | 根拠 |
+|---|---|---|---|
+| 2026-11-24 | 起票 → READY → IN_PROGRESS | Manager | オーナー承認 aidd_dev_mid へ委任 |
+
+## 完了判定
+
+未完了
