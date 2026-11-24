@@ -83,8 +83,8 @@
 - 4役の effort（2026-11-19 オーナー決定）：dev_mid・dev_junior・reviewer は medium（トークン節約）
 - 委任の範囲（2026-11-19）：レビューは差分と受け入れ条件だけ 再計測・ファジング・実ログの読み取りは指示時のみ 1周目の修正は MAJOR 以上だけ 返却は30行以内
 - 4役の起動（暫定 2026-11-19）：名前付きの起動が not found の場合は general-purpose に役割ファイル（`.claude/agents/aidd_*.md`）の本文に従うよう指示し frontmatter の model・effort を明示して代替起動 結果に「代替起動」と記録
-- Pi で開発する場合（2026-11-21）：Manager は `scripts/pi-manager.sh` で起動し `.pi/skills/aidd-dev-pi` に従う 4役は Orca の worker（`--agent pi`）として起動 承認ゲートは置かない（オーナー判断）
-- Hermes の役割（2026-11-22 オーナー指示）：AIDD の Manager ではなく オーナーと対話してチケット外の指示を受ける管理役 取り決めは `.hermes.md`
+- Pi で開発する場合（2026-11-21）：従来の AIDD 再開は `scripts/pi-manager.sh` Hermes からの新規委任は `scripts/pi-delegate.py --style development` を使い `.pi/skills/aidd-dev-pi` に従う 4役は Orca の worker（`--agent pi`）として起動 承認ゲートは置かない（オーナー判断）
+- Hermes の役割（2026-11-22 オーナー指示）：AIDD の Manager ではなく オーナーと相談して開発・レビュー・調査を判断し 4要素の brief で Pi へ委任する管理役 取り決めは `.hermes.md` 選択基準は `.hermes/styles/` 実行手順は `.pi/skills/`
 - 文章のスタイル（2026-11-21 オーナー指示）：1つの文書に1つのスタイルだけを適用し 混在は禁止
   - 拾い読みされる資料（チケット・台帳・ファイルとして残す報告書・README・仕様・説明HTML）：`doc-content-writing`
   - 通読される文章（記事・章・解説文）：`japanese-prose-writing`（japanese-tech-writing と cognitive-rhythm-writing の蒸留 正本は `~/src/agent-skills`）
