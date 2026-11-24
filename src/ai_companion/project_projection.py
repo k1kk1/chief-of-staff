@@ -13,6 +13,15 @@ from .distribute import generate
 _COMPONENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
 
 
+def _reject_symlinks(directory: Path) -> None:
+    """Fail closed if any existing release entry redirects outside its directory."""
+    for entry in directory.iterdir():
+        if entry.is_symlink():
+            raise ValueError("symlinks are not allowed in releases")
+        if entry.is_dir():
+            _reject_symlinks(entry)
+
+
 def publish(conn: sqlite3.Connection, project_id: str, management_root: str | Path) -> Path:
     """Build a versioned projection and atomically switch <project>/current to it.
 
@@ -36,6 +45,7 @@ def publish(conn: sqlite3.Connection, project_id: str, management_root: str | Pa
         releases.mkdir(mode=0o700)
     if not releases.is_dir():
         raise ValueError("releases must be a directory")
+    _reject_symlinks(releases)
 
     files = generate(conn, project_id)
     manifest = __import__("json").loads(files["manifest.json"])
@@ -51,10 +61,12 @@ def publish(conn: sqlite3.Connection, project_id: str, management_root: str | Pa
         old = os.readlink(current)
         if Path(old).is_absolute() or len(Path(old).parts) != 2 or Path(old).parts[0] != "releases" or ".." in Path(old).parts:
             raise ValueError("current symlink is outside managed releases")
-        if not (base / old).is_dir():
+        current_target = base / old
+        if current_target.is_symlink() or not current_target.is_dir():
             raise ValueError("current symlink target is invalid")
 
     stage = Path(tempfile.mkdtemp(prefix=".stage-", dir=releases))
+    installed = False
     try:
         for relative, data in files.items():
             parts = Path(relative).parts
@@ -65,6 +77,7 @@ def publish(conn: sqlite3.Connection, project_id: str, management_root: str | Pa
             with destination.open("xb") as stream:
                 stream.write(data)
         os.replace(stage, target)
+        installed = True
         temporary_link = base / f".current-{os.getpid()}-{next(tempfile._get_candidate_names())}"
         os.symlink(f"releases/{version}", temporary_link)
         try:
@@ -76,7 +89,7 @@ def publish(conn: sqlite3.Connection, project_id: str, management_root: str | Pa
         if stage.exists():
             shutil.rmtree(stage)
         # If switching current fails, the prior current remains untouched.
-        if target.exists() and (not current.is_symlink() or os.readlink(current) != f"releases/{version}"):
+        if installed and target.exists() and (not current.is_symlink() or os.readlink(current) != f"releases/{version}"):
             shutil.rmtree(target)
         raise
     return current

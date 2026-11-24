@@ -51,6 +51,17 @@ class ProjectProjectionTest(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             publish(self.conn, "project-a", self.root)
 
+    def test_rejects_symlink_in_release_and_preserves_current(self):
+        current = publish(self.conn, "project-a", self.root)
+        old_link = os.readlink(current)
+        release = current.resolve()
+        outside = self.root / "outside"
+        outside.mkdir()
+        (release / "escape").symlink_to(outside, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "symlinks are not allowed"):
+            publish(self.conn, "project-a", self.root)
+        self.assertEqual(os.readlink(current), old_link)
+
     def test_failed_generation_preserves_old_current(self):
         current = publish(self.conn, "project-a", self.root)
         old_link = os.readlink(current)
