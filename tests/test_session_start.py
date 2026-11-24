@@ -94,6 +94,38 @@ class StartTest(StartBase):
         self.assertEqual(tomllib.loads("v = " + session_start.toml_string(text))["v"], text)
 
 
+class UncertaintyTest(StartBase):
+    def set_unc(self, raw):
+        conn = self.db()
+        conn.execute("UPDATE knowledge_proposals SET uncertainties=?", (raw,))
+        conn.commit()
+
+    def test_shown_in_list_and_start_after_knowledge(self):
+        mid = self.learn_one()
+        self.set_unc(json.dumps(["要確認 A", "B\n  c", "C", "D"]))
+        out = self.ok("knowledge", "list")
+        self.assertIn("  未確認: 要確認 A", out)
+        self.assertIn("  未確認: B c", out)
+        self.assertNotIn("未確認: D", out)
+        res = self.run_start("--project", "proj-a", "--print")
+        self.assertRegex(res.stdout, rf"\[memory {mid} 自動\]\s.*\n  未確認: 要確認 A\n  未確認: B c\n  未確認: C\n")
+        self.assertNotIn("未確認: D", res.stdout)
+
+    def test_absent_empty_or_broken_json_shows_nothing(self):
+        self.learn_one()
+        for raw in ("[]", "{broken", '{"a":1}', "[1, null, \"  \"]"):
+            self.set_unc(raw)
+            self.assertNotIn("未確認", self.ok("knowledge", "list"), raw)
+            self.assertNotIn("未確認", self.run_start("--project", "proj-a", "--print").stdout, raw)
+
+    def test_truncates_to_150_chars_and_build_instructions_default(self):
+        self.learn_one()
+        self.set_unc(json.dumps(["あ" * 200]))
+        self.assertIn("  未確認: " + "あ" * 150 + "\n", self.ok("knowledge", "list"))
+        self.assertNotIn("あ" * 151, self.ok("knowledge", "list"))
+        self.assertNotIn("未確認", session_start.build_instructions("p", [("memory", "m1", "t")]))
+
+
 class RevokeAndBackupTest(StartBase):
     def test_revoke_removes_from_start_and_unknown_id_errors(self):
         mid = self.learn_one()

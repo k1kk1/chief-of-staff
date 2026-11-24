@@ -1,6 +1,6 @@
 # AIDD-050：知識の不確かな点を一覧と `start codex` で見る
 
-- Status：IN_PROGRESS
+- Status：DONE
 - Type：feature
 - 重さ：light
 - Manager：Claude Code の親セッション
@@ -18,15 +18,18 @@
 
 ## 段階
 
-- [ ] 修正
-- [ ] 簡易確認
-- [ ] レビュー
-- [ ] 統合確認
-- [ ] 届ける
+- [x] 修正
+- [x] 簡易確認
+- [x] レビュー
+- [x] 統合確認
+- [x] 届ける
 
 ## 作業・検証の結果
 
-未着手
+- 実装：`knowledge list` と `start codex` に「未確認」を表示（0.7.1）
+- テスト：全件627件成功 実 DB の自動の知識3件で表示を確認
+- レビュー：BLOCKER 0件・MAJOR 0件・MINOR 1件（対応不要）
+- 参考：`test_run_noop` は `test_session_start` の後に並べると失敗する（テスト順による import の残り 全件実行では起きない）
 
 ## 独立レビューと修正の履歴
 
@@ -38,7 +41,9 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-25 | 起票 → READY → IN_PROGRESS | Manager | オーナー承認 aidd_dev_junior へ委任 |
+| 2026-11-25 | IN_PROGRESS → IN_REVIEW | Manager | 実装返却 |
+| 2026-11-25 | IN_REVIEW → DONE | Manager | 簡易レビュー BLOCKER・MAJOR 0件 全件627件成功 |
 
 ## 完了判定
 
-未完了
+受け入れ条件2つを対象テスト・実 DB の表示・レビューで確認

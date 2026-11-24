@@ -85,6 +85,7 @@ ai_companion start codex --project my-project -- --model gpt-x   # -- の後ろ�
 ai_companion start codex --print                 # 渡す内容を表示するだけ（起動しない）
 ai_companion knowledge add "文" [--project ID] [--by 作成者] [--note 根拠]   # 手動で知識を公開（300文字まで 秘匿化の対象は拒否）
 ai_companion knowledge list [--origin manual|auto]   # 手動 / 自動を表示し 絞り込める
+# 自動の知識にモデルが添えた不確かな点は「  未確認: ...」として最大3点・各150文字で list と start codex に出る
 ai_companion knowledge revoke <id> --reason "もう当てはまらない"   # 手動の知識にも効く
 ai_companion backup [--output PATH]              # DB のコピー（既定は ~/.ai-companion/backups/ 権限 0600 上書きしない）
 ```

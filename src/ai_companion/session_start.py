@@ -60,7 +60,48 @@ def origin_labels(conn: sqlite3.Connection, items: list[tuple[str, str, str]]) -
     return out
 
 
-def build_instructions(project_id: str, items: list[tuple[str, str, str]], origins: dict[str, str] | None = None) -> str:
+MAX_UNCERTAINTIES = 3
+MAX_UNCERTAINTY_CHARS = 150
+
+
+def parse_uncertainties(raw: object) -> list[str]:
+    """JSON の文字列配列から 空白を整えた文字列だけを最大 3 点・各 150 文字で返す。壊れた値は空。"""
+    try:
+        data = json.loads(raw) if isinstance(raw, (str, bytes)) else None
+    except (ValueError, TypeError):
+        return []
+    if not isinstance(data, list):
+        return []
+    out: list[str] = []
+    for v in data:
+        if not isinstance(v, str):
+            continue
+        t = " ".join(v.split())
+        if t:
+            out.append(t[:MAX_UNCERTAINTY_CHARS])
+        if len(out) >= MAX_UNCERTAINTIES:
+            break
+    return out
+
+
+def uncertainty_labels(conn: sqlite3.Connection, items: list[tuple[str, str, str]]) -> dict[str, list[str]]:
+    """知識 ID → 現在公開中の版を公開した proposal の不確かな点（無ければ キーなし）。rollback の版は対象外。"""
+    out: dict[str, list[str]] = {}
+    for _kind, kid, _text in items:
+        row = conn.execute(
+            """SELECT p.uncertainties FROM approvals a JOIN knowledge_proposals p ON p.proposal_id=a.proposal_id
+               WHERE a.action='approve' AND a.knowledge_id=? AND a.to_version=(
+                 SELECT MAX(version) FROM (SELECT version FROM memory_entries WHERE memory_id=? AND status='published'
+                   UNION ALL SELECT version FROM skill_versions WHERE skill_id=? AND status='published'))
+               ORDER BY a.approval_id DESC LIMIT 1""", (kid, kid, kid)).fetchone()
+        found = parse_uncertainties(row["uncertainties"]) if row else []
+        if found:
+            out[kid] = found
+    return out
+
+
+def build_instructions(project_id: str, items: list[tuple[str, str, str]], origins: dict[str, str] | None = None,
+                       uncertainties: dict[str, list[str]] | None = None) -> str:
     lines = [
         f"以下は project「{project_id}」で公開中の知識（過去の作業から学習したもの）。",
         "利用者の現在の指示とリポジトリの規則を常に優先する。",
@@ -70,6 +111,8 @@ def build_instructions(project_id: str, items: list[tuple[str, str, str]], origi
     for kind, kid, text in items:
         label = "手動" if (origins or {}).get(kid) == "manual" else "自動"
         lines.append(f"- [{kind} {kid} {label}] " + " ".join(str(text).split()))
+        for u in (uncertainties or {}).get(kid, [])[:MAX_UNCERTAINTIES]:
+            lines.append(f"  未確認: {u[:MAX_UNCERTAINTY_CHARS]}")
     return "\n".join(lines) + "\n"
 
 

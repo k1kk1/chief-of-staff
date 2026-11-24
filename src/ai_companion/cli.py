@@ -341,6 +341,8 @@ def cmd_knowledge_list(args: argparse.Namespace) -> int:
                LEFT JOIN knowledge_origins o ON o.knowledge_id=v.skill_id AND o.version=v.version
                WHERE v.status='published'
                ORDER BY 4, 2""").fetchall()
+        from . import session_start as ss
+        unc = ss.uncertainty_labels(conn, [(r["kind"], r["id"], r["text"]) for r in rows])
     finally:
         conn.close()
     if getattr(args, "origin", None):
@@ -351,6 +353,8 @@ def cmd_knowledge_list(args: argparse.Namespace) -> int:
         print(f'{row["kind"]} {row["id"]} v{row["version"]} {label} scope={row["scope"]} digest={row["digest_id"] or "-"} '
               f'by={"/".join(row[k] or "-" for k in ("provider", "model", "effort")) if row["provider"] or row["model"] or row["effort"] else "-"}')
         print(f"  {text}")
+        for u in unc.get(row["id"], []):
+            print(f"  未確認: {u}")
     print(f"knowledge: published={len(rows)}")
     return EXIT_OK
 
@@ -428,9 +432,10 @@ def cmd_start(args: argparse.Namespace) -> int:
     try:
         items = ss.published_items(conn, project_id)
         origins = ss.origin_labels(conn, items)
+        unc = ss.uncertainty_labels(conn, items)
     finally:
         conn.close()
-    instructions = ss.build_instructions(project_id, items, origins) if items else None
+    instructions = ss.build_instructions(project_id, items, origins, unc) if items else None
     if args.print_only:
         print(instructions if instructions else f"（project {project_id} の公開中の知識は 0 件 渡す内容なし）")
         return EXIT_OK
