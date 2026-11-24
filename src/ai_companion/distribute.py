@@ -7,7 +7,7 @@ import re
 import sqlite3
 
 
-def generate(conn: sqlite3.Connection, project_id: str) -> dict[str, bytes]:
+def generate(conn: sqlite3.Connection, project_id: str, *, include_evidence: bool = False) -> dict[str, bytes]:
     """Return projection files without writing anywhere; only project-scoped knowledge is eligible.
 
     Global knowledge is deliberately excluded until the global eligibility checker is
@@ -17,14 +17,14 @@ def generate(conn: sqlite3.Connection, project_id: str) -> dict[str, bytes]:
         raise ValueError("project_id must identify a project")
 
     memories = conn.execute(
-        """SELECT m.memory_id, m.statement FROM memory_entries m
+        """SELECT m.memory_id, m.version, m.statement FROM memory_entries m
            WHERE m.scope=? AND m.status='published'
              AND NOT EXISTS (SELECT 1 FROM knowledge_tombstones t WHERE t.knowledge_id=m.memory_id)
              AND NOT EXISTS (SELECT 1 FROM knowledge_exclusions e WHERE e.knowledge_id=m.memory_id)
            ORDER BY m.memory_id""", (project_id,)
     ).fetchall()
     skills = conn.execute(
-        """SELECT s.skill_id, s.name, v.content FROM skills s
+        """SELECT s.skill_id, v.version, s.name, v.content FROM skills s
            JOIN skill_versions v ON v.skill_id=s.skill_id AND v.status='published'
            WHERE s.scope=?
              AND NOT EXISTS (SELECT 1 FROM knowledge_tombstones t WHERE t.knowledge_id=s.skill_id)
@@ -40,6 +40,36 @@ def generate(conn: sqlite3.Connection, project_id: str) -> dict[str, bytes]:
     if len(context) > 2000:
         raise ValueError("CONTEXT.md exceeds 2,000 characters")
     files = {"CONTEXT.md": context.encode("utf-8")}
+    evidence = {}
+    for kind, rows in (("memory", memories), ("skill", skills)) if include_evidence else ():
+        for row in rows:
+            knowledge_id = row["memory_id"] if kind == "memory" else row["skill_id"]
+            version = row["version"] if kind == "memory" else row["version"]
+            provenance = conn.execute(
+                """SELECT p.digest_id,d.project_id,d.safe_digest FROM provenance p
+                   JOIN digests d ON d.digest_id=p.digest_id
+                   WHERE p.knowledge_id=? AND p.version=? ORDER BY p.digest_id""",
+                (knowledge_id, version),
+            ).fetchall()
+            refs = []
+            for source in provenance:
+                if source["project_id"] != project_id:
+                    raise ValueError("provenance project mismatch")
+                try:
+                    safe = json.loads(source["safe_digest"])
+                except (TypeError, json.JSONDecodeError) as exc:
+                    raise ValueError("invalid safe_digest JSON") from exc
+                safe_refs = safe.get("evidence_refs") if isinstance(safe, dict) else None
+                if (not isinstance(safe_refs, list)
+                        or any(not isinstance(ref, str) or not ref for ref in safe_refs)
+                        or len(set(safe_refs)) != len(safe_refs)):
+                    raise ValueError("invalid safe_digest evidence_refs")
+                refs.append({"digest_id": source["digest_id"], "evidence_refs": safe_refs})
+            if not refs:
+                raise ValueError("published knowledge has no verified provenance")
+            evidence[knowledge_id] = refs
+    if include_evidence:
+        files["evidence.json"] = (json.dumps(evidence, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode()
     for row in skills:
         skill_id = row["skill_id"]
         _validate_skill_id(skill_id)

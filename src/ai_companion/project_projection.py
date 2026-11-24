@@ -58,7 +58,7 @@ def publish(conn: sqlite3.Connection, project_id: str, management_root: str | Pa
         raise ValueError("releases must be a directory")
     _reject_symlinks(releases)
 
-    files = generate(conn, project_id)
+    files = generate(conn, project_id, include_evidence=True)
     manifest = __import__("json").loads(files["manifest.json"])
     revision = manifest["knowledge_revision"]
     version = f"r{revision}-{manifest['content_hash'][:16]}"
