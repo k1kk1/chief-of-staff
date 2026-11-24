@@ -11,7 +11,7 @@ from typing import Callable, Mapping
 
 from .db import write_transaction
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 def _add_review_lease_token(conn: sqlite3.Connection) -> None:
     conn.execute("ALTER TABLE review_jobs ADD COLUMN lease_token TEXT")
@@ -65,10 +65,19 @@ def _add_knowledge_origins(conn: sqlite3.Connection) -> None:
         PRIMARY KEY (knowledge_id, version)
     )""")
     # 既存の版はすべて自動で作られたものとして埋める。
-    conn.execute("INSERT OR IGNORE INTO knowledge_origins SELECT memory_id,version,'auto','auto',NULL,created_at FROM memory_entries")
-    conn.execute("INSERT OR IGNORE INTO knowledge_origins SELECT skill_id,version,'auto','auto',NULL,created_at FROM skill_versions")
+    conn.execute("INSERT OR IGNORE INTO knowledge_origins(knowledge_id,version,origin,author,note,created_at) SELECT memory_id,version,'auto','auto',NULL,created_at FROM memory_entries")
+    conn.execute("INSERT OR IGNORE INTO knowledge_origins(knowledge_id,version,origin,author,note,created_at) SELECT skill_id,version,'auto','auto',NULL,created_at FROM skill_versions")
 
 MIGRATIONS[7] = _add_knowledge_origins
+
+
+def _add_origin_provider_model(conn: sqlite3.Connection) -> None:
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(knowledge_origins)")}
+    for column in ("provider", "model", "effort"):
+        if column not in columns:
+            conn.execute(f"ALTER TABLE knowledge_origins ADD COLUMN {column} TEXT")
+
+MIGRATIONS[8] = _add_origin_provider_model
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 

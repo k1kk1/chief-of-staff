@@ -211,6 +211,7 @@ def finish_review_job(
     *,
     now: str | None = None,
     redactor=None,
+    origin: tuple[str | None, str | None, str | None] | None = None,
 ) -> bool:
     """現行 token を再確認し、候補保存・自動公開・completed 遷移を同一 transaction にする。"""
     now = now or now_iso()
@@ -228,7 +229,9 @@ def finish_review_job(
         if proposals:
             from .knowledge import publish_proposal
             for proposal in proposals:
-                publish_proposal(conn, proposal["proposal_id"], redactor=redactor, at=now)
+                publish_proposal(conn, proposal["proposal_id"], redactor=redactor, at=now,
+                                 provider=origin[0] if origin else None, model=origin[1] if origin else None,
+                                 effort=origin[2] if origin else None)
         changed = conn.execute(
             """UPDATE review_jobs SET state='completed', result='completed', error=NULL,
                       lease_token=NULL, lease_until=NULL, next_attempt_at=NULL, updated_at=?

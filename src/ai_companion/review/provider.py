@@ -6,12 +6,53 @@ from typing import Protocol
 
 
 class Provider(Protocol):
+    """実行役の共通の形。name / model は実行役名と要求したモデル last_model は応答で分かった実際のモデル（無ければ None）。"""
+    name: str
+    model: str | None
+    effort: str | None
+    last_model: str | None
+    last_usage: tuple[int, int] | None
+
     def complete(self, prompt: str) -> str:
         """prompt text を受け取り raw response text を返す。"""
 
 
+class ProviderError(RuntimeError):
+    """実行役に依らない失敗。メッセージは理由コードだけ（応答本文・入力本文を残さない）。error_code は例外のクラス名。"""
+    usage: tuple[int, int] | None = None
+
+
+class ProviderUsageLimit(ProviderError):
+    """利用上限（job を消費せず 上限の解除後に再実行する）。"""
+
+
+class ProviderTimeout(ProviderError):
+    pass
+
+
+class ProviderUnavailable(ProviderError):
+    pass
+
+
+class ProviderExit(ProviderError):
+    pass
+
+
+class ProviderNoResponse(ProviderError):
+    pass
+
+
+from ..providers import DEFAULT_EFFORTS, DEFAULT_MODELS, EFFORTS, PROVIDER_NAMES, resolve_selection  # noqa: F401
+
+
 class FakeProvider:
     """テスト専用の固定応答 Provider。通信・永続化・prompt 解釈を行わない。"""
+
+    name = "fake"
+    model = None
+    effort = None
+    last_model = None
+    last_usage = None
 
     def __init__(self, response: str):
         if not isinstance(response, str):
@@ -26,7 +67,8 @@ class FakeProvider:
         return self.response
 
 
-def make_provider(name: str, *, fake_response: str | None = None, model: str | None = None) -> Provider | None:
+def make_provider(name: str, *, fake_response: str | None = None, model: str | None = None,
+                  effort: str | None = None) -> Provider | None:
     """設定名から Provider を作る。none は provider を作らず、未知名は拒否する。"""
     if name == "none":
         return None
@@ -34,7 +76,9 @@ def make_provider(name: str, *, fake_response: str | None = None, model: str | N
         if fake_response is None:
             raise ValueError("fake provider にはテストから固定 response を渡す必要がある")
         return FakeProvider(fake_response)
-    if name == "pi":
-        from .pi_provider import DEFAULT_MODEL, PiProvider
-        return PiProvider(model or DEFAULT_MODEL)
-    raise ValueError("利用できる provider は none / fake / pi のみ")
+    model, effort = resolve_selection(name, model, effort)
+    if name in ("pi", "apple-fm"):
+        from .pi_provider import PiProvider
+        return PiProvider(model, effort=effort, name=name)
+    from . import cli_provider
+    return cli_provider.make(name, model, effort)

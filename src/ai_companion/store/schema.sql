@@ -190,6 +190,9 @@ CREATE TABLE knowledge_origins (
   author       TEXT NOT NULL,
   note         TEXT,
   created_at   TEXT NOT NULL,
+  provider     TEXT,
+  model        TEXT,
+  effort       TEXT,
   PRIMARY KEY (knowledge_id, version)
 );
 

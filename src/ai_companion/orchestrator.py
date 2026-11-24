@@ -80,6 +80,7 @@ def process_next_review(
     *,
     nice: int,
     redactor=None,
+    origin: Callable[[], tuple[str | None, str | None, str | None]] | None = None,
     lease_seconds: int = 600,
     heartbeat_seconds: float = 60,
 ) -> ReviewResult:
@@ -134,7 +135,8 @@ def process_next_review(
         if lease_lost.is_set():
             return ReviewResult(state="lease_lost", raw_text=raw, job_id=job.job_id)
         with closing(connect(db_path, create=False)) as conn:
-            finished = finish_review_job(conn, job, lambda tx: persist(tx, job, value), redactor=redactor)
+            finished = finish_review_job(conn, job, lambda tx: persist(tx, job, value), redactor=redactor,
+                                       origin=origin() if origin else None)
         if not finished:
             return ReviewResult(state="lease_lost", raw_text=raw, job_id=job.job_id)
         return ReviewResult(state="completed", raw_text=raw, value=value, job_id=job.job_id)

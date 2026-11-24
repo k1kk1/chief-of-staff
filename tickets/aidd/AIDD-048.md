@@ -1,6 +1,6 @@
 # AIDD-048：`learn` の実行役とモデルを選び 知識に記録する
 
-- Status：IN_PROGRESS
+- Status：DONE
 - Type：feature
 - 重さ：normal
 - Manager：Claude Code の親セッション
@@ -20,22 +20,29 @@
 ## 段階
 
 - [x] 計画
-- [ ] 実装
-- [ ] テスト
-- [ ] レビュー
-- [ ] バージョン更新
-- [ ] 統合確認
-- [ ] 届ける
-- [ ] 動作確認
+- [x] 実装
+- [x] テスト
+- [x] レビュー
+- [x] バージョン更新（0.6.0）
+- [x] 統合確認
+- [x] 届ける
+- [x] 動作確認（偽の CLI と実 DB の一時コピーでの移行）
 
 ## 作業・検証の結果
 
+- 実装：pi・codex・claude・apple-fm と エフォートの選択・記録（schema 8） 既定は Pi の `openai/gpt-6-luna`
+- Hermes：`--help` でツールを止める方法を確認できず実行役として未対応（由来の記録は可能） 製品コードに名前を置かない約束も維持
+- テスト：全件 615件中2件失敗 → 修正 → 616件成功
+- レビュー：1周目・2周目とも BLOCKER 0件・MAJOR 0件 tests/test_learn_providers.py と README は2周目で未読
+- 未検証：実際の codex・claude・apple-fm の呼出（claude の引数は実験の5件で動作）
+- 既知の問題：apple-fm は出力512トークンまで Codex の機能名が変わると `--disable` がエラーになり得る
 - 注意：要件の「Hermes Agent は実行時に依存しない」は維持（任意の実行役として CLI を呼ぶだけ Hermes なしでも動く） Hermes の課金の形は未確認
 
 ## 独立レビューと修正の履歴
 
 | 指摘ID | 重要度 | 根拠・再現 | 対応 | 再レビューの結果 | 同じ原因の修正回数 |
 |---|---|---|---|---|---|
+| R1 | MAJOR | 全件615件中2件失敗（`src/` の hermes の文字列・`run` が review を import） | 文字列を除き 表を review の外へ移す | 解消（616件成功） | 1 |
 
 ## 状態の履歴
 
@@ -43,7 +50,10 @@
 |---|---|---|---|
 | 2026-11-24 | 起票 → READY → IN_PROGRESS | Manager | オーナー承認 aidd_dev_mid へ委任 |
 | 2026-11-24 | IN_PROGRESS 継続 | Manager | セッション終了で担当が中断 途中の差分（対象157件成功）を新しい aidd_dev_mid へ引き継ぎ 範囲を追加 |
+| 2026-11-24 | IN_PROGRESS → IN_REVIEW | Manager | 実装返却 hermes は未対応の設定エラー |
+| 2026-11-24 | IN_REVIEW → IN_PROGRESS | Manager | レビュー BLOCKER・MAJOR 0件 全件で2件失敗 修正1周目 |
+| 2026-11-24 | IN_PROGRESS → IN_REVIEW → DONE | Manager | 再レビュー重大指摘0件 全件616件成功 |
 
 ## 完了判定
 
-未完了
+Hermes を除き受け入れ条件を Mock・レビューで確認 Hermes は未対応としてオーナーへ報告

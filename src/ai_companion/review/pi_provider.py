@@ -11,34 +11,37 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from .provider import (ProviderError, ProviderExit, ProviderNoResponse, ProviderTimeout, ProviderUnavailable,
+                       ProviderUsageLimit)
+
 DEFAULT_MODEL = "openai/gpt-6-luna"
 DEFAULT_TIMEOUT_SECONDS = 540          # lease（600 秒）より短くする
 RULES_PATH = Path(__file__).resolve().parent / "rules" / "learn" / "SKILL.md"
 STDIN_INSTRUCTION = "上の入力を規則に従って判定し JSON だけを返す。"
 
 
-class PiError(RuntimeError):
+class PiError(ProviderError):
     """Pi の失敗。メッセージは理由コードだけ。usage は Pi が返した（input, output）があるときだけ。"""
     usage: tuple[int, int] | None = None
 
 
-class PiUsageLimit(PiError):
+class PiUsageLimit(PiError, ProviderUsageLimit):
     """利用上限（job を消費せず 上限の解除後に再実行する）。"""
 
 
-class PiTimeout(PiError):
+class PiTimeout(PiError, ProviderTimeout):
     pass
 
 
-class PiUnavailable(PiError):
+class PiUnavailable(PiError, ProviderUnavailable):
     pass
 
 
-class PiExit(PiError):
+class PiExit(PiError, ProviderExit):
     pass
 
 
-class PiNoResponse(PiError):
+class PiNoResponse(PiError, ProviderNoResponse):
     pass
 
 
@@ -48,25 +51,30 @@ def _is_usage_limit(message: object) -> bool:
 
 
 class PiProvider:
-    def __init__(self, model: str = DEFAULT_MODEL, *, rules_path: Path = RULES_PATH,
+    """pi と apple-fm（Pi 経由の端末上のモデル fm/system）が共用する。"""
+
+    def __init__(self, model: str = DEFAULT_MODEL, *, effort: str | None = "low", name: str = "pi", rules_path: Path = RULES_PATH,
                  timeout: float = DEFAULT_TIMEOUT_SECONDS, command: str = "pi"):
         if not isinstance(model, str) or not model.strip():
             raise ValueError("model は空でない文字列でなければならない")
         if not Path(rules_path).is_file():
             raise ValueError("判断規則ファイルが無い")
+        self.name, self.effort = name, effort
         self.model, self.rules_path, self.timeout, self.command = model, Path(rules_path), timeout, command
         self.last_usage: tuple[int, int] | None = None
+        self.last_model: str | None = None
 
     def argv(self) -> list[str]:
         return [self.command, "-p", "--mode", "json", "--no-session", "--no-tools", "--no-mcp",
                 "--no-extensions", "--no-skills", "--no-context-files", "--no-approve", "--offline",
-                "--system-prompt", str(self.rules_path), "--model", self.model, "--thinking", "low",
+                "--system-prompt", str(self.rules_path), "--model", self.model, "--thinking", self.effort or "low",
                 "--", STDIN_INSTRUCTION]
 
     def complete(self, prompt: str) -> str:
         if not isinstance(prompt, str):
             raise TypeError("prompt は文字列でなければならない")
         self.last_usage = None
+        self.last_model = None
         with tempfile.TemporaryDirectory(prefix="ai-companion-pi-") as cwd:
             try:
                 done = subprocess.run(self.argv(), input=prompt.encode("utf-8"), capture_output=True,

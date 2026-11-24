@@ -126,7 +126,7 @@ class LearnCommandTest(LearnBase):
         self.stage_candidate()
         self.provider_config("none")
         out = self.ok("learn")
-        self.assertIn("Pi は起動しない", out)
+        self.assertIn("実行役は起動しない", out)
         self.assertFalse(self.pi_log.exists())
         self.assertEqual(self.scalar("SELECT COUNT(*) FROM review_jobs WHERE state='queued'"), 1)
 

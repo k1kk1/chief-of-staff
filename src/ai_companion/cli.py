@@ -23,6 +23,7 @@ from .diagnostics import UnknownProject, collect_status, render_status, write_ru
 from .ingest import IngestReport, eligible_sources, run_ingest
 from .store.digests import triage_events
 from .normalize.redact import Redactor, load_key
+from .providers import PROVIDER_NAMES as PROVIDER_CHOICES, resolve_selection
 from .replay import SourceNotFound, reingest_stale, replay_source
 from .util import clean_str, truncate_chars
 from .store.db import LockBusy, WriterLock, append_hint, connect
@@ -271,8 +272,18 @@ def cmd_learn(args: argparse.Namespace) -> int:
     _require_home(paths)
     cfg = load_config(paths.config)
     redactor = _redactor(paths)
-    if cfg.review.provider == "fake":
-        raise ConfigError('learn は review.provider = "pi" だけに対応する（fake は試験用）')
+    chosen = getattr(args, "provider", None)
+    provider_name = chosen or cfg.review.provider
+    if provider_name == "fake":
+        raise ConfigError("learn は fake に対応しない（fake は試験用）")
+    same = not chosen or chosen == cfg.review.provider      # 設定の model / effort は同じ実行役のときだけ使う
+    model = getattr(args, "model", None) or (cfg.review.model("review") if same else "") or None
+    effort = getattr(args, "effort", None) or (cfg.review.effort if same else "") or None
+    if provider_name != "none":
+        try:
+            model, effort = resolve_selection(provider_name, model, effort)
+        except ValueError as exc:
+            raise ConfigError(str(exc)) from None
     with WriterLock(paths.lock):
         conn = _open_db(paths)
         try:
@@ -285,19 +296,23 @@ def cmd_learn(args: argparse.Namespace) -> int:
         _print_kv("ingest", _ingest_fields(ingested))
         _print_kv("triage", triaged)
         code = EXIT_ERROR if (found.errors or ingested.errors) else EXIT_OK
-        if cfg.review.provider == "none":
-            print("learn: review.provider = none のため Pi は起動しない")
+        if provider_name == "none":
+            print("learn: review.provider = none のため実行役は起動しない")
             fields: dict = {"provider": "none"}
         else:
-            provider = make_provider(cfg.review.provider, model=cfg.review.model("review") or None)
+            try:
+                provider = make_provider(provider_name, model=model, effort=effort)
+            except ValueError as exc:
+                raise ConfigError(str(exc)) from None
             report = run_learn(paths.db, cfg, provider, redactor, limit=args.limit)
             fields = {"published": report.published, "no_learn": report.no_learn, "failed": report.failed,
                       "processed": report.processed, "tokens": report.input_tokens + report.output_tokens,
-                      "elapsed_ms": report.elapsed_ms, "stopped": report.stopped}
+                      "elapsed_ms": report.elapsed_ms, "stopped": report.stopped,
+                      "provider": provider.name, "model": provider.model, "effort": provider.effort or "-"}
             if report.failures:
                 print("learn: 失敗の種別 " + " ".join(f"{k}={v}" for k, v in sorted(report.failures.items())))
             if report.stopped == "usage_limit":
-                print("learn: Pi の利用上限に達したため停止 この job は失敗に数えない"
+                print(f"learn: {provider.name} の利用上限に達したため停止 この job は失敗に数えない"
                       " 上限の解除後に learn を再実行すると続きから再開する")
                 code = EXIT_BUDGET
             if report.stopped == "budget":
@@ -315,12 +330,12 @@ def cmd_knowledge_list(args: argparse.Namespace) -> int:
     try:
         rows = conn.execute(
             """SELECT 'memory' AS kind, m.memory_id AS id, m.version, m.scope, m.statement AS text, p.digest_id,
-                      COALESCE(o.origin,'auto') AS origin
+                      COALESCE(o.origin,'auto') AS origin, o.provider AS provider, o.model AS model, o.effort AS effort
                FROM memory_entries m LEFT JOIN provenance p ON p.knowledge_id=m.memory_id AND p.version=m.version
                LEFT JOIN knowledge_origins o ON o.knowledge_id=m.memory_id AND o.version=m.version
                WHERE m.status='published'
                UNION ALL
-               SELECT 'skill', s.skill_id, v.version, s.scope, s.name, p.digest_id, COALESCE(o.origin,'auto')
+               SELECT 'skill', s.skill_id, v.version, s.scope, s.name, p.digest_id, COALESCE(o.origin,'auto'), o.provider, o.model, o.effort
                FROM skill_versions v JOIN skills s ON s.skill_id=v.skill_id
                LEFT JOIN provenance p ON p.knowledge_id=v.skill_id AND p.version=v.version
                LEFT JOIN knowledge_origins o ON o.knowledge_id=v.skill_id AND o.version=v.version
@@ -333,10 +348,23 @@ def cmd_knowledge_list(args: argparse.Namespace) -> int:
     for row in rows:
         text = " ".join(str(row["text"]).split())
         label = "手動" if row["origin"] == "manual" else "自動"
-        print(f'{row["kind"]} {row["id"]} v{row["version"]} {label} scope={row["scope"]} digest={row["digest_id"] or "-"}')
+        print(f'{row["kind"]} {row["id"]} v{row["version"]} {label} scope={row["scope"]} digest={row["digest_id"] or "-"} '
+              f'by={"/".join(row[k] or "-" for k in ("provider", "model", "effort")) if row["provider"] or row["model"] or row["effort"] else "-"}')
         print(f"  {text}")
     print(f"knowledge: published={len(rows)}")
     return EXIT_OK
+
+
+def _origin_field(value: str | None, name: str, redactor) -> str | None:
+    """由来の記録欄：空白を整え 64 文字まで 秘匿化が反応したら拒否する。"""
+    text = " ".join((value or "").split())
+    if not text:
+        return None
+    if len(text) > 64:
+        raise ValueError(f"--{name} は 64 文字までにする")
+    if redactor.redact_text(text)[1]:
+        raise ValueError(f"--{name} に秘密情報らしい文字列が含まれる")
+    return text
 
 
 def cmd_knowledge_add(args: argparse.Namespace) -> int:
@@ -351,8 +379,9 @@ def cmd_knowledge_add(args: argparse.Namespace) -> int:
         conn = _open_db(paths)
         try:
             try:
+                origin = {k: _origin_field(getattr(args, k), k, redactor) for k in ("provider", "model", "effort")}
                 kid, version = add_manual(conn, project_id, args.text, redactor=redactor,
-                                          author=" ".join(args.by.split()) or "owner", note=args.note)
+                                          author=" ".join(args.by.split()) or "owner", note=args.note, **origin)
             except ValueError as exc:
                 raise ConfigError(str(exc)) from None
         finally:
@@ -584,8 +613,11 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("triage", help="保存済み safe events から digest と judge job を作る（LLM は呼ばない）")
     p.set_defaults(func=cmd_triage)
 
-    p = sub.add_parser("learn", help="取込 → triage → Pi → 検証 → 公開 を1回実行する（既定は5件まで）")
+    p = sub.add_parser("learn", help="取込 → triage → 実行役（Pi / Codex / Claude / Apple FM）→ 検証 → 公開 を1回実行する（既定は5件まで）")
     p.add_argument("--limit", type=_positive_int, default=5, metavar="N", help="1 回で処理する job の上限（既定 5）")
+    p.add_argument("--provider", choices=PROVIDER_CHOICES, help="この 1 回だけ使う実行役（省略時は review.provider）")
+    p.add_argument("--model", metavar="MODEL", help="この 1 回だけ使うモデル（省略時は設定または実行役の既定）")
+    p.add_argument("--effort", metavar="EFFORT", help="この 1 回だけ使う effort（省略時は設定または実行役の既定）")
     p.set_defaults(func=cmd_learn)
 
     p = sub.add_parser("knowledge", help="公開中の知識を扱う")
@@ -599,6 +631,9 @@ def build_parser() -> argparse.ArgumentParser:
     kp.add_argument("--project", metavar="ID", help="project ID（省略時は cwd から決める）")
     kp.add_argument("--by", default="owner", metavar="作成者", help="作成者（既定 owner）")
     kp.add_argument("--note", metavar="根拠", help="根拠・メモ")
+    kp.add_argument("--provider", metavar="実行役", help="由来の実行役名を記録する（任意の名前 64 文字まで）")
+    kp.add_argument("--model", metavar="MODEL", help="モデル名を記録する")
+    kp.add_argument("--effort", metavar="EFFORT", help="effort を記録する")
     kp.set_defaults(func=cmd_knowledge_add)
 
     kp = ksub.add_parser("revoke", help="公開中の知識を理由付きで取り消す（次の start に含まれず 次の learn で再提案しない）")

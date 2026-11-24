@@ -15,8 +15,7 @@ from pathlib import Path
 
 from .config import Config
 from .orchestrator import process_next_review
-from .review.pi_provider import PiError
-from .review.provider import Provider
+from .review.provider import Provider, ProviderError, ProviderUsageLimit
 from .review.validate import InvalidReviewResponse, validate_response
 from .store.db import connect, write_transaction
 from .store.review_jobs import ReviewJob, requeue_after_usage_limit
@@ -55,6 +54,14 @@ class _Measured:
     def reset(self) -> None:
         self.elapsed_ms, self.input_tokens, self.output_tokens, self.called = 0, 0, 0, False
         self.error_kind: str | None = None
+        self.usage_limit = False
+
+    def origin(self) -> tuple[str | None, str | None, str | None]:
+        """公開する版へ残す（実行役名, モデル名, effort）。実際のモデルが分かればそれ 無ければ要求したモデル。"""
+        inner = self.inner
+        return (getattr(inner, "name", None),
+                getattr(inner, "last_model", None) or getattr(inner, "model", None),
+                getattr(inner, "effort", None))
 
     def complete(self, prompt: str) -> str:
         self.called = True
@@ -62,8 +69,9 @@ class _Measured:
         self.input_tokens = estimate_tokens(prompt)
         try:
             raw = self.inner.complete(prompt)
-        except PiError as exc:        # 応答がない失敗は Pi の usage があればその値 なければ 0
+        except ProviderError as exc:  # 応答がない失敗は実行役の usage があればその値 なければ 0
             self.error_kind = type(exc).__name__
+            self.usage_limit = isinstance(exc, ProviderUsageLimit)
             self.input_tokens, self.output_tokens = exc.usage or (0, 0)
             raise
         finally:
@@ -182,13 +190,13 @@ def run_learn(db_path: Path | str, cfg: Config, provider: Provider, redactor, *,
         measured.reset()
         ctx.clear()
         result = process_next_review(db_path, measured, prompt_for, validate, persist,
-                                     nice=cfg.nice, redactor=redactor)
+                                     nice=cfg.nice, redactor=redactor, origin=measured.origin)
         if result.state in ("idle", "pending"):
             report.stopped = "idle"
             break
-        if measured.error_kind == "PiUsageLimit" and result.job_id:
+        if measured.usage_limit and result.job_id:
             with closing(connect(db_path, create=False)) as conn:
-                requeue_after_usage_limit(conn, result.job_id)
+                requeue_after_usage_limit(conn, result.job_id, error_code=measured.error_kind)
             report.input_tokens += measured.input_tokens
             report.output_tokens += measured.output_tokens
             _record(db_path, "learn", f"job:{result.job_id}:usage_limit", measured.input_tokens,

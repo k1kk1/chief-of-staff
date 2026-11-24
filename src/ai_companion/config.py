@@ -9,6 +9,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
+from .providers import EFFORTS
 from .util import normalize_cwd, normalize_path, path_within, sha256_hex
 
 ENV_HOME = "AI_COMPANION_HOME"
@@ -77,6 +78,7 @@ class ReviewDef:
     review_max_input_tokens: int
     merge_max_input_tokens: int
     models: tuple[tuple[str, str], ...]
+    effort: str = ""          # 空は実行役の既定
 
     def model(self, tier: str) -> str:
         if tier not in ("judge", "review", "merge"):
@@ -240,8 +242,13 @@ def parse_config(data: dict, *, require_projects: bool = True) -> Config:
 def _parse_review(data: dict) -> ReviewDef:
     table = _table(data, "review")
     provider = table.get("provider", "none")
-    if not isinstance(provider, str) or provider not in ("none", "fake", "pi"):
-        raise ConfigError("review.provider は 'none' / 'fake' / 'pi' のいずれか")
+    if not isinstance(provider, str) or provider not in ("none", "fake", "pi", "codex", "claude", "apple-fm"):
+        raise ConfigError("review.provider は 'none' / 'fake' / 'pi' / 'codex' / 'claude' / 'apple-fm' のいずれか")
+    effort = table.get("effort", "")
+    if not isinstance(effort, str) or (effort and not effort.strip()):
+        raise ConfigError("review.effort は空または空白でない文字列でなければならない")
+    if effort and provider in EFFORTS and effort not in EFFORTS[provider]:
+        raise ConfigError(f"review.effort は {provider} では {' / '.join(EFFORTS[provider])} のいずれか")
     limits = {name: _positive_int(table, name, default, "review.") for name, default in (
         ("max_concurrent", 1), ("daily_token_budget", 200000), ("judge_max_input_tokens", 1500),
         ("review_max_input_tokens", 4000), ("merge_max_input_tokens", 12000),
@@ -256,7 +263,7 @@ def _parse_review(data: dict) -> ReviewDef:
     unknown = set(models_table) - {"judge", "review", "merge"}
     if unknown:
         raise ConfigError(f"未知の review.models tier: {sorted(unknown)}")
-    return ReviewDef(provider=provider, **limits, models=tuple(models))
+    return ReviewDef(provider=provider, **limits, models=tuple(models), effort=effort)
 
 
 def _parse_projects(data: dict, require_projects: bool = True) -> tuple[ProjectDef, ...]:
@@ -396,7 +403,8 @@ enabled = true
 command = "herdr"
 
 [review]
-provider = "none"               # none / fake / pi（pi は learn が Pi を呼ぶ モデルは [review.models] の review 未設定なら openai/gpt-6-luna）
+provider = "pi"                 # none / pi / codex / claude / apple-fm（learn が呼ぶ実行役 init だけでは何も送らない learn --provider --model --effort で1回だけ上書き）
+# effort = "low"                # 未設定は実行役の既定（pi・codex は low claude は指定なし apple-fm は off）
 max_concurrent = 1
 daily_token_budget = 200000     # 未検証 placeholder。料金・支出上限の根拠にしない
 judge_max_input_tokens = 1500
@@ -405,7 +413,7 @@ merge_max_input_tokens = 12000
 
 [review.models]
 judge = ""
-review = ""
+review = "openai/gpt-6-luna"   # 実行役の既定モデルを使うときは空にする
 merge = ""
 
 [mask]
