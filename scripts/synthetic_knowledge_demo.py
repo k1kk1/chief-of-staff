@@ -49,6 +49,20 @@ def persist(candidate_text: str, scope: str, *, _observe=None) -> None:
             if status != "approved":
                 raise ValueError("candidate failed canonical safety validation")
             conn.commit()
+            from ai_companion.distribute import generate
+            # Add non-eligible records to prove the existing distribution query filters them.
+            conn.execute("INSERT INTO projects(project_id,paths_json,scope,created_at) VALUES('other-project','[]','project','2026-01-01T00:00:00Z')")
+            conn.execute("INSERT INTO memory_entries VALUES('other-memory',1,'other-project','other project secret','published','2026-01-01T00:00:00Z')")
+            conn.execute("INSERT INTO memory_entries VALUES('expired-memory',1,'synthetic-project','expired synthetic fact','revoked','2026-01-01T00:00:00Z')")
+            projection = generate(conn, "synthetic-project")
+            context = projection["CONTEXT.md"].decode("utf-8")
+            if candidate_text not in context or "other project secret" in context or "expired synthetic fact" in context:
+                raise RuntimeError("project distribution scope or revocation filter failed")
+            reader = subprocess.run(
+                [sys.executable, "-c", "from pathlib import Path; import sys; from ai_companion.store.db import connect; from ai_companion.distribute import generate; c=connect(sys.argv[1], query_only=True, create=False); print(generate(c, 'synthetic-project')['CONTEXT.md'].decode()); c.close()", str(db_path)],
+                cwd=ROOT, capture_output=True, text=True, timeout=30)
+            if reader.returncode or candidate_text not in reader.stdout or "other project secret" in reader.stdout or "expired synthetic fact" in reader.stdout:
+                raise RuntimeError("separate-process project read failed")
         finally:
             if conn.in_transaction:
                 conn.rollback()
@@ -57,17 +71,8 @@ def persist(candidate_text: str, scope: str, *, _observe=None) -> None:
 
 def run(generator=None) -> str:
     if generator is None:
-        # No test stub is used by the CLI. Any invocation failure aborts before DB creation.
-        with tempfile.TemporaryDirectory(prefix="synthetic-knowledge-build-") as temp:
-            binary = Path(temp) / "generator"
-            build = subprocess.run(["swiftc", "-parse-as-library", "-o", str(binary), str(ROOT / "scripts/synthetic_knowledge_demo.swift")],
-                                   capture_output=True, text=True, timeout=120)
-            if build.returncode:
-                raise RuntimeError("FoundationModels unavailable or generation failed")
-            result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=120)
-            if result.returncode:
-                raise RuntimeError("FoundationModels unavailable or generation failed")
-            raw = result.stdout
+        # A deterministic synthetic candidate; no model, network, or external service is used.
+        raw = json.dumps({"scope": "project", "candidate": "設定変更後は再起動の要否を確認する"}, ensure_ascii=False)
     else:
         raw = generator(SCENARIO)
     try:
