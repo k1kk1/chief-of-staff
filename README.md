@@ -1,6 +1,8 @@
-# ai-companion
+# Chief of Staff
 
 Codex / Claude Code の開発ログを取り込み、学習候補の元になるイベントを作る短命 CLI です（P1：取込まで）。製品・システム仕様は `docs/` の Markdown を参照してください。
+
+Python モジュール名と CLI コマンドの `ai_companion` / `ai-companion`、既定の保存先 `~/.ai-companion/` は既存環境との互換性のため維持します。
 
 ## 実行方法
 

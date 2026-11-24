@@ -1,4 +1,4 @@
-# ai-companion 詳細設計書
+# Chief of Staff 詳細設計書
 
 > **文書ID**：AC-DD-001  
 > **版**：v1.4（詳細設計・提案版 自動取り込み方針への同期 AIDD-020）
@@ -347,7 +347,7 @@ nice = 10                       # 学習ジョブ開始時の OS niceness 増分
 
 [[projects]]
 id = "ai-companion"
-paths = ["~/src/ai-companion"]  # この配下の cwd を本プロジェクトとみなす（`~` 展開・正規化・パス要素単位の前方一致 §7.1）
+paths = ["~/src/chief-of-staff"]  # この配下の cwd を本プロジェクトとみなす（`~` 展開・正規化・パス要素単位の前方一致 §7.1）
 scope = "project"               # project / global の共有可否は公開時の検証で判定
 
 [sources.codex]

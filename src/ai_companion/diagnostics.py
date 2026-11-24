@@ -133,7 +133,7 @@ def _line(label: str, total: int | str, detail: dict | None = None) -> str:
 
 
 def render_status(data: dict) -> str:
-    lines = ["ai-companion status" + (f"（project={data['project']}）" if data["project"] else "")]
+    lines = ["Chief of Staff status" + (f"（project={data['project']}）" if data["project"] else "")]
     lines.append(_line("ソース", sum(data["sources"].values()), data["sources"]))
     if data["sources_unresolved_project"] is not None:
         lines.append(_line("隔離中のソース（unresolved_project）", data["sources_unresolved_project"]))

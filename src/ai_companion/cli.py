@@ -367,7 +367,7 @@ def cmd_status(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ai_companion", description="Codex / Claude Code のログを取り込む（P1：取込まで）")
-    parser.add_argument("--version", action="version", version=f"ai_companion {__version__}")
+    parser.add_argument("--version", action="version", version=f"Chief of Staff {__version__}")
     sub = parser.add_subparsers(dest="command", required=True, metavar="<command>")
 
     p = sub.add_parser("init", help="DB・設定の雛形・秘匿化の鍵（redact.key）を作成する")

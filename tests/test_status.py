@@ -82,7 +82,7 @@ class StatusOutputTest(helpers.CompanionCase):
         self.init()
         self.write_config({})
         out = self.ok("status")
-        self.assertIn("ai-companion status", out)
+        self.assertIn("Chief of Staff status", out)
         self.assertIn("セッション: 0", out)
 
     def test_labels_and_no_bodies_or_paths(self):

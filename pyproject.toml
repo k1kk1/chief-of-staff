@@ -3,7 +3,7 @@ requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "ai-companion"
+name = "chief-of-staff"
 dynamic = ["version"]
 description = "Codex / Claude Code のログを取り込み 学習候補の元になる events を作る短命 CLI（P1：取込まで）"
 requires-python = ">=3.11"

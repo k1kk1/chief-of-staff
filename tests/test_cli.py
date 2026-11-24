@@ -180,6 +180,7 @@ class ExitCodeTest(helpers.CompanionCase):
     def test_version_flag(self):
         out = self.cli("--version")
         self.assertEqual(out[0], 0)
+        self.assertIn("Chief of Staff", out[1] + out[2])
         self.assertIn(__version__, out[1] + out[2])
 
     def test_locked_writers_exit_with_3_but_hint_and_status_still_work(self):
