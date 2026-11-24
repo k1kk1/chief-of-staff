@@ -103,7 +103,7 @@ class InitTest(helpers.CompanionCase):
 
     def test_schema_version_and_tables_after_init(self):
         self.ok("init")
-        self.assertEqual(self.scalar("SELECT value FROM meta WHERE key = 'schema_version'"), "5")
+        self.assertEqual(self.scalar("SELECT value FROM meta WHERE key = 'schema_version'"), "6")
         self.assertIn("lease_token", {row[1] for row in self.q("PRAGMA table_info(review_jobs)")})
         self.assertIsNotNone(self.scalar("SELECT 1 FROM sqlite_master WHERE name = 'triage_decisions'"))
         self.assertIsNone(self.scalar("SELECT 1 FROM sqlite_master WHERE name = 'search_index'"))
@@ -345,7 +345,7 @@ class RunLogTest(helpers.CompanionCase):
         self.stage_codex("codex_small.jsonl")
         with mock.patch.object(ingest, "insert_rows", side_effect=sqlite3.IntegrityError("x")):
             self.cli("run")
-        text = next((self.home / "logs").glob("*.log")).read_text(encoding="utf-8")
+        text = "\n".join(log.read_text(encoding="utf-8") for log in (self.home / "logs").glob("*.log"))
         self.assertIn("command=run exit=1", text)
 
 

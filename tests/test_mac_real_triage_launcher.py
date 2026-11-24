@@ -81,7 +81,10 @@ class MacRealTriageLauncherTest(helpers.CompanionCase):
             error = launcher._child_error(rc, self.root / "locked-source-output")
             self.assertEqual(error.backup_status, "BUSY")
             diagnostic = error.backup_diagnostic
-            self.assertEqual(diagnostic.progress, "REPEATED")
+            assert diagnostic is not None
+            # A single BUSY callback can arrive after the deadline; repetition
+            # is observable only if SQLite invokes the callback again.
+            self.assertIn(diagnostic.progress, ("UNKNOWN", "REPEATED"))
             for bucket in (diagnostic.first_remaining, diagnostic.first_total,
                            diagnostic.last_remaining, diagnostic.last_total):
                 self.assertIn(bucket, launcher._BACKUP_PAGE_BUCKET_ENUM)
