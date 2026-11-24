@@ -41,6 +41,11 @@ def generate(conn: sqlite3.Connection, project_id: str, *, include_evidence: boo
         raise ValueError("CONTEXT.md exceeds 2,000 characters")
     files = {"CONTEXT.md": context.encode("utf-8")}
     evidence = {}
+    if include_evidence:
+        memory_ids = {row["memory_id"] for row in memories}
+        skill_ids = {row["skill_id"] for row in skills}
+        if memory_ids & skill_ids:
+            raise ValueError("knowledge_id collision across memory and skill")
     for kind, rows in (("memory", memories), ("skill", skills)) if include_evidence else ():
         for row in rows:
             knowledge_id = row["memory_id"] if kind == "memory" else row["skill_id"]
@@ -60,7 +65,7 @@ def generate(conn: sqlite3.Connection, project_id: str, *, include_evidence: boo
                 except (TypeError, json.JSONDecodeError) as exc:
                     raise ValueError("invalid safe_digest JSON") from exc
                 safe_refs = safe.get("evidence_refs") if isinstance(safe, dict) else None
-                if (not isinstance(safe_refs, list)
+                if (not isinstance(safe_refs, list) or not safe_refs
                         or any(not isinstance(ref, str) or not ref for ref in safe_refs)
                         or len(set(safe_refs)) != len(safe_refs)):
                     raise ValueError("invalid safe_digest evidence_refs")

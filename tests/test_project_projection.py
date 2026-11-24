@@ -111,6 +111,26 @@ class ProjectProjectionTest(unittest.TestCase):
         self.assertEqual(os.readlink(current), old_link)
         self.assertIn("Synthetic A", (current / "CONTEXT.md").read_text())
 
+    def test_empty_evidence_refs_preserves_old_current(self):
+        current = publish(self.conn, "project-a", self.root)
+        old_link = os.readlink(current)
+        self.conn.execute("UPDATE digests SET safe_digest='{}' WHERE digest_id='digest-a'")
+        with self.assertRaisesRegex(ValueError, "invalid safe_digest evidence_refs"):
+            publish(self.conn, "project-a", self.root)
+        self.assertEqual(os.readlink(current), old_link)
+        self.assertIn("Synthetic A", (current / "CONTEXT.md").read_text())
+
+    def test_memory_skill_knowledge_id_collision_preserves_old_current(self):
+        current = publish(self.conn, "project-a", self.root)
+        old_link = os.readlink(current)
+        self.conn.execute("INSERT INTO skills(skill_id,name,scope) VALUES('a','Collision','project-a')")
+        self.conn.execute("INSERT INTO skill_versions VALUES('a',1,?,'hash','published','now')",
+                          ("---\nname: Collision\n---\nbody\n",))
+        with self.assertRaisesRegex(ValueError, "knowledge_id collision"):
+            publish(self.conn, "project-a", self.root)
+        self.assertEqual(os.readlink(current), old_link)
+        self.assertIn("Synthetic A", (current / "CONTEXT.md").read_text())
+
     def test_failed_generation_preserves_old_current(self):
         current = publish(self.conn, "project-a", self.root)
         old_link = os.readlink(current)
