@@ -1,6 +1,6 @@
 # AIDD-039：project 知識の版付き projection
 
-- Status：IN_REVIEW
+- Status：DONE
 - Type：feature
 - 重さ：normal
 - Manager：Pi Manager
@@ -23,7 +23,7 @@
 - [x] テスト
 - [x] レビュー
 - [ ] バージョン更新（対象外：限定機能の追加、広い版管理は非対象）
-- [ ] 統合確認
+- [x] 統合確認
 - [x] 届ける
 - [x] 動作確認
 
@@ -34,11 +34,16 @@
 - 根拠出力：`cfa21a2`、`f9b188c`。`evidence.json` に知識版・同一 project の digest ID・検証済み evidence_refs を記録し、manifest の対象に含める。
 - Python 3.15 の対象試験：`PYTHONPATH=src:tests python3.15 -m unittest tests.test_distribute tests.test_project_projection` は11件成功。合成ログの正規経路から生成した知識と根拠の別プロセス読込、不正 JSON 時の旧 current 保持を確認。
 - 独立再レビュー：BLOCKER 0件、MAJOR 0件。
+- 整合性修正：`b7b1877`。公開根拠の空 evidence_refs と memory・skill 間の同一 knowledge_id を拒否し、両失敗時の current 不変と legacy generate の既定動作を対象試験で確認。
+- Python 3.15.2 の対象試験：`PYTHONPATH=src:tests python3.15 -m unittest tests.test_distribute tests.test_project_projection` は13件成功。正規合成経路の別プロセス読込を含む。
+- 独立レビュー（`a4efd0b..b7b1877`）：BLOCKER 0件、MAJOR 0件。
+- 統合確認：Python 3.15.2 で compileall と unittest discover を1回実行し、659件成功、2件スキップ。`/tmp/aidd039-integration.pvyZpr`。未コミットの `tests/test_mac_real_triage_launcher.py` を含む dirty 作業ツリーでの結果であり、HEAD 単独は未検証。
+- 台帳は所有者の未コミット変更を保護して未更新。台帳の AIDD-039 BLOCKED 表記は本チケットの DONE と不整合。
 - 同一内容の再生成は既存版との衝突で失敗する。外部プロセスによるパス検査後の同時改変は防止・検証していない。
 
 ## 延期した確認
 
-実環境 setup、実データ、実 VM、ホスト通信、性能・品質評価は未検証。ユーザー指定の少数の機能確認に限定したため、全件統合確認は未実施。
+実環境 setup、実データ、実 VM、ホスト通信、性能・品質評価、および HEAD 単独の全件確認は未検証。
 
 ## 独立レビューと修正の履歴
 
@@ -57,7 +62,9 @@
 | 2026-11-24 | IN_PROGRESS → IN_REVIEW | Manager | 実装と対象試験の返却 |
 | 2026-11-24 | IN_REVIEW → BLOCKED | Manager | 根拠の書出しと参照が未達 |
 | 2026-11-24 | BLOCKED → IN_PROGRESS → IN_REVIEW | Manager | 根拠出力・対象試験・独立再レビューを実施 |
+| 2026-11-24 | IN_REVIEW → IN_PROGRESS → IN_REVIEW | Manager | 根拠整合性の追加修正と対象試験 |
+| 2026-11-24 | IN_REVIEW → DONE | Manager | 独立レビュー重大指摘0件と作業ツリーでの統合確認成功 |
 
 ## 完了判定
 
-依頼された根拠参照と対象試験は達成。全件統合確認は依頼範囲外のため未実施で、段階ルール上 DONE にはしない。機能は同時改変のない専用管理領域に限定する。
+受け入れ条件と追加の安全拒否は対象試験で達成。独立レビューは重大指摘0件。統合確認は dirty 作業ツリーで成功し、HEAD 単独は未検証。延期事項は上記に記録。台帳の不整合は所有者の差分を保護して残す。機能は同時改変のない専用管理領域に限定する。
