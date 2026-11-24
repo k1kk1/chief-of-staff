@@ -116,6 +116,15 @@ class TriageTest(unittest.TestCase):
         result = evaluate_segment(events)
         self.assertNotIn("error_resolved", result["reasons"])
 
+    def test_owner_utterance_makes_candidate_and_adds_eight(self):   # AIDD-047
+        long = evaluate_segment([{"kind": "user_message", "payload": {"text": "この設定の方針を決めたので覚えておいて"}}])
+        short = evaluate_segment([{"kind": "user_message", "payload": {"text": "今日はいい天気ですね。"}}])
+        self.assertTrue(long["candidate"])
+        self.assertIn("owner_utterance", long["reasons"])
+        self.assertEqual(long["score"], 8)
+        self.assertFalse(short["candidate"])
+        self.assertNotIn("owner_utterance", short["reasons"])
+
     def test_chitchat_skips_and_repetition_alone_does_not_select(self):
         chat = evaluate_segment([{"kind": "user_message", "payload": {"text": "hello"}}])
         repeated = evaluate_segment([
@@ -177,7 +186,7 @@ class TriageTest(unittest.TestCase):
                          "the closing signal is assumed, not observed")
         self.assertEqual(digest["missing"], ["command change"])
         self.assertTrue(single["triage"]["open_trailing_candidate"])
-        self.assertTrue(single["triage"]["closed_candidate"] is False)
+        self.assertTrue(single["triage"]["closed_candidate"] is True)  # AIDD-047: owner_utterance
         self.assertTrue(cases["single_correction"]["triage"]["open_trailing_segment"])
         harmless_c = cases["repeated_harmless_output"]["important_fact_reproduction"]["C_mask_template_triage"]
         self.assertEqual(harmless_c["candidate_digest"]["status"], "not_candidate")

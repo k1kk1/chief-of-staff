@@ -73,7 +73,17 @@ class _Measured:
         return raw
 
 
+_MODEL_KEYS = ("utterances", "final_report", "attempts", "outcome", "failed_count")
+
+
 def build_input(digest_id: str, project_id: str, safe_digest: str) -> str:
+    try:
+        data = json.loads(safe_digest)
+    except (TypeError, ValueError):
+        data = None
+    if isinstance(data, dict):
+        view = {k: data[k] for k in _MODEL_KEYS if k in data}
+        safe_digest = json.dumps(view, ensure_ascii=False, separators=(",", ":"))
     return f"project_id: {project_id}\ndigest_id: {digest_id}\ndigest:\n{safe_digest}\n"
 
 

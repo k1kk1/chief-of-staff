@@ -18,7 +18,7 @@ from .base import (
     str_or_none,
 )
 
-PARSER_VERSION = "claude_code-2"
+PARSER_VERSION = "claude_code-3"
 
 # 保存しない（件数だけ）レコードの種別（会話内容の複製・付随情報 暫定 §7.2）
 IGNORED_TYPES = frozenset({
@@ -141,7 +141,9 @@ class ClaudeCodeAdapter(Adapter):
         is_human = (
             rec.get("isSidechain") is not True
             and rec.get("isMeta") is not True
-            and origin_kind == "human"
+            and (origin_kind == "human"
+                 or (origin_kind is None and rec.get("origin") is None
+                     and rec.get("promptSource") == "sdk"))
             and (human_texts or not texts)
         )
         if is_human:

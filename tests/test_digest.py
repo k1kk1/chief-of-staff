@@ -18,10 +18,49 @@ class DigestTest(unittest.TestCase):
             {"kind": "turn_end", "payload": {"reason": "interrupted"}},
         ]
         digest = build_digest(events)
-        self.assertEqual(set(digest), {"goal", "attempts", "outcome", "key_correction", "failures", "reusable_learning", "evidence_refs", "missing_context"})
+        self.assertEqual(set(digest), {"goal", "attempts", "outcome", "key_correction", "failures", "reusable_learning", "evidence_refs", "missing_context",
+                                      "utterances", "final_report", "failed_count"})
         self.assertEqual(digest["outcome"], "unknown")
         self.assertEqual(digest["goal"], "Build feature")
         self.assertEqual(digest["evidence_refs"], ["safe#1"])
+
+    def test_utterances_final_report_failed_count_and_ref_cap(self):   # AIDD-047
+        events = [{"kind": "user_message", "payload": {"text": f"発話{i}" + "あ" * 420}, "ref": f"s#{i}"} for i in range(8)]
+        events += [{"kind": "assistant_message", "payload": {"text": "途中", "final": False}},
+                   {"kind": "assistant_message", "payload": {"text": "最終" + "い" * 1500, "final": True}},
+                   {"kind": "tool_result", "payload": {"outcome": "failed"}}]
+        events += [{"kind": "tool_call", "payload": {"name": "x"}, "ref": f"t#{i}"} for i in range(30)]
+        digest = build_digest(events)
+        self.assertEqual(len(digest["utterances"]), 6)
+        self.assertTrue(digest["utterances"][0].startswith("発話0"))
+        self.assertTrue(digest["utterances"][-1].startswith("発話7"))
+        self.assertTrue(all(len(t) <= 400 for t in digest["utterances"]))
+        self.assertGreater(len(digest["final_report"]), 1000)
+        self.assertTrue(digest["final_report"].startswith("最終"))
+        self.assertEqual(digest["failed_count"], 1)
+        self.assertLessEqual(len(digest["evidence_refs"]), 20)
+        self.assertLessEqual(len(json.dumps(digest, ensure_ascii=False, separators=(",", ":"))), 4000)
+
+    def test_size_limit_drops_attempts_before_utterances(self):   # AIDD-047
+        events = [{"kind": "user_message", "payload": {"text": "利用者の意図" + "あ" * 380}} for _ in range(6)]
+        events += [{"kind": "assistant_message", "payload": {"text": "報告" + "い" * 1100, "final": True}}]
+        events += [{"kind": "tool_call", "payload": {"name": "Bash", "args_summary": "u" * 200, "call_id": str(i)}} for i in range(10)]
+        digest = build_digest(events)
+        self.assertLessEqual(len(json.dumps(digest, ensure_ascii=False, separators=(",", ":"))), 4000)
+        self.assertEqual(len(digest["utterances"]), 6)
+        self.assertTrue(digest["final_report"])
+        self.assertTrue(digest["missing_context"])
+
+    def test_size_limit_keeps_at_least_two_evidence_refs(self):   # AIDD-047
+        events = [{"kind": "user_message", "payload": {"text": "意図" + "あ" * 390}, "ref": f"s#{i}"} for i in range(6)]
+        events += [{"kind": "assistant_message", "payload": {"text": "い" * 1200, "final": True}, "ref": "s#a"}]
+        events += [{"kind": "tool_call", "payload": {"name": "Bash", "args_summary": "u" * 200, "call_id": str(i)},
+                    "ref": f"t#{i}"} for i in range(12)]
+        digest = build_digest(events)
+        self.assertGreaterEqual(len(digest["evidence_refs"]), 2)
+        self.assertLessEqual(len(json.dumps(digest, ensure_ascii=False, separators=(",", ":"))), 4000)
+        one = build_digest([{"kind": "user_message", "payload": {"text": "あ" * 400}, "ref": "only#1"}] * 1)
+        self.assertEqual(one["evidence_refs"], ["only#1"])
 
     def test_attempts_include_only_call_id_matched_command_results(self):
         events = [

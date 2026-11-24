@@ -184,6 +184,26 @@ class HumanUtteranceTest(unittest.TestCase):
         out = self.convert_user()
         self.assertEqual([e.kind for e in out.events], ["user_message"])
 
+    def test_sdk_prompt_without_origin_is_human(self):   # AIDD-047
+        log = synth.ClaudeLog("human")
+        log.human("本文です")
+        record = log.rows[-1]
+        record.pop("origin")
+        record["promptSource"] = "sdk"
+        record["message"]["content"] = [{"type": "text", "text": "SDK 経由の発話"}]
+        out = run_adapter(log.bytes())[0][0]
+        self.assertEqual([e.kind for e in out.events], ["user_message"])
+        self.assertEqual(out.events[0].payload["text"], "SDK 経由の発話")
+        for extra in ({"isMeta": True}, {"isSidechain": True}, {"origin": {"kind": "task-notification"}}):
+            log = synth.ClaudeLog("human")
+            log.human("本文です")
+            record = log.rows[-1]
+            record.pop("origin")
+            record["promptSource"] = "sdk"
+            record.update(extra)
+            out = run_adapter(log.bytes())[0][0]
+            self.assertEqual(out.events, [], extra)
+
     def test_not_stored_cases_are_counted(self):
         cases = [
             {"isMeta": True},

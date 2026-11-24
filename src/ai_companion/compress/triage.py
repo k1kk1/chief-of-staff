@@ -10,6 +10,13 @@ _CORRECTION = re.compile(r"違う|そうではなく|間違|\bno,|\bactually\b|\
 _FATAL = re.compile(r"fatal|panic|traceback", re.IGNORECASE)
 
 
+def _meaningful_utterance(text: Any) -> bool:
+    if not isinstance(text, str):
+        return False
+    compact = "".join(text.split())
+    return len(compact) >= 12
+
+
 def evaluate_segment(
     events: Iterable[dict[str, Any]], *, other_session_signatures: Counter[str] | None = None,
     novelty: bool = False,
@@ -29,6 +36,12 @@ def evaluate_segment(
            for k, p in zip(kinds, payloads)):
         reasons.append("user_correction")
         score += 3
+        protected = True
+
+    if any(k == "user_message" and _meaningful_utterance(p.get("text"))
+           for k, p in zip(kinds, payloads)):
+        reasons.append("owner_utterance")
+        score += 8
         protected = True
 
     results = [p for k, p in zip(kinds, payloads) if k == "tool_result"]

@@ -18,6 +18,7 @@ FAKE_PI = r'''#!/usr/bin/env python3
 import json, os, re, sys
 prompt = sys.stdin.read()
 open(os.environ["FAKE_PI_LOG"], "a").write(json.dumps(sys.argv[1:]) + "\n")
+open(os.environ["FAKE_PI_LOG"] + ".prompt", "a").write(prompt + "\n=====\n")
 mode = os.environ.get("FAKE_PI_MODE", "ok")
 if mode == "exit1":
     sys.stderr.write("SECRET-BODY"); sys.exit(1)
@@ -92,6 +93,26 @@ class LearnCommandTest(LearnBase):
         self.assertIn("openai/gpt-6-luna", args)                 # review model 未設定の既定
         for flag in ("--no-tools", "--no-session", "--offline", "--system-prompt"):
             self.assertIn(flag, args)
+
+    def test_model_input_has_utterances_and_final_report_without_refs(self):   # AIDD-047
+        self.stage_candidate()
+        self.provider_config()
+        self.ok("learn")
+        prompt = open(str(self.pi_log) + ".prompt").read()
+        body = json.loads(prompt.split("digest:\n", 1)[1].split("\n", 1)[0])
+        self.assertEqual(set(body), {"utterances", "final_report", "attempts", "outcome", "failed_count"})
+        self.assertTrue(body["utterances"])
+        self.assertTrue(body["final_report"])
+        for key in ("evidence_refs", "goal", "key_correction", "reusable_learning", "failures", "missing_context"):
+            self.assertNotIn(key, body)
+        self.assertNotRegex(prompt, r"#\d+:\d+-\d+")
+
+    def test_build_input_accepts_legacy_digest(self):
+        from ai_companion.learn import build_input
+        text = build_input("d", "p", json.dumps({"goal": "g", "attempts": ["a"], "outcome": "success"}))
+        self.assertIn('"attempts":["a"]', text)
+        self.assertNotIn("goal", text)
+        self.assertIn("digest:\nnot json", build_input("d", "p", "not json"))
 
     def test_limit_defaults_to_five_and_caps_processing(self):
         self.stage_candidate(2)

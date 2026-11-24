@@ -8,7 +8,7 @@ from typing import Any, Callable, Iterable
 from ..util import sha256_hex
 from .triage import evaluate_segment
 
-POLICY_VERSION = "triage-v1"
+POLICY_VERSION = "triage-v2"
 MAX_DIGEST_CHARS = 4000
 
 
@@ -20,6 +20,18 @@ def _payload(event: dict[str, Any]) -> dict[str, Any]:
         except ValueError:
             return {}
     return value if isinstance(value, dict) else {}
+
+
+MAX_EVIDENCE_REFS = 20
+MAX_UTTERANCES = 6
+MAX_UTTERANCE_CHARS = 400
+MAX_FINAL_REPORT_CHARS = 1200
+
+
+def _pick_utterances(texts: list[str]) -> list[str]:
+    if len(texts) > MAX_UTTERANCES:
+        texts = texts[:3] + texts[-3:]
+    return [t[:MAX_UTTERANCE_CHARS] for t in texts]
 
 
 def build_digest(events: Iterable[dict[str, Any]], *, closed: bool = True) -> dict[str, Any]:
@@ -61,11 +73,20 @@ def build_digest(events: Iterable[dict[str, Any]], *, closed: bool = True) -> di
     outcome = raw_outcome if raw_outcome in ("success", "failed", "unknown") else "unknown"
     failures = Counter(p["error_signature"] for p in results if p.get("outcome") == "failed" and isinstance(p.get("error_signature"), str))
     refs = [e.get("ref") for e in rows if isinstance(e.get("ref"), str)]
+    if len(refs) > MAX_EVIDENCE_REFS:
+        half = MAX_EVIDENCE_REFS // 2
+        refs = refs[:half] + refs[-half:]
+    utterances = _pick_utterances([t for t in users if t.strip()])
+    final_report = next((p["text"][:MAX_FINAL_REPORT_CHARS] for e, p in reversed(list(zip(rows, payloads)))
+                         if e.get("kind") == "assistant_message" and p.get("final") is True
+                         and isinstance(p.get("text"), str) and p["text"].strip()), "")
+    failed_count = sum(1 for p in results if p.get("outcome") == "failed")
     value: dict[str, Any] = {
         "goal": (users[0][:500] if users else ""), "attempts": attempts[:10], "outcome": outcome,
         "key_correction": (corrections[-1][:500] if corrections else ""),
         "failures": [{"error_signature": k, "count": v} for k, v in sorted(failures.items())],
         "reusable_learning": "", "evidence_refs": refs,
+        "utterances": utterances, "final_report": final_report, "failed_count": failed_count,
         "missing_context": not closed or any(bool(e.get("redaction_hits", 0)) for e in rows),
     }
     def serialized_size() -> int:
@@ -76,15 +97,26 @@ def build_digest(events: Iterable[dict[str, Any]], *, closed: bool = True) -> di
     # still exceeds the hard serialized digest limit.
     if serialized_size() > MAX_DIGEST_CHARS:
         value["missing_context"] = True
+        # Order of cutting: refs down to 2, attempts, failures, goal/key_correction,
+        # final_report, utterances; refs below 2 only as the last resort.
+        all_refs = value["evidence_refs"]
+        floor = min(2, len(all_refs))
+        while len(value["evidence_refs"]) > floor and serialized_size() > MAX_DIGEST_CHARS:
+            value["evidence_refs"].pop(len(value["evidence_refs"]) // 2)
         while value["attempts"] and serialized_size() > MAX_DIGEST_CHARS:
             value["attempts"].pop()
         while value["failures"] and serialized_size() > MAX_DIGEST_CHARS:
             value["failures"].pop()
-        while value["evidence_refs"] and serialized_size() > MAX_DIGEST_CHARS:
-            value["evidence_refs"].pop()
+        # Refs that cannot fit even beside empty text fields are dropped (never at the text's expense).
+        saved = {k: value[k] for k in ("goal", "key_correction", "final_report", "utterances")}
+        value.update(goal="", key_correction="", final_report="", utterances=[])
+        refs_fit = serialized_size() <= MAX_DIGEST_CHARS
+        value.update(saved)
+        if not refs_fit:
+            value["evidence_refs"] = []
         # JSON escaping can expand control characters by up to six output
         # characters each. Apply the limit to serialized size, not Python len.
-        for field in ("goal", "key_correction"):
+        for field in ("goal", "key_correction", "final_report"):
             original = value[field]
             lo, hi = 0, len(original)
             while lo < hi:
@@ -95,10 +127,18 @@ def build_digest(events: Iterable[dict[str, Any]], *, closed: bool = True) -> di
                 else:
                     hi = mid - 1
             value[field] = original[:lo]
+        while value["utterances"] and serialized_size() > MAX_DIGEST_CHARS:
+            value["utterances"].pop(len(value["utterances"]) // 2)
+        while value["evidence_refs"] and serialized_size() > MAX_DIGEST_CHARS:
+            value["evidence_refs"].pop()
         if serialized_size() > MAX_DIGEST_CHARS:
             # Defensive fallback if a future fixed field grows unexpectedly.
             value.update(goal="", attempts=[], outcome="unknown", key_correction="",
-                         failures=[], reusable_learning="", evidence_refs=[], missing_context=True)
+                         failures=[], reusable_learning="", evidence_refs=[], missing_context=True,
+                         utterances=[], final_report="", failed_count=0)
+            value["evidence_refs"] = all_refs[:1]
+            if serialized_size() > MAX_DIGEST_CHARS:
+                value["evidence_refs"] = []
     return value
 
 

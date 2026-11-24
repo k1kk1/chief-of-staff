@@ -286,14 +286,14 @@ class RotatedGenerationsTest(ReplayBase):
             self.ok("run")
         sid = self.source_id(path)
         gen1_before = [tuple(r) for r in self.q("SELECT * FROM events WHERE generation = 1 ORDER BY event_id")]
-        out = self.ok("replay", "--source", sid)   # 現行 claude_code-2 で旧版世代を再処理
+        out = self.ok("replay", "--source", sid)   # 現行 claude_code-3 で旧版世代を再処理
         self.assertIn("generations_reingested=1", out)       # 現存する世代 2 だけ
         self.assertIn("generations_skipped=1", out)           # 世代 1 の生ログは無い
         self.assertEqual([tuple(r) for r in self.q("SELECT * FROM events WHERE generation = 1 AND parser_version LIKE 'claude_code-1%' ORDER BY event_id")],
                          gen1_before)
-        self.assertEqual(self.scalar("SELECT COUNT(*) FROM events WHERE generation = 1 AND parser_version LIKE 'claude_code-2%'"), 0)
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM events WHERE generation = 1 AND parser_version LIKE 'claude_code-3%'"), 0)
         self.assertEqual({r["generation"]: r["parser_version"] for r in self.q("SELECT * FROM watermarks")},
-                         {1: f"claude_code-1+r{RV}", 2: f"claude_code-2+r{RV}"})
+                         {1: f"claude_code-1+r{RV}", 2: f"claude_code-3+r{RV}"})
         self.assertIn("再取込が要る世代（parser_version が現行と異なる）: 0", self.ok("status"))   # 最新の世代だけを数える
 
     def test_from_generation_limits_the_reprocessing(self):
@@ -308,7 +308,7 @@ class RotatedGenerationsTest(ReplayBase):
         self.assertIn("generations_reingested=0", out)
         out = self.ok("replay", "--source", sid, "--from-generation", "2")
         self.assertIn("generations_reingested=1", out)
-        self.assertEqual(self.watermark(generation=2)["parser_version"], f"claude_code-2+r{RV}")
+        self.assertEqual(self.watermark(generation=2)["parser_version"], f"claude_code-3+r{RV}")
         code, _, _ = self.cli("replay", "--source", sid, "--from-generation", "0")
         self.assertEqual(code, 2)
 

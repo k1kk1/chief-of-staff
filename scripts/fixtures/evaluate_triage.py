@@ -263,16 +263,17 @@ def evaluate() -> dict:
             false_aggregation.append({"case_id": case["id"],
                                       "merged": templates["merged_expected_error_signatures"]})
         closure_assumed = False
-        if expected is True and not digests and open_candidate:
+        if expected is True and open_candidate:   # AIDD-047: closed segments may be candidates too; still measure the assumed-closed tail
             # §8.4: a 30-minute idle or a herdr done/idle signal closes an unfinished range.
             closed_decisions = process_session_events(
                 masked, agent_kind=agent_kind, session_project_id="fixture",
                 resolve_project=lambda cwd: "fixture" if cwd == "/home/user/dir1" else None,
                 novelty=False, close_unfinished=True,
             )
-            digests = [decision["digest"] for decision in closed_decisions
-                       if decision["candidate"] and isinstance(decision.get("digest"), dict)]
-            closure_assumed = bool(digests)
+            closed_digests = [decision["digest"] for decision in closed_decisions
+                              if decision["candidate"] and isinstance(decision.get("digest"), dict)]
+            closure_assumed = len(closed_digests) > len(digests)
+            digests = closed_digests or digests
         if expected is True and not digests:
             if open_candidate:
                 c_unmeasured.append({"case_id": case["id"], "reason": "candidate segment lacks a closure boundary"})
