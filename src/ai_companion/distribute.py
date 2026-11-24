@@ -64,7 +64,7 @@ def generate(conn: sqlite3.Connection, project_id: str, *, include_evidence: boo
                         or any(not isinstance(ref, str) or not ref for ref in safe_refs)
                         or len(set(safe_refs)) != len(safe_refs)):
                     raise ValueError("invalid safe_digest evidence_refs")
-                refs.append({"digest_id": source["digest_id"], "evidence_refs": safe_refs})
+                refs.append({"knowledge_version": version, "digest_id": source["digest_id"], "evidence_refs": safe_refs})
             if not refs:
                 raise ValueError("published knowledge has no verified provenance")
             evidence[knowledge_id] = refs
