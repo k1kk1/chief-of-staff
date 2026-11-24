@@ -17,7 +17,9 @@ class ProjectProjectionTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        base = Path(self.tmp.name)
+        # Resolve macOS /var -> /private/var and any temp-root aliases so the
+        # fixture itself has no symlink ancestors.
+        base = Path(self.tmp.name).resolve()
         self.conn = db.connect(base / "synthetic.sqlite3")
         self.addCleanup(self.conn.close)
         migrate.ensure_schema(self.conn)
@@ -40,6 +42,17 @@ class ProjectProjectionTest(unittest.TestCase):
         self.conn.execute("UPDATE memory_entries SET status='revoked' WHERE memory_id='a'")
         publish(self.conn, "project-a", self.root)
         self.assertNotIn("Synthetic A", current.joinpath("CONTEXT.md").read_text())
+
+    def test_rejects_symlink_in_management_root_ancestor(self):
+        actual = Path(self.tmp.name).resolve() / "actual"
+        actual.mkdir()
+        root = actual / "managed"
+        root.mkdir()
+        alias = actual.parent / "managed-alias"
+        alias.symlink_to(actual, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "symlink component"):
+            publish(self.conn, "project-a", alias / "managed")
+        self.assertFalse((root / "project-a").exists())
 
     def test_rejects_traversal_symlink_and_existing_current_file(self):
         for project in ("../escape", "global", ""):

@@ -13,6 +13,16 @@ from .distribute import generate
 _COMPONENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
 
 
+def _reject_path_symlink_components(path: Path) -> None:
+    """Reject symlinks in every component of the caller-selected root path."""
+    absolute = Path(os.path.abspath(path))
+    current = Path(absolute.anchor)
+    for part in absolute.parts[1:]:
+        current /= part
+        if current.is_symlink():
+            raise ValueError("management_root path contains a symlink component")
+
+
 def _reject_symlinks(directory: Path) -> None:
     """Fail closed if any existing release entry redirects outside its directory."""
     for entry in directory.iterdir():
@@ -31,7 +41,8 @@ def publish(conn: sqlite3.Connection, project_id: str, management_root: str | Pa
     if not isinstance(project_id, str) or not _COMPONENT.fullmatch(project_id) or project_id in {".", "..", "global"}:
         raise ValueError("invalid project_id")
     root = Path(management_root)
-    if root.is_symlink() or not root.is_dir():
+    _reject_path_symlink_components(root)
+    if not root.is_dir():
         raise ValueError("management_root must be an existing non-symlink directory")
     base = root / project_id
     if base.is_symlink():
