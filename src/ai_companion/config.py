@@ -404,7 +404,7 @@ command = "herdr"
 
 [review]
 provider = "pi"                 # none / pi / codex / claude / apple-fm（learn が呼ぶ実行役 init だけでは何も送らない learn --provider --model --effort で1回だけ上書き）
-# effort = "low"                # 未設定は実行役の既定（pi・codex は low claude は指定なし apple-fm は off）
+# effort = "low"                # 未設定は実行役の既定（pi は medium・codex は low claude は指定なし apple-fm は off）
 max_concurrent = 1
 daily_token_budget = 200000     # 未検証 placeholder。料金・支出上限の根拠にしない
 judge_max_input_tokens = 1500

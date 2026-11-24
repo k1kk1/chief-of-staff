@@ -4,7 +4,7 @@ from __future__ import annotations
 
 PROVIDER_NAMES = ("pi", "codex", "claude", "apple-fm")
 DEFAULT_MODELS = {"pi": "openai/gpt-6-luna", "codex": "gpt-6-luna", "claude": "claude-sonnet-5-5", "apple-fm": "fm/system"}
-DEFAULT_EFFORTS = {"pi": "low", "codex": "low", "claude": None, "apple-fm": "off"}
+DEFAULT_EFFORTS = {"pi": "medium", "codex": "low", "claude": None, "apple-fm": "off"}
 EFFORTS = {"pi": ("off", "minimal", "low", "medium", "high", "xhigh", "max"),
            "codex": ("minimal", "low", "medium", "high", "xhigh"),
            "claude": ("low", "medium", "high", "xhigh", "max"),

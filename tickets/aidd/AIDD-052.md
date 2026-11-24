@@ -1,6 +1,6 @@
 # AIDD-052：毎朝 自動で `learn` が動く
 
-- Status：IN_PROGRESS
+- Status：DONE
 - Type：feature
 - 重さ：normal
 - Manager：Claude Code の親セッション
@@ -20,29 +20,37 @@
 ## 段階
 
 - [x] 計画
-- [ ] 実装
-- [ ] テスト
-- [ ] レビュー
-- [ ] バージョン更新
-- [ ] 統合確認
-- [ ] 届ける
-- [ ] 動作確認
+- [x] 実装
+- [x] テスト
+- [x] レビュー
+- [x] バージョン更新（0.9.0）
+- [x] 統合確認
+- [x] 届ける
+- [x] 動作確認（偽の `launchctl`・`pi` を使う自動 E2E）
 
 ## 作業・検証の結果
 
-未着手
+- 実装：`schedule install / uninstall / status / run` Pi の既定 effort を medium
+- テスト：全件650件成功
+- レビュー：1周目 MAJOR 1件 → 修正 → 2周目 BLOCKER・MAJOR 0件
+- 未検証：launchd からの実際の実行・スリープ復帰後の動作・launchd が開いているログの切り詰め
+- 既知の問題：作業ツリーのコードで動くため 開発途中の状態だと朝の実行が失敗し得る
 
 ## 独立レビューと修正の履歴
 
 | 指摘ID | 重要度 | 根拠・再現 | 対応 | 再レビューの結果 | 同じ原因の修正回数 |
 |---|---|---|---|---|---|
+| R1 | MAJOR | 再登録の失敗で旧ジョブが launchd から消えたままになる | 復元後に旧 plist を登録し直す bootstrap の再試行 | 解消 | 1 |
 
 ## 状態の履歴
 
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-25 | 起票 → READY → IN_PROGRESS | Manager | オーナー承認 aidd_dev_mid へ委任 |
+| 2026-11-25 | IN_PROGRESS → IN_REVIEW | Manager | 実装返却 |
+| 2026-11-25 | IN_REVIEW → IN_PROGRESS | Manager | 全件647件成功 MAJOR 1件 修正1周目 |
+| 2026-11-25 | IN_PROGRESS → IN_REVIEW → DONE | Manager | 再レビュー重大指摘0件 全件650件成功 |
 
 ## 完了判定
 
-未完了
+受け入れ条件3つを対象テスト・自動 E2E・レビューで確認 launchd からの実行は未検証

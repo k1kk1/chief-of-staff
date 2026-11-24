@@ -468,8 +468,27 @@ def cmd_hook_uninstall(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
-def cmd_backup(args: argparse.Namespace) -> int:
+def _write_backup(conn, dest: Path) -> None:
+    """SQLite backup API で dest（新規 0600）へ控えを作る。既存は上書きしない。"""
     import sqlite3
+    if not dest.parent.is_dir():
+        raise ConfigError(f"出力先のディレクトリが無い: {dest.parent}")
+    try:
+        os.close(os.open(dest, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+    except FileExistsError:
+        raise ConfigError(f"既に存在する（上書きしない）: {dest}") from None
+    out = sqlite3.connect(str(dest))
+    try:
+        conn.backup(out)
+    except BaseException:
+        out.close()
+        dest.unlink(missing_ok=True)
+        raise
+    out.close()
+    os.chmod(dest, 0o600)
+
+
+def cmd_backup(args: argparse.Namespace) -> int:
     import time
     paths = resolve_paths()
     _require_home(paths)
@@ -481,25 +500,71 @@ def cmd_backup(args: argparse.Namespace) -> int:
             if not paths.backups.exists():
                 paths.backups.mkdir(mode=0o700)
             dest = paths.backups / time.strftime("companion-%Y%m%dT%H%M%SZ.sqlite3", time.gmtime())
-        if not dest.parent.is_dir():
-            raise ConfigError(f"出力先のディレクトリが無い: {dest.parent}")
-        try:
-            os.close(os.open(dest, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
-        except FileExistsError:
-            raise ConfigError(f"既に存在する（上書きしない）: {dest}") from None
-        out = sqlite3.connect(str(dest))
-        try:
-            conn.backup(out)
-        except BaseException:
-            out.close()
-            dest.unlink(missing_ok=True)
-            raise
-        out.close()
-        os.chmod(dest, 0o600)
+        _write_backup(conn, dest)
     finally:
         conn.close()
     print(f"backup: path={dest} bytes={dest.stat().st_size}")
     return EXIT_OK
+
+
+def _schedule_int(lo: int, hi: int) -> Callable[[str], int]:
+    def parse(text: str) -> int:
+        try:
+            value = int(text)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"整数でない: {text!r}") from None
+        if not lo <= value <= hi:
+            raise argparse.ArgumentTypeError(f"{lo}〜{hi} でなければならない: {value}")
+        return value
+    return parse
+
+
+def cmd_schedule_install(args: argparse.Namespace) -> int:
+    from . import schedule
+    paths = resolve_paths()
+    _require_home(paths)
+    cfg = load_config(paths.config)
+    target = schedule.install(cfg, paths, args.hour, args.minute, args.limit)
+    print(f"schedule install: path={target} time={args.hour:02d}:{args.minute:02d} limit={args.limit}")
+    return EXIT_OK
+
+
+def cmd_schedule_uninstall(args: argparse.Namespace) -> int:
+    from . import schedule
+    target, removed, existed = schedule.uninstall()
+    print(f"schedule uninstall: 削除した: {target}" if removed else f"schedule uninstall: 登録されていない（変更なし）: {target}")
+    return EXIT_OK
+
+
+def cmd_schedule_status(args: argparse.Namespace) -> int:
+    from . import schedule
+    paths = resolve_paths()
+    cfg = load_config(paths.config)
+    for line in schedule.status_lines(cfg, paths):
+        print(line)
+    return EXIT_OK
+
+
+def cmd_schedule_run(args: argparse.Namespace) -> int:
+    """launchd から呼ぶ入口：DB の控え → 自動の控えの世代管理 → learn。終了コードは learn のもの。"""
+    from . import schedule
+    paths = resolve_paths()
+    _require_home(paths)
+    schedule.rotate_log(schedule.log_path(paths))
+    conn = _open_db(paths, query_only=True)
+    try:
+        if not paths.backups.exists():
+            paths.backups.mkdir(mode=0o700)
+        dest = paths.backups / schedule.auto_backup_name()
+        _write_backup(conn, dest)
+    except Exception as exc:  # noqa: BLE001 控えに失敗したら learn を実行しない
+        print(f"schedule run: 控えに失敗したため learn を実行しない: {type(exc).__name__}", file=sys.stderr)
+        return EXIT_ERROR
+    finally:
+        conn.close()
+    removed = schedule.prune_backups(paths.backups)
+    print(f"schedule run: backup={dest.name} pruned={len(removed)}")
+    return cmd_learn(argparse.Namespace(limit=args.limit, provider=None, model=None, effort=None))
 
 
 # Provider は未承認・未実装。テストでのみ差し替え、製品実行時は常に未設定。
@@ -688,6 +753,21 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("backup", help="DB のコピーを作る（SQLite backup API 権限 0600 既存ファイルは上書きしない）")
     p.add_argument("--output", metavar="PATH", help="出力先（既定は backups/ 配下）")
     p.set_defaults(func=cmd_backup)
+
+    p = sub.add_parser("schedule", help="毎朝の自動 learn を登録・解除・確認する（macOS の launchd）")
+    schsub = p.add_subparsers(dest="schedule_action", required=True, metavar="<action>")
+    sp = schsub.add_parser("install", help="LaunchAgent を登録する（既定 7:00 10件 再実行で1つだけ）")
+    sp.add_argument("--hour", type=_schedule_int(0, 23), default=7, metavar="H", help="時（0〜23 既定 7）")
+    sp.add_argument("--minute", type=_schedule_int(0, 59), default=0, metavar="M", help="分（0〜59 既定 0）")
+    sp.add_argument("--limit", type=_schedule_int(1, 50), default=10, metavar="N", help="1 回の job 上限（1〜50 既定 10）")
+    sp.set_defaults(func=cmd_schedule_install)
+    sp = schsub.add_parser("uninstall", help="自分の LaunchAgent だけを外す")
+    sp.set_defaults(func=cmd_schedule_uninstall)
+    sp = schsub.add_parser("status", help="登録の有無・時刻・前回の learn の結果を表示する（読み取りのみ）")
+    sp.set_defaults(func=cmd_schedule_status)
+    sp = schsub.add_parser("run", help="launchd から呼ぶ：DB の控え → learn")
+    sp.add_argument("--limit", type=_schedule_int(1, 50), default=10, metavar="N", help="1 回の job 上限（1〜50 既定 10）")
+    sp.set_defaults(func=cmd_schedule_run)
 
     p = sub.add_parser("hint", help="herdr などの合図を hints へ追記する（ロックを取らない）")
     p.add_argument("name", help="購読名（ドット表記 例 pane.agent_status_changed）")

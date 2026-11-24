@@ -44,7 +44,7 @@ PYTHONPATH=src python3 -m ai_companion status
 
 | 実行役 | 既定モデル | 既定 effort | 送信先 |
 | --- | --- | --- | --- |
-| `pi` | `openai/gpt-6-luna` | `low` | Pi が設定している外部サービス |
+| `pi` | `openai/gpt-6-luna` | `medium` | Pi が設定している外部サービス |
 | `codex` | `gpt-6-luna` | `low` | Codex CLI のサービス |
 | `claude` | `claude-sonnet-5-5` | 指定なし（記録も空） | Claude Code のサービス |
 | `apple-fm` | `fm/system`（Pi 経由） | `off` | 端末上のモデル（応答が短い制約があり長い応答は検証で落ちることがあります） |
@@ -105,6 +105,19 @@ ai_companion hook uninstall claude [--project-dir PATH]   # 自分のフック�
 - 入ったかどうかは Claude Code の `/hooks` で確認できる。設定ファイルには端末固有の絶対パスが入るので `.gitignore` 済み。
 - DB なし・知識 0 件・許可 project の外・古い schema・例外のときは何も出さずに終わる（DB の移行・書込み・ロックはしない）。
 - 外すときは `hook uninstall claude`。誤った知識は `knowledge revoke` で取り消せば次の起動から入らない。
+
+### 毎朝の自動 learn（macOS の launchd）
+
+```sh
+ai_companion schedule install [--hour 7 --minute 0 --limit 10]   # 毎朝 7:00 に learn を10件まで（再実行しても1つだけ）
+ai_companion schedule status                                      # 登録の有無・時刻・前回の learn の結果
+ai_companion schedule uninstall                                   # 自分の LaunchAgent だけを外す
+```
+
+- 登録には許可 project・`review.provider`（none / fake 以外）・実行役のコマンドの PATH が要る。足りなければ設定エラーで何も登録しない。
+- 自動実行は `learn` の前に DB の控え（`backups/auto-<日時>.sqlite3` 新しい7個だけ残す）を作る。控えに失敗したら `learn` は動かない。利用上限・予算・失敗で止まった job は次回に続きから再開する。
+- Mac が眠っている間は動かず、復帰後に動く見込み（未検証）。出力は `logs/schedule.log`（本文は出ない 1MB 超で先頭を切り詰める）。
+- 自動で動く `learn` は、許可 project の会話の要約を毎回確認なしに実行役のサービスへ送る。
 
 開発用の統合確認は `./scripts/check.sh` です。
 

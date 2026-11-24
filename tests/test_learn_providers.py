@@ -72,8 +72,8 @@ class SelectionTest(ProviderBase):
         self.ok("learn", "--limit", "1")
         argv = self.last_call()["argv"]
         self.assertEqual(argv[argv.index("--model") + 1], "openai/gpt-6-luna")
-        self.assertEqual(argv[argv.index("--thinking") + 1], "low")
-        self.assertEqual(self.origin_of_published(), ("pi", "openai/gpt-6-luna", "low"))
+        self.assertEqual(argv[argv.index("--thinking") + 1], "medium")
+        self.assertEqual(self.origin_of_published(), ("pi", "openai/gpt-6-luna", "medium"))
         self.ok("learn", "--provider", "apple-fm")
         argv = self.last_call()["argv"]
         self.assertEqual((argv[argv.index("--model") + 1], argv[argv.index("--thinking") + 1]), ("fm/system", "off"))
