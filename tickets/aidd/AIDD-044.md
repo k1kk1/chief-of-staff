@@ -1,9 +1,9 @@
 # AIDD-044：設計資料を v0 に合わせる
 
-- Status：BACKLOG
+- Status：IN_PROGRESS
 - Type：docs
 - 重さ：light
-- Manager：1セッションだけ（着手時に決定）
+- Manager：Claude Code の親セッション
 - Implementer / Reviewer（別の担当）：aidd_dev_junior / aidd_reviewer
 - 関連する仕様 / 依存するチケット：AIDD-042・043 の後（v0 の利用開始を待たせない）
 - 目的：AIDD-027 の回答と安全境界のスコープ外化を設計資料へ反映
@@ -12,9 +12,9 @@
 - 変更可のファイル / 変更禁止のファイル：変更可 `docs/ai-companion-*.md`・`docs/aidd/aidd-032-roadmap.md` / 変更禁止 その他
 - 受け入れ条件：
   - 古い記述を現行の決定に置換
-  - v0 で実装した Provider と1回呼出を詳細設計に記載
+  - 実装済みの内容（1回呼出の `learn`・実行役とエフォート・schema 8・手動 / 自動の由来・重複の除外・未確認の表示・検証の範囲）を詳細設計に記載
 - 検証：対象の単体・Mock テスト（テスト数は増やしすぎず 受け入れ条件ごとに1〜3件）
-- 承認：着手の承認待ち モデル入力とサブスクリプション利用は AIDD-027 で承認済み
+- 承認：2026-11-25 オーナー「進めて」
 
 ## 段階
 
@@ -38,6 +38,7 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-24 | 起票 → BACKLOG | Manager | 層別の旧版を利用者の操作単位へ書き直し |
+| 2026-11-25 | BACKLOG → READY → IN_PROGRESS | Manager | オーナー承認 aidd_dev_junior へ委任 |
 
 ## 完了判定
 
