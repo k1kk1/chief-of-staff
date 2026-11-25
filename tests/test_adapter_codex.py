@@ -3,8 +3,10 @@
 import json
 import unittest
 from collections import Counter
+from unittest import mock
 
 import helpers
+from ai_companion.adapters.base import LineBuilder
 from ai_companion.adapters.codex import CodexAdapter
 from ai_companion.normalize.events import Line
 from helpers import synth
@@ -283,6 +285,45 @@ class InterruptedTest(unittest.TestCase):
         self.assertEqual(len(events_of(outputs, "turn_start")), 1)
 
 
+class ReplayKnownCodexQuarantineTest(helpers.CompanionCase):
+    def test_replay_resolves_known_record_quarantines_without_changing_events_or_jobs(self):
+        self.init()
+        session = synth.fake_uuid("replay-known-codex")
+        records = [
+            {"type": "session_meta", "payload": {"id": session, "cwd": helpers.PROJECT_A}},
+            {"type": "CollabAgentToolCall"},
+            {"type": "SubAgentActivity"},
+            {"type": "agent_message"},
+            {"type": "inter_agent_communication_metadata"},
+            {"type": "event_msg", "payload": {"type": "item_completed", "item": {"type": "FileChange"}}},
+        ]
+        data = b"".join(json.dumps(row).encode() + b"\n" for row in records)
+        path = self.stage_codex(data, session=session)
+        original = CodexAdapter.convert
+        known = {"CollabAgentToolCall", "SubAgentActivity", "agent_message", "inter_agent_communication_metadata"}
+
+        def old_convert(adapter, line):
+            record = line.record
+            rtype = record.get("type") if isinstance(record, dict) else None
+            payload = record.get("payload", {}) if isinstance(record, dict) else {}
+            if rtype in known or (rtype == "event_msg" and payload.get("item", {}).get("type") == "FileChange"):
+                builder = LineBuilder()
+                builder.quarantine("unknown_format", {"type": rtype})
+                return builder.out
+            return original(adapter, line)
+
+        with mock.patch.object(CodexAdapter, "convert", old_convert):
+            self.ok("run")
+        sid = self.source_id(path)
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM quarantine WHERE resolved_at IS NULL"), 5)
+        before = (self.scalar("SELECT COUNT(*) FROM events"), self.scalar("SELECT COUNT(*) FROM review_jobs"))
+        output = self.ok("replay", "--source", sid)
+        self.assertIn("quarantine_resolved=5", output)
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM quarantine WHERE resolved_at IS NULL"), 0)
+        self.assertEqual((self.scalar("SELECT COUNT(*) FROM events"), self.scalar("SELECT COUNT(*) FROM review_jobs")), before)
+        self.assertEqual(CodexAdapter().parser_version, "codex-1")
+
+
 class QuarantineRulesTest(unittest.TestCase):
     def convert(self, record):
         adapter = CodexAdapter()
@@ -308,7 +349,26 @@ class QuarantineRulesTest(unittest.TestCase):
 
     def test_unknown_item_completed_type(self):
         out = self.convert({"type": "event_msg", "payload": {"type": "item_completed", "item": {"type": "FileChange"}}})
-        self.assertEqual(out.quarantines[0].safe_meta, {"type": "event_msg/item_completed", "item_type": "FileChange"})
+        self.assertEqual(out.quarantines, [])
+        self.assertEqual(out.stats, {"event_msg/item_completed": 1})
+
+    def test_known_collaboration_records_are_counted_only(self):
+        records = (
+            {"type": "CollabAgentToolCall"},
+            {"type": "SubAgentActivity"},
+            {"type": "agent_message"},
+            {"type": "inter_agent_communication_metadata"},
+            {"type": "response_item", "payload": {"type": "CollabAgentToolCall"}},
+            {"type": "response_item", "payload": {"type": "SubAgentActivity"}},
+            {"type": "response_item", "payload": {"type": "agent_message"}},
+            {"type": "response_item", "payload": {"type": "inter_agent_communication_metadata"}},
+        )
+        for record in records:
+            with self.subTest(record=record):
+                out = self.convert(record)
+                self.assertEqual(out.events, [])
+                self.assertEqual(out.quarantines, [])
+                self.assertEqual(sum(out.stats.values()), 1)
 
     def test_not_an_object_and_missing_type_and_missing_payload(self):
         self.assertEqual(self.convert(["a"]).quarantines[0].safe_meta, {"type": "<non-object>"})

@@ -810,22 +810,32 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     args.passthrough = passthrough
     func: Callable[[argparse.Namespace], int] = args.func
+    is_schedule_run = getattr(args, "schedule_action", None) == "run"
+    paths = resolve_paths() if is_schedule_run else None
     try:
-        return func(args)
+        code = func(args)
     except ConfigError as exc:
         print(f"設定の誤り: {exc}", file=sys.stderr)
-        return EXIT_CONFIG
+        code = EXIT_CONFIG
     except (SourceNotFound, UnknownProject) as exc:
         print(f"指定が見つからない: {exc}", file=sys.stderr)
-        return EXIT_CONFIG
+        code = EXIT_CONFIG
     except LockBusy:
         print("他のプロセスがロック中のため今回は実行しない", file=sys.stderr)
-        return EXIT_LOCKED
+        code = EXIT_LOCKED
     except SchemaError as exc:
         print(f"DB のスキーマ: {exc}", file=sys.stderr)
-        return EXIT_ERROR
+        code = EXIT_ERROR
     except Exception as exc:  # noqa: BLE001 想定外
         print(f"想定外のエラー: {type(exc).__name__}", file=sys.stderr)
         if os.environ.get("AI_COMPANION_DEBUG"):
             traceback.print_exc()
-        return EXIT_ERROR
+        code = EXIT_ERROR
+    if is_schedule_run and paths is not None:
+        try:
+            validate_home(paths.home)
+            from . import schedule
+            schedule.record_run(paths, code)
+        except (ConfigError, OSError) as exc:
+            print(f"schedule run: 結果を記録できない: {type(exc).__name__}", file=sys.stderr)
+    return code

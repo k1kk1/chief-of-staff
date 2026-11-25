@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import plistlib
 import re
@@ -35,6 +36,48 @@ def plist_path() -> Path:
 
 def log_path(paths: Paths) -> Path:
     return paths.logs / "schedule.log"
+
+
+def run_state_path(paths: Paths) -> Path:
+    return paths.logs / "schedule-run.json"
+
+
+def record_run(paths: Paths, exit_code: int) -> None:
+    """最後の自動実行結果を一時ファイル経由で置換し、同時実行でも部分 JSON を残さない。"""
+    target = run_state_path(paths)
+    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    payload = json.dumps({"at": datetime.now(timezone.utc).isoformat(), "exit_code": exit_code},
+                         separators=(",", ":")).encode("utf-8")
+    fd, tmp = tempfile.mkstemp(prefix=".schedule-run.", suffix=".tmp", dir=target.parent)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(payload)
+            fh.write(b"\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, target)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def last_run(paths: Paths, timezone_name: str) -> str:
+    try:
+        data = json.loads(run_state_path(paths).read_text(encoding="utf-8"))
+        at, code = data["at"], data["exit_code"]
+        if not isinstance(code, int) or isinstance(code, bool):
+            raise ValueError
+        from zoneinfo import ZoneInfo
+        when = datetime.fromisoformat(at).astimezone(ZoneInfo(timezone_name)).strftime("%Y-%m-%d %H:%M:%S %Z")
+    except FileNotFoundError:
+        return "自動 schedule run: 記録なし"
+    except Exception:  # noqa: BLE001 不正・読めない状態ファイルを成功扱いしない
+        return "自動 schedule run: 記録を読めない"
+    return f"自動 schedule run: at={when} exit_code={code}"
 
 
 def _domain() -> str:
@@ -308,4 +351,5 @@ def status_lines(cfg: Config, paths: Paths) -> list[str]:
     except (OSError, subprocess.SubprocessError):
         lines.append("schedule: launchd=確認できない")
     lines.append(last_learn(paths.db, cfg.timezone) if paths.db.exists() else "前回の learn: DB なし")
+    lines.append(last_run(paths, cfg.timezone))
     return lines
