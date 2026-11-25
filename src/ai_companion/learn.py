@@ -21,7 +21,7 @@ from .review.provider import Provider, ProviderError, ProviderUsageLimit
 from .review.validate import InvalidReviewResponse, validate_response
 from .store.db import connect, write_transaction
 from .store.review_jobs import ReviewJob, requeue_after_usage_limit
-from .util import now_iso, sha256_hex
+from .util import local_day_start_utc, now_iso, sha256_hex
 
 
 class InputTooLarge(ValueError):
@@ -188,10 +188,11 @@ def normalize_statement(text: object) -> str:
     return out.rstrip("。.").strip()
 
 
-def tokens_used_today(conn) -> int:
+def tokens_used_today(conn, timezone_name: str) -> int:
+    """利用者の 1 日（timezone の 0:00 以降）の learn のトークン合計。"""
     row = conn.execute(
         """SELECT COALESCE(SUM(COALESCE(input_tokens,0)+COALESCE(output_tokens,0)),0) FROM audit_metrics
-           WHERE job_kind='learn' AND recorded_at >= ?""", (now_iso()[:10],)).fetchone()
+           WHERE job_kind='learn' AND recorded_at >= ?""", (local_day_start_utc(timezone_name, now_iso()),)).fetchone()
     return int(row[0])
 
 
@@ -264,7 +265,7 @@ def run_learn(db_path: Path | str, cfg: Config, provider: Provider, redactor, *,
     model_calls = provider_errors = 0
     while model_calls < limit and report.processed < limit + EXTRA_DUPLICATE_JOBS:
         with closing(connect(db_path, create=False)) as conn:
-            if tokens_used_today(conn) >= budget:
+            if tokens_used_today(conn, cfg.timezone) >= budget:
                 report.stopped = "budget"
                 break
         measured.reset()

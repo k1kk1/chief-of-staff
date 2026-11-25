@@ -8,7 +8,7 @@ import unittest
 from unittest import mock
 
 import helpers
-from ai_companion import orchestrator
+from ai_companion import orchestrator, util
 from ai_companion.config import load_config
 from ai_companion.learn import run_learn
 from ai_companion.normalize.redact import Redactor, load_key
@@ -190,6 +190,52 @@ class LearnCommandTest(LearnBase):
         self.assertEqual(code, 4)
         self.assertIn("stopped=budget", out)
         self.assertEqual(len(self.pi_log.read_text().splitlines()), 1)
+
+    def _insert_usage(self, recorded_at, tokens=150):
+        conn = self.db()
+        conn.execute("INSERT INTO audit_metrics(job_kind,job_ref,input_tokens,output_tokens,recorded_at)"
+                     " VALUES ('learn','x',?,0,?)", (tokens, recorded_at))
+        conn.commit()
+
+    def _set_timezone(self, name):
+        path = self.home / "config.toml"
+        path.write_text(path.read_text().replace('timezone = "UTC"', f'timezone = "{name}"'))
+
+    def _fixed_clock(self, value):
+        old = util.CLOCK
+        util.CLOCK = lambda: value
+        self.addCleanup(setattr, util, "CLOCK", old)
+
+    def test_previous_local_day_tokens_do_not_count(self):
+        self.stage_candidate()
+        self.provider_config(extra="daily_token_budget = 100\n")
+        self._set_timezone("Asia/Tokyo")
+        self._insert_usage("2026-01-10T14:00:00.000Z")       # 日本時間 1/10 23:00
+        self._fixed_clock("2026-01-10T22:00:00.000Z")        # 日本時間 1/11 7:00（UTC の日付は同じ）
+        code, out, err = self.cli("learn")
+        self.assertIn(code, (0, 4), err)                     # 1 件目は動く（その後は自分の 150 トークンで止まり得る）
+        self.assertEqual(len(self.pi_log.read_text().splitlines()), 1)
+
+    def test_same_local_day_tokens_count_across_utc_date(self):
+        self.stage_candidate()
+        self.provider_config(extra="daily_token_budget = 100\n")
+        self._set_timezone("Asia/Tokyo")
+        self._insert_usage("2026-01-10T16:00:00.000Z")       # 日本時間 1/11 1:00（UTC では前日）
+        self._fixed_clock("2026-01-11T01:00:00.000Z")        # 日本時間 1/11 10:00
+        code, out, _ = self.cli("learn")
+        self.assertEqual(code, 4)
+        self.assertIn("stopped=budget", out)
+        self.assertFalse(self.pi_log.exists() and self.pi_log.read_text())
+
+    def test_unparseable_timezone_falls_back_to_local_time(self):
+        self.stage_candidate()
+        self.provider_config(extra="daily_token_budget = 100\n")
+        self._set_timezone("No/Such_Zone")
+        self._insert_usage("2026-01-11T01:00:00.000Z")
+        self._fixed_clock("2026-01-11T01:00:00.000Z")
+        code, out, err = self.cli("learn")
+        self.assertEqual(code, 4, err)
+        self.assertIn("stopped=budget", out)
 
 
 class MetricsAndProviderTest(LearnBase):

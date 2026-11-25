@@ -42,6 +42,17 @@ def to_utc_iso(value: object) -> str | None:
     return dt.strftime("%Y-%m-%dT%H:%M:%S.") + f"{dt.microsecond // 1000:03d}Z"
 
 
+def local_day_start_utc(timezone_name: str, now_utc: str) -> str:
+    """now_utc（UTC の ISO）が属する timezone の日の 0:00 を UTC の ISO で返す。解釈できない timezone はマシンのローカル時刻。"""
+    now = datetime.strptime(now_utc[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
+    try:
+        from zoneinfo import ZoneInfo
+        midnight = now.astimezone(ZoneInfo(timezone_name)).replace(hour=0, minute=0, second=0, microsecond=0)
+    except Exception:  # noqa: BLE001 不正な名前・tzdata が無い環境
+        midnight = now.astimezone().replace(tzinfo=None, hour=0, minute=0, second=0, microsecond=0).astimezone()
+    return midnight.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
 # --- ハッシュと ID（詳細設計 §6.1・§7.3） ------------------------------------------
 
 def sha256_hex(data: str | bytes) -> str:
