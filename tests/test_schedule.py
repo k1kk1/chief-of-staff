@@ -200,9 +200,21 @@ class RunTest(ScheduleBase):
             code, _, err = self.cli("schedule", "run")
         self.assertEqual(code, 1)
         self.assertFalse(self.pi_log.exists())
+        state = json.loads((self.home / "logs" / "schedule-run.json").read_text())
+        self.assertEqual(state["exit_code"], 1)
         from ai_companion.store.db import WriterLock
         with WriterLock(self.home / "lock"):
             self.assertEqual(self.cli("schedule", "run")[0], 3)
+        state = json.loads((self.home / "logs" / "schedule-run.json").read_text())
+        self.assertEqual(state["exit_code"], 3)
+
+    def test_config_error_is_recorded_without_changing_exit_code(self):
+        self.ready()
+        self.provider_config("bogus")
+        code, _, _ = self.cli("schedule", "run")
+        self.assertEqual(code, 2)
+        state = json.loads((self.home / "logs" / "schedule-run.json").read_text())
+        self.assertEqual(state["exit_code"], 2)
 
     def test_rotate_log_truncates_head_only_when_over_one_mb(self):
         log = self.root / "s.log"
@@ -228,6 +240,9 @@ class StatusTest(ScheduleBase):
             self.assertIn("plist=あり time=08:05 limit=10", out)
             self.assertIn("launchd=登録あり", out)
         self.assertRegex(self.ok("schedule", "status"), r"前回の learn: at=\d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC published=1 no_learn=0 failed=0 duplicate=0 tokens=150")
+        self.assertIn("自動 schedule run: 記録なし", self.ok("schedule", "status"))
+        self.ok("schedule", "run", "--limit", "1")
+        self.assertRegex(self.ok("schedule", "status"), r"自動 schedule run: at=\d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC exit_code=0")
 
 
 @unittest.skipUnless(sys.platform == "darwin", "launchd は macOS だけ")

@@ -1307,7 +1307,7 @@ WHERE target_id=(COALESCE((SELECT scope FROM memory_entries WHERE memory_id=:id 
 
 - 提供元：サブスクリプション内の実行役だけ（Pi・Codex・Claude Code・Apple FM）従量課金なし API キーは使わない
 - 既定：Pi の `openai/gpt-6-luna` effort `low`
-- データ：このプロジェクトの Codex・Claude Code 会話の digest 実行は手動の `learn` だけ（スケジューラから呼ばない）
+- データ：このプロジェクトの Codex・Claude Code 会話の digest を手動の `learn` または承認済み schedule の自動 `learn` で処理する。schedule 実行は `schedule status` に日時と終了コードを記録する（AIDD-057）。
 - 上限：日次 200,000 トークンで停止 保持は契約プランの条件に従う
 - 保留：評価用ペルソナと採点者（評価を再開するときに判断）
 
