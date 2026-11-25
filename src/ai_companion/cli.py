@@ -52,6 +52,37 @@ def _require_home(paths: Paths) -> None:
     validate_home(paths.home)
 
 
+class BackupError(Exception):
+    """移行前の控えを作れない（移行しない 終了コード 1）。"""
+
+
+def _backup_before_migration(paths: Paths, conn) -> Path:
+    """移行の前に backups/companion-<日時>.sqlite3 を作る（backups が無ければ 0700 で作る 同じ名前があっても上書きしない）。"""
+    import time
+    try:
+        if not paths.backups.exists():
+            paths.backups.mkdir(mode=0o700)
+            os.chmod(paths.backups, 0o700)
+        stamp = time.strftime("companion-%Y%m%dT%H%M%SZ", time.gmtime())
+        dest = paths.backups / f"{stamp}.sqlite3"
+        n = 0
+        while dest.exists() or dest.is_symlink():
+            n += 1
+            dest = paths.backups / f"{stamp}-{n}.sqlite3"
+        _write_backup(conn, dest)
+    except Exception as exc:  # noqa: BLE001 控えが無ければ移行しない
+        raise BackupError(type(exc).__name__) from None
+    return dest
+
+
+def _ensure_schema_with_backup(paths: Paths, conn):
+    """古い版（初期化済み）なら移行の前に控えを作ってから ensure_schema。未初期化・移行済みでは作らない。呼び出し側が WriterLock を持つこと。"""
+    version = current_version(conn)
+    if version is not None and version < SCHEMA_VERSION:
+        _backup_before_migration(paths, conn)
+    return ensure_schema(conn)
+
+
 def _open_db(paths: Paths, *, query_only: bool = False):
     if not paths.db.exists():
         raise ConfigError("DB が無い（先に init を実行する）")
@@ -67,12 +98,12 @@ def _open_db(paths: Paths, *, query_only: bool = False):
                 with WriterLock(paths.lock):
                     migrating = connect(paths.db, create=False)
                     try:
-                        ensure_schema(migrating)
+                        _ensure_schema_with_backup(paths, migrating)
                     finally:
                         migrating.close()
                 conn = connect(paths.db, query_only=True, create=False)
         else:
-            ensure_schema(conn)
+            _ensure_schema_with_backup(paths, conn)    # 書き込み系は呼び出し側が WriterLock を持つ
     except BaseException:
         conn.close()
         raise
@@ -158,7 +189,7 @@ def cmd_init(args: argparse.Namespace) -> int:
         existed = paths.db.exists()
         conn = connect(paths.db)
         try:
-            version, action = ensure_schema(conn)
+            version, action = _ensure_schema_with_backup(paths, conn)
         finally:
             conn.close()
         state["db"] = "kept" if existed and action == "current" else ("migrated" if action == "migrated" else "created")
@@ -227,6 +258,50 @@ def cmd_ingest(args: argparse.Namespace) -> int:
     code = EXIT_ERROR if report.errors else EXIT_OK
     write_run_log(paths, cfg.timezone, "ingest", fields, code)
     return code
+
+
+def cmd_ct_ingest(args: argparse.Namespace) -> int:
+    from .conversation import hdb
+    from .conversation.ingest import run_ct_ingest
+    paths = resolve_paths()
+    _require_home(paths)
+    cfg = load_config(paths.config, require_projects=False)
+    redactor = _redactor(paths)
+    with WriterLock(paths.lock):
+        conn = _open_db(paths)     # 何も取り込まないときも 最初のコマンドなら控えの後に移行する
+        try:
+            if not cfg.conversation.hermes_db:
+                print("ct ingest: [conversation].hermes_db が未設定のため何も取り込まない")
+                return EXIT_OK
+            if not Path(cfg.conversation.hermes_db).is_file():
+                print("ct ingest: 設定した入力 DB が無いため何も取り込まない")
+                return EXIT_OK
+            try:
+                report = run_ct_ingest(conn, cfg, redactor, full=args.full)
+            except hdb.SourceUnavailable as exc:
+                print(f"ct ingest: 入力 DB を開けないため今回は取り込まない（次回に再試行）: {exc}")
+                return EXIT_OK
+            except hdb.SourceFormatError as exc:
+                print(f"ct ingest: 入力 DB の形式が想定と違う: {exc}", file=sys.stderr)
+                return EXIT_ERROR
+        finally:
+            conn.close()
+    _print_kv("ct ingest", report.fields())
+    return EXIT_OK
+
+
+def cmd_ct_expand(args: argparse.Namespace) -> int:
+    from .conversation.expand import run_expand
+    paths = resolve_paths()
+    _require_home(paths)
+    cfg = load_config(paths.config, require_projects=False)
+    redactor = _redactor(paths)
+    conn = _open_db(paths, query_only=True)
+    try:
+        run_expand(conn, cfg, redactor, args.id, args.size)
+    finally:
+        conn.close()
+    return EXIT_OK
 
 
 def cmd_run(args: argparse.Namespace) -> int:
@@ -741,6 +816,16 @@ def build_parser() -> argparse.ArgumentParser:
     kp.add_argument("--reason", required=True, metavar="理由", help="取り消す理由")
     kp.set_defaults(func=cmd_knowledge_revoke)
 
+    p = sub.add_parser("ct", help="管理役の会話を木（連番・葉・親）で扱う（COS Memory）")
+    csub = p.add_subparsers(dest="ct_command", required=True, metavar="<action>")
+    cp = csub.add_parser("ingest", help="管理役の入力 DB を読み取り専用で取り込む（本文は表示しない モデルは呼ばない）")
+    cp.add_argument("--full", action="store_true", help="位置の最適化を使わず全件を読み直す（重複はしない）")
+    cp.set_defaults(func=cmd_ct_ingest)
+    cp = csub.add_parser("expand", help="枝を子へ 葉を元の発言まで展開する")
+    cp.add_argument("--id", type=int, required=True, help="先頭の連番（0 以上で --size の倍数）")
+    cp.add_argument("--size", type=int, required=True, help="覆う件数（1 以上の 2 の冪）")
+    cp.set_defaults(func=cmd_ct_expand)
+
     p = sub.add_parser("start", help="公開中の project 知識を渡してエージェントを起動する（-- の後ろは codex へそのまま渡す）")
     ssub = p.add_subparsers(dest="start_agent", required=True, metavar="<agent>")
     sp = ssub.add_parser("codex", help="Codex を起動する")
@@ -825,6 +910,9 @@ def main(argv: list[str] | None = None) -> int:
         code = EXIT_LOCKED
     except SchemaError as exc:
         print(f"DB のスキーマ: {exc}", file=sys.stderr)
+        code = EXIT_ERROR
+    except BackupError as exc:
+        print(f"移行前の控えを作れないため移行しない: {exc}", file=sys.stderr)
         code = EXIT_ERROR
     except Exception as exc:  # noqa: BLE001 想定外
         print(f"想定外のエラー: {type(exc).__name__}", file=sys.stderr)

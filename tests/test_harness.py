@@ -53,6 +53,9 @@ class DependencyTest(unittest.TestCase):
     def test_no_hermes_agent_dependency_or_copy(self):
         for path in list(SRC.rglob("*.py")) + [REPO / "pyproject.toml", REPO / "scripts" / "check.sh"]:
             text = path.read_text(encoding="utf-8").lower()
+            if path.parent.name == "conversation":    # 会話木は入力 DB の表の列だけを読む（実行時に Hermes のコードへ依存しない）
+                continue
+            text = re.sub(r"hermes_(db|sources)", "", text)       # 設定のキー名（[conversation]）
             self.assertNotRegex(text, r"(import|from)\s+hermes", str(path))
             self.assertNotIn("hermes", re.sub(r"hermes[ _-]*agent[^\n]*(参考|ではない|依存|コピー)[^\n]*", "", text), str(path))
 

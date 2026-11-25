@@ -1,0 +1,88 @@
+"""ct expand：枝 → 葉 → 元の発言の順に読み進める（CT-DD-05）。読み取りだけ 本文は秘匿化を通して表示する。"""
+
+from __future__ import annotations
+
+from ..config import Config, ConfigError
+from ..normalize.redact import Redactor
+from . import hdb
+from .schema import CONV_ID
+from .tree import PENDING_LABEL
+
+NO_SOURCE = "元の発言なし"
+CHANGED = "元の発言が変わった"
+
+
+def validate(item_id: int, size: int, total: int) -> None:
+    """size は 1 以上の 2 の冪・id は 0 以上で size の倍数・id+size ≤ 件数（満たさなければ ConfigError＝終了コード 2）。"""
+    if size < 1 or size & (size - 1):
+        raise ConfigError(f"--size は 1 以上の 2 の冪でなければならない: {size}")
+    if item_id < 0 or item_id % size:
+        raise ConfigError(f"--id は 0 以上で --size（{size}）の倍数でなければならない: {item_id}")
+    if item_id + size > total:
+        raise ConfigError(f"範囲が会話の件数（{total}）を超えている: id={item_id} size={size}")
+
+
+def _node_line(conn, level: int, idx: int) -> str:
+    row = conn.execute("SELECT line FROM ct_nodes WHERE conv_id=? AND level=? AND idx=?", (CONV_ID, level, idx)).fetchone()
+    return PENDING_LABEL if row is None else row["line"]
+
+
+def original(cfg: Config, redactor: Redactor, item) -> tuple[str | None, str]:
+    """元の発言を入力 DB から引く。戻り値は (本文 状態)。状態は ok・changed・gone。固定した content_hash に一致する版を選ぶ。"""
+    path = cfg.conversation.hermes_db
+    if not path or hdb.source_key(path) != item["source_key"]:
+        return None, "gone"
+    try:
+        src = hdb.open_readonly(path)
+    except hdb.SourceUnavailable:
+        return None, "gone"
+    try:
+        rows = [r for r in hdb.read_versions(src, item["session_id"], item["message_uid"]) if not hdb.is_compaction(r)]
+    except hdb.SourceFormatError:
+        return None, "gone"
+    finally:
+        src.close()
+    if not rows:
+        return None, "gone"
+    part = item["part"]
+    texts: list[tuple[str, bool]] = []
+    for r in rows:
+        if part == "body":
+            raw = r["content"] or ""
+        else:
+            n = int(part.split(":", 1)[1])
+            raw = dict(hdb.terminal_commands(r["tool_calls"])).get(n)
+            if raw is None:
+                continue
+        texts.append(hdb.redact_body(redactor, raw))
+    if not texts:
+        return None, "gone"
+    for text, _ in texts:
+        if hdb.sha256_text(text) == item["content_hash"]:
+            return text, "ok"
+    return texts[0][0], "changed"      # 一致する版が無いときだけ 最初の版を印つきで出す
+
+
+def run_expand(conn, cfg: Config, redactor: Redactor, item_id: int, size: int, out=print) -> None:
+    total = conn.execute("SELECT COUNT(*) FROM ct_items WHERE conv_id=?", (CONV_ID,)).fetchone()[0]
+    validate(item_id, size, total)
+    level = size.bit_length() - 1
+    idx = item_id // size
+    if size > 1:
+        out(f"{item_id}:{size} {_node_line(conn, level, idx)}")
+        half = size // 2
+        for child_id in (item_id, item_id + half):
+            out(f"  {child_id}:{half} {_node_line(conn, level - 1, child_id // half)}")
+        return
+    item = conn.execute("SELECT * FROM ct_items WHERE conv_id=? AND seq=?", (CONV_ID, item_id)).fetchone()
+    out(f"{item_id}:1 {_node_line(conn, 0, item_id)}")
+    out(f"時刻: {item['occurred_at']} 種別: {item['role']}" + (" 遅着" if item["late"] else ""))
+    for ref in conn.execute("SELECT * FROM ct_refs WHERE conv_id=? AND seq=? ORDER BY ordinal", (CONV_ID, item_id)):
+        extra = f" v{ref['version']}" if ref["version"] else ""
+        out(f"参照: {ref['ref_type']} {ref['ref_id']}{extra}")
+    text, state = original(cfg, redactor, item)
+    if state == "gone":
+        out(f"元の発言: {NO_SOURCE}")
+        return
+    out("元の発言:" if state == "ok" else f"元の発言（{CHANGED}）:")
+    out(text)
