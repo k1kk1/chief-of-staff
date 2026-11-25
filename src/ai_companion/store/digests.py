@@ -38,8 +38,9 @@ def triage_events(conn: sqlite3.Connection, projects, *, policy_version: str = P
                 events.append({"event_id": row["event_id"], "kind": row["kind"], "payload": payload,
                                "redaction_hits": row["redaction_hits"],
                                "occurred_at": row["occurred_at"],
+                               "stream": (row["source_id"], row["generation"]),
                                "ref": f'{row["source_id"]}#{row["generation"]}:{row["byte_start"]}-{row["byte_end"]}'})
-            latest = next((e.get("occurred_at") for e in reversed(events) if e.get("occurred_at")), None)
+            latest = max((e["occurred_at"] for e in events if e["occurred_at"]), default=None)
             timed_out = False
             if latest:
                 try:
@@ -60,9 +61,16 @@ def triage_events(conn: sqlite3.Connection, projects, *, policy_version: str = P
                     if detail.get("pane_id") == session["herdr_pane_id"] and status in ("idle", "done"):
                         hinted = True
                         break
-            decisions = process_session_events(events, agent_kind=session["agent_kind"],
-                session_project_id=session["project_id"], resolve_project=resolve,
-                close_unfinished=timed_out or hinted)
+            # Byte offsets order events only within one file generation; a session
+            # also owns its subagent files, so segment each stream on its own.
+            streams: dict[tuple[str, int], list[dict]] = {}
+            for event in events:
+                streams.setdefault(event["stream"], []).append(event)
+            decisions = []
+            for stream in streams.values():
+                decisions.extend(process_session_events(stream, agent_kind=session["agent_kind"],
+                    session_project_id=session["project_id"], resolve_project=resolve,
+                    close_unfinished=timed_out or hinted))
             for decision in decisions:
                 segment = decision["events"]
                 first, last = segment[0]["event_id"], segment[-1]["event_id"]

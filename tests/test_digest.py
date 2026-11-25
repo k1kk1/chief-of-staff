@@ -201,3 +201,54 @@ class DigestTest(unittest.TestCase):
             self.assertEqual(second["segments"], 0)
             self.assertEqual(conn.execute("SELECT count(*) FROM digests").fetchone()[0], 1)
             self.assertEqual(conn.execute("SELECT count(*) FROM review_jobs WHERE tier='judge'").fetchone()[0], 1)
+
+    def _claude_session(self, tmp):
+        conn = db.connect(Path(tmp) / "db.sqlite")
+        self.addCleanup(conn.close)
+        migrate.ensure_schema(conn)
+        conn.execute("INSERT INTO projects VALUES ('p','[]','project','now')")
+        conn.execute("INSERT INTO sessions(session_id,agent_kind,native_session_id,project_id,cwd,first_seen_at,last_seen_at) VALUES ('s','claude_code','n','p','/p','now','now')")
+        for src in ("main", "sub"):
+            conn.execute("INSERT INTO log_sources(source_id,agent_kind,path,session_id,availability) VALUES (?,'claude_code',?,'s','active')", (src, "/" + src))
+        return conn
+
+    def _event(self, conn, eid, src, start, kind, payload, at, generation=1):
+        conn.execute("INSERT INTO events(event_id,session_id,source_id,generation,byte_start,byte_end,kind,occurred_at,safe_payload,schema_version,parser_version) VALUES (?,'s',?,?,?,?,?,?,?,'1','1')",
+                     (eid, src, generation, start, start + 1, kind, at, json.dumps(payload)))
+
+    def test_subagent_file_does_not_mix_into_parent_segments(self):   # AIDD-054
+        with tempfile.TemporaryDirectory() as tmp:
+            conn = self._claude_session(tmp)
+            call = lambda args: {"name": "Bash", "call_id": args, "args_summary": args}
+            self._event(conn, "m1", "main", 10, "user_message", {"text": "最初の依頼をお願いします"}, "2026-01-01T00:00:00.000Z")
+            self._event(conn, "m2", "main", 30, "tool_call", call("parent-one"), "2026-01-01T00:01:00.000Z")
+            self._event(conn, "m3", "main", 50, "user_message", {"text": "次の依頼もどうかお願いします"}, "2026-01-01T02:00:00.000Z")
+            self._event(conn, "m4", "main", 70, "tool_call", call("parent-two"), "2026-01-01T02:01:00.000Z")
+            # 位置は最初の区間の中 時刻は2番目の区間のあと
+            self._event(conn, "s1", "sub", 20, "tool_call", call("child"), "2026-01-01T03:00:00.000Z")
+            self._event(conn, "s2", "sub", 90, "assistant_message", {"text": "子の報告", "final": True}, "2026-01-01T03:01:00.000Z")
+            report = triage_events(conn, [type("P", (), {"id": "p", "paths": ("/p",)})()])
+            self.assertEqual(report["segments"], 2)
+            rows = conn.execute("SELECT first_event_id,last_event_id,safe_digest FROM digests ORDER BY first_event_id").fetchall()
+            self.assertEqual([(r["first_event_id"], r["last_event_id"]) for r in rows], [("m1", "m2"), ("m3", "m4")])
+            self.assertEqual([json.loads(r["safe_digest"])["attempts"] for r in rows],
+                             [["Bash parent-one [result=unknown]"], ["Bash parent-two [result=unknown]"]])
+
+    def test_rewritten_file_generations_are_segmented_separately(self):   # AIDD-054
+        with tempfile.TemporaryDirectory() as tmp:
+            conn = self._claude_session(tmp)
+            for gen in (1, 2):
+                self._event(conn, f"g{gen}a", "main", 10, "user_message", {"text": f"世代{gen}の依頼をお願いします"}, f"2026-01-0{gen}T00:00:00.000Z", gen)
+                self._event(conn, f"g{gen}b", "main", 30, "tool_call", {"name": "Bash", "call_id": "c", "args_summary": f"gen{gen}"}, f"2026-01-0{gen}T00:01:00.000Z", gen)
+            triage_events(conn, [type("P", (), {"id": "p", "paths": ("/p",)})()])
+            spans = [tuple(r) for r in conn.execute("SELECT first_event_id,last_event_id FROM digests ORDER BY first_event_id")]
+            self.assertEqual(spans, [("g1a", "g1b"), ("g2a", "g2b")])
+
+    def test_running_subagent_keeps_the_parent_segment_open(self):   # AIDD-054
+        with tempfile.TemporaryDirectory() as tmp:
+            conn = self._claude_session(tmp)
+            from ai_companion.util import now_iso
+            self._event(conn, "m1", "main", 90, "user_message", {"text": "長い作業をお願いします"}, "2026-01-01T00:00:00.000Z")
+            self._event(conn, "s1", "sub", 10, "assistant_message", {"text": "作業中"}, now_iso())
+            report = triage_events(conn, [type("P", (), {"id": "p", "paths": ("/p",)})()])
+            self.assertEqual(report["segments"], 0)
