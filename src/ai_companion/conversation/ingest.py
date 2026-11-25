@@ -1,0 +1,158 @@
+"""ct ingest：Hermes の DB を読み取り専用で開き 発言を message_uid ごとに1件へ 末尾へ連番で追記する（CT-DD-02・CT-DD-03）。
+
+モデルは呼ばない。本文は保存せず 1行・位置・content_hash だけを持つ。tool の本文は取り込まない。
+呼び出し側が WriterLock を取り 書き込みの接続を渡す。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from ..config import Config
+from ..normalize.redact import Redactor
+from ..store.db import write_transaction
+from ..util import now_iso
+from . import hdb, tree
+from .schema import CONV_ID
+
+LINE_SUMMARY_CHARS = 200     # 委任・返却の1行に入れる 1行目の要点の長さ
+
+
+@dataclass
+class Candidate:
+    session_id: str
+    uid: str
+    part: str
+    role: str
+    occurred_at: str
+    sort_key: tuple
+    text: str             # 秘匿化後の本文（保存しない）
+    overflow: bool
+    line: str | None = None      # 委任・返却の1行（本文は text）
+    task_id: str | None = None
+
+
+@dataclass
+class CtIngestReport:
+    mode: str = "incremental"
+    messages: int = 0
+    new: int = 0
+    duplicates: int = 0
+    delegate: int = 0
+    returns: int = 0
+    late: int = 0
+    compaction_rows: int = 0
+    variants_ignored: int = 0
+    empty: int = 0
+    tree: tree.TreeStats = field(default_factory=tree.TreeStats)
+    total: int = 0
+
+    def fields(self) -> dict:
+        return {
+            "mode": self.mode, "messages": self.messages, "new": self.new, "duplicates": self.duplicates,
+            "delegate": self.delegate, "return": self.returns, "late": self.late,
+            "compaction_rows": self.compaction_rows, "variants_ignored": self.variants_ignored, "empty": self.empty,
+            "verbatim": self.tree.verbatim, "pending": self.tree.pending, "concat": self.tree.concat,
+            "omitted": self.tree.omitted, "total": self.total,
+        }
+
+
+def _candidates(msg: hdb.Message, redactor: Redactor, report: CtIngestReport) -> list[Candidate]:
+    report.compaction_rows += sum(1 for r in msg.rows if hdb.is_compaction(r))
+    row, ignored = hdb.adopt(msg.rows)
+    if row is None:
+        return []
+    report.variants_ignored += ignored
+    occurred = hdb.iso_from_timestamp(row["timestamp"])
+    out: list[Candidate] = []
+    content = row["content"] or ""
+    if content.strip():
+        text, overflow = hdb.redact_body(redactor, content)
+        out.append(Candidate(msg.session_id, msg.uid, "body", row["role"], occurred, (occurred, msg.session_id, row["id"], 0),
+                             text, overflow))
+    else:
+        report.empty += 1       # 採った版の本文が空なら発言の項目は作らない（後の版で置き換えない）
+    if row["role"] == "assistant":
+        for n, command in hdb.terminal_commands(row["tool_calls"]):
+            found = hdb.classify_command(command)
+            if found is None:
+                continue
+            role, name = found
+            text, overflow = hdb.redact_body(redactor, command)
+            task_id = None if overflow else hdb.task_id_of(text)
+            first = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
+            line = tree.normalize_line(" ".join(filter(None, (name, f"task={task_id}" if task_id else "", first[:LINE_SUMMARY_CHARS]))))
+            out.append(Candidate(msg.session_id, msg.uid, f"call:{n}", role, occurred, (occurred, msg.session_id, row["id"], 1 + n),
+                                 text, overflow, line=line, task_id=task_id))
+    return out
+
+
+def run_ct_ingest(conn, cfg: Config, redactor: Redactor, *, full: bool = False) -> CtIngestReport:
+    """hermes_db を取り込む。開けないときは SourceUnavailable（今回は何も変えない）。"""
+    conv = cfg.conversation
+    key = hdb.source_key(conv.hermes_db)
+    limit = conv.line_max_bytes
+    report = CtIngestReport(mode="full" if full else "incremental")
+    src = hdb.open_readonly(conv.hermes_db)
+    try:
+        with write_transaction(conn):
+            now = now_iso()
+            conn.execute("INSERT OR IGNORE INTO ct_conversations (conv_id,created_at) VALUES (?,?)", (CONV_ID, now))
+            conn.execute("INSERT OR IGNORE INTO ct_sources (source_key,kind,created_at) VALUES (?,'hermes',?)", (key, now))
+            wm = conn.execute("SELECT last_rowid,fingerprint FROM ct_watermarks WHERE source_key=?", (key,)).fetchone()
+            max_id, fingerprint = hdb.table_state(src)
+            replaced = wm is None or wm["fingerprint"] != fingerprint or max_id < wm["last_rowid"]
+            since = 0 if (full or replaced) else wm["last_rowid"]
+            if since == 0 and wm is not None and not full:
+                report.mode = "reread"      # DB が置き換わったとみなして読み直す
+            cands: list[Candidate] = []
+            messages = hdb.read_messages(src, conv.hermes_sources, since)
+            report.messages = len(messages)
+            for msg in messages:
+                cands += _candidates(msg, redactor, report)
+            fresh = []
+            for c in cands:
+                if conn.execute("SELECT 1 FROM ct_items WHERE source_key=? AND session_id=? AND message_uid=? AND part=?",
+                                (key, c.session_id, c.uid, c.part)).fetchone():
+                    report.duplicates += 1
+                else:
+                    fresh.append(c)
+            fresh.sort(key=lambda c: c.sort_key)
+            top = conn.execute("SELECT MAX(seq) AS s, MAX(occurred_at) AS t FROM ct_items WHERE conv_id=?", (CONV_ID,)).fetchone()
+            seq = 0 if top["s"] is None else top["s"] + 1
+            newest = top["t"]
+            for c in fresh:
+                _store(conn, cfg, key, seq, c, late=newest is not None and c.occurred_at < newest, limit=limit, now=now,
+                       stats=report.tree)
+                report.late += newest is not None and c.occurred_at < newest
+                report.delegate += c.role == "delegate"
+                report.returns += c.role == "return"
+                seq += 1
+            report.new = len(fresh)
+            report.total = seq
+            conn.execute("INSERT INTO ct_watermarks (source_key,last_rowid,fingerprint,updated_at) VALUES (?,?,?,?) "
+                         "ON CONFLICT(source_key) DO UPDATE SET last_rowid=excluded.last_rowid, "
+                         "fingerprint=excluded.fingerprint, updated_at=excluded.updated_at", (key, max_id, fingerprint, now))
+    finally:
+        src.close()
+    return report
+
+
+def _store(conn, cfg: Config, key: str, seq: int, c: Candidate, *, late: bool, limit: int, now: str, stats: tree.TreeStats) -> None:
+    conn.execute(
+        "INSERT INTO ct_items (conv_id,seq,source_key,session_id,message_uid,part,role,occurred_at,appended_at,content_hash,byte_len,late) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        (CONV_ID, seq, key, c.session_id, c.uid, c.part, c.role, c.occurred_at, now, hdb.sha256_text(c.text),
+         tree.byte_len(c.text), int(late)))
+    if c.task_id:
+        conn.execute("INSERT INTO ct_refs (conv_id,seq,ordinal,ref_type,ref_id) VALUES (?,?,0,'task',?)", (CONV_ID, seq, c.task_id))
+    state, members = tree.leaf_projects(c.text, cfg.projects, bool(c.task_id), c.overflow)
+    tree.record_projects(conn, 0, seq, state, members)
+    if c.overflow:
+        kind, line, reason = "omitted", tree.OVERFLOW_LINE, "redaction_overflow"
+    else:
+        line = tree.normalize_line(c.line if c.line is not None else c.text)
+        if c.line is not None:
+            line = tree.truncate_bytes(line, limit)
+        kind, reason = ("verbatim" if tree.byte_len(line) <= limit else "summary"), None
+    tree.add_leaf(conn, seq, kind=kind, line=line, reason=reason, limit=limit, now=now, stats=stats)

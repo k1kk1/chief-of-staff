@@ -181,7 +181,7 @@ class RunTest(ScheduleBase):
 
     def test_backup_is_taken_before_migration(self):     # AIDD-056
         self.ready()
-        for command, pattern in ((("schedule", "run", "--limit", "1"), "auto-*.sqlite3"), (("backup",), "companion-*.sqlite3")):
+        for command, pattern in ((("backup",), "companion-*.sqlite3"), (("schedule", "run", "--limit", "1"), "auto-*.sqlite3")):
             with self.subTest(command=command):
                 conn = self.db()
                 conn.execute("UPDATE meta SET value='7' WHERE key='schema_version'")
@@ -192,7 +192,7 @@ class RunTest(ScheduleBase):
                 self.addCleanup(copy.close)
                 self.assertEqual(copy.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0], "7")
         self.ok("learn")
-        self.assertEqual(self.scalar("SELECT value FROM meta WHERE key='schema_version'"), "8")
+        self.assertEqual(self.scalar("SELECT value FROM meta WHERE key='schema_version'"), "9")
 
     def test_backup_failure_skips_learn_and_lock_returns_3(self):
         self.ready()

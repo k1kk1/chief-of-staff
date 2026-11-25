@@ -54,6 +54,10 @@ class DependencyTest(unittest.TestCase):
         for path in list(SRC.rglob("*.py")) + [REPO / "pyproject.toml", REPO / "scripts" / "check.sh"]:
             text = path.read_text(encoding="utf-8").lower()
             self.assertNotRegex(text, r"(import|from)\s+hermes", str(path))
+            if path.parent == SRC / "conversation":    # 会話木は入力 DB の表の列だけを読む（語の使用だけを許す）
+                self.assertNotRegex(text, r"hermes[-_]agent|\.hermes/", str(path))
+                continue
+            text = re.sub(r"hermes_(db|sources)", "", text)       # 設定のキー名（[conversation]）
             self.assertNotIn("hermes", re.sub(r"hermes[ _-]*agent[^\n]*(参考|ではない|依存|コピー)[^\n]*", "", text), str(path))
 
     def test_all_sources_compile_on_python_311_syntax(self):

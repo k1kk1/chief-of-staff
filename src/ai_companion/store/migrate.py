@@ -9,9 +9,10 @@ import sqlite3
 from pathlib import Path
 from typing import Callable, Mapping
 
+from ..conversation.schema import create_tables as _create_conversation_tables
 from .db import write_transaction
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 def _add_review_lease_token(conn: sqlite3.Connection) -> None:
     conn.execute("ALTER TABLE review_jobs ADD COLUMN lease_token TEXT")
@@ -78,6 +79,9 @@ def _add_origin_provider_model(conn: sqlite3.Connection) -> None:
             conn.execute(f"ALTER TABLE knowledge_origins ADD COLUMN {column} TEXT")
 
 MIGRATIONS[8] = _add_origin_provider_model
+
+# schema 9：会話木の表（既存の表と行は変えない）
+MIGRATIONS[9] = _create_conversation_tables
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 

@@ -87,6 +87,14 @@ class ReviewDef:
 
 
 @dataclass(frozen=True)
+class ConversationDef:
+    """[conversation]：会話木（COS Memory）の入力元と1行の上限。hermes_db が None なら取り込まない。"""
+    hermes_db: str | None = None          # 入力 DB の絶対パス（読み取り専用で開く）
+    hermes_sources: tuple[str, ...] = ("local",)   # 取り込む sessions.source 提案値
+    line_max_bytes: int = 512             # 葉・連結の1行の上限（作者の設計値 COS では未検証）
+
+
+@dataclass(frozen=True)
 class Config:
     timezone: str
     nice: int
@@ -95,6 +103,7 @@ class Config:
     ingest: IngestDef
     herdr: HerdrDef
     review: ReviewDef
+    conversation: ConversationDef = ConversationDef()
 
     def source(self, agent_kind: str) -> SourceDef | None:
         for s in self.sources:
@@ -235,8 +244,27 @@ def parse_config(data: dict, *, require_projects: bool = True) -> Config:
         command=_str(herdr_table, "command", "herdr", "herdr."),
     )
     review = _parse_review(data)
+    conversation = _parse_conversation(data)
     return Config(timezone=timezone, nice=nice, projects=projects, sources=sources, ingest=ingest,
-                  herdr=herdr, review=review)
+                  herdr=herdr, review=review, conversation=conversation)
+
+
+def _parse_conversation(data: dict) -> ConversationDef:
+    table = _table(data, "conversation")
+    raw_db = table.get("hermes_db")
+    hermes_db = None
+    if raw_db is not None:
+        if not isinstance(raw_db, str) or not raw_db.strip():
+            raise ConfigError("conversation.hermes_db は空でない文字列でなければならない")
+        hermes_db = os.path.abspath(os.path.expanduser(raw_db))
+    sources = table.get("hermes_sources", list(ConversationDef.hermes_sources))
+    if not isinstance(sources, list) or not sources or not all(isinstance(x, str) and x.strip() for x in sources):
+        raise ConfigError("conversation.hermes_sources は空でない文字列の配列でなければならない")
+    return ConversationDef(
+        hermes_db=hermes_db,
+        hermes_sources=tuple(dict.fromkeys(sources)),
+        line_max_bytes=_positive_int(table, "line_max_bytes", ConversationDef.line_max_bytes, "conversation."),
+    )
 
 
 def _parse_review(data: dict) -> ReviewDef:
@@ -422,4 +450,10 @@ max_bytes = 4096
 
 [curator]
 stale_days = 90
+
+# 会話木（COS Memory）。hermes_db を設定するまで ct ingest は何も取り込まない
+# [conversation]
+# hermes_db = "<管理役の DB のパス>"
+# hermes_sources = ["local"]    # 取り込む sessions.source
+# line_max_bytes = 512          # 葉・連結の1行の上限
 """
