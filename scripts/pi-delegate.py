@@ -92,10 +92,14 @@ def main() -> int:
         return subprocess.call(command, cwd=repo_root)
     from task_workspace import reserve_launch
     try:
-        reserve_launch(args.workspace)
+        pending = reserve_launch(args.workspace)
     except (OSError, ValueError) as exc:
         parser.error(f"could not reserve task launch: {exc}")
-    result = subprocess.run(command, cwd=repo_root, text=True, capture_output=True)
+    try:
+        result = subprocess.run(command, cwd=repo_root, text=True, capture_output=True)
+    except OSError as exc:
+        pending.unlink()  # Orca never started, so the outcome is known
+        parser.error(f"could not start orca: {exc}")
     sys.stdout.write(result.stdout)
     sys.stderr.write(result.stderr)
     if result.returncode:

@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -120,6 +121,18 @@ class PiWorkspaceDelegationTest(unittest.TestCase):
         self.assertNotEqual(self.launch().returncode, 0)
         self.assertEqual(self.counter.read_text(), "1")
         self.assertTrue((self.workspace / "task" / "launch-pending.json").exists())
+
+    def test_missing_orca_releases_the_reservation(self):
+        (self.bin / "git").symlink_to(shutil.which("git"))
+        orca = (self.bin / "orca").rename(self.bin / "orca.off")
+        path, self.env["PATH"] = self.env["PATH"], str(self.bin)
+        result = self.launch()
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("could not start orca", result.stderr)
+        self.assertFalse((self.workspace / "task" / "launch-pending.json").exists())
+        orca.rename(self.bin / "orca")
+        self.env["PATH"] = path
+        self.assertEqual(self.launch().returncode, 0)
 
     def test_parallel_launches_cannot_start_two_pi_sessions(self):
         attach_worktree(self.workspace, "main")
