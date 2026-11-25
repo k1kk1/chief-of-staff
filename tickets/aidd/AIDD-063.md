@@ -1,6 +1,6 @@
 # AIDD-063：`ct ingest` で管理役の会話を取り込み `ct expand` で葉から元の発言まで読める
 
-- Status：IN_PROGRESS
+- Status：WAITING_DIRECTOR
 - Type：feature
 - 重さ：normal
 - Manager：Claude Code の親セッション
@@ -20,10 +20,10 @@
 ## 段階
 
 - [x] 計画
-- [ ] 実装
-- [ ] テスト
-- [ ] レビュー
-- [ ] バージョン更新
+- [x] 実装
+- [x] テスト
+- [x] レビュー
+- [x] バージョン更新
 - [ ] 統合確認
 - [ ] 届ける
 - [ ] 動作確認
@@ -31,6 +31,17 @@
 ## 作業・検証の結果
 
 - 着手前の確認（読み取り専用）：本文が異なる4組の元の発言はすべて最初の行 最大バイト数の案は圧縮の要約を採るため訂正（詳細設計 v0.2）
+- 実装：`93e4ba5`（0.10.0）・Manager の是正（守りのテスト・`orca agent launch`）対象27件・全694件成功（`./scripts/check.sh` worktree）
+- 実データの試行（一時の COS DB Hermes の DB は読み取りだけ 試行後に削除）：274項目（user 116・assistant 115・委任 43）連番 0〜273 欠番なし 2回目と `--full` で追加0件 元の発言の再取得 274/274（0.59秒）要約待ち 99葉 136 KB・親 19件 試行の前後で Hermes の DB ファイルは同一
+- 範囲外の変更：`tests/test_harness.py` の Hermes 依存の検査が `conversation/` で外されていたため Manager が是正（語の使用だけ許し import とパスの参照は禁止のまま）`test_schedule` は控えのテストの順序だけ変更
+- 既知の問題：返却（`return`）は実データで0件（管理役は `orca agent read` で返却を読む）要約の前の葉は「未要約」`hermes_sources` を後から増やしたら `ct ingest --full` が必要
+- 本番適用の手順：統合の直後に移行する（schema 8 のままだと SessionStart フックが知識を渡さない `claude_hook.py:121`）朝7時の `learn` より前に実施
+- 質問：下記
+
+## 質問
+
+`main` へ統合し 本番の DB を schema 9 に移行して 本番の設定に `hermes_db` を追加してよいか
+
 - 引き継ぎ：AIDD-062 の N1（控えは `_open_db` の2経路の両方 `backups` がなければ作る）・N2（`test_ct_expand` は `--project` を含めない）
 
 ## 延期した確認
@@ -41,9 +52,15 @@
 
 | 指摘ID | 重要度 | 根拠・再現 | 対応 | 再レビューの結果 | 同じ原因の修正回数 |
 |---|---|---|---|---|---|
+| R1 | MINOR | 要約待ちの葉を後で作るとき親の生成が必要 | CT-IMPL-02 へ引き継ぎ | - | 0 |
+| R2 | MINOR | `hermes_sources` を増やすと古いセッションを読まない | 既知の問題 `--full` で回復 | - | 0 |
+| R3 | MINOR | 先頭行が同じ別 DB への置換を検出できない | 既知の問題 | - | 0 |
+| R4 | MINOR | 移行までフックが無言で知識を渡さない | 本番適用の手順に追加 | - | 0 |
 
 ## 状態の履歴
 
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-25 | 起票 → READY → IN_PROGRESS | Claude Code の親 Manager | オーナー「はい 進めて」 |
+| 2026-11-25 | IN_PROGRESS → IN_REVIEW | Claude Code の親 Manager | 実装の返却を受領 |
+| 2026-11-25 | IN_REVIEW → WAITING_DIRECTOR | Claude Code の親 Manager | 独立レビュー BLOCKER・MAJOR 0件 是正分は未レビュー 本番適用の回答待ち |
