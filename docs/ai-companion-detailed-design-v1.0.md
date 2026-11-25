@@ -5,7 +5,7 @@
 > **作成日**：2026-11-19  
 > **更新日**：2026-11-25
 > **変更の要約**：v1.5（2026-11-25 AIDD-044）OD-04 を決定済みへ置換（Pi の `openai/gpt-6-luna`・サブスクリプション内・従量課金なし）。実行役の選択・1回呼出の `learn`・SKILL.md 形式のルール・要約の項目・`knowledge_origins`（schema 7・8）・`knowledge` / `start codex` / `backup`・重複の除外・未確認の表示・利用上限での停止・既知の問題を §10.7・§15 へ追加。安全境界と検証の範囲は 2026-11-24 オーナー決定により本書の該当記述より優先（§15）。以下は v1.4 までの要約：v1.2 の P0 確認と独立レビュー反映を維持し、AIDD-013〜015 のマスク/Triage/persisted-output、review job と skill_patch 契約、review/provider/config 境界を具体化。合成コーパス評価を受けて §8.4 の異種エラーシグナルを暫定調整。OD-04 は未決のまま `none`/`fake` のみを定義。§9 に実行の区分・protect・global skill・P3/P4 境界・未決判断を追加（AIDD-016 自動取り込み方針 上位文書との食い違いは AIDD-020 で解消し、要件 v1.4・本書を同期済み 用語は要件 §0.2「用語の区別」に従い、`pending_approval`・`approve`・`reject` の名称は残して意味を整理）。ファイル名は参照維持のため -v1.0.md のまま（中身の版は v1.4）
-> **上位文書**：`ai-companion-requirements-v1.3.md`（資料全体の最上位 ファイル名は参照維持のため据え置き 中身は v1.5）→ `ai-companion-basic-design-v1.0.md` → `ai-companion-design-rationale-v1.3.md`（付録Aの内容の正本）  
+> **上位文書**：`ai-companion-requirements-v1.3.md`（資料全体の最上位 ファイル名は参照維持のため据え置き 中身は v1.6）→ `ai-companion-basic-design-v1.0.md` → `ai-companion-design-rationale-v1.3.md`（付録Aの内容の正本）  
 > **決定区分**：技術選定はオーナー一任（2026-11-19）により Manager が選定 それ以外の数値・形式・規則は**設計提案** P0 の実機検証と各フェーズの受け入れテストで確定  
 > **表記**：「確認済み」は 2026-11-19 に開発機（macOS）で確認した事実 「要検証」は未確認または推定のため確定仕様として扱わない
 
@@ -38,6 +38,7 @@
 
 - 上位文書の「確定方針」を変更しない（自動取り込み方針は要件 v1.4 の §0.2 に確定方針として入り、本書は同期済み AIDD-020）
 - 基本設計のコンポーネント C01〜C10 と処理フロー F-01〜F-07 をモジュールと CLI へ割り当てる（§4・§11）
+- 管理役の会話を辿る会話木の保存形式・取込・CLI は `cos-memory-conversation-tree-detailed-design.md`（CT-DD-01〜08）で決める 本書の §6・§11 はそこで schema 9 以降へ追加する分を除いて変えない
 - Hermes Agent のコード・プロンプトは参照・複製しない 本書のプロンプト骨子は上位文書の要件から独自に作成
 - Hermes の参考ロジックの記録（要件 §7.1：参考 URL・コミット／抽象化した仕様／本書での設計判断／検証ケース）は `docs/research/dd-09-hermes-reference.md` に記録済み（AIDD-011 検証ケース DD09-T* は未実行）本書のレビューと Curator の規則はこの記録の作成前の独自案で、記録との突き合わせは P2 の着手時に行う
 

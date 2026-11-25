@@ -1,6 +1,6 @@
 # AIDD-062：会話木の実装チケットへ分けられる手順と判定を詳細設計で読める（詳細設計）
 
-- Status：WAITING_DIRECTOR
+- Status：DONE
 - Type：docs
 - 重さ：normal
 - Manager：Claude Code の親セッション（2026-11-25 Hermes から引き継ぎ）
@@ -9,7 +9,7 @@
 - 目的：データ形式・アルゴリズム・CLI・テストを決め 実装チケットを利用者の操作で切り出す
 - 現状：詳細設計なし
 - 非対象：コードの変更・実装チケットの起票（この文書のレビュー後に1件ずつ）・モデル品質の評価
-- 変更可のファイル / 変更禁止のファイル：変更可 `docs/cos-memory-conversation-tree-detailed-design.md`（新規）・`docs/ai-companion-detailed-design-v1.0.md`（新規文書への参照と要件の版 v1.6 への更新だけ） / 変更禁止 その他
+- 変更可のファイル / 変更禁止のファイル：変更可 `docs/cos-memory-conversation-tree-requirements.md`（CT-GAP-03 の状態だけ）・`docs/cos-memory-conversation-tree-detailed-design.md`（新規）・`docs/ai-companion-detailed-design-v1.0.md`（新規文書への参照と要件の版 v1.6 への更新だけ） / 変更禁止 その他
 - 受け入れ条件：
   - 下の節 8件が CT-DD-01〜08 の見出しで載る（`grep -cE '^## CT-DD-[0-9]{2}'` が8）
   - CT-BD-01〜08 がすべて参照される（`grep -oE 'CT-BD-[0-9]{2}' … | sort -u | wc -l` が8）
@@ -32,6 +32,8 @@
 
 ## 質問
 
+回答：A（2026-11-25 オーナー「A」）
+
 短い発言（512バイト以下の目安）は 同じ文を葉の1行として COS の DB に残してよいか（CT-GAP-03 の例外 提示後に追記）
 
 - A（推奨）：残す OptChat の原案と同じ 要約の費用がかからず 元の会話が消えても内容が残る
@@ -47,18 +49,29 @@
 
 ## 段階
 
-- [ ] 執筆
-- [ ] 内容レビュー
-- [ ] 同期確認
+- [x] 執筆
+- [x] 内容レビュー
+- [x] 同期確認
 
 ## 作業・検証の結果
 
-未着手
+- 成果物：`docs/cos-memory-conversation-tree-detailed-design.md`（v0.1）・詳細設計 v1.5（参照と要件の版の表記だけ）・会話木の要件（CT-GAP-03 の状態）
+- 受け入れ条件：`grep` 4件を Manager が実行（8・8・6・0）
+- 縮約の式：Manager が2進カウンタの push と3,000ステップ照合 最後の発言 3,000・終端の次 241・始端 241 が一致
+- 未検証：書き込み中の Hermes の DB の読み取り・採用規則と委任の識別・要約の費用・Hermes への接続
+- CT-FR-03 の限界：`learn` は管理役の会話から知識を作らない 現状で知識から会話木の葉へは戻れない（原ログの出所は示す）
 
 ## 独立レビューと修正の履歴
 
 | 指摘ID | 重要度 | 根拠・再現 | 対応 | 再レビューの結果 | 同じ原因の修正回数 |
 |---|---|---|---|---|---|
+| M1 | MAJOR | 縮約の式の終端が1つずれる（Manager が計算で確認） | 最後の発言に修正 | 解消 | 1 |
+| M2 | MAJOR | 読み取り系が先だと控えなしで移行 | 移行の入口で控え | 解消 | 1 |
+| M3 | MAJOR | 取込後に版が増えると要約・展開の本文がずれる | `content_hash` で版を固定 | 解消 | 1 |
+| M4 | MAJOR | CT-IMPL-05 の E2E が後続の機能を使う | テストを分割 | 解消 | 1 |
+| N1 | MINOR | 控えを `_open_db` の2経路の両方に入れる `backups` がなければ作る | CT-IMPL-01 へ引き継ぎ | - | 0 |
+| N2 | MINOR | `test_ct_expand` の範囲を CT-IMPL-01 と 03 で分ける | CT-IMPL-01 へ引き継ぎ | - | 0 |
+| N3 | MINOR | `schedule run` から `ct sync` を呼ぶテストがない | CT-IMPL-06 へ引き継ぎ | - | 0 |
 
 ## 状態の履歴
 
@@ -66,3 +79,6 @@
 |---|---|---|---|
 | 2026-11-25 | 起票 → BACKLOG | Claude Code の親 Manager | オーナー指示 AIDD-061 待ち |
 | 2026-11-25 | BACKLOG → WAITING_DIRECTOR | Claude Code の親 Manager | 061 完了 短い発言の扱いの回答待ち |
+| 2026-11-25 | WAITING_DIRECTOR → IN_PROGRESS | Claude Code の親 Manager | オーナー「A」 aidd_dev_mid へ執筆を委任 |
+| 2026-11-25 | IN_PROGRESS → IN_REVIEW | Claude Code の親 Manager | 執筆の返却を受領 |
+| 2026-11-25 | IN_REVIEW → DONE | Claude Code の親 Manager | 独立レビュー2周 BLOCKER・MAJOR 0件 |
