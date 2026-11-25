@@ -1,6 +1,6 @@
 # COS Memory 会話木と知識DB 詳細設計書
 
-> **版**：v0.1（AIDD-062）
+> **版**：v0.2（AIDD-063 の着手前に Hermes の DB の実例で採用規則を訂正 v0.1：AIDD-062）
 > **更新日**：2026-11-25
 > **上位文書**：`docs/cos-memory-conversation-tree-basic-design.md`（v0.1）→ `docs/cos-memory-conversation-tree-requirements.md`（v0.2）、`docs/ai-companion-detailed-design-v1.0.md`（§5.1・§6・§7.3・§8.1・§10.7・§11 を前提とする）
 > **決定区分**：本書は設計提案。オーナーの決定は次の3つだけ
@@ -69,6 +69,7 @@
 ### 入力元
 
 - 設定 `[conversation].hermes_db`（既定は未設定）。未設定または DB が無いときは何も取り込まず終了コード 0（基本設計 §3）
+- 対象のセッション：`sessions.source` が `[conversation].hermes_sources`（既定 `["local"]` **提案値**）に含まれるものだけ。`subagent`・`oneshot` は管理役の会話でないため除く（2026-11-25 Manager の確認：発言のある source は local・oneshot・subagent の3種）
 - 開き方：`sqlite3.connect("file:<path>?mode=ro", uri=True)` と `PRAGMA query_only=ON`。書き込み・チェックポイントを起こさない。Hermes の DB は WAL で、`mode=ro` の URI で読めた（2026-11-25 Manager 書き込み中の読み取りは**未検証**）。開けない・ロックされたときは今回の取込を諦め、次回に再試行する
 - 実行時に Hermes のコード・プラグインには依存しない。依存するのは DB の表の列だけ。使う列は `session_id`・`message_uid`・`timestamp`・`role`・`content`・`tool_calls`・`tool_name`・`active`・`compacted`・`_compressed_summary` と、位置の最適化に使う `id`（INTEGER 主キー）。`messages` にはほかに `tool_call_uid`・`absorbed_message_uids` がある（2026-11-25 Manager が読み取り専用で確認）。型と各列の意味（`active`・`compacted` の扱い）は実装時に確認する（**要検証**）
 - 位置（原ログへの参照）：入力 DB の識別（`source_key`）＋`session_id`＋`message_uid`＋`part`。バイト範囲は使わない（基本設計 §6 の未決への答え）
@@ -91,23 +92,25 @@
 | 種別 | 規則 |
 | --- | --- |
 | user・assistant の発言 | `message_uid` ごとに1件（`part='body'`）。複数行があれば下の採用規則で1版を選ぶ |
-| 圧縮の要約・再掲 | 本文が `[CONTEXT COMPACTION` または `[STILL IN PROGRESS` で始まる行は発言として数えない（件数だけ記録）。どの版も該当するメッセージは項目にしない |
+| 圧縮の要約・再掲 | `_compressed_summary=1` の行と、本文が `[CONTEXT COMPACTION`・`[PRIOR CONTEXT`・`[STILL IN PROGRESS`・`[Your active tas` で始まる行は発言として数えない（件数だけ記録）。残る版がないメッセージは項目にしない |
 | tool の行 | 本文を取り込まない（CT-FR-09）。委任・返却の識別（下記）に当たるものだけ項目にする |
 
 本文が異なる版の採用規則（**提案・要検証**）
 
 1. 圧縮の要約・再掲の版を除く
-2. 残りのうち本文のバイト数が最大の版を採る（切り詰められた版より完全な版を優先する想定）。同じなら先に入った行
+2. 残りのうち最初の行（`id` が最小）を採る。採った版の本文が空なら、発言の項目は作らない（後の版で置き換えない）。根拠：本文が異なる4組すべてで元の発言は最初の行だった（2026-11-25 Manager が読み取り専用で確認）。最大バイト数の版を採ると、圧縮の要約（58,952字・136,820字）を発言として採ってしまう
 3. 採った版の `content_hash` を `ct_items` に残す（**版の固定**）。採らなかった版は件数（`variants_ignored`）だけ記録する
 4. 一度項目にした `message_uid` に後から別の版が現れても、項目は変えない（不変・冪等）
-5. 取込後に原文を引くとき（要約・展開）は、原文の候補の版から固定した `content_hash`（秘匿化後）が一致するものを選ぶ。一致する版があれば、最大バイト数の版が別にあってもそれを使う。一致する版が無いときだけ「元の発言が変わった」とする（展開は表示に印を付け、要約はせず葉を `omitted`（`reason='source_changed'`）にする）
+5. 取込後に原文を引くとき（要約・展開）は、原文の候補の版から固定した `content_hash`（秘匿化後）が一致するものを選ぶ。一致する版があれば、採用規則 2 で選ばれる版が別でもそれを使う。一致する版が無いときだけ「元の発言が変わった」とする（展開は表示に印を付け、要約はせず葉を `omitted`（`reason='source_changed'`）にする）
 
-user 3組・assistant 1組の実例で規則2が妥当かは、実装時に読み取り専用で確認する。外れたときは本書を改訂する。
+規則2は4組の実例だけで確認した。件数が増えて外れたときは本書を改訂する。
 
 ### 委任・返却の識別（**提案・要検証**）
 
 - 委任・返却は tool 呼び出しとその結果の中にあり、発言の行だけでは拾えない
-- 識別規則の案：assistant の tool 呼び出しのうち、Task Workspace の操作（`scripts/task_workspace.py`・`scripts/pi-task-return.py` の呼び出しなど既知のコマンド）を含むものを `delegate`、その tool 結果のうち返却の記録を含むものを `return` とする（`part` は `call:<n>`・`result:<n>`）
+- 実データの形（2026-11-25 Manager が確認）：`tool_calls` は JSON 配列で、要素は `call_id`・`function`（`name`・`arguments`）などを持つ。委任・返却のコマンドは `function.name='terminal'` の引数の中にある。tool の行は `tool_call_id` を持つ
+- 識別規則の案：assistant の `terminal` 呼び出しのうち、`scripts/pi-delegate.py`・`orca orchestration send`・`orca orchestration worker-start` の実行を `delegate`、`scripts/pi-task-return.py` の実行を `return` とする。ファイルを読むだけの呼び出しと `--help` は除く
+- 以前の案（参考）：assistant の tool 呼び出しのうち、Task Workspace の操作（`scripts/task_workspace.py`・`scripts/pi-task-return.py` の呼び出しなど既知のコマンド）を含むものを `delegate`、その tool 結果のうち返却の記録を含むものを `return` とする（`part` は `call:<n>`・`result:<n>`）
 - 項目の1行：コマンド名・タスク ID・1行目の要点だけ（512 バイトまで）。結果の本文は取り込まず、タスク ID を `ct_refs`（`task`）に残す
 - 既知のコマンドの一覧と引数の取り出しは実装時に Hermes の実データ形式で確認する。識別できない呼び出しは項目にしない（取りこぼしは件数で見える）
 
@@ -239,7 +242,7 @@ user 3組・assistant 1組の実例で規則2が妥当かは、実装時に読�
 出力
 
 - `N ≥ 2`：2つの子の `<id>:<n> line` を表示する
-- `N = 1`（葉）：1行・時刻・種別・参照を表示し、続けて元の発言を表示する。元の発言は入力 DB を読み取り専用で開いて位置（`session_id`・`message_uid`）から引き、秘匿化したうえで、固定した `content_hash` に一致する版を選んで出す（CT-DD-02 の採用規則 5）。一致する版が無いときだけ表示に「元の発言が変わった」の印を付ける（候補の最大バイト数の版を出す）
+- `N = 1`（葉）：1行・時刻・種別・参照を表示し、続けて元の発言を表示する。元の発言は入力 DB を読み取り専用で開いて位置（`session_id`・`message_uid`）から引き、秘匿化したうえで、固定した `content_hash` に一致する版を選んで出す（CT-DD-02 の採用規則 5）。一致する版が無いときだけ表示に「元の発言が変わった」の印を付ける（採用規則 2 の版を出す）
 - 参照は型ごとに表示する：知識（ID・版・「当時」の本文と「現在」の状態と版 取り消し済みは取り消しを示す）、タスク（ID）、ログ（`source_id`・世代・バイト範囲 `ident` が現在の `head_hash` と違えば「ログの世代が変わった」）
 - 元の発言が引けない（DB がない・行が消えた）：「元の発言なし」。葉の1行と参照は残る。短い発言は葉の1行が同じ文なので内容は読める
 
@@ -369,6 +372,7 @@ user 3組・assistant 1組の実例で規則2が妥当かは、実装時に読�
 | キー | 既定 | 区分 |
 | --- | --- | --- |
 | `hermes_db` | 未設定 | 既存の資産の位置（ユーザーが設定） |
+| `hermes_sources` | `["local"]` | 提案値 |
 | `line_max_bytes` | 512 | 作者の設計値 COS では未検証 |
 | `view_limit_bytes` / `view_target_bytes` | 128,000 / 64,000 | 作者の設計値 COS では未検証 |
 | `max_attempts` | 3 | 提案値 |
@@ -442,7 +446,7 @@ user 3組・assistant 1組の実例で規則2が妥当かは、実装時に読�
 
 ## 未決事項
 
-- 本文が異なる版の採用規則（最大バイト数の版と、取込後の `content_hash` による版の固定）は提案。user 3組・assistant 1組の実例での確認が要る（CT-DD-02・要検証）
+- 本文が異なる版の採用規則（最初の行の版と、取込後の `content_hash` による版の固定）は4組の実例だけで確認（CT-DD-02・要検証）
 - 委任・返却の識別規則（既知のコマンドと引数の取り出し）は提案。Hermes の tool 呼び出しの実データ形式で確認する（要検証）
 - Hermes の DB：列名・WAL の `mode=ro` での読み取りは確認済み（2026-11-25 Manager）。残りは書き込み中の読み取り、`active`・`compacted` の意味、列の型（要検証）
 - DB を移したときの入力元の引き継ぎ（`ct source adopt` か DB 内の識別か CT-DD-02 要検証）
