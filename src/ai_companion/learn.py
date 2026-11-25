@@ -168,6 +168,12 @@ def content_key(safe_digest: str) -> str | None:
     return sha256_hex(json.dumps(view, ensure_ascii=False, sort_keys=True, separators=(",", ":")))
 
 
+def strip_code_fence(raw: str) -> str:
+    """全体を囲むコードフェンスだけを外す（中身の検証は validate_response のまま）。"""
+    match = _FENCE.match(raw.strip())
+    return match.group("body") if match else raw
+
+
 def has_completed_duplicate(conn, project_id: str, digest_id: str, key: str) -> bool:
     """同じ project の別 digest で 同じ内容キーの job がすでに completed か。"""
     rows = conn.execute(
@@ -180,12 +186,6 @@ def normalize_statement(text: object) -> str:
     """NFKC・連続空白を1つ・前後の空白と末尾の句点（。 .）を除く。"""
     out = " ".join(unicodedata.normalize("NFKC", str(text or "")).split())
     return out.rstrip("。.").strip()
-
-
-def strip_code_fence(raw: str) -> str:
-    """全体を囲むコードフェンスだけを外す（中身の検証は validate_response のまま）。"""
-    match = _FENCE.match(raw.strip())
-    return match.group("body") if match else raw
 
 
 def tokens_used_today(conn) -> int:
