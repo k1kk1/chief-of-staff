@@ -15,8 +15,7 @@
 
 ## キュー
 
-1. AIDD-058：`status` の隔離件数に想定済みの Codex の記録が混ざらない
-2. AIDD-059：README・`--help`・`AGENTS.md` から今できる操作が分かる（`main` の `README.md`・`AGENTS.md` の未コミット差分がコミットされた後）
+1. AIDD-059：README・`--help`・`AGENTS.md` から今できる操作が分かる（`main` の `README.md`・`AGENTS.md` の未コミット差分がコミットされた後）
 
 ## 承認待ち
 
@@ -46,6 +45,8 @@
 - AIDD-043 の MINOR：`start` 以外での `--` 以降をエラーにする skill の取り消し理由を learn に渡す
 
 ## 完了
+
+- AIDD-058：想定済み Codex 記録の隔離を防止（0.9.4）独立レビュー重大指摘0件 合成 replay 確認・全667件成功 本番DBの replay 未実施 main 未統合
 
 - AIDD-057：自動 `learn` の終了状態を表示（0.9.3、独立 worktree のみ）独立レビュー重大指摘0件 統合665件成功 launchd 初回は未検証
 - AIDD-053：朝7時の `learn` 予算を利用者のローカル日で集計（作業ブランチ 0.9.1、統合後 0.9.2）レビュー重大指摘0件 統合後全664件成功
