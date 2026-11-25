@@ -3,6 +3,7 @@
 import json
 import os
 import plistlib
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -177,6 +178,21 @@ class RunTest(ScheduleBase):
             self.assertTrue((self.home / "backups" / n).exists())
         self.assertTrue((self.home / "backups" / "auto-20260109T000000Z.sqlite3").is_dir())
         self.assertTrue((self.home / "backups" / "auto-20260110T000000Z.sqlite3").is_symlink())
+
+    def test_backup_is_taken_before_migration(self):     # AIDD-056
+        self.ready()
+        for command, pattern in ((("schedule", "run", "--limit", "1"), "auto-*.sqlite3"), (("backup",), "companion-*.sqlite3")):
+            with self.subTest(command=command):
+                conn = self.db()
+                conn.execute("UPDATE meta SET value='7' WHERE key='schema_version'")
+                conn.commit()
+                self.ok(*command)
+                (dest,) = (self.home / "backups").glob(pattern)
+                copy = sqlite3.connect(dest)
+                self.addCleanup(copy.close)
+                self.assertEqual(copy.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0], "7")
+        self.ok("learn")
+        self.assertEqual(self.scalar("SELECT value FROM meta WHERE key='schema_version'"), "8")
 
     def test_backup_failure_skips_learn_and_lock_returns_3(self):
         self.ready()

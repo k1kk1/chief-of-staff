@@ -7,6 +7,7 @@ Pi 1.6.0 の自動再試行（settings の retry.enabled）は CLI フラグで�
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import tempfile
 from pathlib import Path
@@ -18,6 +19,11 @@ DEFAULT_MODEL = "openai/gpt-6-luna"
 DEFAULT_TIMEOUT_SECONDS = 540          # lease（600 秒）より短くする
 RULES_PATH = Path(__file__).resolve().parent / "rules" / "learn" / "SKILL.md"
 STDIN_INSTRUCTION = "上の入力を規則に従って判定し JSON だけを返す。"
+
+
+def _env() -> dict[str, str]:
+    """従量課金にならないよう API キーの環境変数を除く（Pi は接続先ごとに <名前>_API_KEY を読む）。"""
+    return {k: v for k, v in os.environ.items() if not k.endswith("_API_KEY") and k != "ANTHROPIC_AUTH_TOKEN"}
 
 
 class PiError(ProviderError):
@@ -78,7 +84,7 @@ class PiProvider:
         with tempfile.TemporaryDirectory(prefix="ai-companion-pi-") as cwd:
             try:
                 done = subprocess.run(self.argv(), input=prompt.encode("utf-8"), capture_output=True,
-                                      timeout=self.timeout, cwd=cwd, shell=False, check=False)
+                                      timeout=self.timeout, cwd=cwd, env=_env(), shell=False, check=False)
             except subprocess.TimeoutExpired:
                 raise PiTimeout("pi_timeout") from None
             except OSError:

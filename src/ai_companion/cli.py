@@ -79,6 +79,13 @@ def _open_db(paths: Paths, *, query_only: bool = False):
     return conn
 
 
+def _open_db_as_is(paths: Paths):
+    """移行せずに読み取り専用で開く（控えを移行の前に取るため）。"""
+    if not paths.db.exists():
+        raise ConfigError("DB が無い（先に init を実行する）")
+    return connect(paths.db, query_only=True, create=False)
+
+
 def _redactor(paths: Paths) -> Redactor:
     try:
         return Redactor(load_key(paths.redact_key))
@@ -495,7 +502,7 @@ def cmd_backup(args: argparse.Namespace) -> int:
     import time
     paths = resolve_paths()
     _require_home(paths)
-    conn = _open_db(paths, query_only=True)
+    conn = _open_db_as_is(paths)
     try:
         if args.output:
             dest = Path(args.output).expanduser()
@@ -554,7 +561,7 @@ def cmd_schedule_run(args: argparse.Namespace) -> int:
     paths = resolve_paths()
     _require_home(paths)
     schedule.rotate_log(schedule.log_path(paths))
-    conn = _open_db(paths, query_only=True)
+    conn = _open_db_as_is(paths)
     try:
         if not paths.backups.exists():
             paths.backups.mkdir(mode=0o700)

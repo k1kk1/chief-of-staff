@@ -280,6 +280,18 @@ class ProviderFailureTest(LearnBase):     # AIDD-055
         for raw in ('{"a":"```json\\nx\\n```"}', '説明\n```json\n{}\n```', '```json\n{}\n```\n補足', '```json {}'):
             self.assertEqual(strip_code_fence(raw), raw)
 
+    def test_pi_does_not_receive_api_keys(self):     # AIDD-056
+        seen = {}
+        def fake_run(argv, **kwargs):
+            seen.update(kwargs["env"])
+            raise OSError
+        keys = {"OPENAI_API_KEY": "x", "ANTHROPIC_API_KEY": "x", "ANTHROPIC_AUTH_TOKEN": "x", "KEEP_ME": "y"}
+        with mock.patch.dict(os.environ, keys), mock.patch("ai_companion.review.pi_provider.subprocess.run", fake_run):
+            with self.assertRaises(PiError):
+                PiProvider().complete("p")
+        self.assertEqual([k for k in keys if k in seen], ["KEEP_ME"])
+        self.assertIn("PATH", seen)
+
 
 class LearnDuplicateTest(LearnBase):     # AIDD-049
     def pi_calls(self):

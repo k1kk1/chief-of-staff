@@ -1330,7 +1330,7 @@ WHERE target_id=(COALESCE((SELECT scope FROM memory_entries WHERE memory_id=:id 
 | `apple-fm` | `fm/system`（Pi 経由） | `off` | `off` |
 
 - 選び方：`learn --provider --model --effort`（その 1 回だけ）→ `[review]` の `provider`・`effort` と `[review.models].review` → 実行役の既定の順 設定の model・effort は設定と同じ実行役のときだけ使う 許可外の effort は設定エラー
-- 実行：1 job につき 1 プロセス 入力は標準入力 shell を使わず cwd は一時ディレクトリ 規則は SKILL.md を渡す 子プロセスの環境から `claude` は `ANTHROPIC_API_KEY`・`ANTHROPIC_AUTH_TOKEN` を `codex` は `OPENAI_API_KEY`・`CODEX_API_KEY` を除く タイムアウト 540 秒
+- 実行：1 job につき 1 プロセス 入力は標準入力 shell を使わず cwd は一時ディレクトリ 規則は SKILL.md を渡す 子プロセスの環境から `claude` は `ANTHROPIC_API_KEY`・`ANTHROPIC_AUTH_TOKEN` を `codex` は `OPENAI_API_KEY`・`CODEX_API_KEY` を `pi`・`apple-fm` は `*_API_KEY`・`ANTHROPIC_AUTH_TOKEN` を除く タイムアウト 540 秒
 - ツールは使わせない（Pi は `--no-tools` `--no-session` ほか Claude は `--tools ""` `--no-session-persistence` Codex は `-s read-only` と機能の `--disable`）
 - Hermes は実行役として未対応（ツールを止める方法を確認できず）
 
