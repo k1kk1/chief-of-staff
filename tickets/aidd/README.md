@@ -15,7 +15,9 @@
 
 ## キュー
 
-- なし
+1. AIDD-057：`schedule status` で朝の自動 `learn` の成否が分かる
+2. AIDD-058：`status` の隔離件数に想定済みの Codex の記録が混ざらない
+3. AIDD-059：README・`--help`・`AGENTS.md` から今できる操作が分かる（`main` の `README.md`・`AGENTS.md` の未コミット差分がコミットされた後）
 
 ## 承認待ち
 
@@ -39,6 +41,8 @@
 
 ## BACKLOG
 
+- `scripts/project_knowledge_context.py`・`project_knowledge_session.py` は公開中の知識が2,000字を超え必ず失敗（フックと `start codex` が代替 削除か修正かは着手時に1問だけ質問）
+- AIDD-055 の既知の問題：失敗し続ける job が3件以上先頭に並ぶと 約5回の朝はそこで止まる
 - AIDD-042 の MINOR：入力超過の job を再試行せず隔離（日次の境界は 053 へ）
 - AIDD-043 の MINOR：`start` 以外での `--` 以降をエラーにする skill の取り消し理由を learn に渡す
 
