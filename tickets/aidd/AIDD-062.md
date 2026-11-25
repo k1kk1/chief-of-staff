@@ -9,7 +9,7 @@
 - 目的：データ形式・アルゴリズム・CLI・テストを決め 実装チケットを利用者の操作で切り出す
 - 現状：詳細設計なし
 - 非対象：コードの変更・実装チケットの起票（この文書のレビュー後に1件ずつ）・モデル品質の評価
-- 変更可のファイル / 変更禁止のファイル：変更可 `docs/cos-memory-conversation-tree-detailed-design.md`（新規）・`docs/ai-companion-detailed-design-v1.0.md`（新規文書への参照だけ） / 変更禁止 その他
+- 変更可のファイル / 変更禁止のファイル：変更可 `docs/cos-memory-conversation-tree-detailed-design.md`（新規）・`docs/ai-companion-detailed-design-v1.0.md`（新規文書への参照と要件の版 v1.6 への更新だけ） / 変更禁止 その他
 - 受け入れ条件：
   - 下の節 8件が CT-DD-01〜08 の見出しで載る（`grep -cE '^## CT-DD-[0-9]{2}'` が8）
   - CT-BD-01〜08 がすべて参照される（`grep -oE 'CT-BD-[0-9]{2}' … | sort -u | wc -l` が8）

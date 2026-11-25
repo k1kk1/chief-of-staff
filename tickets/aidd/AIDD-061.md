@@ -1,21 +1,21 @@
 # AIDD-061：会話木・知識DB・原ログのどれを正本として読むかを基本設計で読める（基本設計）
 
-- Status：BACKLOG
+- Status：WAITING_DIRECTOR
 - Type：docs
 - 重さ：normal
 - Manager：Claude Code の親セッション（2026-11-25 Hermes から引き継ぎ）
 - Implementer / Reviewer（別の担当）：aidd_dev_mid / aidd_reviewer
-- 関連する仕様 / 依存するチケット：基本設計 v1.2 / AIDD-060 の DONE と CT-GAP-01〜05 へのオーナーの回答の後に READY
+- 関連する仕様 / 依存するチケット：基本設計 v1.2 / AIDD-060 の DONE と CT-GAP-01〜04 へのオーナーの回答の後に READY
 - 目的：後から変えると高くつく境界（構成・正本・責務・モデル入力）を決める
 - 現状：木の構成の文書はなし 既存の `digests` は Triage で選んだ区間だけの要約で 会話の全期間を覆わない
 - 非対象：SQL・閾値・関数・CLI の引数（062）・コードの変更
-- 変更可のファイル / 変更禁止のファイル：変更可 `docs/cos-memory-conversation-tree-basic-design.md`（新規）・`docs/ai-companion-basic-design-v1.0.md`（新規文書への参照だけ） / 変更禁止 その他
+- 変更可のファイル / 変更禁止のファイル：変更可 `docs/cos-memory-conversation-tree-basic-design.md`（新規）・`docs/ai-companion-basic-design-v1.0.md`（新規文書への参照と要件の版 v1.6 への更新だけ）・`docs/cos-memory-conversation-tree-requirements.md`（質問の回答と 060 の MINOR R1〜R3・M1 の反映だけ） / 変更禁止 その他
 - 受け入れ条件：
   - 下の設計判断 8件が CT-BD-01〜08 として採用案・理由・退けた案つきで載る（`grep -cE '^\| CT-BD-[0-9]{2} \|'` が8）
   - CT-FR-01〜10 がすべて設計判断のどれかに対応する（文書に現れる `CT-FR-[0-9]{2}` の種類が10）
   - 構成・データの流れ・障害時の動作の3節がある（`grep -cE '^## [0-9]+\. (構成|データの流れ|障害時の動作)'` が3）
 - 検証コマンド：上の `grep` と `grep -oE 'CT-FR-[0-9]{2}' docs/cos-memory-conversation-tree-basic-design.md | sort -u | wc -l`
-- ユーザー承認が必要な判断 / 既存の承認：CT-GAP-01〜05 の扱い（特に Hermes の会話をモデルへ渡すこと 会話ごとの要約の実行）
+- ユーザー承認が必要な判断 / 既存の承認：CT-GAP-01〜04 の扱い（CT-GAP-05 は 2026-11-25 オーナー「その他進めて良いです」で許可）
 
 ## 決める設計判断
 
@@ -31,6 +31,21 @@
 | CT-BD-06 | 要約の実行 | 既存の実行役と日次の上限を共用 短い発言は要約せず原文 未生成の範囲は「未要約」と表示 |
 | CT-BD-07 | 書き手 | 木の書き手は1つ（既存の DB ロック） 作業セッションは返却を会話の1件として渡す |
 | CT-BD-08 | 管理役への接続 | 共通の操作（view・展開・検索）を CLI で出し Hermes 等への接続は薄い層に分ける |
+
+## 質問
+
+管理役の会話木は 複数の project の会話を1本にまとめてよいか（CT-GAP-04）
+
+- A（推奨）：1本にまとめ 読めるのは管理役だけ 作業セッションには渡さない 知識DBの project 境界は今のまま
+- B（060 の文書の案）：project ごとに分け 現在の project の会話だけを読む
+
+推奨の理由：管理役は `~/.cos` で project を横断して会話する B では全期間を覆えず（CT-FR-08）普段の会話で過去を辿れない
+
+CT-GAP-01〜03 は 060 の推奨案で進める 異論があれば変更
+
+- 01：Hermes の DB は読み取りだけ Hermes の実行・プラグインには依存しない
+- 02：毎回渡すのは `index.md` だけ 要約の一覧は必要なときに読む
+- 03：原ログは複製せず 会話が消えたら「元の発言なし」と表示
 
 ## 根拠
 
@@ -59,3 +74,4 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-25 | 起票 → BACKLOG | Claude Code の親 Manager | オーナー指示 AIDD-060 待ち |
+| 2026-11-25 | BACKLOG → WAITING_DIRECTOR | Claude Code の親 Manager | 060 完了 CT-GAP-04 の回答待ち |
