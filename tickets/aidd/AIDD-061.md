@@ -67,18 +67,19 @@ CT-GAP-01〜03 は 060 の推奨案で進める 異論があれば変更
 - 成果物：`docs/cos-memory-conversation-tree-basic-design.md`（v0.1）・会話木の要件 v0.2・基本設計 v1.2（参照と版の表記だけ）
 - 受け入れ条件：`grep` 3件を Manager と reviewer が実行（8・10・3）修正後も Manager が再実行
 - 060 の R1〜R3・M1：反映済み
-- レビュー後の修正（R1〜R3・M1・M2）は Manager が実施 未レビュー
+- レビュー後の修正（R1〜R3・M1・M2）は Manager が実施し再レビューで解消を確認 R4 の字句の追記だけ未レビュー
 - 未検証：Hermes への接続・要約の費用 設計根拠の「要件 v1.5」の表記は未更新
 
 ## 独立レビューと修正の履歴
 
 | 指摘ID | 重要度 | 根拠・再現 | 対応 | 再レビューの結果 | 同じ原因の修正回数 |
 |---|---|---|---|---|---|
-| R1 | MINOR | 会話が消えると再生成できない | 「原ログが残る範囲」に限定 | 未 | 1 |
-| R2 | MINOR | project が0個の葉の B での扱い | 1文追加 | 未 | 1 |
-| R3 | MINOR | 決定欄に CT-GAP-05 がない | 追加 | 未 | 1 |
-| M1 | MAJOR | 短い発言の原文を葉に置くことと CT-FR-06 の「参照だけ」が矛盾（Manager が発見） | 葉は1行と参照 長い発言の全文は複製しない | 未 | 1 |
-| M2 | MAJOR | 未判定の葉を含む枝を省くと取りこぼす（Manager が発見） | 未判定と該当なしを区別 未判定は省かない | 未 | 1 |
+| R1 | MINOR | 会話が消えると再生成できない | 「原ログが残る範囲」に限定 | 解消 | 1 |
+| R2 | MINOR | project が0個の葉の B での扱い | 1文追加 | 解消 | 1 |
+| R3 | MINOR | 決定欄に CT-GAP-05 がない | 追加 | 解消 | 1 |
+| M1 | MAJOR | 短い発言の原文を葉に置くことと CT-FR-06 の「参照だけ」が矛盾（Manager が発見） | 葉は1行と参照 長い発言の全文は複製しない | 解消 | 1 |
+| R4 | MINOR | 「複製しない」「枝は省く」の但し書きの不足 | 1・2・3章へ追記 | 未レビュー | 1 |
+| M2 | MAJOR | 未判定の葉を含む枝を省くと取りこぼす（Manager が発見） | 未判定と該当なしを区別 未判定は省かない | 解消 | 1 |
 
 ## 状態の履歴
 
@@ -88,3 +89,4 @@ CT-GAP-01〜03 は 060 の推奨案で進める 異論があれば変更
 | 2026-11-25 | BACKLOG → WAITING_DIRECTOR | Claude Code の親 Manager | 060 完了 CT-GAP-04 の回答待ち |
 | 2026-11-25 | WAITING_DIRECTOR → IN_PROGRESS | Claude Code の親 Manager | オーナー「Aでよい」 aidd_dev_mid へ執筆を委任 |
 | 2026-11-25 | IN_PROGRESS → IN_REVIEW | Claude Code の親 Manager | 執筆の返却を受領 |
+| 2026-11-25 | IN_REVIEW → DONE | Claude Code の親 Manager | 独立レビュー2周 BLOCKER・MAJOR 0件 |

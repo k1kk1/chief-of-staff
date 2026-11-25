@@ -1,6 +1,6 @@
 # AIDD-062：会話木の実装チケットへ分けられる手順と判定を詳細設計で読める（詳細設計）
 
-- Status：BACKLOG
+- Status：WAITING_DIRECTOR
 - Type：docs
 - 重さ：normal
 - Manager：Claude Code の親セッション（2026-11-25 Hermes から引き継ぎ）
@@ -30,6 +30,13 @@
 | CT-DD-07 | CLI と接続 | コマンド・終了コード・`index.md`・Hermes 等への接続 |
 | CT-DD-08 | テストと計測 | 単体・Mock の自動 E2E 応答時間・トークン・件数・失敗数（`AGENTS.md` の検証の範囲） |
 
+## 質問
+
+短い発言（512バイト以下の目安）は 同じ文を葉の1行として COS の DB に残してよいか（CT-GAP-03 の例外 提示後に追記）
+
+- A（推奨）：残す OptChat の原案と同じ 要約の費用がかからず 元の会話が消えても内容が残る
+- B：残さない 短い発言も要約する モデルの呼び出しが増える（4日分で user 117件・assistant 26件）
+
 ## 根拠
 
 - 縮約の順序：`due = (T - last) / 2^l` ペアの終端から測り 同率は古いペア 始端から測ると順序が変わる（gist §3.2）
@@ -58,3 +65,4 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-25 | 起票 → BACKLOG | Claude Code の親 Manager | オーナー指示 AIDD-061 待ち |
+| 2026-11-25 | BACKLOG → WAITING_DIRECTOR | Claude Code の親 Manager | 061 完了 短い発言の扱いの回答待ち |
