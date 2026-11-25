@@ -1358,7 +1358,7 @@ WHERE target_id=(COALESCE((SELECT scope FROM memory_entries WHERE memory_id=:id 
 利用上限と日次の上限
 
 - 実行役が利用上限を返したら job を失敗に数えず `queued` へ戻し 試行回数を 1 減らして停止 終了コード 4 上限の解除後に `learn` を再実行すると続きから再開する
-- 日次の集計：`audit_metrics`（`job_kind='learn'`）の入力+出力の合計（当日 UTC）が `daily_token_budget` 以上なら停止 終了コード 4 usage が得られない場合は文字数÷3
+- 日次の集計：`audit_metrics`（`job_kind='learn'`）の入力+出力の合計（当日 `general.timezone` の 0:00 以降 解釈できない値はマシンのローカル時刻）が `daily_token_budget` 以上なら停止 終了コード 4 usage が得られない場合は文字数÷3
 - 失敗は種別（例外のクラス名）ごとの件数を表示 応答本文・入力本文は保存しない
 
 ---
@@ -1583,7 +1583,7 @@ LLM を使うテスト：`provider = "fake"`（固定の応答を返す）で実
 - Apple FM は出力が 512 トークンまで
 - Hermes は実行役として未対応（ツールを止める方法を確認できず）
 - 学び直しの機能はない
-- `learn` の間は書込ロックを保持する 日次の境界は UTC
+- `learn` の間は書込ロックを保持する 日次の境界は `general.timezone` の 0:00
 - 公開できずに `completed` になった job と同じ内容の次の job も 重複として除かれる
 - 手動と自動で同じ文が重複し得る 書込み中の古い版の読み取りは終了コード 3
 - Codex の機能名が変わると `--disable` がエラーになり得る 実際の `codex`・`claude`・`apple-fm` の呼出は未検証

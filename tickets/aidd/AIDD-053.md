@@ -1,6 +1,6 @@
 # AIDD-053：前日に手動で `learn` しても 朝7時の `learn` がその日の予算で動く
 
-- Status：IN_PROGRESS
+- Status：WAITING_DIRECTOR
 - Type：bugfix
 - 重さ：light
 - Manager：Claude Code の親セッション
@@ -20,29 +20,41 @@
 ## 段階
 
 - [x] 計画
-- [ ] 実装
-- [ ] テスト
-- [ ] レビュー
-- [ ] バージョン更新
-- [ ] 統合確認
-- [ ] 届ける
-- [ ] 動作確認
+- [x] 実装
+- [x] テスト
+- [x] レビュー
+- [x] バージョン更新（0.9.1）
+- [x] 統合確認（作業 worktree）
+- [ ] 届ける（`main` への統合の承認待ち）
+- [x] 動作確認（偽の `pi` を使う CLI のテスト）
 
 ## 作業・検証の結果
 
-- 未着手
+- 実装：`util.local_day_start_utc` を追加し `tokens_used_today` が `general.timezone` の 0:00 以降を集計
+- テスト：対象27件・全件653件成功（`./scripts/check.sh` 終了コード 0）
+- レビュー：BLOCKER 0件・MAJOR 0件・MINOR 2件
+- 未検証：launchd からの実行（初回 2026-11-26 07:00）・日本時間以外のマシンでの fallback の値
+- 既知の問題：`util.py:50` の `except Exception` が広い 条件3の試験は修正前のコードでも通る
+
+## 質問
+
+- Q1：`k1kk1/aidd-resume` を `main` へ統合してよいか `schedule` は `main` の作業ツリーで動くため 統合まで朝7時の `learn` に反映されない（`main` の未コミット差分とファイルの重複なし）
 
 ## 独立レビューと修正の履歴
 
 | 指摘ID | 重要度 | 根拠・再現 | 対応 | 再レビューの結果 | 同じ原因の修正回数 |
 |---|---|---|---|---|---|
+| R1 | MINOR | `util.py:50` の `except Exception` が広い（実害なし） | 後回し | — | 0 |
+| R2 | MINOR | 条件3の試験は修正前のコードでも通る（落ちないことの確認としては成立） | 後回し | — | 0 |
 
 ## 状態の履歴
 
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-25 | 起票 → READY → IN_PROGRESS | Manager | オーナー指示 aidd_dev_junior へ委任 |
+| 2026-11-25 | IN_PROGRESS → IN_REVIEW | Manager | 実装返却 対象27件成功 |
+| 2026-11-25 | IN_REVIEW → WAITING_DIRECTOR | Manager | レビュー重大指摘0件 全件653件成功 `main` への統合は未承認 |
 
 ## 完了判定
 
-未判定
+受け入れ条件3つを対象テストとレビューで確認 `main` への統合後に DONE

@@ -34,7 +34,7 @@ PYTHONPATH=src python3 -m ai_companion status
 
 ## learn（会話から知識を作る）
 
-`learn` は取込・triage のあと、実行役（既定は Pi の `openai/gpt-6-luna`）に 1 件ずつ判定させ、検証を通った project の知識（memory）だけを公開します。`--limit` の既定は 5 件で、公開・学習なし・失敗の件数を表示します。`daily_token_budget` に達すると停止します（終了コード 4）。失敗は種別（`<実行役>UsageLimit`・`Timeout`・`Unavailable`・`Exit`・`NoResponse`（例 `PiUsageLimit`・`ClaudeExit`）と `validation`）ごとの件数を表示します（応答本文・実行役のエラー文は出しません）。どの実行役でも利用上限では、その job を試行回数を増やさず queued に戻して次の job を呼ばずに停止し（終了コード 4）、上限の解除後に `learn` を再実行すると続きから再開します。
+`learn` は取込・triage のあと、実行役（既定は Pi の `openai/gpt-6-luna`）に 1 件ずつ判定させ、検証を通った project の知識（memory）だけを公開します。`--limit` の既定は 5 件で、公開・学習なし・失敗の件数を表示します。`daily_token_budget`（`general.timezone` の 0:00 からの合計）に達すると停止します（終了コード 4）。失敗は種別（`<実行役>UsageLimit`・`Timeout`・`Unavailable`・`Exit`・`NoResponse`（例 `PiUsageLimit`・`ClaudeExit`）と `validation`）ごとの件数を表示します（応答本文・実行役のエラー文は出しません）。どの実行役でも利用上限では、その job を試行回数を増やさず queued に戻して次の job を呼ばずに停止し（終了コード 4）、上限の解除後に `learn` を再実行すると続きから再開します。
 
 同じ project で 発話・最終報告・操作が処理済みの要約と同じ job は モデルを呼ばず `duplicate` に数えます（`--limit` に数えません）。公開中と同じ文（NFKC・空白・末尾の句点をそろえて比較）の候補も保存せず `duplicate` に数えます。公開中の知識は新しい順に最大 20 件が入力に入り、進行中の作業や日付に依存する現状は知識にしない規則です。
 
