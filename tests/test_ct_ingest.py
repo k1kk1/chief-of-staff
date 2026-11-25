@@ -172,13 +172,14 @@ class IngestDelegation(CtCase):
             terminal("cat scripts/pi-delegate.py"),                                # 読むだけ
             terminal("python3 scripts/pi-delegate.py --help"),                     # --help
             {"call_id": "c9", "function": {"name": "read_file", "arguments": "{}"}},
+            terminal("orca agent launch --agent pi --title T"),
         ]
         add_msg(self.h, "a1", "assistant", "", ts=1, tool_calls=calls)
         self.ready_ct()
         out = self.ok("ct", "ingest")
         rows = self.items()
-        self.assertEqual([(r["role"], r["part"]) for r in rows], [("delegate", "call:0"), ("delegate", "call:1"), ("return", "call:2")])
-        self.assertIn("delegate=2 return=1", out)
+        self.assertEqual([(r["role"], r["part"]) for r in rows], [("delegate", "call:0"), ("delegate", "call:1"), ("return", "call:2"), ("delegate", "call:6")])
+        self.assertIn("delegate=3 return=1", out)
         refs = self.q("SELECT seq,ref_type,ref_id FROM ct_refs ORDER BY seq")
         self.assertEqual([(r["seq"], r["ref_type"], r["ref_id"]) for r in refs], [(0, "task", "AIDD-1"), (1, "task", "T-2"), (2, "task", "AIDD-1")])
         self.assertTrue(self.node(0, 0)["line"].startswith("pi-delegate task=AIDD-1"))

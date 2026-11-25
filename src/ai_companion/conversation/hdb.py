@@ -159,7 +159,8 @@ def adopt(rows) -> tuple[sqlite3.Row | None, int]:
 
 DELEGATE_SCRIPT = "pi-delegate.py"
 RETURN_SCRIPT = "pi-task-return.py"
-ORCA_DELEGATE = (("orca", "orchestration", "send"), ("orca", "orchestration", "worker-start"))
+ORCA_DELEGATE = (("orca", "orchestration", "send"), ("orca", "orchestration", "worker-start"),
+                 ("orca", "agent", "launch"))
 SEPARATORS = {"&&", "||", ";", "|", "&"}
 READ_ONLY_FLAGS = {"--help", "-h"}
 
