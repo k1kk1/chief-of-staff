@@ -787,6 +787,7 @@ Codex（`type` / `payload.type`）
 | `event_msg` / `token_count` | 保存しない（`token_usage_record` と同じ使用量 件数だけ DD-07） |
 | `turn_context`・`world_state`・`event_msg` / `thread_settings_applied` | `session_meta`（許可リスト） |
 | `response_item` / `additional_tools`・`configuration_update` | 保存しない（件数だけ） |
+| Codex の `CollabAgentToolCall`・`SubAgentActivity`・`agent_message`・`inter_agent_communication_metadata`・`FileChange` | 保存しない（既知の記録 件数だけ） |
 | 上記以外・必須キーの欠落 | `quarantine`（`unknown_format` `safe_meta` に種別名 欠落時はキー名も） |
 
 Claude Code（`type`）

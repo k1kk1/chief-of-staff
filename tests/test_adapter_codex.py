@@ -308,7 +308,26 @@ class QuarantineRulesTest(unittest.TestCase):
 
     def test_unknown_item_completed_type(self):
         out = self.convert({"type": "event_msg", "payload": {"type": "item_completed", "item": {"type": "FileChange"}}})
-        self.assertEqual(out.quarantines[0].safe_meta, {"type": "event_msg/item_completed", "item_type": "FileChange"})
+        self.assertEqual(out.quarantines, [])
+        self.assertEqual(out.stats, {"event_msg/item_completed": 1})
+
+    def test_known_collaboration_records_are_counted_only(self):
+        records = (
+            {"type": "CollabAgentToolCall"},
+            {"type": "SubAgentActivity"},
+            {"type": "agent_message"},
+            {"type": "inter_agent_communication_metadata"},
+            {"type": "response_item", "payload": {"type": "CollabAgentToolCall"}},
+            {"type": "response_item", "payload": {"type": "SubAgentActivity"}},
+            {"type": "response_item", "payload": {"type": "agent_message"}},
+            {"type": "response_item", "payload": {"type": "inter_agent_communication_metadata"}},
+        )
+        for record in records:
+            with self.subTest(record=record):
+                out = self.convert(record)
+                self.assertEqual(out.events, [])
+                self.assertEqual(out.quarantines, [])
+                self.assertEqual(sum(out.stats.values()), 1)
 
     def test_not_an_object_and_missing_type_and_missing_payload(self):
         self.assertEqual(self.convert(["a"]).quarantines[0].safe_meta, {"type": "<non-object>"})

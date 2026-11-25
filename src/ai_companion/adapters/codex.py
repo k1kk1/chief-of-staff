@@ -25,8 +25,9 @@ from .base import (
 PARSER_VERSION = "codex-1"
 
 ORPHAN_EXEC = "orphan_exec"
-_ITEM_COMPLETED_COUNT_ONLY = frozenset({"Reasoning", "AgentMessage", "UserMessage", "Extension"})
-_RESPONSE_ITEM_COUNT_ONLY = frozenset({"reasoning", "additional_tools", "configuration_update"})
+_ITEM_COMPLETED_COUNT_ONLY = frozenset({"Reasoning", "AgentMessage", "UserMessage", "Extension", "FileChange"})
+_RESPONSE_ITEM_COUNT_ONLY = frozenset({"reasoning", "additional_tools", "configuration_update", "CollabAgentToolCall", "SubAgentActivity", "agent_message", "inter_agent_communication_metadata"})
+_TOP_LEVEL_COUNT_ONLY = frozenset({"CollabAgentToolCall", "SubAgentActivity", "agent_message", "inter_agent_communication_metadata", "FileChange"})
 
 
 @dataclass
@@ -126,6 +127,8 @@ class CodexAdapter(Adapter):
                 self._event_msg(b, line, ts, name, ptype, payload)
             else:
                 self._response_item(b, line, ts, name, ptype, payload)
+        elif rtype in _TOP_LEVEL_COUNT_ONLY:
+            b.count(rtype)
         else:
             b.quarantine("unknown_format", {"type": safe_name(rtype)})
         return b.out
@@ -197,6 +200,8 @@ class CodexAdapter(Adapter):
             b.count(name)  # token_usage_record と同じ使用量（DD-07）件数だけ
         elif ptype == "item_completed":
             self._item_completed(b, ts, name, payload)
+        elif ptype in _RESPONSE_ITEM_COUNT_ONLY:
+            b.count(name)
         else:
             b.quarantine("unknown_format", {"type": safe_name(name)})
 
