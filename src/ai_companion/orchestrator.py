@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Callable, TypeVar
 from pathlib import Path
 
-from .review.provider import Provider
+from .review.provider import Provider, ProviderError
 from .review.skill_patch import SkillPatchBaseUnavailable, SkillPatchInputTooLarge
 from .store.db import connect
 from .store.review_jobs import (
@@ -154,7 +154,8 @@ def process_next_review(
         return ReviewResult(state="quarantined" if quarantined else "lease_lost", job_id=job.job_id)
     except Exception as exc:
         with closing(connect(db_path, create=False)) as conn:
-            state = fail_review_job(conn, job, error_code=type(exc).__name__)
+            state = fail_review_job(conn, job, error_code=type(exc).__name__,
+                                    quarantine=not isinstance(exc, ProviderError))
         return ReviewResult(state=state or "lease_lost", raw_text=raw, job_id=job.job_id)
     finally:
         stop_heartbeat.set()

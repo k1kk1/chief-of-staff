@@ -1,5 +1,6 @@
 """Review job の claim/lease/retry、fencing と skill_patch 安全境界。"""
 
+from datetime import datetime
 import json
 import sqlite3
 import tempfile
@@ -136,6 +137,18 @@ class ReviewJobTest(unittest.TestCase):
             self.assertEqual(row["attempt"], expected_attempt)
             if state == "retry_wait":
                 now = row["next_attempt_at"]
+
+    def test_provider_failure_keeps_retrying_with_capped_backoff(self):     # AIDD-055
+        self.add_job()
+        now, waits = NOW, []
+        for _ in range(9):
+            job = claim_review_job(self.conn, now=now)
+            self.assertEqual(fail_review_job(self.conn, job, error_code="PiExit", now=now, quarantine=False), "retry_wait")
+            after = self.conn.execute("SELECT next_attempt_at FROM review_jobs").fetchone()[0]
+            parse = lambda v: datetime.fromisoformat(v.replace("Z", "+00:00"))
+            waits.append(int((parse(after) - parse(now)).total_seconds()))
+            now = after
+        self.assertEqual(waits, [120, 240, 480, 960, 86400, 2 * 86400, 4 * 86400, 7 * 86400, 7 * 86400])
 
     def test_lease_renewal_requires_current_unexpired_token(self):
         self.add_job()

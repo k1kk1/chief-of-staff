@@ -7,6 +7,7 @@ v0 は judge と review を分けず 1 回の呼出で review の契約（learn_
 from __future__ import annotations
 
 import json
+import re
 import time
 import unicodedata
 from contextlib import closing
@@ -37,7 +38,7 @@ class LearnReport:
     input_tokens: int = 0
     output_tokens: int = 0
     elapsed_ms: int = 0
-    stopped: str = "limit"        # limit / idle / budget / usage_limit
+    stopped: str = "limit"        # limit / idle / budget / usage_limit / provider_error
     failures: dict = field(default_factory=dict)   # 種別（例外のクラス名）→ 件数
 
 
@@ -49,6 +50,8 @@ def estimate_tokens(text: str) -> int:
 DUPLICATE_RESPONSE = '{"action":"learn_none","proposals":[],"needs_evidence":[]}'
 PUBLISHED_MAX_ITEMS = 20
 EXTRA_DUPLICATE_JOBS = 50       # モデルを呼ばない重複 job を 1 回の learn で処理する上限（limit に加える）
+MAX_PROVIDER_ERRORS = 3         # 実行役の失敗がこの回数続いたら障害とみなして停止する
+_FENCE = re.compile(r"\A```(?:json)?[ \t]*\r?\n(?P<body>.*)\n[ \t]*```\Z", re.S)
 _CONTENT_KEYS = ("utterances", "final_report", "attempts")
 
 
@@ -179,6 +182,12 @@ def normalize_statement(text: object) -> str:
     return out.rstrip("。.").strip()
 
 
+def strip_code_fence(raw: str) -> str:
+    """全体を囲むコードフェンスだけを外す（中身の検証は validate_response のまま）。"""
+    match = _FENCE.match(raw.strip())
+    return match.group("body") if match else raw
+
+
 def tokens_used_today(conn) -> int:
     row = conn.execute(
         """SELECT COALESCE(SUM(COALESCE(input_tokens,0)+COALESCE(output_tokens,0)),0) FROM audit_metrics
@@ -222,7 +231,7 @@ def run_learn(db_path: Path | str, cfg: Config, provider: Provider, redactor, *,
         return text
 
     def validate(raw: str):
-        result = validate_response(raw, digest_id=ctx["digest_id"], project_id=ctx["project_id"],
+        result = validate_response(strip_code_fence(raw), digest_id=ctx["digest_id"], project_id=ctx["project_id"],
                                    input_text=ctx["text"], max_input_tokens=max_input)
         for proposal in result.proposals:     # v0 は project の memory だけ
             if proposal.type != "memory" or proposal.scope != ctx["project_id"] or proposal.target_id is not None:
@@ -252,7 +261,7 @@ def run_learn(db_path: Path | str, cfg: Config, provider: Provider, redactor, *,
                  json.dumps(list(p.uncertainties), ensure_ascii=False), now_iso()))
 
     budget = cfg.review.daily_token_budget
-    model_calls = 0
+    model_calls = provider_errors = 0
     while model_calls < limit and report.processed < limit + EXTRA_DUPLICATE_JOBS:
         with closing(connect(db_path, create=False)) as conn:
             if tokens_used_today(conn) >= budget:
@@ -303,6 +312,11 @@ def run_learn(db_path: Path | str, cfg: Config, provider: Provider, redactor, *,
         report.output_tokens += measured.output_tokens
         _record(db_path, "learn", f"job:{result.job_id}:{outcome}", measured.input_tokens,
                 measured.output_tokens, 0 if outcome != "failed" else 1, measured.elapsed_ms)
+        if measured.called:
+            provider_errors = provider_errors + 1 if measured.error_kind else 0
+        if provider_errors >= MAX_PROVIDER_ERRORS:
+            report.stopped = "provider_error"
+            break
     report.elapsed_ms = int((time.monotonic() - started) * 1000)
     _record(db_path, "learn_run",
             f"published={report.published} no_learn={report.no_learn} failed={report.failed}"

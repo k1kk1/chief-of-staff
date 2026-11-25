@@ -13,6 +13,8 @@ from .db import write_transaction
 from ..util import now_iso, sha256_hex
 
 MAX_ATTEMPTS = 5
+DAY_SECONDS = 86400
+MAX_RETRY_DAYS = 7
 
 
 @dataclass(frozen=True)
@@ -250,8 +252,12 @@ def fail_review_job(
     error_code: str,
     now: str | None = None,
     max_attempts: int = MAX_ATTEMPTS,
+    quarantine: bool = True,
 ) -> str | None:
-    """現行 token の失敗だけを retry_wait/quarantined へ遷移させる。"""
+    """現行 token の失敗だけを retry_wait/quarantined へ遷移させる。
+
+    quarantine=False（実行役の失敗）は隔離せず max_attempts 回目から 1 日 → 最大 7 日の間隔で再試行を続ける。
+    """
     now = now or now_iso()
     with write_transaction(conn):
         row = conn.execute(
@@ -261,8 +267,11 @@ def fail_review_job(
         if row is None:
             return None
         attempt = int(row["attempt"]) + 1
-        if attempt >= max_attempts:
+        if attempt >= max_attempts and quarantine:
             state, retry_at = "quarantined", None
+        elif attempt >= max_attempts:
+            days = min(2 ** min(attempt - max_attempts, MAX_RETRY_DAYS), MAX_RETRY_DAYS)
+            state, retry_at = "retry_wait", _plus_seconds(now, DAY_SECONDS * days)
         else:
             state, retry_at = "retry_wait", _plus_seconds(now, 60 * (2 ** attempt))
         conn.execute(

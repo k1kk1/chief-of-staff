@@ -315,6 +315,9 @@ def cmd_learn(args: argparse.Namespace) -> int:
                 print(f"learn: {provider.name} の利用上限に達したため停止 この job は失敗に数えない"
                       " 上限の解除後に learn を再実行すると続きから再開する")
                 code = EXIT_BUDGET
+            if report.stopped == "provider_error":
+                print(f"learn: {provider.name} の失敗が続いたため停止 失敗した job は隔離せず 間隔を空けて再試行する")
+                code = EXIT_ERROR
             if report.stopped == "budget":
                 print("learn: 日次トークン上限（review.daily_token_budget）に達したため停止")
                 code = EXIT_BUDGET

@@ -244,6 +244,43 @@ class MetricsAndProviderTest(LearnBase):
         self.assertTrue(provider.rules_path.is_file())
 
 
+class ProviderFailureTest(LearnBase):     # AIDD-055
+    def test_consecutive_provider_errors_stop_the_run(self):
+        self.stage_candidate(5)
+        self.provider_config()
+        with mock.patch.dict(os.environ, {"FAKE_PI_MODE": "exit1"}):
+            code, out, _ = self.cli("learn")
+        self.assertEqual(code, 1)
+        self.assertIn("failed=3", out)
+        self.assertIn("stopped=provider_error", out)
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM review_jobs WHERE state='queued' AND attempt=0"), 2)
+
+    def test_provider_errors_never_quarantine_and_recover(self):
+        self.stage_candidate()
+        self.provider_config()
+        with mock.patch.dict(os.environ, {"FAKE_PI_MODE": "exit1"}):
+            for _ in range(7):
+                self.cli("learn")
+                conn = self.db()
+                conn.execute("UPDATE review_jobs SET next_attempt_at='2000-01-01T00:00:00.000Z'")
+                conn.commit()
+        self.assertEqual(self.q("SELECT state, attempt FROM review_jobs")[0][:], ("retry_wait", 7))
+        self.assertIn("published=1", self.ok("learn"))
+
+    def test_code_fence_around_the_response_is_accepted(self):
+        self.stage_candidate()
+        self.provider_config()
+        pi = self.bin / "pi"
+        pi.write_text(pi.read_text().replace('msg = {"role"', 'text = "```json\\n" + text + "\\n```"\nmsg = {"role"'))
+        self.assertIn("published=1", self.ok("learn"))
+
+    def test_only_a_fence_around_the_whole_response_is_removed(self):
+        from ai_companion.learn import strip_code_fence
+        self.assertEqual(strip_code_fence('```\n{"a":1}\n```'), '{"a":1}')
+        for raw in ('{"a":"```json\\nx\\n```"}', '説明\n```json\n{}\n```', '```json\n{}\n```\n補足', '```json {}'):
+            self.assertEqual(strip_code_fence(raw), raw)
+
+
 class LearnDuplicateTest(LearnBase):     # AIDD-049
     def pi_calls(self):
         return len(self.pi_log.read_text().splitlines()) if self.pi_log.exists() else 0

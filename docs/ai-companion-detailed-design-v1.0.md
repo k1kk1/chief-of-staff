@@ -830,7 +830,7 @@ Claude Code（`type`）
   - `is_error` が欄なし（169 件 内訳は要検証）：`outcome` は `unknown`
   - 失敗の判定に本文の文字列だけを使わない 最上位の `toolUseResult` は型が辞書・文字列・配列に分かれるため 終了コードの取得に使わない
 - 使用量：Codex は `token_usage_record` から作る Claude Code は `apiBlockIndex` が 0 のレコードからだけ作る（同じ `message.id` の全レコードで `usage` は同一 確認済み 各 `message.id` に 0 のレコードがあるかは要検証）集計は `message_id` ごとに 1 件へまとめる
-- `isSidechain` が真の Claude Code レコード（サブエージェントのファイル）は同じセッションに含め `sidechain` を true にする
+- `isSidechain` が真の Claude Code レコード（サブエージェントのファイル）は同じセッションに含め `sidechain` を true にする 区間は `source_id`・世代ごとに切り 親の区間へ混ぜない（AIDD-054）
 - 思考過程（`reasoning`・`thinking`）は保存しない
 - 同じ内容を持つ種別は 1 系統だけ取り込む（Codex：`item_completed` と `message`・`token_count` と `token_usage_record`）Claude Code の `queue-operation`・`last-prompt`・`api-request-blob` は会話内容の複製とみなして保存しない（暫定）`queue-operation` の待機中の発話が `user` に現れるかは要検証（現れない発話は取り込めない）
 - `ai-title`・`custom-title`・`agent-name`・`relocated` は `session_meta` の候補（現行は件数だけ）`bridge-session` のアカウント・組織の ID は取り込まない
@@ -1185,7 +1185,7 @@ v0 の `learn` は `judge` と `review` を分けず 1 回の呼出で §10.3 �
 4. Provider を呼出（DB トランザクション/ロックなし）。呼出中は provider timeout より短い間隔で lease を延長する。lease 延長に失敗した worker は結果を破棄し、DB に保存しない。ローカル Provider 呼出の最大時間は lease 期限より短く設定する。
 5. 出力を検証（§10.3）
 6. 出力の検証後、短い書込トランザクションで現在の `state='leased' AND lease_token=?` を再確認する。一致する場合だけ候補を `INSERT INTO knowledge_proposals … ON CONFLICT(proposal_id) DO NOTHING` で保存し、同じ条件付き更新でジョブを `completed` にして lease 情報を消去する。一致しない古い worker の出力は破棄する（fencing）。`proposal_id` 以外の制約違反は例外としてロールバックし、ジョブを `completed` にしない。
-7. 失敗時は同じ lease token が現行であることを確認してから `attempt` を増やし、`next_attempt_at` = 現在 + 2^attempt 分、`state='retry_wait'` に更新して lease 情報を消去する。5 回で `quarantined`。失敗理由には種別コードだけを保存し、Provider の応答本文や入力本文を含めない。期限切れ lease の回収は新しい token を発行し、旧 worker の完了/失敗書込を拒否する。
+7. 失敗時は同じ lease token が現行であることを確認してから `attempt` を増やし、`next_attempt_at` = 現在 + 2^attempt 分、`state='retry_wait'` に更新して lease 情報を消去する。5 回で `quarantined`（実行役の失敗は隔離せず 5 回目から 1 日・2 日・4 日・7 日の間隔で再試行を続ける AIDD-055）。失敗理由には種別コードだけを保存し、Provider の応答本文や入力本文を含めない。期限切れ lease の回収は新しい token を発行し、旧 worker の完了/失敗書込を拒否する。
 
 無変更時：対象ジョブが0件なら Provider を初期化せずに終了（AT-12）
 
@@ -1213,7 +1213,7 @@ LLM へは JSON だけを返すよう指示し 次の形に限り受け付ける
 
 検証の規則
 
-- JSON 以外・未知の項目・型の違反：ジョブを `quarantined`
+- JSON 以外・未知の項目・型の違反：ジョブを `quarantined`（`learn` は応答全体を囲むコードフェンスだけ外してから検証する）
 - `scope`：digest の `project_id` か `global` のみ。global は全プロジェクトへ適用する。global候補はモデル指定値をそのまま採用せず、入力digest・evidence_refsのproject境界、candidate_text中のproject固有情報・機密情報、根拠が示す一般化可能性を公開前に自動検査する。検査は出所のprojectを追跡でき、機密検出・固有情報検出・根拠不整合・共有適格性を判定できること。project固有または機密の内容を除去できる根拠がない場合、根拠から複数projectへの共有適格性を確認できない場合、検査が未実装・失敗・不確実の場合は `quarantined` とし、project scopeへ黙って読み替えたりglobal配布したりしない。自動検査を通った候補はglobalを含め自動公開し、人の事前承認は挟まない。完全な検出を保証するものではなく、検査手法・閾値・実装は未決。外部LLMへの送信有無はAIDD-027の決定前提にしない。
 - `evidence_refs`：入力した digest の ID だけ
 - `skill_patch`：レビュー入力を組み立てる前に `target_id` の現行 published 版と全文を正規 store から読み、全文が上限 8,000 文字以内であることを確認する。候補生成には基底全文と `base_version` を渡し、全文を切り詰めない。基底版が取得できない場合は Provider を呼ばず `retry_wait` へ戻して既定 backoff で再試行する。基底全文が 8,000 文字を超える場合、または基底全文を含む完全な入力の見積りが `review_max_input_tokens` を超える場合は Provider を呼ばず、再試行しても解消しない入力不適合として `quarantined` にする。失敗理由には種別コードだけを保存し、基底本文を含めない。候補は `target_id`・`base_version`・完全な候補全文（8,000 文字以内）を含み、超過した候補は切り詰めず拒否する。保存直前にも正規 store で `base_version` が現行版と一致することを確認し、不一致なら stale patch として保存せず再レビュー対象に戻す。
