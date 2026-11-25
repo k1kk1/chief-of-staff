@@ -1,6 +1,6 @@
 # AIDD-056：自動の控えで移行前の DB に戻せて Pi に API キーが渡らない
 
-- Status：WAITING_DIRECTOR
+- Status：DONE
 - Type：bugfix
 - 重さ：normal
 - Manager：Claude Code の親セッション
@@ -13,7 +13,7 @@
   - `schedule run` と `backup` の控えは移行前の schema のまま
   - Pi の子プロセスに `*_API_KEY` と `ANTHROPIC_AUTH_TOKEN` を渡さない
 - 検証：対象の単体テスト 全件はバッチ後段に1回
-- 承認：2026-11-25 オーナー「対応してください」（全体レビューの指摘への対応） `main` への統合と push は未承認
+- 承認：2026-11-25 オーナー「対応してください」（全体レビューの指摘への対応） `main` への統合は同日承認 push は未承認
 
 ## 段階
 
@@ -23,7 +23,7 @@
 - [x] レビュー
 - [x] バージョン更新（0.9.2）
 - [x] 統合確認（作業 worktree）
-- [ ] 届ける（`main` への統合の承認待ち）
+- [x] 届ける（`main` へ統合）
 - [x] 動作確認（偽の `pi` を使う CLI のテスト）
 
 ## 作業・検証の結果
@@ -32,10 +32,6 @@
 - 全件661件成功（`./scripts/check.sh` 終了コード 0） 追加したテストは修正前のコードで失敗することを確認
 - レビュー：BLOCKER 0件・MAJOR 0件
 - 未検証：launchd からの実行・実際の Pi
-
-## 質問
-
-- Q1：`k1kk1/review-fixes` を `main` へ統合してよいか（AIDD-053 も統合待ち）
 
 ## 独立レビューと修正の履歴
 
@@ -49,3 +45,8 @@
 |---|---|---|---|
 | 2026-11-25 | 起票 → IN_PROGRESS → IN_REVIEW | Manager | オーナー承認 実装と対象テスト |
 | 2026-11-25 | IN_REVIEW → WAITING_DIRECTOR | Manager | 重大指摘0件 全件成功 統合の承認待ち |
+| 2026-11-25 | WAITING_DIRECTOR → DONE | Manager | オーナー「はい」 `main` へ fast-forward 統合後の全件665件成功（未コミットの差分を含む） |
+
+## 完了判定
+
+受け入れ条件を対象テスト・レビューで確認 launchd からの実行と実際の Pi は未検証
