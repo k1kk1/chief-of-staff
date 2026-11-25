@@ -1,6 +1,6 @@
 # AIDD-057：`schedule status` で朝の自動 `learn` が動いたか失敗したかが分かる
 
-- Status：READY
+- Status：DONE
 - Type：feature
 - 重さ：normal
 - Manager：Pi の親 Manager（`aidd-pi-manager-20261125`）
@@ -18,18 +18,18 @@
 
 ## 段階
 
-- [ ] 計画
-- [ ] 実装
-- [ ] テスト
-- [ ] レビュー
-- [ ] バージョン更新
-- [ ] 統合確認
-- [ ] 届ける
-- [ ] 動作確認
+- [x] 計画
+- [x] 実装
+- [x] テスト
+- [x] レビュー
+- [x] バージョン更新
+- [x] 統合確認
+- [x] 届ける
+- [x] 動作確認
 
 ## 作業・検証の結果
 
-未着手 根拠は 2026-11-25 の全体レビュー（launchd の `runs = 0` なのに手動の結果が「前回の learn」に表示された）
+実装 `77c09d0`・版更新 `8b5fc7f`（0.9.3）対象テスト14件・統合665件成功 CLI help 起動成功。独立レビュー BLOCKER・MAJOR 0件。成果物は独立 worktree、main 未統合。launchd 初回実行と本番 DB は未検証。状態ファイルに書き込めない場合は記録できず stderr に診断を出す。版更新の worker_done は Orca の本人確認不一致で拒否され、コミット内容を Manager が確認した。
 
 ## 独立レビューと修正の履歴
 
@@ -41,3 +41,6 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-25 | 起票 → READY | Claude Code のレビューセッション | オーナー指示 |
+| 2026-11-25 | READY → IN_PROGRESS | Pi 親 Manager | 実装を委任 |
+| 2026-11-25 | IN_PROGRESS → IN_REVIEW | Pi 親 Manager | 実装と対象テストの返却を受領 |
+| 2026-11-25 | IN_REVIEW → DONE | Pi 親 Manager | 独立レビュー・統合確認・独立 worktree への提供を完了 |
