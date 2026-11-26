@@ -56,6 +56,22 @@ class Expand(CtCase):
         self.assertIn("2:1 未要約", out)
         self.assertIn("元の発言:\n" + "長い" * 200, out)
 
+    def test_project_filter_uses_latest_rule_and_recurses_mixed_branches(self):
+        conn = self.db()
+        # Four leaves: leaf 0 matches, leaf 1 is nonmatching, leaf 2 unknown, leaf 3 none.
+        for seq, state, members in ((0, "set", ("proj-a",)), (1, "set", ("proj-b",)),
+                                    (2, "unknown", ()), (3, "none", ())):
+            conn.execute("INSERT INTO ct_projects VALUES('main',0,?,'zz-v2',?)", (seq, state))
+            for project_id in members:
+                conn.execute("INSERT INTO ct_project_members VALUES('main',0,?,'zz-v2',?)", (seq, project_id))
+        # A newer rule version is authoritative; old matching membership must not leak through.
+        conn.execute("INSERT INTO ct_projects VALUES('main',0,0,'zz-v3','none')")
+        conn.commit()
+        out = self.ok("ct", "expand", "--project", "proj-a", "--id", "0", "--size", "4")
+        self.assertNotIn("0:1", out)
+        self.assertNotIn("3:1", out)
+        self.assertIn("2:1", out)  # unknown is retained
+
     def test_invalid_arguments_exit_2(self):
         for argv in (("--id", "0", "--size", "3"), ("--id", "0", "--size", "0"), ("--id", "1", "--size", "2"),
                      ("--id", "-1", "--size", "1"), ("--id", "4", "--size", "1"), ("--id", "0", "--size", "8"),

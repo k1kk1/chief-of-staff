@@ -192,7 +192,7 @@ def tokens_used_today(conn, timezone_name: str) -> int:
     """利用者の 1 日（timezone の 0:00 以降）の learn のトークン合計。"""
     row = conn.execute(
         """SELECT COALESCE(SUM(COALESCE(input_tokens,0)+COALESCE(output_tokens,0)),0) FROM audit_metrics
-           WHERE job_kind='learn' AND recorded_at >= ?""", (local_day_start_utc(timezone_name, now_iso()),)).fetchone()
+           WHERE job_kind IN ('learn','ct_summary') AND recorded_at >= ?""", (local_day_start_utc(timezone_name, now_iso()),)).fetchone()
     return int(row[0])
 
 

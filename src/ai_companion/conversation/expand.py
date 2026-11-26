@@ -63,16 +63,28 @@ def original(cfg: Config, redactor: Redactor, item) -> tuple[str | None, str]:
     return texts[0][0], "changed"      # 一致する版が無いときだけ 最初の版を印つきで出す
 
 
-def run_expand(conn, cfg: Config, redactor: Redactor, item_id: int, size: int, out=print) -> None:
+def run_expand(conn, cfg: Config, redactor: Redactor, item_id: int, size: int, out=print, project: str | None = None) -> None:
     total = conn.execute("SELECT COUNT(*) FROM ct_items WHERE conv_id=?", (CONV_ID,)).fetchone()[0]
     validate(item_id, size, total)
     level = size.bit_length() - 1
     idx = item_id // size
+    row = conn.execute("SELECT rule_version,state FROM ct_projects WHERE conv_id=? AND level=? AND idx=? ORDER BY rule_version DESC LIMIT 1", (CONV_ID, level, idx)).fetchone()
+    state = row['state'] if row else 'unknown'
+    members = {r[0] for r in conn.execute("SELECT project_id FROM ct_project_members WHERE conv_id=? AND level=? AND idx=? AND rule_version=?", (CONV_ID, level, idx, row['rule_version'] if row else ''))}
     if size > 1:
+        if project and state == 'none': return
+        if project and state == 'set' and project not in members: return
+        if project and (state == 'unknown' or (state == 'set' and len(members)>1)):
+            half=size//2
+            run_expand(conn,cfg,redactor,item_id,half,out,project)
+            run_expand(conn,cfg,redactor,item_id+half,half,out,project)
+            return
         out(f"{item_id}:{size} {_node_line(conn, level, idx)}")
         half = size // 2
         for child_id in (item_id, item_id + half):
             out(f"  {child_id}:{half} {_node_line(conn, level - 1, child_id // half)}")
+        return
+    if project and (state == 'none' or (state == 'set' and project not in members)):
         return
     item = conn.execute("SELECT * FROM ct_items WHERE conv_id=? AND seq=?", (CONV_ID, item_id)).fetchone()
     out(f"{item_id}:1 {_node_line(conn, 0, item_id)}")

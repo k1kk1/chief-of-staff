@@ -162,6 +162,16 @@ class RunTest(ScheduleBase):
         for n in names:
             (self.home / "backups" / n).write_bytes(b"x")
 
+    def test_schedule_run_calls_sync_after_learn_without_changing_registration(self):
+        self.ready()
+        from ai_companion import cli
+        calls = []
+        with mock.patch.object(cli, "cmd_learn", side_effect=lambda args: calls.append("learn") or 0), mock.patch.object(
+                cli, "cmd_ct_sync", side_effect=lambda args: calls.append("sync") or 0):
+            self.ok("schedule", "run", "--limit", "1")
+        self.assertEqual(calls, ["learn", "sync"])
+        self.assertFalse(self.plist.exists())
+
     def test_run_backs_up_prunes_to_seven_and_leaves_others(self):
         self.ready()
         old = [f"auto-2026010{i}T000000Z.sqlite3" for i in range(1, 9)]
