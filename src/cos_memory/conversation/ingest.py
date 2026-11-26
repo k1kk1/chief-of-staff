@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from ..config import Config
 from ..normalize.redact import Redactor
@@ -90,6 +91,11 @@ def _candidates(msg: hdb.Message, redactor: Redactor, report: CtIngestReport) ->
 def run_ct_ingest(conn, cfg: Config, redactor: Redactor, *, full: bool = False) -> CtIngestReport:
     """hermes_db を取り込む。開けないときは SourceUnavailable（今回は何も変えない）。"""
     conv = cfg.conversation
+    if not conv.hermes_db or not Path(conv.hermes_db).is_file():
+        report = CtIngestReport(mode="full" if full else "incremental")
+        if conv.claude_jsonl and Path(conv.claude_jsonl).is_file():
+            _ingest_claude_jsonl(conn, cfg, redactor, conv.claude_jsonl, full, report)
+        return report
     key = hdb.source_key(conv.hermes_db)
     limit = conv.line_max_bytes
     report = CtIngestReport(mode="full" if full else "incremental")
@@ -99,6 +105,7 @@ def run_ct_ingest(conn, cfg: Config, redactor: Redactor, *, full: bool = False) 
             now = now_iso()
             conn.execute("INSERT OR IGNORE INTO ct_conversations (conv_id,created_at) VALUES (?,?)", (CONV_ID, now))
             conn.execute("INSERT OR IGNORE INTO ct_sources (source_key,kind,created_at) VALUES (?,'hermes',?)", (key, now))
+            conn.execute("INSERT OR IGNORE INTO ct_source_metadata(source_key,adapter_kind) VALUES (?,'hermes')", (key,))
             wm = conn.execute("SELECT last_rowid,fingerprint FROM ct_watermarks WHERE source_key=?", (key,)).fetchone()
             max_id, fingerprint = hdb.table_state(src)
             replaced = wm is None or wm["fingerprint"] != fingerprint or max_id < wm["last_rowid"]
@@ -135,7 +142,44 @@ def run_ct_ingest(conn, cfg: Config, redactor: Redactor, *, full: bool = False) 
                          "fingerprint=excluded.fingerprint, updated_at=excluded.updated_at", (key, max_id, fingerprint, now))
     finally:
         src.close()
+    if conv.claude_jsonl and Path(conv.claude_jsonl).is_file():
+        _ingest_claude_jsonl(conn, cfg, redactor, conv.claude_jsonl, full, report)
     return report
+
+
+def _ingest_claude_jsonl(conn, cfg: Config, redactor: Redactor, path: str, full: bool, report: CtIngestReport) -> None:
+    from . import claude_jsonl
+    key = "claude-jsonl:" + hdb.source_key(path).removeprefix("hdb:")
+    now = now_iso()
+    with write_transaction(conn):
+        conn.execute("INSERT OR IGNORE INTO ct_conversations (conv_id,created_at) VALUES (?,?)", (CONV_ID, now))
+        conn.execute("INSERT OR IGNORE INTO ct_sources (source_key,kind,created_at) VALUES (?,'hermes',?)", (key, now))
+        conn.execute("INSERT OR IGNORE INTO ct_source_metadata(source_key,adapter_kind) VALUES (?,'claude_jsonl')", (key,))
+        meta = conn.execute("SELECT fingerprint,byte_offset FROM ct_source_metadata WHERE source_key=?", (key,)).fetchone()
+        rows, new_offset, fingerprint = claude_jsonl.read(path, meta["byte_offset"], meta["fingerprint"], full=full)
+        report.messages += len(rows)
+        fresh = []
+        for session, uid, role, occurred, raw, position in rows:
+            text, overflow = hdb.redact_body(redactor, raw)
+            if not text.strip():
+                report.empty += 1
+                continue
+            if conn.execute("SELECT 1 FROM ct_items WHERE source_key=? AND session_id=? AND message_uid=? AND part='body'", (key, session, uid)).fetchone():
+                report.duplicates += 1
+                continue
+            fresh.append(Candidate(session, uid, "body", role, occurred, (occurred, session, position), text, overflow))
+        fresh.sort(key=lambda c: c.sort_key)
+        top = conn.execute("SELECT MAX(seq) AS s,MAX(occurred_at) AS t FROM ct_items WHERE conv_id=?", (CONV_ID,)).fetchone()
+        seq = 0 if top["s"] is None else top["s"] + 1
+        newest = top["t"]
+        for c in fresh:
+            _store(conn, cfg, key, seq, c, late=newest is not None and c.occurred_at < newest,
+                   limit=cfg.conversation.line_max_bytes, now=now, stats=report.tree)
+            report.late += newest is not None and c.occurred_at < newest
+            seq += 1
+        report.new += len(fresh)
+        report.total = seq
+        conn.execute("UPDATE ct_source_metadata SET fingerprint=?,byte_offset=? WHERE source_key=?", (fingerprint, new_offset, key))
 
 
 def _store(conn, cfg: Config, key: str, seq: int, c: Candidate, *, late: bool, limit: int, now: str, stats: tree.TreeStats) -> None:

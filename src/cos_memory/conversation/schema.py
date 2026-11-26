@@ -11,6 +11,10 @@ DDL = (
         conv_id TEXT PRIMARY KEY, created_at TEXT NOT NULL)""",
     """CREATE TABLE IF NOT EXISTS ct_sources (
         source_key TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('hermes')), created_at TEXT NOT NULL)""",
+    """CREATE TABLE IF NOT EXISTS ct_source_metadata (
+        source_key TEXT PRIMARY KEY REFERENCES ct_sources(source_key),
+        adapter_kind TEXT NOT NULL CHECK (adapter_kind IN ('hermes','claude_jsonl')),
+        fingerprint TEXT, byte_offset INTEGER NOT NULL DEFAULT 0)""",
     """CREATE TABLE IF NOT EXISTS ct_watermarks (
         source_key TEXT PRIMARY KEY REFERENCES ct_sources(source_key),
         last_rowid INTEGER NOT NULL, fingerprint TEXT, updated_at TEXT NOT NULL)""",

@@ -135,6 +135,32 @@ class IngestBasics(CtCase):
         self.assertEqual(code, 3)
 
 
+class IngestClaudeJsonl(CtCase):
+    def test_explicit_claude_manager_log_is_incremental_and_expands_original(self):
+        log = self.root / "manager.jsonl"
+        session = "manager-session"
+        def row(uid, kind, content, ts, **extra):
+            return json.dumps({"type": kind, "uuid": uid, "sessionId": session, "timestamp": ts,
+                               "isSidechain": False, "origin": {"kind": "human"} if kind == "user" else None,
+                               "message": {"content": content, "stop_reason": "end_turn"}, **extra}, ensure_ascii=False) + "\n"
+        log.write_text(row("u1", "user", [{"type": "text", "text": "管理役の依頼"}], "2026-01-01T00:00:00Z") +
+                       row("a1", "assistant", [{"type": "text", "text": "管理役の返答"}], "2026-01-01T00:00:01Z") +
+                       row("work", "assistant", [{"type": "text", "text": "作業側"}], "2026-01-01T00:00:02Z", isSidechain=True),
+                       encoding="utf-8")
+        self.ready_ct(f'claude_jsonl = {json.dumps(str(log))}\n')
+        out = self.ok("ct", "ingest")
+        self.assertIn("new=2", out)
+        self.assertEqual([r["message_uid"] for r in self.items()], ["u1", "a1"])
+        self.assertIn("管理役の依頼", self.node(0, 0)["line"])
+        self.assertIn("元の発言:", self.ok("ct", "expand", "--id", "0", "--size", "1"))
+        self.assertIn("管理役の依頼", self.ok("ct", "expand", "--id", "0", "--size", "1"))
+        with log.open("a", encoding="utf-8") as stream:
+            stream.write(row("a2", "assistant", [{"type": "text", "text": "追記"}], "2026-01-01T00:00:03Z"))
+        self.assertIn("new=1", self.ok("ct", "ingest"))
+        self.assertIn("new=0", self.ok("ct", "ingest"))
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM ct_items"), 3)
+
+
 class IngestHermesDb(CtCase):
     def snapshot(self):
         return {p.name: p.read_bytes() for p in (self.hdb, Path(f"{self.hdb}-wal")) if p.exists()}

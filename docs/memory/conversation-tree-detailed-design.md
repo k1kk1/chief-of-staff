@@ -1,7 +1,7 @@
 # COS Memory 会話木と知識DB 詳細設計書
 
-> **版**：v0.2（AIDD-063 の着手前に Hermes の DB の実例で採用規則を訂正 v0.1：AIDD-062）
-> **更新日**：2026-11-25
+> **版**：v0.3（AIDD-074：明示指定した Claude Code JSONL を入力元に追加）
+> **更新日**：2026-11-27
 > **上位文書**：`docs/memory/conversation-tree-basic-design.md`（v0.1）→ `docs/memory/conversation-tree-requirements.md`（v0.2）、`docs/memory/detailed-design-v1.0.md`（§5.1・§6・§7.3・§8.1・§10.7・§11 を前提とする）
 > **決定区分**：本書は設計提案。オーナーの決定は次の3つだけ
 > - CT-GAP-04 は A（会話木1本・読むのは管理役だけ）
@@ -133,6 +133,13 @@
 - `ct_watermarks.last_rowid`（Hermes の `id` の最大値）より後の行だけを読む。`fingerprint`（最小の `id` の行の `session_id`・`message_uid`）が変わった、または最大の `id` が `last_rowid` より小さいときは DB が置き換わったとみなして全件を読み直す。`ct ingest --full` でも読み直せる。読み直しても UNIQUE により重複しない
 - 既存の行の本文が後から書き換わる場合は watermark では検出できない。`--full` と `content_hash` の比較で扱う（**要検証**）
 - 実行は `WriterLock`（既存）の下で行い、ロックが取れなければ終了コード 3
+
+### Claude Code JSONL 入力（AIDD-074）
+
+- `[conversation].claude_jsonl` が指定された場合、そのファイルだけを読む。探索・Orca タブ名による判定はしない。
+- Claude Code の既存アダプタを通し、user/assistant の本文イベントだけを取り込む。`isSidechain=true` は除外し、`uuid` を原レコード識別子として使う。tool の本文・メタデータは会話項目にしない。
+- 完全な改行終端行までを読み、ファイル識別子（device/inode）と byte offset を watermark に持つ。途中行は次回へ残し、ファイル置換・縮小時は先頭から読み直す。
+- 原文展開は指定 JSONL を再読込し、同一 sessionId/uuid の本文を秘匿化・hash 照合して表示する。Claude 用 watermark は Hermes の `ct_watermarks` と分ける。既存 Hermes source の kind と項目、会話木ノードは変更しない。
 
 ## CT-DD-03 木の生成
 

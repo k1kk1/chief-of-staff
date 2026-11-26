@@ -42,6 +42,20 @@ def _show_child(conn, item_id: int, size: int, indent: str, out) -> None:
 def original(cfg: Config, redactor: Redactor, item) -> tuple[str | None, str]:
     """元の発言を入力 DB から引く。戻り値は (本文 状態)。状態は ok・changed・gone。固定した content_hash に一致する版を選ぶ。"""
     path = cfg.conversation.hermes_db
+    if item["source_key"].startswith("claude-jsonl:"):
+        claude_path = cfg.conversation.claude_jsonl
+        if not claude_path or "claude-jsonl:" + hdb.source_key(claude_path).removeprefix("hdb:") != item["source_key"]:
+            return None, "gone"
+        from . import claude_jsonl
+        try:
+            rows, _, _ = claude_jsonl.read(claude_path, 0, None, full=True)
+        except OSError:
+            return None, "gone"
+        matches = [r for r in rows if r[0] == item["session_id"] and r[1] == item["message_uid"]]
+        if not matches:
+            return None, "gone"
+        text, overflow = hdb.redact_body(redactor, matches[0][4])
+        return (text, "ok") if hdb.sha256_text(text) == item["content_hash"] else (text, "changed")
     if not path or hdb.source_key(path) != item["source_key"]:
         return None, "gone"
     try:

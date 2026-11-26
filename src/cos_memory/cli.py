@@ -270,11 +270,14 @@ def cmd_ct_ingest(args: argparse.Namespace) -> int:
     with WriterLock(paths.lock):
         conn = _open_db(paths)     # 何も取り込まないときも 最初のコマンドなら控えの後に移行する
         try:
-            if not cfg.conversation.hermes_db:
-                print("ct ingest: [conversation].hermes_db が未設定のため何も取り込まない")
+            if not cfg.conversation.hermes_db and not cfg.conversation.claude_jsonl:
+                print("ct ingest: [conversation] の入力元が未設定のため何も取り込まない")
                 return EXIT_OK
-            if not Path(cfg.conversation.hermes_db).is_file():
-                print("ct ingest: 設定した入力 DB が無いため何も取り込まない")
+            if (not cfg.conversation.hermes_db or not Path(cfg.conversation.hermes_db).is_file()) and (not cfg.conversation.claude_jsonl or not Path(cfg.conversation.claude_jsonl).is_file()):
+                if cfg.conversation.hermes_db and not cfg.conversation.claude_jsonl:
+                    print("ct ingest: 設定した入力 DB が無いため何も取り込まない")
+                else:
+                    print("ct ingest: 設定した入力元が無いため何も取り込まない")
                 return EXIT_OK
             try:
                 report = run_ct_ingest(conn, cfg, redactor, full=args.full)
