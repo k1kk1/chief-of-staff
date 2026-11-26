@@ -1,5 +1,6 @@
 """Incremental conversation-tree generation (CT-DD-03)."""
 from dataclasses import dataclass, field
+import json
 from datetime import datetime, timedelta, timezone
 from .schema import CONV_ID
 from .tree import byte_len, grow_parents, TreeStats, normalize_line
@@ -90,6 +91,7 @@ def build_tree(conn, provider, *, line_limit=512, limit=5, daily_budget=200000,
             answer=provider.complete(prompt); called+=1; result.calls+=1
             line=str(answer).strip()
             if not line or '\n' in line or '\r' in line or byte_len(line)>line_limit: raise ValueError('invalid_summary')
+            if _is_learning_decision_json(line): raise ValueError('invalid_summary')
             usage=getattr(provider,'last_usage',None) or (estimate_tokens(prompt),estimate_tokens(line))
             meta=origin or (getattr(provider,'name',None),getattr(provider,'last_model',None) or getattr(provider,'model',None),getattr(provider,'effort',None))
             with write_transaction(conn):
@@ -109,6 +111,15 @@ def build_tree(conn, provider, *, line_limit=512, limit=5, daily_budget=200000,
             result.failures+=1; result.failure_kinds[type(exc).__name__]=result.failure_kinds.get(type(exc).__name__,0)+1; consecutive+=1
             if consecutive>=3: result.stopped_after_errors=True; break
     return result
+
+def _is_learning_decision_json(text):
+    try:
+        value=json.loads(text)
+    except (json.JSONDecodeError, TypeError):
+        return False
+    return isinstance(value, dict) and value.get('action') in {
+        'learn_none', 'propose_memory', 'propose_skill', 'propose_patch', 'needs_evidence'
+    }
 
 def _truncate_tokens(text,limit,estimate):
     if estimate(text)<=limit: return text

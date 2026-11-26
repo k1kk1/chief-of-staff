@@ -45,6 +45,30 @@ class TreeBuildTests(unittest.TestCase):
         self.assertEqual(self.db.execute('select kind from ct_nodes where level=0 and idx=1').fetchone()[0],'summary')
         self.assertEqual(self.db.execute('select kind from ct_nodes where level=1 and idx=0').fetchone()[0],'concat')
 
+    def test_learning_decision_json_is_rejected_but_plain_summary_is_saved(self):
+        class Responses(Fake):
+            def __init__(self):
+                super().__init__()
+                self.responses = ['{"action":"learn_none","proposals":[],"needs_evidence":[]}', '通常の会話要約']
+            def complete(self, prompt):
+                self.calls.append(prompt)
+                return self.responses.pop(0)
+
+        fake=Responses()
+        result=build_tree(self.db, fake, line_limit=512, limit=10, daily_budget=10000,
+                          timezone_name='UTC', hermes_db=self.hermes, max_attempts=1)
+        self.assertEqual(result.failures, 1)
+        self.assertEqual(result.built, 0)
+        self.assertEqual(self.db.execute("select state from ct_work where level=0 and idx=1").fetchone()[0], 'failed')
+        self.db.execute("update ct_work set state='ready', attempts=0 where level=0 and idx=1")
+        self.db.commit()
+        result=build_tree(self.db, fake, line_limit=512, limit=10, daily_budget=10000,
+                          timezone_name='UTC', hermes_db=self.hermes)
+        self.assertEqual(result.failures, 0)
+        self.assertEqual(result.built, 1)
+        self.assertEqual(self.db.execute("select line from ct_nodes where level=0 and idx=1").fetchone()[0], '通常の会話要約')
+        self.assertFalse(self.db.execute("select 1 from ct_nodes where line like '%learn_none%'").fetchone())
+
     def test_summary_metadata_and_token_truncation(self):
         fake=Fake()
         result=build_tree(self.db, fake, line_limit=512, limit=10, daily_budget=10000, timezone_name='UTC', hermes_db=self.hermes, max_input_tokens=10)
