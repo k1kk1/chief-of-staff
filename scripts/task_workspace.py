@@ -278,9 +278,20 @@ def verify_return(workspace: Path, session_id: str, *, done_when_met: bool, evid
     if not isinstance(done_when_met, bool) or not evidence or any(
             not isinstance(item, str) or not item.strip() for item in evidence):
         raise ValueError("verification needs a decision and evidence")
+    launch = workspace / "task" / "launches" / f"{session_id}.json"
     report = workspace / "task" / "returns" / f"{session_id}.json"
-    if report.is_symlink() or not report.is_file():
-        raise ValueError("Pi return has not been recorded")
+    if launch.is_symlink() or not launch.is_file() or report.is_symlink() or not report.is_file():
+        raise ValueError("Pi return has not been recorded for this session")
+    try:
+        launch_data = json.loads(launch.read_text(encoding="utf-8"))
+        report_data = json.loads(report.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError("invalid Pi launch or return receipt") from exc
+    if (not isinstance(launch_data, dict) or launch_data.get("session_id") != session_id
+            or not isinstance(report_data, dict) or report_data.get("session_id") != session_id
+            or report_data.get("verified") is not False
+            or not isinstance(report_data.get("report"), str) or not report_data["report"].strip()):
+        raise ValueError("Pi return does not match the launched session")
     verified_at = datetime.now(timezone.utc).isoformat()
     destination = workspace / "task" / "returns" / f"{session_id}-verification.json"
     with open(destination, "x", encoding="utf-8", opener=lambda p, f: os.open(p, f, 0o600)) as out:

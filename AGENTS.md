@@ -1,3 +1,11 @@
+# 開発文脈の切り分け
+
+- このファイルは **`aidd-setup` がこのプロジェクトへ導入した AIDD 開発ルール**。下の `aidd:defaults` 区間は導入キット由来で、「プロジェクト固有」と「恒久ルールの追加」はこのリポジトリで決めた内容。キットの原本やスキルのリポジトリの `AGENTS.md` ではなく、導入済みのこのファイルを開発時の正本として参照する。
+- COS Memory の実装と `tickets/aidd/` の運用では、親 Manager・作業担当ともにこのファイルと `docs/aidd/WORKFLOW.md` を読む。COS オーケストレーターの実装には AIDD のチケット・バッチ・4役・Memory 固有の安全境界や検証範囲を適用しない。開発の入口は `.hermes.md` と `tickets/cos/COS-001.md`。
+- COS オーケストレーターを **利用する** 場合は `~/.cos/AGENTS.md`（原本 `.cos/AGENTS.md`）を読む。初期セットアップは `docs/management/cos-orchestrator-setup.md` を参照する。このファイルを導入先プロジェクトへコピーしない。導入先の開発規則はそのプロジェクト自身の `AGENTS.md` に従い、AIDD を導入する場合だけ `aidd-setup` のキットを対象側へ差分統合する。
+- このリポジトリの開発セッション（COS Memory の親 Manager・作業セッションと COS オーケストレーターの開発担当）は **Orca で開き、管理する**。Orca はセッションの入口であり、Claude Code・Codex・Pi・Hermes のいずれを選ぶかを固定しない。COS オーケストレーターの一般利用や導入先プロジェクトの開発ルールには持ち込まない。
+- 共通の配慮は既存変更の保護、同一ファイルの同時編集回避、不可逆操作の事前承認。役割・台帳・評価の例外は各対象にだけ適用する。
+
 <!-- aidd:defaults v5 -->
 # AIDD — 作業の取り決め
 
@@ -83,8 +91,7 @@
 - 4役の effort（2026-11-19 オーナー決定）：dev_mid・dev_junior・reviewer は medium（トークン節約）
 - 委任の範囲（2026-11-19）：レビューは差分と受け入れ条件だけ 再計測・ファジング・実ログの読み取りは指示時のみ 1周目の修正は MAJOR 以上だけ 返却は30行以内
 - 4役の起動（暫定 2026-11-19）：名前付きの起動が not found の場合は general-purpose に役割ファイル（`.claude/agents/aidd_*.md`）の本文に従うよう指示し frontmatter の model・effort を明示して代替起動 結果に「代替起動」と記録
-- Pi で開発する場合（2026-11-21）：従来の AIDD 再開は `scripts/pi-manager.sh` Hermes からの新規委任は `scripts/pi-delegate.py --style development` を使い `.pi/skills/aidd-dev-pi` に従う 4役は Orca の worker（`--agent pi`）として起動 承認ゲートは置かない（オーナー判断）
-- Hermes の役割（2026-11-22 オーナー指示）：AIDD の Manager ではなく オーナーと相談して開発・レビュー・調査を判断し 4要素の brief で Pi へ委任する管理役 取り決めは `.hermes.md` 選択基準は `.hermes/styles/` 実行手順は `.pi/skills/`
+- Pi で COS Memory を開発する場合（2026-11-21 の経路）：従来の AIDD 再開用に `scripts/pi-manager.sh` と `.pi/skills/aidd-dev-pi` が残る。親 Manager は下記の現行ルールに従う
 - 安全境界はスコープ外（2026-11-24 オーナー決定 資料の該当記述より優先 資料の同期は AIDD-044）
   - 前提：AI のセッションログを再利用する個人用ツール 再利用側の安全リスクは考慮しない
   - 対象：実会話のモデル入力・通信境界・実行の隔離・プロンプト注入・global の共有安全判定
@@ -105,7 +112,7 @@
   - 同時に進めるのは1件 終わるまで次を起票しない
   - レビューは最大2周 残りは既知の問題として届ける（動作不能・データ破壊は直す）
   - 止まったら 条件を外す・取り下げる・1問だけ質問 のどれかにし BLOCKED で残さない
-- Manager は1つ（2026-11-24 オーナー承認）：v0 の間は Claude Code の親セッションだけが台帳を動かす（Hermes・Pi の Manager は動かさない）
+- Manager は1つ（2026-11-25 オーナー更新）：AIDD の台帳を動かす親 Manager は同時に1セッション。プロバイダーは固定しない（Claude Code・Codex・Pi・Hermes から選ぶ）。現在はオーナー指定の Pi 親 Manager と Pi の作業セッションで行う。COS オーケストレーターとは別の役割
 - 文章のスタイル（2026-11-21 オーナー指示）：1つの文書に1つのスタイルだけを適用し 混在は禁止
   - 拾い読みされる資料（チケット・台帳・ファイルとして残す報告書・README・仕様・説明HTML）：`doc-content-writing`
   - 通読される文章（記事・章・解説文）：`japanese-prose-writing`（japanese-tech-writing と cognitive-rhythm-writing の蒸留 正本は `~/src/agent-skills`）

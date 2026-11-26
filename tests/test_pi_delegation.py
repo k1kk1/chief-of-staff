@@ -66,7 +66,7 @@ class PiDelegationTest(unittest.TestCase):
                 "--constraints", "既存変更を保全", "--done-when", "結果と検証を報告")
 
     def test_each_style_starts_pi_with_its_own_skill_and_four_part_brief(self):
-        skills = {"development": "aidd-dev-pi", "review": "pi-review",
+        skills = {"development": "pi-management-dev", "review": "pi-review",
                   "research": "pi-research"}
         for style, skill in skills.items():
             with self.subTest(style=style):
@@ -82,6 +82,13 @@ class PiDelegationTest(unittest.TestCase):
                 self.assertIn(f".hermes/styles/{style}.md", prompt)
                 self.assertIn(".pi/skills/task-brief/SKILL.md", prompt)
                 self.assertIn("tests/test_cli.py", prompt)  # captured dirty baseline
+
+    def test_style_can_select_any_existing_project_skill(self):
+        launcher = self.isolated_launcher("---\npi_skill: aidd-dev-pi\n---\n", skill="aidd-dev-pi")
+        result = self.launch(*self.brief("review"), launcher=launcher)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        argv = json.loads(self.capture.read_text(encoding="utf-8"))
+        self.assertTrue(argv[argv.index("--prompt") + 1].startswith("/skill:aidd-dev-pi\n"))
 
     def test_missing_or_blank_brief_does_not_start_orca(self):
         for args in (("--style", "review", "--goal", "look"),

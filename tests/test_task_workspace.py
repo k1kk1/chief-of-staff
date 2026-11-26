@@ -10,7 +10,8 @@ import unittest
 from unittest import mock
 
 from scripts import task_workspace
-from scripts.task_workspace import attach_worktree, create_task, default_root, reserve_launch, resume_task
+from scripts.task_workspace import (attach_worktree, create_task, default_root, record_launch,
+                                    record_return, reserve_launch, resume_task, verify_return)
 
 
 BRIEF = {
@@ -197,6 +198,17 @@ class TaskWorkspaceTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "dirty"):
             attach_worktree(first, "main")
         self.assertFalse((first / "repo" / "main").exists())
+
+    def test_verification_receipt_cannot_masquerade_as_another_session_return(self):
+        workspace = self.create(task_id="receipt-collision")
+        reserve_launch(workspace)
+        record_launch(workspace, "synthetic-pi")
+        record_return(workspace, "synthetic-pi", "report", verified=False)
+        verify_return(workspace, "synthetic-pi", done_when_met=False, evidence=["not met"])
+        with self.assertRaises(ValueError):
+            verify_return(workspace, "synthetic-pi-verification", done_when_met=True,
+                          evidence=["not a return"])
+        self.assertIn("state: blocked", (workspace / "task" / "overview.md").read_text())
 
 
 if __name__ == "__main__":
