@@ -172,6 +172,25 @@ class RunTest(ScheduleBase):
         self.assertEqual(calls, ["learn", "sync"])
         self.assertFalse(self.plist.exists())
 
+    def test_schedule_run_summarizes_view_without_printing_conversation_body(self):
+        self.ready()
+        from ai_companion import cli
+        body = "PRIVATE CONVERSATION BODY"
+        conn = self.db()
+        conn.execute("INSERT INTO ct_conversations(conv_id, created_at) VALUES('main', CURRENT_TIMESTAMP)")
+        conn.execute("INSERT INTO ct_sources(source_key, kind, created_at) VALUES('test', 'hermes', CURRENT_TIMESTAMP)")
+        conn.execute("INSERT INTO ct_items(conv_id, seq, source_key, session_id, message_uid, part, role, occurred_at, appended_at, content_hash, byte_len) VALUES('main', 0, 'test', 's', 'm', '0', 'user', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'hash', ?)", (len(body.encode()),))
+        conn.execute("INSERT INTO ct_nodes(conv_id, level, idx, kind, line, line_bytes, created_at) VALUES('main', 0, 0, 'verbatim', ?, ?, CURRENT_TIMESTAMP)", (body, len(body.encode())))
+        conn.commit()
+        conn.close()
+        with (mock.patch.object(cli, "cmd_learn", return_value=0),
+              mock.patch.object(cli, "cmd_ct_ingest", return_value=0),
+              mock.patch.object(cli, "cmd_ct_build", return_value=0),
+              mock.patch.object(cli, "cmd_ct_index", return_value=0)):
+            output = self.ok("schedule", "run", "--limit", "1")
+        self.assertIn("ct view: entries=1", output)
+        self.assertNotIn(body, output)
+
     def test_run_backs_up_prunes_to_seven_and_leaves_others(self):
         self.ready()
         old = [f"auto-2026010{i}T000000Z.sqlite3" for i in range(1, 9)]
