@@ -1,4 +1,5 @@
-"""CLI 経路の ct sync E2E（Hermes 風 DB・Fake provider・一時 home のみ）。"""
+"""CLI 経路の ct sync E2E（合成入力・Fake provider・一時 home のみ）。"""
+import json
 from unittest import mock
 
 from test_ct_ingest import CtCase, add_msg
@@ -42,6 +43,21 @@ class ConversationSyncE2E(CtCase):
         self.assertEqual(self.scalar("SELECT COUNT(*) FROM ct_items"), 2)
         self.ok("ct", "sync")
         self.assertEqual(self.scalar("SELECT COUNT(*) FROM ct_items"), 2)
+
+    def test_claude_jsonl_long_leaf_build_uses_configured_source_for_expansion(self):
+        log = self.root / "manager.jsonl"
+        source_text = "長文の管理役メッセージです。" * 60
+        record = {"type": "user", "uuid": "u-long", "sessionId": "manager-session",
+                  "timestamp": "2026-11-27T00:00:00Z", "isSidechain": False,
+                  "origin": {"kind": "human"}, "message": {"content": [{"type": "text", "text": source_text}]}}
+        log.write_text(json.dumps(record, ensure_ascii=False) + "\n", encoding="utf-8")
+        self.ready_ct(f'claude_jsonl = {json.dumps(str(log))}\n\n[review]\nprovider = "pi"\n')
+        with mock.patch("cos_memory.review.provider.make_provider", return_value=FakeProvider()):
+            output = self.ok("ct", "sync")
+        self.assertIn("ct sync: build", output)
+        self.assertEqual(self.scalar("SELECT kind FROM ct_nodes WHERE level=0 AND idx=0"), "summary")
+        expanded = self.ok("ct", "expand", "--id", "0", "--size", "1")
+        self.assertIn(source_text, expanded)
 
     def test_sync_stops_on_ingest_error_without_running_later_stages(self):
         add_msg(self.h, "u1", "user", "短い発言", ts=1)

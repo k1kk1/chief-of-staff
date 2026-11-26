@@ -29,7 +29,7 @@
 
 ## 作業・検証の結果
 
-Claude JSONL の明示指定と schema 10 を実装。対象テスト65件成功。独立レビュー待ち。本番 DB・設定は未変更。
+対象テストと独立再レビュー重大指摘0件、全742件成功。事前バックアップ `~/.cos-memory/backups/companion-20261126T232638Z.sqlite3`。本番 sync を1回実行し109件追加・合計460件、最新 2026-11-26T23:25:44.195Z（日本時間 2026-11-27）。build の AttributeError で終了コード1、view/index は未更新。原因修正中。
 
 ## 延期した確認
 
@@ -39,7 +39,7 @@ Claude JSONL の明示指定と schema 10 を実装。対象テスト65件成功
 
 | 指摘ID | 重要度 | 根拠・再現 | 対応 | 再レビューの結果 | 同じ原因の修正回数 |
 |---|---|---|---|---|---|
-| R1 | MAJOR | 複数テキストを持つ1レコードで一意キーが衝突し取込が失敗 | 同一roleを統合 | 再レビュー待ち | 1 |
+| R1 | MAJOR | 複数テキストを持つ1レコードで一意キーが衝突し取込が失敗 | 同一roleを統合 | 重大指摘0件 | 1 |
 
 ## 状態の履歴
 
@@ -51,6 +51,8 @@ Claude JSONL の明示指定と schema 10 を実装。対象テスト65件成功
 | 2026-11-27 | IN_PROGRESS → IN_REVIEW | Manager | R1 修正と対象25件成功 |
 | 2026-11-27 | IN_REVIEW → IN_PROGRESS | Manager | 全件確認11件失敗を修正 |
 | 2026-11-27 | IN_PROGRESS → IN_REVIEW | Manager | schema 10 期待値修正、全742件成功 |
+| 2026-11-27 | IN_REVIEW → IN_PROGRESS | Manager | 本番 sync の build が AttributeError |
+| 2026-11-27 | IN_PROGRESS → IN_REVIEW | Manager | build 設定の伝播修正と対象10件成功 |
 
 ## 完了判定
 

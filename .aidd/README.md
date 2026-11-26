@@ -37,7 +37,7 @@ AIDD-054 の混入要約再作成後は学習待ち153件・公開中の知識22
 
 ## IN_REVIEW
 
-- AIDD-074：R1 と schema 10 期待値の修正を再レビュー
+- AIDD-074：本番 sync の build AttributeError 修正をレビュー
 
 ## BLOCKED
 

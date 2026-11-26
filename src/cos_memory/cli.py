@@ -311,7 +311,8 @@ def cmd_ct_build(args: argparse.Namespace) -> int:
     try:
         result=build_tree(conn, provider, line_limit=cfg.conversation.line_max_bytes, limit=args.limit,
                           daily_budget=cfg.review.daily_token_budget, timezone_name=cfg.timezone, dry_run=args.dry_run,
-                          hermes_db=cfg.conversation.hermes_db, redactor=_redactor(paths),
+                          hermes_db=cfg.conversation.hermes_db, claude_jsonl=cfg.conversation.claude_jsonl,
+                          redactor=_redactor(paths),
                           max_input_tokens=cfg.review.review_max_input_tokens, retry_failed=args.retry_failed,
                           origin=(provider_name, getattr(provider, 'last_model', None) or getattr(provider, 'model', None), getattr(provider, 'effort', None)) if provider else None)
     finally:

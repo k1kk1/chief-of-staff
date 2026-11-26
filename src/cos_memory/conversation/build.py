@@ -19,7 +19,7 @@ class BuildResult:
 
 def build_tree(conn, provider, *, line_limit=512, limit=5, daily_budget=200000,
                timezone_name='UTC', dry_run=False, max_attempts=3, retry_wait_minutes=60,
-               hermes_db=None, redactor=None, max_input_tokens=4000, retry_failed=False,
+               hermes_db=None, claude_jsonl=None, redactor=None, max_input_tokens=4000, retry_failed=False,
                origin=None):
     from ..learn import tokens_used_today, estimate_tokens
     from ..review.provider import ProviderError, ProviderUsageLimit
@@ -37,7 +37,7 @@ def build_tree(conn, provider, *, line_limit=512, limit=5, daily_budget=200000,
             level,idx=r['level'],r['idx']
             if level==0:
                 item=conn.execute('SELECT * FROM ct_items WHERE conv_id=? AND seq=?',(CONV_ID,idx)).fetchone()
-                text,state=original(_BuildConfig(hermes_db),redactor or Redactor(b'0'*32),item)
+                text,state=original(_BuildConfig(hermes_db, claude_jsonl),redactor or Redactor(b'0'*32),item)
                 if state!='ok' or byte_len(normalize_line(text))<=line_limit: continue
                 prompt='Summarize this source as one plain-text line:\n'+_truncate_tokens(normalize_line(text),max_input_tokens,estimate_tokens)
             else:
@@ -69,7 +69,7 @@ def build_tree(conn, provider, *, line_limit=512, limit=5, daily_budget=200000,
             prompt='Summarize these child lines as one plain-text line:\n'+source
         else:
             item=conn.execute('SELECT * FROM ct_items WHERE conv_id=? AND seq=?',(CONV_ID,idx)).fetchone()
-            text,state=original(_BuildConfig(hermes_db),redactor,item)
+            text,state=original(_BuildConfig(hermes_db, claude_jsonl),redactor,item)
             if state!='ok':
                 reason='source_gone' if state=='gone' else 'source_changed'; line=tree.GONE_LINE if state=='gone' else tree.CHANGED_LINE
                 with write_transaction(conn):
@@ -131,6 +131,9 @@ def _truncate_tokens(text,limit,estimate):
     return text[:lo]
 
 class _BuildConfig:
-    def __init__(self,path):
-        class Conversation: hermes_db=path
-        self.conversation=Conversation()
+    def __init__(self, hermes_db, claude_jsonl):
+        class Conversation:
+            pass
+        self.conversation = Conversation()
+        self.conversation.hermes_db = hermes_db
+        self.conversation.claude_jsonl = claude_jsonl
