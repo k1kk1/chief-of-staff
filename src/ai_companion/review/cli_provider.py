@@ -228,6 +228,6 @@ def _codex_usage(stdout: bytes) -> tuple[int, int] | None:
     return found
 
 
-def make(name: str, model: str, effort: str | None):
+def make(name: str, model: str, effort: str | None, *, rules_path: Path | None = None):
     cls = {"claude": ClaudeProvider, "codex": CodexProvider}[name]
-    return cls(model, effort=effort)
+    return cls(model, effort=effort, **({"rules_path": rules_path} if rules_path else {}))

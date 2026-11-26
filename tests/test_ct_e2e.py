@@ -18,9 +18,10 @@ class ConversationSyncE2E(CtCase):
     def test_sync_then_view_expand_and_ask_via_cli(self):
         add_msg(self.h, "u1", "user", "前に何を依頼しましたか。短い発言です", ts=1)
         add_msg(self.h, "a1", "assistant", "作業の手順を確認しました", ts=2)
-        self.ready_ct()
-        with mock.patch("ai_companion.review.provider.make_provider", return_value=FakeProvider()):
+        self.ready_ct('\n[review]\nprovider = "pi"\n')
+        with mock.patch("ai_companion.review.provider.make_provider", return_value=FakeProvider()) as make_provider:
             output = self.ok("ct", "sync")
+        self.assertEqual(make_provider.call_args.kwargs["purpose"], "conversation_summary")
         self.assertLess(output.index("ct sync: ingest"), output.index("ct sync: build"))
         self.assertLess(output.index("ct sync: build"), output.index("ct sync: view"))
         self.assertLess(output.index("ct sync: view"), output.index("ct sync: index"))

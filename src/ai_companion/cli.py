@@ -296,7 +296,8 @@ def cmd_ct_build(args: argparse.Namespace) -> int:
     paths=resolve_paths(); _require_home(paths)
     cfg=load_config(paths.config, require_projects=False)
     provider_name=getattr(args, 'provider', None) or cfg.review.provider
-    provider=make_provider(provider_name, model=getattr(args,'model',None), effort=getattr(args,'effort',None)) if not args.dry_run and provider_name != 'none' else None
+    provider=make_provider(provider_name, model=getattr(args,'model',None), effort=getattr(args,'effort',None),
+                           purpose='conversation_summary') if not args.dry_run and provider_name != 'none' else None
     lock = WriterLock(paths.lock)
     if args.dry_run:
         # Never invoke _open_db here: its schema migration path may back up/write the DB.

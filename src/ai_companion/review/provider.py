@@ -68,17 +68,23 @@ class FakeProvider:
 
 
 def make_provider(name: str, *, fake_response: str | None = None, model: str | None = None,
-                  effort: str | None = None) -> Provider | None:
-    """設定名から Provider を作る。none は provider を作らず、未知名は拒否する。"""
+                  effort: str | None = None, purpose: str = "learn") -> Provider | None:
+    """設定名から Provider を作る。purpose で learn / 会話要約の指示を選ぶ。"""
     if name == "none":
         return None
     if name == "fake":
         if fake_response is None:
             raise ValueError("fake provider にはテストから固定 response を渡す必要がある")
         return FakeProvider(fake_response)
+    if purpose not in {"learn", "conversation_summary"}:
+        raise ValueError("未知の Provider purpose")
     model, effort = resolve_selection(name, model, effort)
+    rules_path = None
+    if purpose == "conversation_summary":
+        from pathlib import Path
+        rules_path = Path(__file__).resolve().parent / "rules" / "conversation" / "SKILL.md"
     if name in ("pi", "apple-fm"):
         from .pi_provider import PiProvider
-        return PiProvider(model, effort=effort, name=name)
+        return PiProvider(model, effort=effort, name=name, **({"rules_path": rules_path} if rules_path else {}))
     from . import cli_provider
-    return cli_provider.make(name, model, effort)
+    return cli_provider.make(name, model, effort, **({"rules_path": rules_path} if rules_path else {}))

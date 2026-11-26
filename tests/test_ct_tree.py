@@ -17,6 +17,16 @@ class Fake:
         return 'summary'
 
 class TreeBuildTests(unittest.TestCase):
+    def test_provider_uses_conversation_rules_only_for_summary_purpose(self):
+        from ai_companion.review.provider import make_provider
+        from ai_companion.review.pi_provider import RULES_PATH
+        learn = make_provider('pi')
+        summary = make_provider('pi', purpose='conversation_summary')
+        self.assertEqual(learn.rules_path, RULES_PATH)
+        self.assertNotEqual(summary.rules_path, learn.rules_path)
+        self.assertIn('要約器', summary.rules_path.read_text(encoding='utf-8'))
+        self.assertIn('判断 JSON', summary.rules_path.read_text(encoding='utf-8'))
+
     def setUp(self):
         self.db=sqlite3.connect(':memory:'); self.db.row_factory=sqlite3.Row
         self.source = tempfile.TemporaryDirectory()
