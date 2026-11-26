@@ -134,10 +134,10 @@ ai_companion schedule uninstall                                   # 自分の La
 
 | 文書 | ファイル名の版 | 本文の版 |
 |---|---:|---:|
-| 要件定義書 | v1.3 | v1.3 |
-| 基本設計書 | v1.0 | v1.0 |
+| 要件定義書 | v1.3 | v1.6 |
+| 基本設計書 | v1.0 | v1.2 |
 | 詳細設計書 | v1.0 | v1.5 |
-| Design Rationale | v1.3 | v1.3 |
+| Design Rationale | v1.3 | v1.5 |
 
 ## 引き継ぎ時の注意
 
