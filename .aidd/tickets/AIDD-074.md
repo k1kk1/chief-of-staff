@@ -1,6 +1,6 @@
 # AIDD-074：オーケストレーターの Claude Code 会話を会話木に取り込む
 
-- Status：IN_REVIEW
+- Status：DONE
 - Type：feature
 - 重さ：normal
 - Manager：Pi
@@ -21,15 +21,15 @@
 - [x] 計画
 - [x] 実装
 - [x] テスト
-- [ ] レビュー
+- [x] レビュー
 - [x] バージョン更新
-- [ ] 統合確認
-- [ ] 届ける
-- [ ] 動作確認
+- [x] 統合確認
+- [x] 届ける
+- [x] 動作確認
 
 ## 作業・検証の結果
 
-対象テストと独立再レビュー重大指摘0件、全742件成功。事前バックアップ `~/.cos-memory/backups/companion-20261126T232638Z.sqlite3`。本番 sync を1回実行し109件追加・合計460件、最新 2026-11-26T23:25:44.195Z（日本時間 2026-11-27）。build の AttributeError で終了コード1、view/index は未更新。原因修正中。
+独立レビュー重大指摘0件、`./check.sh` 全743件成功。事前バックアップ `~/.cos-memory/backups/companion-20261126T232638Z.sqlite3`。本番 sync を1回実行し109件追加・合計460件、最新 `2026-11-26T23:25:44.195Z`（日本時間 `2026-11-27T08:25:44.195+09:00`）。sync は build の AttributeError で終了コード1。修正後、build を単独で実行（5件成功・失敗0件）、view と index を更新。修正後の sync 全体は未再実行。
 
 ## 延期した確認
 
@@ -53,7 +53,8 @@
 | 2026-11-27 | IN_PROGRESS → IN_REVIEW | Manager | schema 10 期待値修正、全742件成功 |
 | 2026-11-27 | IN_REVIEW → IN_PROGRESS | Manager | 本番 sync の build が AttributeError |
 | 2026-11-27 | IN_PROGRESS → IN_REVIEW | Manager | build 設定の伝播修正と対象10件成功 |
+| 2026-11-27 | IN_REVIEW → DONE | Manager | 独立レビュー重大指摘0件、全743件成功、本番 build・view・index 復旧 |
 
 ## 完了判定
 
-未完了
+取込・本番件数と日本時間の日付を確認。同期1回目は失敗し、後続処理を修正後に個別実行。push とクリーン確認は完了報告で確認。
