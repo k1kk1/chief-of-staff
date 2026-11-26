@@ -113,10 +113,12 @@ cos_memory hook uninstall claude [--project-dir PATH]   # 自分のフックだ�
 ### 毎朝の自動 learn（macOS の launchd）
 
 ```sh
-cos_memory schedule install [--hour 7 --minute 0 --limit 10]   # 毎朝 7:00 に learn を10件まで（再実行しても1つだけ）
-cos_memory schedule status                                      # 登録の有無・時刻・前回の learn の結果
-cos_memory schedule uninstall                                   # 自分の LaunchAgent だけを外す
+cos_memory schedule install --hour 7 --minute 0 --limit 30   # 毎朝 7:00 に learn を30件まで（再実行しても1つだけ）
+cos_memory schedule status                                    # 登録の有無・時刻・前回の learn の結果
+cos_memory schedule uninstall                                 # 自分の LaunchAgent だけを外す
 ```
+
+`install` の既定は 7:00・10件です。上の明示例のように `--limit 30` を指定すると、毎朝の自動実行を30件までにできます。
 
 - 登録には許可 project・`review.provider`（none / fake 以外）・実行役のコマンドの PATH が要る。足りなければ設定エラーで何も登録しない。
 - 自動実行は `learn` の前に DB の控え（`backups/auto-<日時>.sqlite3` 新しい7個だけ残す）を作る。控えに失敗したら `learn` は動かない。利用上限・予算・失敗で止まった job は次回に続きから再開する。
