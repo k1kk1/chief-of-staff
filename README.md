@@ -1,8 +1,8 @@
 # Chief of Staff
 
-このリポジトリには、作業の委任・返却確認を行う **COS オーケストレーター** と、記憶を蓄積・還流する **COS Memory** がある。前者の開発は [`COS-001`](tickets/cos/COS-001.md) の1件にまとめ、後者の製品開発は [`tickets/aidd/`](tickets/aidd/README.md) で管理する。**COS マネージャーセッション**は後者の開発を進める親セッションであり、COS オーケストレーターとは別。
+このリポジトリには、作業の委任・返却確認を行う **COS オーケストレーター** と、記憶を蓄積・還流する **COS Memory** がある。前者の開発は [`COS-001`](.cos-dev/COS-001.md) の1件にまとめ、後者の製品開発は [`.aidd/tickets/`](.aidd/README.md) で管理する。**COS マネージャーセッション**は後者の開発を進める親セッションであり、COS オーケストレーターとは別。
 
-開発規則の入口：COS Memory の開発では、`aidd-setup` がこのリポジトリに導入した [`AGENTS.md`](AGENTS.md) を親 Manager・作業担当が読む。キットの原本ではなく、このプロジェクトの固有ルールを含むファイルが正本。COS オーケストレーターの開発は [`.hermes.md`](.hermes.md) と [`COS-001`](tickets/cos/COS-001.md)、利用時は [`.cos/AGENTS.md`](.cos/AGENTS.md) に従う。同じ対象の開発時と利用時のルールを分けている。[初期セットアップ](docs/management/cos-orchestrator-setup.md)はエージェントごとの読込入口を案内する。
+開発規則の入口：COS Memory の開発では、`aidd-setup` がこのリポジトリに導入した [`AGENTS.md`](AGENTS.md) を親 Manager・作業担当が読む。キットの原本ではなく、このプロジェクトの固有ルールを含むファイルが正本。COS オーケストレーターの開発は [`.hermes.md`](.hermes.md) と [`COS-001`](.cos-dev/COS-001.md)、利用時は [`.cos/AGENTS.md`](.cos/AGENTS.md) に従う。同じ対象の開発時と利用時のルールを分けている。[初期セットアップ](docs/management/cos-orchestrator-setup.md)はエージェントごとの読込入口を案内する。
 
 Codex / Claude Code の開発ログを取り込み、会話から知識を作成・利用する短命 CLI です。製品・システム仕様は `docs/` の Markdown を参照してください。
 

@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / ".aidd" / "scripts"))
 import pi_manager_naming as naming
 
 
@@ -30,7 +30,7 @@ class NamingTests(unittest.TestCase):
             mock.write_text("#!/bin/sh\nprintf '%s\\n' '{\"result\":{\"agents\":[{\"title\":\"Pi Manager 1 | old\"}]}}'\n")
             mock.chmod(0o755)
             env = dict(os.environ, PATH=f"{directory}:{os.environ['PATH']}")
-            result = subprocess.run([sys.executable, str(ROOT / "scripts/pi_manager_naming.py"), "prepare", "/skill:aidd-dev-pi AIDD-9: improve"], env=env, text=True, capture_output=True, check=True)
+            result = subprocess.run([sys.executable, str(ROOT / ".aidd/scripts/pi_manager_naming.py"), "prepare", "/skill:aidd-dev-pi AIDD-9: improve"], env=env, text=True, capture_output=True, check=True)
         self.assertEqual(result.stdout.strip(), "2\tPi Manager 2 | AIDD-9: improve")
 
     def test_shell_launch_then_renames_and_preserves_json_output_with_fake_orca(self):
@@ -48,7 +48,7 @@ esac
 """)
             mock.chmod(0o755)
             env = dict(os.environ, PATH=f"{directory}:{os.environ['PATH']}", ORCA_CALL_LOG=str(log))
-            result = subprocess.run(["bash", str(ROOT / "scripts/pi-manager.sh"), "AIDD-9: test"], cwd=ROOT, env=env, text=True, capture_output=True, check=True)
+            result = subprocess.run(["bash", str(ROOT / ".aidd/scripts/pi-manager.sh"), "AIDD-9: test"], cwd=ROOT, env=env, text=True, capture_output=True, check=True)
             self.assertEqual(result.stdout, '{"result":{"outcome":{"kind":"structured","sessionId":"new-session","handle":"structured-agent-session-new-session"}}}\n')
             calls = log.read_text().splitlines()
         self.assertEqual(len(calls), 3)

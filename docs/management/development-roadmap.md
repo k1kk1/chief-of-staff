@@ -78,4 +78,4 @@
 - 基本設計：`docs/ai-companion-basic-design-v1.0.md` §1〜§4・P0〜P5
 - 詳細設計：`docs/ai-companion-detailed-design-v1.0.md` §4・§7〜§12・§15
 - 実装：`src/ai_companion/` の収集・知識管理・project projection
-- 状態：`tickets/aidd/README.md`（未完了は AIDD-042〜044）
+- 状態：`.aidd/README.md`（未完了は AIDD-042〜044）
