@@ -1,8 +1,8 @@
-"""引数解析とコマンドの振り分け（詳細設計 §11）。python3 -m ai_companion <command>
+"""コマンドの引数解析と振り分け（詳細設計 §11）。python3 -m ai_companion <command>
 
-P1 のコマンド：init / discover / ingest / run（取込まで）/ hint / status / replay
-終了コード：0 成功（処理対象なしを含む）/ 1 想定外のエラー / 2 設定の誤り / 3 他のプロセスがロック中 / 4 予算超過（P2）
-run は取込まで LLM を呼ばない（Provider を初期化しない）。
+各コマンドの説明と利用方法は --help を参照。
+終了コード：0 成功（処理対象なしを含む）/ 1 想定外のエラー / 2 設定の誤り / 3 他のプロセスがロック中 / 4 予算超過
+run は discover → ingest を実行し、LLM を呼ばない（Provider を初期化しない）。
 """
 
 from __future__ import annotations
@@ -966,7 +966,7 @@ def cmd_status(args: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="ai_companion", description="Codex / Claude Code のログを取り込む（P1：取込まで）")
+        prog="ai_companion", description="Codex / Claude Code のログ取込と会話由来の知識管理")
     parser.add_argument("--version", action="version", version=f"Chief of Staff {__version__}")
     sub = parser.add_subparsers(dest="command", required=True, metavar="<command>")
 
@@ -981,7 +981,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-bytes", type=_positive_int, metavar="N", help="1 回で読む上限バイト数（既定は設定の max_read_bytes）")
     p.set_defaults(func=cmd_ingest)
 
-    p = sub.add_parser("run", help="discover → ingest を順に実行する（P1：取込まで LLM は呼ばない）")
+    p = sub.add_parser("run", help="discover → ingest を順に実行する（LLM は呼ばない）")
     p.set_defaults(func=cmd_run)
 
     p = sub.add_parser("triage", help="保存済み safe events から digest と judge job を作る（LLM は呼ばない）")

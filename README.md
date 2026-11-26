@@ -4,7 +4,7 @@
 
 開発規則の入口：COS Memory の開発では、`aidd-setup` がこのリポジトリに導入した [`AGENTS.md`](AGENTS.md) を親 Manager・作業担当が読む。キットの原本ではなく、このプロジェクトの固有ルールを含むファイルが正本。COS オーケストレーターの開発は [`.hermes.md`](.hermes.md) と [`COS-001`](tickets/cos/COS-001.md)、利用時は [`.cos/AGENTS.md`](.cos/AGENTS.md) に従う。同じ対象の開発時と利用時のルールを分けている。[初期セットアップ](docs/management/cos-orchestrator-setup.md)はエージェントごとの読込入口を案内する。
 
-Codex / Claude Code の開発ログを取り込み、学習候補の元になるイベントを作る短命 CLI です（P1：取込まで）。製品・システム仕様は `docs/` の Markdown を参照してください。
+Codex / Claude Code の開発ログを取り込み、会話から知識を作成・利用する短命 CLI です。製品・システム仕様は `docs/` の Markdown を参照してください。
 
 Python モジュール名と CLI コマンドの `ai_companion` / `ai-companion`、既定の保存先 `~/.ai-companion/` は既存環境との互換性のため維持します。
 
@@ -129,14 +129,14 @@ ai_companion schedule uninstall                                   # 自分の La
 
 1. [`docs/ai-companion-requirements-v1.3.md`](docs/ai-companion-requirements-v1.3.md) — 目的、確定方針、要件、受け入れ基準。最上位の基準です。
 2. [`docs/ai-companion-basic-design-v1.0.md`](docs/ai-companion-basic-design-v1.0.md) — コンポーネント、データ・処理・状態の基本設計です。
-3. [`docs/ai-companion-detailed-design-v1.0.md`](docs/ai-companion-detailed-design-v1.0.md) — 実装構成、CLI、データベースなどの詳細設計です。ファイル名は参照互換性のため `v1.0` のままですが、本文の版は v1.1 です。
+3. [`docs/ai-companion-detailed-design-v1.0.md`](docs/ai-companion-detailed-design-v1.0.md) — 実装構成、CLI、データベースなどの詳細設計です。ファイル名は参照互換性のため `v1.0` のままですが、本文の版は v1.5 です。
 4. [`docs/ai-companion-design-rationale-v1.3.md`](docs/ai-companion-design-rationale-v1.3.md) — 設計判断の背景とトレードオフです。要件定義書の付録Aにも収録され、付録の正本はこの文書です。
 
 | 文書 | ファイル名の版 | 本文の版 |
 |---|---:|---:|
 | 要件定義書 | v1.3 | v1.3 |
 | 基本設計書 | v1.0 | v1.0 |
-| 詳細設計書 | v1.0 | v1.1 |
+| 詳細設計書 | v1.0 | v1.5 |
 | Design Rationale | v1.3 | v1.3 |
 
 ## 引き継ぎ時の注意

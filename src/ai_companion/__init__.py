@@ -1,3 +1,3 @@
-"""ai-companion：Codex / Claude Code のログを取り込む短命 CLI（P1：取込まで）。"""
+"""ai-companion：Codex / Claude Code のログ取込と会話由来の知識管理を行う短命 CLI。"""
 
 __version__ = "0.11.0"
