@@ -2,7 +2,7 @@
 
 ## 結論
 
-現行実装から「実用に意味があり、非 project 由来」と言える標準入力・生成主体の組は確認できない。`tests/fixtures/` はリポジトリ内のテスト資産であり、実行時の生成主体や固定公開仕様に結び付いていない。review/provider の `fake` もテスト専用で、`none` は生成せず、外部 provider は未実装（`src/ai_companion/review/provider.py`）。一方で、生成者不明の `candidate_text` を通常候補として扱う経路は存在する（`src/ai_companion/review/skill_patch.py`、`src/ai_companion/store/review_jobs.py`）。よって生産用 global positive は実装可能と判定できず、現行の隔離を維持する。
+現行実装から「実用に意味があり、非 project 由来」と言える標準入力・生成主体の組は確認できない。`tests/memory/fixtures/` はリポジトリ内のテスト資産であり、実行時の生成主体や固定公開仕様に結び付いていない。review/provider の `fake` もテスト専用で、`none` は生成せず、外部 provider は未実装（`src/cos_memory/review/provider.py`）。一方で、生成者不明の `candidate_text` を通常候補として扱う経路は存在する（`src/cos_memory/review/skill_patch.py`、`src/cos_memory/store/review_jobs.py`）。よって生産用 global positive は実装可能と判定できず、現行の隔離を維持する。
 
 ## 根拠と境界
 
@@ -28,7 +28,7 @@
 
 ## 失効・再処理・migration
 
-現行provenanceは knowledge version にdigestとevidence kindを記録するだけで、evidenceの有効状態から依存知識を失効させる関係・伝播処理は確認できない。`revoke`/`exclude`等は知識側の操作で、根拠の失効検知ではない。migration基盤（`src/ai_companion/store/migrate.py`）はあるが、単一digestの既存行から検査命題・仕様版・複数根拠・独立性を復元できない。
+現行provenanceは knowledge version にdigestとevidence kindを記録するだけで、evidenceの有効状態から依存知識を失効させる関係・伝播処理は確認できない。`revoke`/`exclude`等は知識側の操作で、根拠の失効検知ではない。migration基盤（`src/cos_memory/store/migrate.py`）はあるが、単一digestの既存行から検査命題・仕様版・複数根拠・独立性を復元できない。
 
 将来migrationを行う場合の安全規則：旧global行を自動的に適格扱いしない（隔離/現状非配布を維持）、新しいevidence relationとimmutableな検査仕様版/locator/判定状態を導入、失効は同一transactionで依存候補と公開版を非配布化し、再処理は失効状態を継承して勝手に復活させない。適用済みmigrationの再実行、既存DBと新規DB、途中失敗rollback、旧行の非昇格、根拠失効後の公開・配布遮断と再処理後も遮断を合成fixture＋一時DBで検証する必要がある。migrationと失効伝播をここでは実装・試験していない。
 

@@ -5,11 +5,11 @@
 - 重さ：normal
 - Manager：Claude Code（Opus 5.5）
 - Implementer / Reviewer（別の担当）：Manager（執筆済み）/ aidd_reviewer 指摘の修正は aidd_dev_mid
-- 関連する仕様 / 依存するチケット：`docs/ai-companion-detailed-design-v1.0.md` と上位3文書 依存：AIDD-001〜003
+- 関連する仕様 / 依存するチケット：`docs/memory/detailed-design-v1.0.md` と上位3文書 依存：AIDD-001〜003
 - 目的 / 現状と期待する動作：詳細設計 v1.0 は Manager が執筆し未レビュー 上位文書の修正後に矛盾がないことを確認する
 - 非対象：上位文書の修正 実装
 - 引き継ぎ（AIDD-001〜003 のレビューより）：詳細設計 §15 に OD-08 がない（basic:547）・OD-03 の文言差 / 詳細設計 冒頭の「正本」の用語を設計根拠:4 と整合 / §13.2 の AT-13「P1〜P4」の表記を上位（P1 収集・P4 全体）と整合 / AIDD-005 の結果（.aidd/research/p0-findings.md）を §3・§7.2・§15 へ反映
-- 変更可のファイル / 変更禁止のファイル：変更可：`docs/ai-companion-detailed-design-v1.0.md`（修正担当のみ）/ 変更禁止：上位3文書
+- 変更可のファイル / 変更禁止のファイル：変更可：`docs/memory/detailed-design-v1.0.md`（修正担当のみ）/ 変更禁止：上位3文書
 - 受け入れ条件：
   - 上位文書の「確定方針」を変えていない
   - BLOCKER・MAJOR が0件（修正は最大2周）

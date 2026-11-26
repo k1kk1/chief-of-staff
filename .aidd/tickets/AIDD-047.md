@@ -9,7 +9,7 @@
 - 目的：モデルに渡す要約にオーナーの発話と最終報告を入れる
 - 現状（実 DB の要約47件）：目的が空31件・訂正が空44件・失敗と学びは全件空 参照番号が平均約2,400字で作業内容は約860字 Orca 経由の Claude の発話は保存0件
 - 非対象：安全境界・モデル品質・知識の質の評価・Codex の新形式・Pi のログ・失敗の種類の記録・既存 DB の学習待ちの移行
-- 変更可のファイル / 変更禁止のファイル：変更可 `scripts/fixtures/evaluate_triage.py`・`src/ai_companion/adapters/`・`src/ai_companion/compress/`・`src/ai_companion/store/digests.py`・`src/ai_companion/learn.py`・`src/ai_companion/review/rules/`・関連テスト / 変更禁止 その他
+- 変更可のファイル / 変更禁止のファイル：変更可 `tests/memory/fixture_tools/evaluate_triage.py`・`src/cos_memory/adapters/`・`src/cos_memory/compress/`・`src/cos_memory/store/digests.py`・`src/cos_memory/learn.py`・`src/cos_memory/review/rules/`・関連テスト / 変更禁止 その他
 - 受け入れ条件：
   - Orca 経由（`promptSource` が sdk で origin なし）の Claude の発話が `user_message` として取り込まれる
   - `learn` がモデルに渡す入力に 発話・最終報告・操作・失敗件数が入り 参照番号と常に空の欄は入らない（参照番号は DB に残す）

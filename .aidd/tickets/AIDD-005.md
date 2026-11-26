@@ -5,7 +5,7 @@
 - 重さ：normal
 - Manager：Claude Code（Opus 5.5）
 - Implementer / Reviewer（別の担当）：aidd_dev_mid / aidd_reviewer
-- 関連する仕様 / 依存するチケット：`docs/ai-companion-detailed-design-v1.0.md` §3・§15 / `docs/ai-companion-basic-design-v1.0.md` §10.1
+- 関連する仕様 / 依存するチケット：`docs/memory/detailed-design-v1.0.md` §3・§15 / `docs/memory/basic-design-v1.0.md` §10.1
 - 目的 / 現状と期待する動作：詳細設計 §15 の OD-02・OD-03・DD-03・DD-04 を実機で確認し 匿名化サンプルの方針を決める
 - 非対象：実装 実ログの本文の複製
 - 変更可のファイル / 変更禁止のファイル：変更可：`.aidd/research/p0-findings.md`（新規）/ 変更禁止：`docs/` の上位3文書

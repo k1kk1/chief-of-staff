@@ -5,17 +5,17 @@
 - 重さ：normal
 - Manager：Claude Code（Opus 5.5）
 - Implementer / Reviewer（別の担当）：aidd_dev_mid / aidd_reviewer
-- 関連する仕様 / 依存するチケット：`docs/ai-companion-detailed-design-v1.0.md` §4〜§8.1・§11〜§14（秘匿化 §8.1 と replay §7.4 は P1 の範囲 補足規則は §7.5） 依存：AIDD-004・AIDD-005
+- 関連する仕様 / 依存するチケット：`docs/memory/detailed-design-v1.0.md` §4〜§8.1・§11〜§14（秘匿化 §8.1 と replay §7.4 は P1 の範囲 補足規則は §7.5） 依存：AIDD-004・AIDD-005
 - 目的 / 現状と期待する動作：詳細設計 §14 の順で 2種類のログを取り込み status で件数が見える CLI を作る
-- 引き継ぎ（AIDD-005 より）：許可リスト（キー名・列挙値・組込みツール名・親キー）を P1 の資材として `tests/fixtures/` 生成器と共に保全（R2-02）/ 検証器は生成プレースホルダ族を除外し `file://` 検査を PATH 系キーに限る（R2-04）
+- 引き継ぎ（AIDD-005 より）：許可リスト（キー名・列挙値・組込みツール名・親キー）を P1 の資材として `tests/memory/fixtures/` 生成器と共に保全（R2-02）/ 検証器は生成プレースホルダ族を除外し `file://` 検査を PATH 系キーに限る（R2-04）
 - 非対象：圧縮・レビュー・知識管理・配布（P2 以降）
-- 変更可のファイル / 変更禁止のファイル：変更可：`pyproject.toml` `scripts/check.sh` `scripts/fixtures/`（変換器と検証器） `src/ai_companion/` `tests/` / 変更禁止：`docs/`
+- 変更可のファイル / 変更禁止のファイル：変更可：`pyproject.toml` `./check.sh` `tests/memory/fixture_tools/`（変換器と検証器） `src/cos_memory/` `tests/` / 変更禁止：`docs/`
 - 受け入れ条件：
   - AT-01〜05 の P1 部分が通る
   - AT-12 の取込部分（無変更で LLM 呼出なし）が通る
-  - `./scripts/check.sh` が成功
+  - `./check.sh` が成功
 - 分割しない理由（受け入れ条件が3つを超える場合だけ）：なし
-- 検証コマンド / 想定する結果 / 証拠の保存先：`./scripts/check.sh` / 終了コード 0 / 返却に結果を記載
+- 検証コマンド / 想定する結果 / 証拠の保存先：`./check.sh` / 終了コード 0 / 返却に結果を記載
 - ユーザー承認が必要な判断 / 既存の承認：なし / 2026-11-19 修正プランの着手を承認
 
 ## 段階
@@ -31,8 +31,8 @@
 
 ## 作業・検証の結果
 
-- 実装：`pyproject.toml` `scripts/check.sh` `scripts/fixtures/`（許可リスト・変換器・検証器） `src/ai_companion/`（init・discover・ingest・replay・status・run・hint 秘匿化 Codex/Claude Code アダプタ） `tests/`（18 モジュール 合成 fixture のみ）
-- 統合確認：`./scripts/check.sh` 終了コード 0 392 件成功（Manager が再実行）
+- 実装：`pyproject.toml` `./check.sh` `tests/memory/fixture_tools/`（許可リスト・変換器・検証器） `src/cos_memory/`（init・discover・ingest・replay・status・run・hint 秘匿化 Codex/Claude Code アダプタ） `tests/`（18 モジュール 合成 fixture のみ）
+- 統合確認：`./check.sh` 終了コード 0 392 件成功（Manager が再実行）
 - 動作確認：一時の `AI_COMPANION_HOME` で `init`・`status` が終了コード 0
 - バージョン：`__version__ = "0.1.0"`
 - 受け入れ条件：AT-01〜05 の P1 部分・AT-12 の取込部分・check.sh 成功を満たす（レビューで試験の実効性を確認）

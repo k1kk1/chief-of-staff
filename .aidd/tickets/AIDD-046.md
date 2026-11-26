@@ -9,7 +9,7 @@
 - 目的：手動で知識を登録し 手動と自動の区別をデータとして持つ
 - 現状：登録コマンドがない 由来は `approvals.actor` からの推測だけ
 - 非対象：安全境界・モデル品質・知識の質の評価・global・Skill の手動追加・編集
-- 変更可のファイル / 変更禁止のファイル：変更可 `src/ai_companion/store/`・`src/ai_companion/cli.py`・`src/ai_companion/session_start.py`・`src/ai_companion/distribute.py`・`README.md`・関連テスト / 変更禁止 その他
+- 変更可のファイル / 変更禁止のファイル：変更可 `src/cos_memory/store/`・`src/cos_memory/cli.py`・`src/cos_memory/session_start.py`・`src/cos_memory/distribute.py`・`README.md`・関連テスト / 変更禁止 その他
 - 受け入れ条件：
   - `knowledge add "<文>" [--project ID] [--by 作成者] [--note 根拠]` で公開され 次の `start codex` に含まれ `knowledge revoke` で取り消せる（300文字まで 秘匿化の対象は拒否）
   - 由来を新しい表 `knowledge_origins`（知識 ID・版・`manual` / `auto`・作成者・根拠・日時）に保存し 手動・自動・巻戻しのすべての版に記録する schema 7 への移行で既存の知識は `auto`

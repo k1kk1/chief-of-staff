@@ -1,20 +1,20 @@
 # Chief of Staff
 
-このリポジトリには、作業の委任・返却確認を行う **COS オーケストレーター** と、記憶を蓄積・還流する **COS Memory** がある。前者の開発は [`COS-001`](.cos-dev/COS-001.md) の1件にまとめ、後者の製品開発は [`.aidd/tickets/`](.aidd/README.md) で管理する。**COS マネージャーセッション**は後者の開発を進める親セッションであり、COS オーケストレーターとは別。
+このリポジトリには、作業の委任・返却確認を行う **COS オーケストレーター** と、記憶を蓄積・還流する **COS Memory** がある。前者の開発は [`COS-001`](.aidd/tickets/COS-001.md) の1件にまとめ、後者の製品開発は [`.aidd/tickets/`](.aidd/README.md) で管理する。**COS マネージャーセッション**は後者の開発を進める親セッションであり、COS オーケストレーターとは別。
 
-開発規則の入口：COS Memory の開発では、`aidd-setup` がこのリポジトリに導入した [`AGENTS.md`](AGENTS.md) を親 Manager・作業担当が読む。キットの原本ではなく、このプロジェクトの固有ルールを含むファイルが正本。COS オーケストレーターの開発は [`.hermes.md`](.hermes.md) と [`COS-001`](.cos-dev/COS-001.md)、利用時は [`.cos/AGENTS.md`](.cos/AGENTS.md) に従う。同じ対象の開発時と利用時のルールを分けている。[初期セットアップ](docs/management/cos-orchestrator-setup.md)はエージェントごとの読込入口を案内する。
+開発規則の入口：COS Memory の開発では、`aidd-setup` がこのリポジトリに導入した [`AGENTS.md`](AGENTS.md) を親 Manager・作業担当が読む。キットの原本ではなく、このプロジェクトの固有ルールを含むファイルが正本。COS オーケストレーターの開発は [`.hermes.md`](.hermes.md) と [`COS-001`](.aidd/tickets/COS-001.md)、利用時は [`.cos/AGENTS.md`](.cos/AGENTS.md) に従う。同じ対象の開発時と利用時のルールを分けている。[初期セットアップ](docs/orchestrator/cos-orchestrator-setup.md)はエージェントごとの読込入口を案内する。
 
 Codex / Claude Code の開発ログを取り込み、会話から知識を作成・利用する短命 CLI です。製品・システム仕様は `docs/` の Markdown を参照してください。
 
-Python モジュール名と CLI コマンドの `ai_companion` / `ai-companion`、既定の保存先 `~/.ai-companion/` は既存環境との互換性のため維持します。
+COS Memory の Python パッケージは `cos_memory`（CLI コマンドは `cos-memory`）、COS オーケストレーターは `cos_orchestrator` です。既定の保存先 `~/.ai-companion/` と環境変数 `AI_COMPANION_HOME` は既存環境との互換性のため維持します。
 
 ## 実行方法
 
 Python 3.11 以上が必要です。標準ライブラリだけで動作します。リポジトリのルートで、次のコマンドを実行します。
 
 ```sh
-PYTHONPATH=src python3 -m ai_companion --help
-PYTHONPATH=src python3 -m ai_companion init
+PYTHONPATH=src python3 -m cos_memory --help
+PYTHONPATH=src python3 -m cos_memory init
 ```
 
 `init` は既定で `~/.ai-companion/` に DB・設定ファイル・秘匿化キーを作成します。生成された `config.toml` を開き、取り込みを許可するプロジェクトの `[[projects]]` のコメントを外して、`id` と `paths` を実際のプロジェクトに合わせます。許可する project が未設定の間は `discover` と `ingest` は実行できません。
@@ -29,11 +29,11 @@ scope = "project"
 設定後、ログの発見と増分取込を実行します。`run` は両方を順に実行します。
 
 ```sh
-PYTHONPATH=src python3 -m ai_companion discover
-PYTHONPATH=src python3 -m ai_companion ingest
+PYTHONPATH=src python3 -m cos_memory discover
+PYTHONPATH=src python3 -m cos_memory ingest
 # または
-PYTHONPATH=src python3 -m ai_companion run
-PYTHONPATH=src python3 -m ai_companion status
+PYTHONPATH=src python3 -m cos_memory run
+PYTHONPATH=src python3 -m cos_memory status
 ```
 
 ## learn（会話から知識を作る）
@@ -66,15 +66,15 @@ review = "openai/gpt-6-luna"   # 空なら実行役の既定
 ```
 
 ```sh
-PYTHONPATH=src python3 -m ai_companion learn --limit 5
-PYTHONPATH=src python3 -m ai_companion knowledge list   # 公開中の知識と由来の digest
+PYTHONPATH=src python3 -m cos_memory learn --limit 5
+PYTHONPATH=src python3 -m cos_memory knowledge list   # 公開中の知識と由来の digest
 ```
 
 応答時間・トークン・件数は `audit_metrics`（`learn` と `learn_run`）に記録します。Pi 1.6.0 の自動再試行は設定ファイルでしか止められず、`learn` はユーザー設定を書き換えないため止めていません（既知の問題）。
 
 ## はじめての利用
 
-`ai_companion` は `PYTHONPATH=src python3 -m ai_companion` の略です。
+`cos_memory` は `PYTHONPATH=src python3 -m cos_memory` の略です。
 
 1. `init`：`~/.ai-companion/` に DB・`config.toml`・`redact.key` を作る。
 2. `config.toml` を編集する：`[[projects]]` の `id` と `paths` を実際の project に合わせ、`[review]` に `provider = "pi"` を書く（上の設定例）。
@@ -84,14 +84,14 @@ PYTHONPATH=src python3 -m ai_companion knowledge list   # 公開中の知識と�
 6. 誤りがあれば `knowledge revoke <id> --reason <理由>` で取り消す。
 
 ```sh
-ai_companion start codex                         # cwd が config の paths 内にある project の知識を渡す
-ai_companion start codex --project my-project -- --model gpt-x   # -- の後ろは codex へそのまま渡す
-ai_companion start codex --print                 # 渡す内容を表示するだけ（起動しない）
-ai_companion knowledge add "文" [--project ID] [--by 作成者] [--note 根拠]   # 手動で知識を公開（300文字まで 秘匿化の対象は拒否）
-ai_companion knowledge list [--origin manual|auto]   # 手動 / 自動を表示し 絞り込める
+cos_memory start codex                         # cwd が config の paths 内にある project の知識を渡す
+cos_memory start codex --project my-project -- --model gpt-x   # -- の後ろは codex へそのまま渡す
+cos_memory start codex --print                 # 渡す内容を表示するだけ（起動しない）
+cos_memory knowledge add "文" [--project ID] [--by 作成者] [--note 根拠]   # 手動で知識を公開（300文字まで 秘匿化の対象は拒否）
+cos_memory knowledge list [--origin manual|auto]   # 手動 / 自動を表示し 絞り込める
 # 自動の知識にモデルが添えた不確かな点は「  未確認: ...」として最大3点・各150文字で list と start codex に出る
-ai_companion knowledge revoke <id> --reason "もう当てはまらない"   # 手動の知識にも効く
-ai_companion backup [--output PATH]              # DB のコピー（既定は ~/.ai-companion/backups/ 権限 0600 上書きしない）
+cos_memory knowledge revoke <id> --reason "もう当てはまらない"   # 手動の知識にも効く
+cos_memory backup [--output PATH]              # DB のコピー（既定は ~/.ai-companion/backups/ 権限 0600 上書きしない）
 ```
 
 - `start codex` は `codex -c developer_instructions=...` で渡す。利用者の設定・`AGENTS.md`・`CLAUDE.md`・`~/.codex` は書き換えない。知識が 0 件なら何も渡さずに起動する。
@@ -101,8 +101,8 @@ ai_companion backup [--output PATH]              # DB のコピー（既定は ~
 ### Claude Code に自動で渡す（SessionStart フック）
 
 ```sh
-ai_companion hook install claude [--project-dir PATH]     # <project>/.claude/settings.local.json へ追加（既定は cwd 許可 project の中だけ）
-ai_companion hook uninstall claude [--project-dir PATH]   # 自分のフックだけを外す
+cos_memory hook install claude [--project-dir PATH]     # <project>/.claude/settings.local.json へ追加（既定は cwd 許可 project の中だけ）
+cos_memory hook uninstall claude [--project-dir PATH]   # 自分のフックだけを外す
 ```
 
 - 入れたあとは Claude Code を普段どおり起動するだけで、`startup` / `clear` / `compact` のたびにその project の公開中の知識（新しい順・最大9,000文字）が文脈に加わる。`resume` は保存済みの文脈が再生されるので対象外。
@@ -113,9 +113,9 @@ ai_companion hook uninstall claude [--project-dir PATH]   # 自分のフック�
 ### 毎朝の自動 learn（macOS の launchd）
 
 ```sh
-ai_companion schedule install [--hour 7 --minute 0 --limit 10]   # 毎朝 7:00 に learn を10件まで（再実行しても1つだけ）
-ai_companion schedule status                                      # 登録の有無・時刻・前回の learn の結果
-ai_companion schedule uninstall                                   # 自分の LaunchAgent だけを外す
+cos_memory schedule install [--hour 7 --minute 0 --limit 10]   # 毎朝 7:00 に learn を10件まで（再実行しても1つだけ）
+cos_memory schedule status                                      # 登録の有無・時刻・前回の learn の結果
+cos_memory schedule uninstall                                   # 自分の LaunchAgent だけを外す
 ```
 
 - 登録には許可 project・`review.provider`（none / fake 以外）・実行役のコマンドの PATH が要る。足りなければ設定エラーで何も登録しない。
@@ -123,14 +123,14 @@ ai_companion schedule uninstall                                   # 自分の La
 - Mac が眠っている間は動かず、復帰後に動く見込み（未検証）。出力は `logs/schedule.log`（本文は出ない 1MB 超で先頭を切り詰める）。
 - 自動で動く `learn` は、許可 project の会話の要約を毎回確認なしに実行役のサービスへ送る。
 
-開発用の統合確認は `./scripts/check.sh` です。
+開発用の統合確認は `./check.sh` です。
 
 ## 仕様書の参照順序
 
-1. [`docs/ai-companion-requirements-v1.3.md`](docs/ai-companion-requirements-v1.3.md) — 目的、確定方針、要件、受け入れ基準。最上位の基準です。
-2. [`docs/ai-companion-basic-design-v1.0.md`](docs/ai-companion-basic-design-v1.0.md) — コンポーネント、データ・処理・状態の基本設計です。
-3. [`docs/ai-companion-detailed-design-v1.0.md`](docs/ai-companion-detailed-design-v1.0.md) — 実装構成、CLI、データベースなどの詳細設計です。ファイル名は参照互換性のため `v1.0` のままですが、本文の版は v1.5 です。
-4. [`docs/ai-companion-design-rationale-v1.3.md`](docs/ai-companion-design-rationale-v1.3.md) — 設計判断の背景とトレードオフです。要件定義書の付録Aにも収録され、付録の正本はこの文書です。
+1. [`docs/memory/requirements-v1.3.md`](docs/memory/requirements-v1.3.md) — 目的、確定方針、要件、受け入れ基準。最上位の基準です。
+2. [`docs/memory/basic-design-v1.0.md`](docs/memory/basic-design-v1.0.md) — コンポーネント、データ・処理・状態の基本設計です。
+3. [`docs/memory/detailed-design-v1.0.md`](docs/memory/detailed-design-v1.0.md) — 実装構成、CLI、データベースなどの詳細設計です。ファイル名は参照互換性のため `v1.0` のままですが、本文の版は v1.5 です。
+4. [`docs/memory/design-rationale-v1.3.md`](docs/memory/design-rationale-v1.3.md) — 設計判断の背景とトレードオフです。要件定義書の付録Aにも収録され、付録の正本はこの文書です。
 
 | 文書 | ファイル名の版 | 本文の版 |
 |---|---:|---:|

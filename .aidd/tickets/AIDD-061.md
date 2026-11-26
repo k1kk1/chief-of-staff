@@ -9,12 +9,12 @@
 - 目的：後から変えると高くつく境界（構成・正本・責務・モデル入力）を決める
 - 現状：木の構成の文書はなし 既存の `digests` は Triage で選んだ区間だけの要約で 会話の全期間を覆わない
 - 非対象：SQL・閾値・関数・CLI の引数（062）・コードの変更
-- 変更可のファイル / 変更禁止のファイル：変更可 `docs/cos-memory-conversation-tree-basic-design.md`（新規）・`docs/ai-companion-basic-design-v1.0.md`（新規文書への参照と要件の版 v1.6 への更新だけ）・`docs/cos-memory-conversation-tree-requirements.md`（質問の回答と 060 の MINOR R1〜R3・M1 の反映だけ） / 変更禁止 その他
+- 変更可のファイル / 変更禁止のファイル：変更可 `docs/memory/conversation-tree-basic-design.md`（新規）・`docs/memory/basic-design-v1.0.md`（新規文書への参照と要件の版 v1.6 への更新だけ）・`docs/memory/conversation-tree-requirements.md`（質問の回答と 060 の MINOR R1〜R3・M1 の反映だけ） / 変更禁止 その他
 - 受け入れ条件：
   - 下の設計判断 8件が CT-BD-01〜08 として採用案・理由・退けた案つきで載る（`grep -cE '^\| CT-BD-[0-9]{2} \|'` が8）
   - CT-FR-01〜10 がすべて設計判断のどれかに対応する（文書に現れる `CT-FR-[0-9]{2}` の種類が10）
   - 構成・データの流れ・障害時の動作の3節がある（`grep -cE '^## [0-9]+\. (構成|データの流れ|障害時の動作)'` が3）
-- 検証コマンド：上の `grep` と `grep -oE 'CT-FR-[0-9]{2}' docs/cos-memory-conversation-tree-basic-design.md | sort -u | wc -l`
+- 検証コマンド：上の `grep` と `grep -oE 'CT-FR-[0-9]{2}' docs/memory/conversation-tree-basic-design.md | sort -u | wc -l`
 - ユーザー承認が必要な判断 / 既存の承認：CT-GAP-04 は A（2026-11-25 オーナー「Aでよい」）01〜03 は 060 の推奨案（同日提示 異論なし）05 は許可済み（同日「その他進めて良いです」）
 
 ## 決める設計判断
@@ -52,8 +52,8 @@ CT-GAP-01〜03 は 060 の推奨案で進める 異論があれば変更
 ## 根拠
 
 - Hermes の context engine は差し替え可能（`~/.hermes/hermes-agent` の `caafe5389a` `agent/context_engine.py` の `ContextEngine`）実際の接続は未検証
-- 取込は `agent_kind` が codex・claude_code だけ（`src/ai_companion/store/schema.sql`）原ログの位置はバイト範囲で SQLite の会話には当てはまらない
-- 知識の操作は一覧・追加・取り消しだけで検索の操作はない（`src/ai_companion/cli.py`）
+- 取込は `agent_kind` が codex・claude_code だけ（`src/cos_memory/store/schema.sql`）原ログの位置はバイト範囲で SQLite の会話には当てはまらない
+- 知識の操作は一覧・追加・取り消しだけで検索の操作はない（`src/cos_memory/cli.py`）
 - 並行する作業・矛盾・Git の競合は木では解決しない（Pi の調査）
 
 ## 段階
@@ -64,7 +64,7 @@ CT-GAP-01〜03 は 060 の推奨案で進める 異論があれば変更
 
 ## 作業・検証の結果
 
-- 成果物：`docs/cos-memory-conversation-tree-basic-design.md`（v0.1）・会話木の要件 v0.2・基本設計 v1.2（参照と版の表記だけ）
+- 成果物：`docs/memory/conversation-tree-basic-design.md`（v0.1）・会話木の要件 v0.2・基本設計 v1.2（参照と版の表記だけ）
 - 受け入れ条件：`grep` 3件を Manager と reviewer が実行（8・10・3）修正後も Manager が再実行
 - 060 の R1〜R3・M1：反映済み
 - レビュー後の修正（R1〜R3・M1・M2）は Manager が実施し再レビューで解消を確認 R4 の字句の追記だけ未レビュー

@@ -5,15 +5,15 @@
 - 重さ：normal
 - Manager：Pi 親 Manager
 - Implementer / Reviewer（別の担当）：Pi 実装 worker / 別の Pi レビュー worker
-- 関連する仕様 / 依存するチケット：`docs/cos-memory-conversation-tree-detailed-design.md` CT-DD-02〜04・07・08、CT-IMPL-06 / AIDD-065・067
+- 関連する仕様 / 依存するチケット：`docs/memory/conversation-tree-detailed-design.md` CT-DD-02〜04・07・08、CT-IMPL-06 / AIDD-065・067
 - 目的 / 現状と期待する動作：`ct sync` で取込から index 更新まで進め、`schedule run` は `learn` の後に同期する
 - 非対象：実モデル初回呼出・本番会話取込・本番DBや設定変更・スケジュール登録・push
-- 変更可のファイル / 変更禁止のファイル：変更可 `src/ai_companion/conversation/`、`src/ai_companion/cli.py`、必要な schedule 関連 `src/ai_companion/`、`tests/test_ct_e2e.py`、必要最小限の既存テスト / 禁止 `AGENTS.md`、`README.md`、`.aidd/tickets/`、COS 開発資料、本番DB・設定
+- 変更可のファイル / 変更禁止のファイル：変更可 `src/cos_memory/conversation/`、`src/cos_memory/cli.py`、必要な schedule 関連 `src/cos_memory/`、`tests/memory/test_ct_e2e.py`、必要最小限の既存テスト / 禁止 `AGENTS.md`、`README.md`、`.aidd/tickets/`、COS 開発資料、本番DB・設定
 - 受け入れ条件：
   - `ct sync` は ingest → build → view refresh → index write の順に進め、結果・終了コードを仕様どおり扱う
   - `schedule run` は `learn` 後に会話同期を呼び、既存スケジュールの振る舞いを保つ
   - 固定 Hermes 風 DB・Mock 実行役・一時 home の自動 E2E で同期から view・expand・ask まで動作する
-- 検証コマンド / 想定する結果 / 証拠の保存先：`PYTHONPATH=src python3.15 -m unittest tests.test_ct_e2e` 成功。関連 schedule の対象テストも実行し返却に記録。全件はバッチ末尾
+- 検証コマンド / 想定する結果 / 証拠の保存先：`PYTHONPATH=src python3.15 -m unittest tests.memory.test_ct_e2e` 成功。関連 schedule の対象テストも実行し返却に記録。全件はバッチ末尾
 - ユーザー承認が必要な判断 / 既存の承認：2026-11-26 オーナーが CT-IMPL-02〜06 の実装を指示。実モデル初回呼出・本番会話取込・本番設定変更・push・勝手なコミットは禁止
 
 ## 段階

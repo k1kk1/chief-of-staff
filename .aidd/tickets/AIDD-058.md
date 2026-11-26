@@ -8,7 +8,7 @@
 - 関連する仕様 / 依存するチケット：詳細設計 §7.2・§7.4
 - 目的 / 現状と期待する動作：実DBの `unknown_format` 1,928件のうち1,925件が5種（`CollabAgentToolCall` 445・`SubAgentActivity` 418・`agent_message` 414・`inter_agent_communication_metadata` 414・`FileChange` 234）で 本当に未知の形式が埋もれる → 保存せず件数だけ数える
 - 非対象：5種の本文の取込・知識への利用・Claude Code の `agent-setting`（3件）
-- 変更可のファイル / 変更禁止のファイル：変更可 `src/ai_companion/adapters/codex.py`・`tests/test_adapter_codex.py`・詳細設計 §7.2 の表 / 変更禁止 その他
+- 変更可のファイル / 変更禁止のファイル：変更可 `src/cos_memory/adapters/codex.py`・`tests/memory/test_adapter_codex.py`・詳細設計 §7.2 の表 / 変更禁止 その他
 - 受け入れ条件：
   - 5種の記録は隔離されず `ingest_stats` に件数だけ入る
   - `PARSER_VERSION` を上げない（上げると再取込で同じ範囲のイベントが二重になり `triage` の区間と job が作り直される）

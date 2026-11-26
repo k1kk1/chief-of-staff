@@ -68,7 +68,7 @@
 
 ## 6. 参照資料
 
-- docs/ai-companion-requirements-v1.3.md §7.1〜7.3、FR-39〜42、AT-15〜18
-- docs/ai-companion-basic-design-v1.0.md §1、§5〜§7
-- docs/ai-companion-design-rationale-v1.3.md DR-09〜11
-- docs/ai-companion-detailed-design-v1.0.md §1、§7〜§12、§15
+- docs/memory/requirements-v1.3.md §7.1〜7.3、FR-39〜42、AT-15〜18
+- docs/memory/basic-design-v1.0.md §1、§5〜§7
+- docs/memory/design-rationale-v1.3.md DR-09〜11
+- docs/memory/detailed-design-v1.0.md §1、§7〜§12、§15

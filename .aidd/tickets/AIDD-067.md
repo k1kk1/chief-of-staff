@@ -5,15 +5,15 @@
 - 重さ：normal
 - Manager：Pi 親 Manager
 - Implementer / Reviewer（別の担当）：Pi 実装 worker / 別の Pi レビュー worker
-- 関連する仕様 / 依存するチケット：`docs/cos-memory-conversation-tree-detailed-design.md` CT-DD-05・06・07・08、CT-IMPL-05 / AIDD-066
+- 関連する仕様 / 依存するチケット：`docs/memory/conversation-tree-detailed-design.md` CT-DD-05・06・07・08、CT-IMPL-05 / AIDD-066
 - 目的 / 現状と期待する動作：知識から会話の葉または原ログの出所へ戻り、現在の正しさの問いで知識の版・状態と作業状態を示す
 - 非対象：CT-IMPL-06、実モデル・本番会話取込・本番DBと設定・push
-- 変更可のファイル / 変更禁止のファイル：変更可 `src/ai_companion/conversation/`、`src/ai_companion/cli.py`、必要な既存知識・作業状態読取関連 `src/ai_companion/`、`tests/test_ct_route.py`、`tests/test_ct_origin.py`、必要最小限の既存テスト / 禁止 `AGENTS.md`、`README.md`、`.aidd/tickets/`、COS 開発資料、本番DB・設定
+- 変更可のファイル / 変更禁止のファイル：変更可 `src/cos_memory/conversation/`、`src/cos_memory/cli.py`、必要な既存知識・作業状態読取関連 `src/cos_memory/`、`tests/memory/test_ct_route.py`、`tests/memory/test_ct_origin.py`、必要最小限の既存テスト / 禁止 `AGENTS.md`、`README.md`、`.aidd/tickets/`、COS 開発資料、本番DB・設定
 - 受け入れ条件：
   - `ct origin` は固定の knowledge 参照から葉と原ログへ到達でき、会話木にない知識の既存の出所記録を示す
   - `ct ask` の verify は指定 ID または検索上位の知識の ID・版・状態を出し、作業状態を確認できない場合はその旨を表示する
-  - 一時 DB と Mock を使う `tests.test_ct_route`・`tests.test_ct_origin` が成功し、CLI 経路を検証する
-- 検証コマンド / 想定する結果 / 証拠の保存先：`PYTHONPATH=src python3.15 -m unittest tests.test_ct_route tests.test_ct_origin` 成功、実装担当の返却に記録。全件は会話木バッチ末尾
+  - 一時 DB と Mock を使う `tests.memory.test_ct_route`・`tests.memory.test_ct_origin` が成功し、CLI 経路を検証する
+- 検証コマンド / 想定する結果 / 証拠の保存先：`PYTHONPATH=src python3.15 -m unittest tests.memory.test_ct_route tests.memory.test_ct_origin` 成功、実装担当の返却に記録。全件は会話木バッチ末尾
 - ユーザー承認が必要な判断 / 既存の承認：2026-11-26 オーナーが CT-IMPL-02〜06 の実装を指示。実モデル初回呼出・本番会話取込・本番設定変更・push・勝手なコミットは禁止
 
 ## 段階

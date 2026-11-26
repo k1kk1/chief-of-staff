@@ -17,9 +17,9 @@ AIDD-030・024 の global 適格性判定および実際の新規セッション
 
 ## 確認結果
 
-- `tests.test_session_project`：project を cwd から確定し、異なる project の cwd へ移動しても既存 session の所属を変えないこと、project 不一致を隔離し設定修正後に解決可能なことを確認。
-- `tests.test_distribute`：project 指定での決定論的生成、他 project/global/revoked/tombstone の除外、一時 projection からの読込、訂正版への置換と revoke 後の除外を確認。
-- `tests.test_ingest_idempotent`、`tests.test_knowledge`、`tests.test_review_jobs` も同時実行し合計 60 tests 成功。
+- `tests.memory.test_session_project`：project を cwd から確定し、異なる project の cwd へ移動しても既存 session の所属を変えないこと、project 不一致を隔離し設定修正後に解決可能なことを確認。
+- `tests.memory.test_distribute`：project 指定での決定論的生成、他 project/global/revoked/tombstone の除外、一時 projection からの読込、訂正版への置換と revoke 後の除外を確認。
+- `tests.memory.test_ingest_idempotent`、`tests.memory.test_knowledge`、`tests.memory.test_review_jobs` も同時実行し合計 60 tests 成功。
 - global は `distribute.generate` が配布先として拒否し、global knowledge を project 配布物から除外する保守側の境界まで確認。実運用の適格性検査・positive 判定はない。
 - `run` コマンドの docstring では取込までで Provider を初期化しない。CLI 実行で外部通信の不存在をネットワーク監視したわけではなく、通信なしの実測証明は未実施。試験自体は外部サービスを設定せず fake/テストデータのみを使用。
 
@@ -31,8 +31,8 @@ python3 --version
 sysctl -n hw.ncpu hw.memsize
 df -h .
 /usr/bin/time -l env PYTHONPATH=src python3 -m unittest \
-  tests.test_session_project tests.test_distribute tests.test_ingest_idempotent \
-  tests.test_knowledge tests.test_review_jobs
+  tests.memory.test_session_project tests.memory.test_distribute tests.memory.test_ingest_idempotent \
+  tests.memory.test_knowledge tests.memory.test_review_jobs
 ```
 
 結果：60 tests、0.536 秒（unittest）、`time -l` の real 0.60 秒 / user 0.21 秒 / sys 0.17 秒、最大 RSS 41,697,280 bytes、peak memory footprint 27,558,368 bytes、page faults 1、swap 0、block input 0、block output 0。これらはコマンド全体の値で、CPU 使用率・アプリ単体の I/O バイト数・個別段階の時間は測定不能。

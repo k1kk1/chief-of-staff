@@ -8,7 +8,7 @@
 - 関連する仕様 / 依存するチケット：詳細設計 §10.7 / AIDD-043・048・052
 - 目的 / 現状と期待する動作：`schedule run` と `backup` は控えの前に schema を移行する Pi だけ API キーの環境変数を渡す（README の記述と不一致）
 - 非対象：作業ツリーのコードで自動実行する方式
-- 変更可のファイル：`src/ai_companion/cli.py`・`review/pi_provider.py`・関連テスト・詳細設計の該当1文
+- 変更可のファイル：`src/cos_memory/cli.py`・`review/pi_provider.py`・関連テスト・詳細設計の該当1文
 - 受け入れ条件：
   - `schedule run` と `backup` の控えは移行前の schema のまま
   - Pi の子プロセスに `*_API_KEY` と `ANTHROPIC_AUTH_TOKEN` を渡さない
@@ -29,7 +29,7 @@
 ## 作業・検証の結果
 
 - Pi の認証は OAuth を前提とする（API キーだけで使う接続先は `learn` では使えなくなる）
-- 全件661件成功（`./scripts/check.sh` 終了コード 0） 追加したテストは修正前のコードで失敗することを確認
+- 全件661件成功（`./check.sh` 終了コード 0） 追加したテストは修正前のコードで失敗することを確認
 - レビュー：BLOCKER 0件・MAJOR 0件
 - 未検証：launchd からの実行・実際の Pi
 

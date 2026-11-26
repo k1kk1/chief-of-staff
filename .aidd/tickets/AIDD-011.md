@@ -44,7 +44,7 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-20 | BACKLOG → IN_PROGRESS → IN_REVIEW | 担当サブエージェント | 調査記録を作成し対象確認を実施、独立レビュー待ち |
-| 2026-11-20 | IN_REVIEW → DONE | Manager | 独立レビューで BLOCKER・MAJOR なし、統合確認 `./scripts/check.sh` 410件成功 |
+| 2026-11-20 | IN_REVIEW → DONE | Manager | 独立レビューで BLOCKER・MAJOR なし、統合確認 `./check.sh` 410件成功 |
 
 ## 完了判定
 

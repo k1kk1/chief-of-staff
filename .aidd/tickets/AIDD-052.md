@@ -9,7 +9,7 @@
 - 目的：操作なしで毎日学習し 状況を確認・停止できる
 - 現状：`learn` は手動だけ luna の既定 effort は low（調査で low は5件中0件 medium は2件）
 - 非対象：安全境界・モデル品質・知識の質の評価・通知・macOS 以外・Mac の外への控え・実行役の自動切替
-- 変更可のファイル / 変更禁止のファイル：変更可 `src/ai_companion/cli.py`・`src/ai_companion/providers.py`・`src/ai_companion/config.py`・新規 `src/ai_companion/schedule.py`・`README.md`・関連テスト / 変更禁止 その他
+- 変更可のファイル / 変更禁止のファイル：変更可 `src/cos_memory/cli.py`・`src/cos_memory/providers.py`・`src/cos_memory/config.py`・新規 `src/cos_memory/schedule.py`・`README.md`・関連テスト / 変更禁止 その他
 - 受け入れ条件：
   - `schedule install [--hour 7 --minute 0 --limit 10]` が launchd に登録し `schedule uninstall` で外せる（再実行で1つだけ・ほかの LaunchAgent に触れない）
   - 自動実行は `learn` の前に DB の控えを作り自動の控えを新しい7個だけ残す 利用上限・予算・失敗では次回に続きから再開する

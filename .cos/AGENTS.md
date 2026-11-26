@@ -9,6 +9,6 @@
 - セッションを起動するときは、タブなどの表示名の先頭に役割を入れる（例：`COS Orchestrator | …`、`Pi Manager 2 | …`）。起動後に表示名を確かめ、役割の分からない名前のまま残さない。
 - 初期登録や作業方法の見直しには `cos-setup` スキルを使う。登録先は `~/.cos/projects/` とし、COS オーケストレーターのルールを対象プロジェクトのルールに上書きしない。
 
-`~/.cos` はこのリポジトリの `.cos/` へのシンボリックリンク。この `AGENTS.md` が利用時の唯一の編集元。Hermes の `.hermes.md` は相対リンク、Claude Code の `CLAUDE.md` は `@AGENTS.md` だけを記す。Pi と Codex はこのファイルを直接読む。初期セットアップの手順は原本リポジトリ内の `docs/management/cos-orchestrator-setup.md` を参照する。
+`~/.cos` はこのリポジトリの `.cos/` へのシンボリックリンク。この `AGENTS.md` が利用時の唯一の編集元。Hermes の `.hermes.md` は相対リンク、Claude Code の `CLAUDE.md` は `@AGENTS.md` だけを記す。Pi と Codex はこのファイルを直接読む。初期セットアップの手順は原本リポジトリ内の `docs/orchestrator/cos-orchestrator-setup.md` を参照する。
 
-このルールは COS オーケストレーターの**利用時**のものであり、同じ COS オーケストレーターの開発（`.cos-dev/COS-001.md`）や COS Memory の AIDD 開発（ルートの `AGENTS.md`）には適用しない。導入先にはそのプロジェクト自身の開発ルールを使い、このファイルをコピーしない。
+このルールは COS オーケストレーターの**利用時**のものであり、同じ COS オーケストレーターの開発（`.aidd/tickets/COS-001.md`）や COS Memory の AIDD 開発（ルートの `AGENTS.md`）には適用しない。導入先にはそのプロジェクト自身の開発ルールを使い、このファイルをコピーしない。

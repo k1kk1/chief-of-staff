@@ -9,7 +9,7 @@
 - 目的：Orca などから普段どおり起動した Claude Code に project の知識を自動で渡す
 - 現状：`start codex` だけ 普段の作業は Orca から起動した Claude Code
 - 非対象：安全境界・モデル品質・知識の質の評価・Codex のフック・`~/.claude` の変更・AGENTS.md / CLAUDE.md の書換え・`learn` の自動実行
-- 変更可のファイル / 変更禁止のファイル：変更可 `src/ai_companion/cli.py`・`src/ai_companion/session_start.py`・新規 `src/ai_companion/claude_hook.py`・`README.md`・`.gitignore`・関連テスト / 変更禁止 その他
+- 変更可のファイル / 変更禁止のファイル：変更可 `src/cos_memory/cli.py`・`src/cos_memory/session_start.py`・新規 `src/cos_memory/claude_hook.py`・`README.md`・`.gitignore`・関連テスト / 変更禁止 その他
 - 受け入れ条件：
   - `hook install claude` / `hook uninstall claude` が その project の `.claude/settings.local.json` に SessionStart フックだけを追加・削除し ほかの設定を保つ（2回実行しても1つ）
   - `hook context claude` が公開中の知識を SessionStart の JSON で出す（上限9,000文字 新しい順）

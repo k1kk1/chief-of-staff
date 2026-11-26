@@ -8,7 +8,7 @@
 - 関連する仕様 / 依存するチケット：詳細設計 §10.7 / AIDD-052
 - 目的 / 現状と期待する動作：「前回の learn」は手動の `learn` も含み（`schedule.py` の `last_learn`）開始前に失敗した自動実行（設定エラー・ロック中・控えの失敗）は現れない → 自動実行の日時と終了コードを手動と分けて表示する
 - 非対象：通知・DB の schema の変更・launchd の登録内容の変更
-- 変更可のファイル / 変更禁止のファイル：変更可 `src/ai_companion/schedule.py`・`cli.py`・`tests/test_schedule.py`・詳細設計の該当文 / 変更禁止 `README.md`・`AGENTS.md`（`main` に別セッションの未コミット差分）
+- 変更可のファイル / 変更禁止のファイル：変更可 `src/cos_memory/schedule.py`・`cli.py`・`tests/memory/test_schedule.py`・詳細設計の該当文 / 変更禁止 `README.md`・`AGENTS.md`（`main` に別セッションの未コミット差分）
 - 受け入れ条件：
   - `schedule run` の後の `schedule status` に自動実行の日時と終了コードが出る 手動の `learn` では変わらない
   - 控えの失敗（1）・設定エラー（2）・ロック中（3）で終わった `schedule run` も表示される

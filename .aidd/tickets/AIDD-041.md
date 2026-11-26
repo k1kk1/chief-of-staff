@@ -23,7 +23,7 @@
 
 ## 作業・検証の結果
 
-- `src/ai_companion/review/validate.py`：構造化応答の検証器を追加
+- `src/cos_memory/review/validate.py`：構造化応答の検証器を追加
 - `skill_patch` の必須 target ID を修正 独立再レビュー `ctx_6f6869be676a` は BLOCKER 0件・MAJOR 0件
 - 構文確認は実装担当が成功を報告 テストは未実施
 - 呼出側による DB の digest 所属照合・再秘匿化・global 隔離は必要

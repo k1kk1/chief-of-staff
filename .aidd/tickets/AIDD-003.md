@@ -5,10 +5,10 @@
 - 重さ：normal
 - Manager：Claude Code（Opus 5.5）
 - Implementer / Reviewer（別の担当）：aidd_dev_junior / aidd_reviewer
-- 関連する仕様 / 依存するチケット：`docs/ai-companion-design-rationale-v1.3.md` / `docs/ai-companion-requirements-v1.3.md` 付録A / `README.md` 依存：AIDD-002（同じファイルのため順に実施）
+- 関連する仕様 / 依存するチケット：`docs/memory/design-rationale-v1.3.md` / `docs/memory/requirements-v1.3.md` 付録A / `README.md` 依存：AIDD-002（同じファイルのため順に実施）
 - 目的 / 現状と期待する動作：DR-08〜11 が「最終的な成功定義」の後ろにあり 設計根拠ファイルに H1 がない 同じ内容が2か所にあり片方の修正でずれる
 - 非対象：DR の本文の変更
-- 変更可のファイル / 変更禁止のファイル：変更可：`docs/ai-companion-design-rationale-v1.3.md` `docs/ai-companion-requirements-v1.3.md`（付録A のみ）/ 変更禁止：その他
+- 変更可のファイル / 変更禁止のファイル：変更可：`docs/memory/design-rationale-v1.3.md` `docs/memory/requirements-v1.3.md`（付録A のみ）/ 変更禁止：その他
 - 受け入れ条件：
   - DR-08〜11 を A.2 の前へ移動（両ファイル）
   - 設計根拠ファイルに H1 を追加

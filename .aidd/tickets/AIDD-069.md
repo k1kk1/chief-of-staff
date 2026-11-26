@@ -5,16 +5,16 @@
 - 重さ：normal
 - Manager：Pi 親 Manager
 - Implementer / Reviewer：aidd_dev_mid / aidd_reviewer
-- 関連：`scripts/project_knowledge_context.py`・`scripts/project_knowledge_session.py`
+- 関連：`src/cos_memory/project_knowledge.py`・`src/cos_memory/project_knowledge.py`
 - 目的：公開中の知識が2,000字を超えても両スクリプトを利用できるようにする
 - 非対象：本番DBの変更・実モデルの呼出・他のフックや `start codex` の変更
-- 変更可：上記2スクリプト・`src/ai_companion/distribute.py`・`tests/test_project_knowledge_scripts.py`（新規可）
+- 変更可：上記2スクリプト・`src/cos_memory/distribute.py`・`tests/memory/test_project_knowledge_cli.py`（新規可）
 - 変更禁止：その他のファイルと既存 `.cos/AGENTS.md` の差分
 - 受け入れ条件：
   - 一時環境の公開知識が2,000字を超える場合に両スクリプトが失敗せず利用できることを自動テストで確認
   - 小さい入力とエラー時の既存の操作を回帰テストで確認
   - `distribute.generate` の既定の2,000字上限を維持し両スクリプトのみ明示的に選択することをテストで確認
-- 検証：`PYTHONPATH=src python3 -m unittest tests.test_project_knowledge_scripts` とバッチ末尾の `./scripts/check.sh`
+- 検証：`PYTHONPATH=src python3 -m unittest tests.memory.test_project_knowledge_cli` とバッチ末尾の `./check.sh`
 - 承認：2026-11-26 オーナーが2スクリプトの修正を承認
 
 ## 段階
@@ -30,7 +30,7 @@
 
 ## 作業・検証の結果
 
-共通処理の2,000字上限を原因として特定し修正（f9ba35f・56e411e） 対象2テスト成功 一時環境で動作確認 `./scripts/check.sh` は730件成功（ResourceWarning あり）
+共通処理の2,000字上限を原因として特定し修正（f9ba35f・56e411e） 対象2テスト成功 一時環境で動作確認 `./check.sh` は730件成功（ResourceWarning あり）
 
 ## 延期した確認
 

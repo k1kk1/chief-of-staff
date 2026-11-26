@@ -5,10 +5,10 @@
 - 重さ：normal
 - Manager：Claude Code（Opus 5.5）
 - Implementer / Reviewer（別の担当）：aidd_dev_junior / aidd_reviewer
-- 関連する仕様 / 依存するチケット：`docs/ai-companion-requirements-v1.3.md` §10 / `docs/ai-companion-basic-design-v1.0.md` §10.2 / `docs/ai-companion-detailed-design-v1.0.md` §13.2 依存なし
+- 関連する仕様 / 依存するチケット：`docs/memory/requirements-v1.3.md` §10 / `docs/memory/basic-design-v1.0.md` §10.2 / `docs/memory/detailed-design-v1.0.md` §13.2 依存なし
 - 目的 / 現状と期待する動作：要件 §10 の P2 に AT-15〜18 がなく 基本設計 §10.2 の P1 に AT-13 がない（reviewer の起動確認で MAJOR 1件）→ 3文書の割当を一致させる
 - 非対象：受け入れテストの内容（合格条件）の変更
-- 変更可のファイル / 変更禁止のファイル：変更可：`docs/ai-companion-requirements-v1.3.md`（§10 の表のみ） `docs/ai-companion-basic-design-v1.0.md`（§10.2 の表のみ）/ 変更禁止：その他の節 `docs/ai-companion-detailed-design-v1.0.md`（差異があれば報告のみ）
+- 変更可のファイル / 変更禁止のファイル：変更可：`docs/memory/requirements-v1.3.md`（§10 の表のみ） `docs/memory/basic-design-v1.0.md`（§10.2 の表のみ）/ 変更禁止：その他の節 `docs/memory/detailed-design-v1.0.md`（差異があれば報告のみ）
 - 受け入れ条件：
   - 要件 §10 の P2 に AT-15〜18 を追記
   - 基本設計 §10.2 の P1 に AT-13（収集部分）を追記

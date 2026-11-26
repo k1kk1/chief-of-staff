@@ -99,7 +99,7 @@ AIDD-054 の混入要約再作成後は学習待ち153件・公開中の知識22
 - AIDD-001〜003：設計資料の食い違いを修正
 - AIDD-004：詳細設計 v1.1
 - AIDD-005：P0 実機確認（`.aidd/research/p0-findings.md`）
-- AIDD-006：P1 雛形（`./scripts/check.sh` 392 件成功）
+- AIDD-006：P1 雛形（`./check.sh` 392 件成功）
 - AIDD-007：P1 の堅牢化（409 件成功 v0.1.1）
 - AIDD-008〜010：README・文書版表記・空 project の status（410 件成功）
 - AIDD-011：DD-09 Hermes 参考ロジックの抽象仕様を記録（独立レビュー合格、統合確認410件）
@@ -119,9 +119,22 @@ AIDD-054 の混入要約再作成後は学習待ち153件・公開中の知識22
 - 知識の取り込み（2026-11-21 オーナー決定）：承認なしで自動取り込み・利用し事後に訂正・無効化・削除 D-05「MVP で全件人間承認」は取り下げ 上位文書への反映は AIDD-020
 - 別セッション（AI-Companion・評価・Pi 導入）は 2026-11-21 に終了 作業は統合後の main の1セッションで進める worktree とブランチは残置
 - 詳細設計 §15 の m11〜m15・m17 とブラックボックス評価設計の方針同期は AIDD-020 で対応済み。m11 の運用中スキップ評価は未検証。
-- 知識・スキルの分類案は `docs/ai-companion-knowledge-organization.md` を参照し、AIDD-020・023・024で検討する。
+- 知識・スキルの分類案は `docs/memory/knowledge-organization.md` を参照し、AIDD-020・023・024で検討する。
 - P1テストの不安定性は詳細な再現情報が未記載。AIDD-021で対象・条件・再現性を確認し、再現できない場合も試行条件を記録する。
 - 性能閾値・最低標本数・信頼水準は未決。AIDD-026は初回ベースラインを事前登録し、結果を見て合格条件を後付けしない。
+
+## COS オーケストレーター
+
+**COS オーケストレーターの開発チケット AIDD のキューには入れず AIDD の進め方も適用しない（`AGENTS.md` 冒頭）状態の正本は各チケット**
+
+- 管理：オーナーと COS Orchestrator（Claude Code のチャット）
+
+| 番号 | 題名 | 状態 |
+| --- | --- | --- |
+| [COS-001](tickets/COS-001.md) | COS オーケストレーターの委任と返却を一巡する | 進行中 |
+| [COS-002](tickets/COS-002.md) | 管理役が会話木と知識DBを利用する接続要件を定義する | 完了 |
+| [COS-003](tickets/COS-003.md) | 管理役から会話木・知識DBへの接続を基本設計する | 完了 |
+| [COS-004](tickets/COS-004.md) | 管理役の会話木・知識DBの利用手順を詳細設計する | 完了 |
 
 ## 変更履歴
 
@@ -200,12 +213,12 @@ AIDD-054 の混入要約再作成後は学習待ち153件・公開中の知識22
 | 2026-11-19 | AIDD-008〜010 完了 | light バッチ実施、次は P2 準備 |
 | 2026-11-20 | AIDD-011〜016 起票 | P2 準備の依存・承認境界を明記 |
 | 2026-11-20 | AIDD-011/012 完了 | 独立レビュー BLOCKER・MAJOR なし、統合確認410件成功。次は AIDD-013〜015 |
-| 2026-11-20 | AIDD-013〜015 のレビュー・統合確認を反映 | 独立レビュー全件 MAJOR/BLOCKER なし、`./scripts/check.sh` 453件成功。013 の追加評価は未検証のため DONE にせず、015 の OD-04 境界を記録 |
+| 2026-11-20 | AIDD-013〜015 のレビュー・統合確認を反映 | 独立レビュー全件 MAJOR/BLOCKER なし、`./check.sh` 453件成功。013 の追加評価は未検証のため DONE にせず、015 の OD-04 境界を記録 |
 | 2026-11-20 | AIDD-014/015 完了、013 は IN_REVIEW 維持 | Manager 判断。014/015 は受入条件確認済み。013 の実データ等の追加評価は未検証 |
 | 2026-11-21 | AIDD-017 を READY 起票 | P2 template module を独立実装し AIDD-013 のテンプレート統合評価へ接続 |
-| 2026-11-21 | AIDD-017 完了、AIDD-013 は IN_REVIEW 維持 | AT-16・合成5例の A/B/template 評価と独立レビューを確認。`./scripts/check.sh` 462件成功。C digest の重要事実再現・token volume・実データ評価は未測定で、次は digest 実装・統合 |
+| 2026-11-21 | AIDD-017 完了、AIDD-013 は IN_REVIEW 維持 | AT-16・合成5例の A/B/template 評価と独立レビューを確認。`./check.sh` 462件成功。C digest の重要事実再現・token volume・実データ評価は未測定で、次は digest 実装・統合 |
 | 2026-11-21 | AIDD-018 READY 起票 | safe events から digest・judge job を生成する実装範囲と C 評価を切り出し、AIDD-013 の未測定項目へ接続 |
-| 2026-11-21 | AIDD-013/018 の再評価・再レビュー・統合確認を反映、両者 IN_REVIEW 維持 | 候補 digest 7/7、false skip 0/3、false candidate 0/1。独立再レビュー MAJOR/BLOCKER 0件、`./scripts/check.sh` 475件成功。Claude single_correction、segment横断、生成 mask/template view のDB保存・再読込は未測定。具体的な次の一手を記録 |
+| 2026-11-21 | AIDD-013/018 の再評価・再レビュー・統合確認を反映、両者 IN_REVIEW 維持 | 候補 digest 7/7、false skip 0/3、false candidate 0/1。独立再レビュー MAJOR/BLOCKER 0件、`./check.sh` 475件成功。Claude single_correction、segment横断、生成 mask/template view のDB保存・再読込は未測定。具体的な次の一手を記録 |
 | 2026-11-21 | AIDD-019（Pi 環境 別セッションでは AIDD-011）を起票し着手 | オーナーが Pi での自走環境づくりを指示 |
 | 2026-11-21 | AIDD-019 を WAITING_DIRECTOR へ | オーナーが Pi のログインを後回しに指示 |
 | 2026-11-21 | AIDD-019 完了 | ログイン後の実行確認がすべて成功 |
@@ -213,7 +226,7 @@ AIDD-054 の混入要約再作成後は学習待ち153件・公開中の知識22
 | 2026-11-21 | 評価ブランチで AIDD-020 を追加しAIDD-017（統合後 AIDD-029・026）のProvider依存を接続 | レビューMAJOR：実Provider接続チケットの欠落 |
 | 2026-11-21 | 3セッション（AI-Companion・Pi 導入・評価）を統合 | 番号の衝突を解消：Pi の 011→019、評価の 011〜020→020〜029。重複・衝突は各チケットの「統合メモ」 |
 | 2026-11-21 | 知識の自動取り込みを確定し D-05 を取り下げ AIDD-016 の範囲変更・022 取り下げ・028 縮小 | オーナー回答（1 はい／2 一任）|
-| 2026-11-21 | AIDD-013/018 の残り条件を評価し IN_REVIEW 維持 Q1 を起票 | `single_correction`・segment 横断・`log_templates` 保存を確認 mask view の保存先が仕様にない `./scripts/check.sh` 478件成功 レビュー BLOCKER/MAJOR 0件 |
+| 2026-11-21 | AIDD-013/018 の残り条件を評価し IN_REVIEW 維持 Q1 を起票 | `single_correction`・segment 横断・`log_templates` 保存を確認 mask view の保存先が仕様にない `./check.sh` 478件成功 レビュー BLOCKER/MAJOR 0件 |
 | 2026-11-21 | AIDD-013/018 完了 | オーナーが Q1 の提案（mask view は都度生成）を承認 |
 | 2026-11-21 | AIDD-016 完了 キューは空 | 受け入れ条件を自動取り込み方針へ書き直して執筆 独立レビュー BLOCKER/MAJOR 0件 |
 | 2026-11-21 | AIDD-020 を READY にして着手 | オーナー承認（はい）|

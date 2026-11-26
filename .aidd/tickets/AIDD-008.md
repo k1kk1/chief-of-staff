@@ -12,7 +12,7 @@
 - 受け入れ条件：
   - Python 3.11 以上での CLI 起動例が記載される
   - init 後に許可 project を設定し discover/ingest または run を使う流れが記載される
-- 検証コマンド / 想定する結果 / 証拠の保存先：`PYTHONPATH=src python3 -m ai_companion --help` / コマンド一覧表示 / 返却に記録
+- 検証コマンド / 想定する結果 / 証拠の保存先：`PYTHONPATH=src python3 -m cos_memory --help` / コマンド一覧表示 / 返却に記録
 - ユーザー承認が必要な判断 / 既存の承認：なし
 
 ## 段階
@@ -26,7 +26,7 @@
 ## 作業・検証の結果
 
 - README に CLI の初期化、許可 project の設定、実行、status の手順を追記。
-- 簡易確認：`PYTHONPATH=src python3 -m ai_companion --help` は終了コード 0 でコマンド一覧を表示 `git diff --check` は問題なし
+- 簡易確認：`PYTHONPATH=src python3 -m cos_memory --help` は終了コード 0 でコマンド一覧を表示 `git diff --check` は問題なし
 
 ## 延期した確認
 
@@ -47,4 +47,4 @@
 
 ## 完了判定
 
-独立レビューで BLOCKER・MAJOR 0件。`./scripts/check.sh` は 410 件成功。成果物は作業ツリー。実機・長時間確認は未検証。
+独立レビューで BLOCKER・MAJOR 0件。`./check.sh` は 410 件成功。成果物は作業ツリー。実機・長時間確認は未検証。

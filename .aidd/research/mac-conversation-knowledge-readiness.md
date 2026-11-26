@@ -25,7 +25,7 @@
 
 ## 実装上の境界
 
-- `ai_companion run` の説明は `discover → ingest`（取込まで）で、LLMを呼ばない。
+- `cos_memory run` の説明は `discover → ingest`（取込まで）で、LLMを呼ばない。
 - `triage` は保存済み safe events から決定的な digest と judge job を作る処理であり、知識候補を生成しない。
 - 製品設定で許される Provider は `none` / `fake` のみ。`fake` はテスト固定応答で実データの知識生成器ではない。
 - `judge-reject` は実判定器未設定時に利用不可。knowledge proposal の保存経路が存在しても、実会話から候補を作る実行可能なローカル生成器・接続がない。
@@ -40,7 +40,7 @@
 
 ## 検証記録
 
-- `PYTHONPATH=src python3 -m ai_companion --help`：成功。CLIの取込・Triage・判定コマンドを確認。
+- `PYTHONPATH=src python3 -m cos_memory --help`：成功。CLIの取込・Triage・判定コマンドを確認。
 - ローカルモデル実行コマンド／該当待受の確認：見つからず。
 - SQLiteコマンドライン：利用可能。アプリ既定DBは未作成。
 - `/usr/bin/sandbox-exec`：利用可能。ただし実データの読み込み・DB作成・生成処理は実行していない。

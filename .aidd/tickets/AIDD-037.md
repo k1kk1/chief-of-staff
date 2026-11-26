@@ -5,14 +5,14 @@
 - 重さ：normal
 - Manager：Pi
 - Implementer / Reviewer：aidd_dev_mid / aidd_reviewer（別 worker）
-- 関連する仕様 / 依存：`docs/ai-companion-requirements-v1.3.md`、AIDD-024 の project 部分
+- 関連する仕様 / 依存：`docs/memory/requirements-v1.3.md`、AIDD-024 の project 部分
 - 目的：固定合成ログから既存取込・triage・固定候補保存・配布・別プロセス読込を接続する
 - 非対象：実データ、VM、外部送信、課金、実 LLM の品質評価、global 隔離解除、実利用環境への書込
 - 変更可：`scripts/synthetic_knowledge_demo.py`、新規 `tests/test_synthetic_knowledge_demo.py`。追加が必要なら Manager に確認。既存 dirty ファイルは禁止
 - 受け入れ条件：一時領域のみで繰り返せる実行コマンドと成果物を提供する
 - 受け入れ条件：別プロセスで同一 project の公開済み知識と根拠を読め、他 project と失効済みを出さない
 - 受け入れ条件：少数の機能テスト、独立レビュー、1回の統合確認で結果を記録する
-- 検証：対象 unittest とデモ実行、バッチ末尾に `./scripts/check.sh`
+- 検証：対象 unittest とデモ実行、バッチ末尾に `./check.sh`
 - 承認：オーナーが合成データによる縦断を優先、VM・実データを保留
 
 ## 段階

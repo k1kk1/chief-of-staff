@@ -10,13 +10,13 @@ requires-python = ">=3.11"
 dependencies = []
 
 [project.scripts]
-ai-companion = "ai_companion.cli:main"
+cos-memory = "cos_memory.cli:main"
 
 [tool.setuptools.dynamic]
-version = { attr = "ai_companion.__version__" }
+version = { attr = "cos_memory.__version__" }
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-ai_companion = ["store/schema.sql", "review/rules/learn/SKILL.md"]
+cos_memory = ["store/schema.sql", "review/rules/learn/SKILL.md"]

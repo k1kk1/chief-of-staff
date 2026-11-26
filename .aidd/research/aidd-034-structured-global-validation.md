@@ -2,8 +2,8 @@
 
 ## 結論と現状
 
-- 要件 FR-20（`docs/ai-companion-requirements-v1.3.md:159-163`）は、project/global の境界、出所・根拠・機密・project 固有情報・共有適格性の検査、検査不能時の隔離、検証済み候補の無承認自動公開を要求する。
-- 詳細設計 §10.3（`docs/ai-companion-detailed-design-v1.0.md:1184-1213`）の候補は `memory | skill_new | skill_patch` と自由文であり、現行生成は project session の digest と単一 digest 参照を作る。scope は提案値であり、redaction 成功は非機密性の証明ではない。
+- 要件 FR-20（`docs/memory/requirements-v1.3.md:159-163`）は、project/global の境界、出所・根拠・機密・project 固有情報・共有適格性の検査、検査不能時の隔離、検証済み候補の無承認自動公開を要求する。
+- 詳細設計 §10.3（`docs/memory/detailed-design-v1.0.md:1184-1213`）の候補は `memory | skill_new | skill_patch` と自由文であり、現行生成は project session の digest と単一 digest 参照を作る。scope は提案値であり、redaction 成功は非機密性の証明ではない。
 - 現状は global positive を成立させる生成境界・独立根拠・候補型がない。既定の checker 欠落・例外・肯定以外は隔離し、project 限定配布を維持する。positive 成功をテストで仮装しない。
 
 ## 狭い候補型の提案（未実装）
@@ -16,7 +16,7 @@
 
 提案経路：project session の観測 → safe event/digest の範囲参照 → 固定 allowlist に基づく型付き extractor（LLM や自己申告 scope を根拠化しない）→ 根拠束と候補を一体保存 → 決定的 validator → 全条件成立時だけ global 自動公開。未実装のためここにある段階を既存機能として扱わない。
 
-候補には型/版/固定値、claim、根拠集合を持たせる。根拠レコードには digest_id、project_id、session_id、source/event locator、観測日時、extractor/schema version、root/source identity を記録する。DB には候補の `type` 拡張または専用 table、根拠を複数行で関連付ける table、判定結果・理由・validator version、失効/矛盾状態を追加する migration が必要。現在 `knowledge_proposals` は既存3種の CHECK、evidence_json は digest 1件中心、`provenance` は `(knowledge_id, version, digest_id, evidence_kind)` のみ（`src/ai_companion/store/schema.sql:153-166,229-235`）。schema migration は `src/ai_companion/store/migrate.py` の既存方式に沿うが version・具体DDLは未決で、ここでは適用しない。
+候補には型/版/固定値、claim、根拠集合を持たせる。根拠レコードには digest_id、project_id、session_id、source/event locator、観測日時、extractor/schema version、root/source identity を記録する。DB には候補の `type` 拡張または専用 table、根拠を複数行で関連付ける table、判定結果・理由・validator version、失効/矛盾状態を追加する migration が必要。現在 `knowledge_proposals` は既存3種の CHECK、evidence_json は digest 1件中心、`provenance` は `(knowledge_id, version, digest_id, evidence_kind)` のみ（`src/cos_memory/store/schema.sql:153-166,229-235`）。schema migration は `src/cos_memory/store/migrate.py` の既存方式に沿うが version・具体DDLは未決で、ここでは適用しない。
 
 境界はローカル extractor が作る型付きの出力と、通常レビュー候補の自由文を区別する。project scope 自己申告、`redactor.redact_text` が hit 0 を返したこと、LLM の「一般的」という説明、同一 digest の重複は positive 条件にならない。DB は通常の書込主体から耐改ざんを保証しないため、DB 書込権限者による改変検知を必要条件にするかは脅威モデルで別途決める。FR-20 が明記する出所・根拠追跡は必須にする。
 
@@ -28,14 +28,14 @@
 
 ## 現行の実現範囲と依存
 
-- `src/ai_companion/store/knowledge.py:27-84` は再秘匿化、digest が存在すること、scope と digest project の整合を検証し、global checker が未注入/例外/True 以外なら quarantine。checker は任意注入なので、肯定ロジック自体は実装されていない。
-- `src/ai_companion/store/review_jobs.py:112-138,224-231` は skill patch の evidence_refs が入力 digest 一件のみとし、finish_review_job は publish に checker を渡さない。
-- `src/ai_companion/distribute.py:10-33` は対象 project の published 知識のみ抽出し global を除外。knowledge の revoke/exclude/tombstone 等は `src/ai_companion/store/knowledge.py:140-176` にあり、根拠sourceの失効・矛盾伝播はない。
+- `src/cos_memory/store/knowledge.py:27-84` は再秘匿化、digest が存在すること、scope と digest project の整合を検証し、global checker が未注入/例外/True 以外なら quarantine。checker は任意注入なので、肯定ロジック自体は実装されていない。
+- `src/cos_memory/store/review_jobs.py:112-138,224-231` は skill patch の evidence_refs が入力 digest 一件のみとし、finish_review_job は publish に checker を渡さない。
+- `src/cos_memory/distribute.py:10-33` は対象 project の published 知識のみ抽出し global を除外。knowledge の revoke/exclude/tombstone 等は `src/cos_memory/store/knowledge.py:140-176` にあり、根拠sourceの失効・矛盾伝播はない。
 - AIDD-030 は安全な候補検証・自動公開の中心だが global 実判定器が未実装で BLOCKED。AIDD-024 は030に依存し現状 project 配布のみ。AIDD-033 は030/024経路の一連確認に依存し、global positive・配布は未確認。
 
 ## 合成 fixture による検証計画
 
-現行で実行可能な回帰テスト（`tests/test_global_quarantine_regression.py`）は一時 SQLite、合成 project/session/digest/candidate のみを使う。
+現行で実行可能な回帰テスト（`tests/memory/test_global_quarantine_regression.py`）は一時 SQLite、合成 project/session/digest/candidate のみを使う。
 
 1. clean-looking な global 自由文も checker 欠落で quarantine、knowledge/provenance/approval が生成されない。
 2. checker の False・例外で quarantine。quarantine 済み候補の再呼び出しで checker True を渡しても公開されない。

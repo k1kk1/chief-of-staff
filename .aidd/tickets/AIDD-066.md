@@ -5,15 +5,15 @@
 - 重さ：normal
 - Manager：Pi 親 Manager
 - Implementer / Reviewer（別の担当）：Pi 実装 worker / 別の Pi レビュー worker
-- 関連する仕様 / 依存するチケット：`docs/cos-memory-conversation-tree-detailed-design.md` CT-DD-05・06・07・08、CT-IMPL-04 / AIDD-063・065
+- 関連する仕様 / 依存するチケット：`docs/memory/conversation-tree-detailed-design.md` CT-DD-05・06・07・08、CT-IMPL-04 / AIDD-063・065
 - 目的 / 現状と期待する動作：問いを会話木と知識へ振り分け、片方が空ならもう片方も検索する
 - 非対象：CT-IMPL-05 の出所・verify 詳細、CT-IMPL-06、実モデル・本番会話取込・本番DBと設定・push
-- 変更可のファイル / 変更禁止のファイル：変更可 `src/ai_companion/conversation/`、`src/ai_companion/cli.py`、必要な知識検索関連 `src/ai_companion/`、`tests/test_ct_route.py`、`tests/test_ct_search.py`、必要最小限の既存テスト / 禁止 `AGENTS.md`、`README.md`、`.aidd/tickets/`、COS 開発資料、本番DB・設定
+- 変更可のファイル / 変更禁止のファイル：変更可 `src/cos_memory/conversation/`、`src/cos_memory/cli.py`、必要な知識検索関連 `src/cos_memory/`、`tests/memory/test_ct_route.py`、`tests/memory/test_ct_search.py`、必要最小限の既存テスト / 禁止 `AGENTS.md`、`README.md`、`.aidd/tickets/`、COS 開発資料、本番DB・設定
 - 受け入れ条件：
   - `ct search` と `knowledge search` が設計の語抽出・順位・project と公開状態の規則に従い、一時 DB の結果を表示する
   - `ct ask` が規則 v1 に従い tree・knowledge・verify を判定し、判定と検索側を出力する
   - tree・knowledge の検索結果が空なら反対側を探し、両方空なら終了コード0で結果なしを表示する。verify は両方探す
-- 検証コマンド / 想定する結果 / 証拠の保存先：`PYTHONPATH=src python3.15 -m unittest tests.test_ct_route tests.test_ct_search` 成功、実装担当の返却に記録。全件は会話木バッチ末尾
+- 検証コマンド / 想定する結果 / 証拠の保存先：`PYTHONPATH=src python3.15 -m unittest tests.memory.test_ct_route tests.memory.test_ct_search` 成功、実装担当の返却に記録。全件は会話木バッチ末尾
 - ユーザー承認が必要な判断 / 既存の承認：2026-11-26 オーナーが CT-IMPL-02〜06 の実装を指示。実モデル初回呼出・本番会話取込・本番設定変更・push・勝手なコミットは禁止
 
 ## 段階

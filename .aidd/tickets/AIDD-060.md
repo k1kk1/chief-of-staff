@@ -9,12 +9,12 @@
 - 目的：OptChat の会話木と知識DBを組み合わせる方針を 実装に先立つ要件にする
 - 現状：方針は Hermes との会話（2026-11-25 15:36〜16:19）で合意 要件の文書はなし
 - 非対象：構成・データ形式の決定（061）・閾値と CLI の決定（062）・コードの変更・`~/.cos` 側のルールの変更（COS-001）
-- 変更可のファイル / 変更禁止のファイル：変更可 `docs/cos-memory-conversation-tree-requirements.md`（新規）・`docs/ai-companion-requirements-v1.3.md`（新規文書への参照と §1.3・NFR-01 の扱いだけ） / 変更禁止 その他（`README.md`・`AGENTS.md`・`.hermes.md`・`docs/management/` は別セッションの未コミット差分あり）
+- 変更可のファイル / 変更禁止のファイル：変更可 `docs/memory/conversation-tree-requirements.md`（新規）・`docs/memory/requirements-v1.3.md`（新規文書への参照と §1.3・NFR-01 の扱いだけ） / 変更禁止 その他（`README.md`・`AGENTS.md`・`.hermes.md`・`docs/orchestrator/` は別セッションの未コミット差分あり）
 - 受け入れ条件：
   - 下の要件 10件が CT-FR-01〜10 として受け入れ基準つきで載る（`grep -cE '^\| CT-FR-[0-9]{2} \|'` が10）
   - 10件すべてに「確定方針」「推奨案」「要検証」のどれか1つが付く（`grep -cE '^\| CT-FR-[0-9]{2} \| (確定方針|推奨案|要検証) \|'` が10）
   - 下の食い違い 5件が CT-GAP-01〜05 として扱いの案つきで載る（`grep -cE '^\| CT-GAP-[0-9]{2} \|'` が5）
-- 検証コマンド：上の `grep` を `docs/cos-memory-conversation-tree-requirements.md` に実行
+- 検証コマンド：上の `grep` を `docs/memory/conversation-tree-requirements.md` に実行
 - ユーザー承認が必要な判断 / 既存の承認：起票は 2026-11-25 オーナー「要件定義、基本設計、詳細設計に分解して、チケットを作成してください」 使い分けは同日「その使い分けでやりましょう」 着手は同日「その他進めて良いです」 push・実装は未承認
 
 ## 要件に含める項目
@@ -62,7 +62,7 @@
 
 ## 作業・検証の結果
 
-- 成果物：`docs/cos-memory-conversation-tree-requirements.md`（v0.1）・要件 v1.6（参照と注記だけ）
+- 成果物：`docs/memory/conversation-tree-requirements.md`（v0.1）・要件 v1.6（参照と注記だけ）
 - 受け入れ条件：`grep` 3件を Manager と reviewer が実行（10・10・5）
 - 執筆担当の返却は `grep` の実行を報告したがツールの記録は Read・Write だけ Manager の再実行を証拠とする
 - 同期：基本設計・詳細設計の「要件 v1.5」の表記は 061・062 で v1.6 へ更新 README の版は 059

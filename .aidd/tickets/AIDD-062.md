@@ -9,12 +9,12 @@
 - 目的：データ形式・アルゴリズム・CLI・テストを決め 実装チケットを利用者の操作で切り出す
 - 現状：詳細設計なし
 - 非対象：コードの変更・実装チケットの起票（この文書のレビュー後に1件ずつ）・モデル品質の評価
-- 変更可のファイル / 変更禁止のファイル：変更可 `docs/cos-memory-conversation-tree-requirements.md`（CT-GAP-03 の状態だけ）・`docs/cos-memory-conversation-tree-detailed-design.md`（新規）・`docs/ai-companion-detailed-design-v1.0.md`（新規文書への参照と要件の版 v1.6 への更新だけ） / 変更禁止 その他
+- 変更可のファイル / 変更禁止のファイル：変更可 `docs/memory/conversation-tree-requirements.md`（CT-GAP-03 の状態だけ）・`docs/memory/conversation-tree-detailed-design.md`（新規）・`docs/memory/detailed-design-v1.0.md`（新規文書への参照と要件の版 v1.6 への更新だけ） / 変更禁止 その他
 - 受け入れ条件：
   - 下の節 8件が CT-DD-01〜08 の見出しで載る（`grep -cE '^## CT-DD-[0-9]{2}'` が8）
   - CT-BD-01〜08 がすべて参照される（`grep -oE 'CT-BD-[0-9]{2}' … | sort -u | wc -l` が8）
   - 実装の順序の各項目に 利用者の操作・確認コマンド・入力元の CT-FR が載る（`grep -cE '^\| CT-IMPL-[0-9]{2} \|'` が3以上で 全行に `CT-FR-` がある）
-- 検証コマンド：上の `grep` を `docs/cos-memory-conversation-tree-detailed-design.md` に実行
+- 検証コマンド：上の `grep` を `docs/memory/conversation-tree-detailed-design.md` に実行
 - ユーザー承認が必要な判断 / 既存の承認：schema の更新・実モデルでの要約・Hermes の設定変更は実装時に承認が必要
 
 ## 書く節
@@ -55,7 +55,7 @@
 
 ## 作業・検証の結果
 
-- 成果物：`docs/cos-memory-conversation-tree-detailed-design.md`（v0.1）・詳細設計 v1.5（参照と要件の版の表記だけ）・会話木の要件（CT-GAP-03 の状態）
+- 成果物：`docs/memory/conversation-tree-detailed-design.md`（v0.1）・詳細設計 v1.5（参照と要件の版の表記だけ）・会話木の要件（CT-GAP-03 の状態）
 - 受け入れ条件：`grep` 4件を Manager が実行（8・8・6・0）
 - 縮約の式：Manager が2進カウンタの push と3,000ステップ照合 最後の発言 3,000・終端の次 241・始端 241 が一致
 - 未検証：書き込み中の Hermes の DB の読み取り・採用規則と委任の識別・要約の費用・Hermes への接続

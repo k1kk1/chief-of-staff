@@ -5,15 +5,15 @@
 - 重さ：normal
 - Manager：Hermes 親 Manager
 - Implementer / Reviewer（別の担当）：Pi 作業セッション / 別の Pi レビューセッション
-- 関連する仕様 / 依存するチケット：`docs/cos-memory-conversation-tree-detailed-design.md` CT-DD-03・CT-DD-08、CT-IMPL-02 / AIDD-063
+- 関連する仕様 / 依存するチケット：`docs/memory/conversation-tree-detailed-design.md` CT-DD-03・CT-DD-08、CT-IMPL-02 / AIDD-063
 - 目的 / 現状と期待する動作：取込後の長い葉は未要約のままで親も未完成 → `ct build` で必要な要約と連結を進め 日次上限・利用上限の後も次回継続できる
 - 非対象：CT-IMPL-03〜06、実モデル初回呼出、本番DBへの取込、設定変更、push
-- 変更可のファイル / 変更禁止のファイル：変更可 `src/ai_companion/conversation/`、`src/ai_companion/cli.py`、`src/ai_companion/config.py`、`src/ai_companion/learn.py`、`tests/test_ct_*.py`、必要最小限の `tests/test_learn.py`、`src/ai_companion/__init__.py` / 変更禁止 `README.md`、`AGENTS.md`、COS オーケストレーター関連の未コミット資料、本番DBと本番設定
+- 変更可のファイル / 変更禁止のファイル：変更可 `src/cos_memory/conversation/`、`src/cos_memory/cli.py`、`src/cos_memory/config.py`、`src/cos_memory/learn.py`、`tests/memory/test_ct_*.py`、必要最小限の `tests/memory/test_learn.py`、`src/cos_memory/__init__.py` / 変更禁止 `README.md`、`AGENTS.md`、COS オーケストレーター関連の未コミット資料、本番DBと本番設定
 - 受け入れ条件：
   - 短い葉と512バイト以下の親はモデルなしで生成し 長い葉と親はMock実行役で512バイト以下の1行に要約できる
   - `ct build --dry-run` は書込み・モデル呼出なしで見積もりを表示し 通常実行は上限・利用上限で停止しても未処理を保持し 次回に続けられる
   - `learn` と会話要約は日次トークン予算を共有し 利用上限は失敗回数に含めず 失敗・再試行の状態が記録される
-- 検証コマンド / 想定する結果 / 証拠の保存先：`PYTHONPATH=src python3.15 -m unittest tests.test_ct_tree tests.test_ct_budget` が成功（RED→GREEN の証拠は返却に記載）。全件 `./scripts/check.sh` はバッチ後段
+- 検証コマンド / 想定する結果 / 証拠の保存先：`PYTHONPATH=src python3.15 -m unittest tests.memory.test_ct_tree tests.memory.test_ct_budget` が成功（RED→GREEN の証拠は返却に記載）。全件 `./check.sh` はバッチ後段
 - ユーザー承認が必要な判断 / 既存の承認：2026-11-26 「1を完了してください」で CT-IMPL-02〜06 の実装を指示。実モデル初回実行・本番DB取込・本番設定変更・push はこの指示に含めない
 
 ## 段階

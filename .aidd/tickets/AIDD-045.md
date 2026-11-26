@@ -9,7 +9,7 @@
 - 目的：Pi の失敗の理由を表示し 利用上限では job を消費せずに止まる
 - 現状：初回の `learn` が `PiError` で失敗 理由が表示も保存もされない 合成入力の再現では ChatGPT の Subscription Sharing の利用上限（初回の失敗も同じ原因と推定）
 - 非対象：安全境界・モデル品質の評価・モデルの自動切替・API キー
-- 変更可のファイル / 変更禁止のファイル：変更可 `src/ai_companion/review/pi_provider.py`・`src/ai_companion/learn.py`・`src/ai_companion/cli.py`・`src/ai_companion/store/review_jobs.py`・`README.md`・関連テスト / 変更禁止 その他
+- 変更可のファイル / 変更禁止のファイル：変更可 `src/cos_memory/review/pi_provider.py`・`src/cos_memory/learn.py`・`src/cos_memory/cli.py`・`src/cos_memory/store/review_jobs.py`・`README.md`・関連テスト / 変更禁止 その他
 - 受け入れ条件：
   - `learn` の表示に失敗の理由（種別ごとの件数）が出る 応答本文・入力本文は出さない
   - 利用上限では その job を試行回数を増やさず queued に戻し 次の job を呼ばずに終了し 上限の解除後に再実行できる
@@ -28,7 +28,7 @@
 ## 作業・検証の結果
 
 - 実装：種別ごとの例外 失敗件数の表示 利用上限での job の復帰と停止（0.3.1）
-- テスト：対象71件成功 全件 `./scripts/check.sh` 673件成功（2件 skip）
+- テスト：対象71件成功 全件 `./check.sh` 673件成功（2件 skip）
 - レビュー：BLOCKER 0件・MAJOR 0件・MINOR 2件（実害なし）
 - 未検証：修正後の実際の Pi（上限の解除後に `learn --limit 1` で確認）
 

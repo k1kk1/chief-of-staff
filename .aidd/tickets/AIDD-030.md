@@ -8,12 +8,12 @@
 - 関連する仕様 / 依存するチケット：AIDD-023 の再計画、要件 §4.4・詳細設計 §§9〜10、AIDD-020
 - 目的：global を含む知識の安全な自動反映と、データを消さない事後不採用を実装する。
 - 非対象：実 Provider 接続・外部送信、AI 判定の起動（AIDD-031）、配布経路（AIDD-024）、物理消去。
-- 変更可：`src/ai_companion/store/`、`src/ai_companion/curator.py`、`src/ai_companion/orchestrator.py`、関連 `tests/`、直接 SQL 手順の関連文書、本チケット。その他は事前相談。
+- 変更可：`src/cos_memory/store/`、`src/cos_memory/curator.py`、`src/cos_memory/review/pipeline.py`、関連 `tests/`、直接 SQL 手順の関連文書、本チケット。その他は事前相談。
 - 受け入れ条件：
   - global を含む候補を公開前に仕様どおり検証し、安全に検証できたものを事前人間承認なしで自動反映する。検証不能は隔離し、project 分離・秘匿保護を維持する。
   - 人が直接 SQL で不採用にでき、不採用データ・根拠・履歴は保持され、再処理で復活しない。必要な整合性と監査・projection 更新を保つ手順を示す。
   - 既存設計の approval ID 基準の projection revision、原子的更新、既存 DB migration を維持し、対象テストで確認する。
-- 確認：対象 `unittest`、独立レビュー、バッチ末尾に `./scripts/check.sh`。証拠は本チケット。
+- 確認：対象 `unittest`、独立レビュー、バッチ末尾に `./check.sh`。証拠は本チケット。
 - 承認：自動反映と不採用データの保持・直接テーブル編集はオーナー決定済み。外部送信・物理消去は承認なし。
 
 ## 段階
@@ -29,7 +29,7 @@
 
 ## 作業・検証の結果
 
-検証器の注入境界、検証不能時の隔離、不採用記録・再公開阻止、approval ID 基準 revision、schema v5、直接 SQL 手順を実装。部分差分の独立再レビューは BLOCKER・MAJOR 0件。`./scripts/check.sh` は schema 版のテスト修正前に491件中1件失敗、修正後491件成功（テスト修正は未レビュー）。実運用の global 適格性判定器は未実装で、global 自動公開は未達。解除条件：実判定器の選定・実装と安全性確認。
+検証器の注入境界、検証不能時の隔離、不採用記録・再公開阻止、approval ID 基準 revision、schema v5、直接 SQL 手順を実装。部分差分の独立再レビューは BLOCKER・MAJOR 0件。`./check.sh` は schema 版のテスト修正前に491件中1件失敗、修正後491件成功（テスト修正は未レビュー）。実運用の global 適格性判定器は未実装で、global 自動公開は未達。解除条件：実判定器の選定・実装と安全性確認。
 
 ## 延期した確認
 

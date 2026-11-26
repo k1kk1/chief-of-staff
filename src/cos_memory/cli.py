@@ -1,0 +1,1214 @@
+"""コマンドの引数解析と振り分け（詳細設計 §11）。python3 -m cos_memory <command>
+
+各コマンドの説明と利用方法は --help を参照。
+終了コード：0 成功（処理対象なしを含む）/ 1 想定外のエラー / 2 設定の誤り / 3 他のプロセスがロック中 / 4 予算超過
+run は discover → ingest を実行し、LLM を呼ばない（Provider を初期化しない）。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import secrets
+import sys
+import traceback
+from pathlib import Path
+from typing import Callable
+
+from . import __version__
+from .config import CONFIG_TEMPLATE, ConfigError, Paths, load_config, resolve_paths, validate_home
+from .diagnostics import UnknownProject, collect_status, render_status, write_run_log
+from .ingest import IngestReport, eligible_sources, run_ingest
+from .store.digests import triage_events
+from .normalize.redact import Redactor, load_key
+from .providers import PROVIDER_NAMES as PROVIDER_CHOICES, resolve_selection
+from .replay import SourceNotFound, reingest_stale, replay_source
+from .util import clean_str, truncate_chars
+from .store.db import LockBusy, WriterLock, append_hint, connect
+from .store.migrate import SCHEMA_VERSION, SchemaError, current_version, ensure_schema
+from .trigger.reconcile import discover
+
+EXIT_OK, EXIT_ERROR, EXIT_CONFIG, EXIT_LOCKED, EXIT_BUDGET = 0, 1, 2, 3, 4
+
+KEY_BYTES = 32
+HERDR_PREFIXES = ("workspace", "worktree", "tab", "pane", "layout")
+
+
+# --- 共通の準備 -----------------------------------------------------------------------------------
+
+def _positive_int(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"整数でない: {text!r}") from None
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"1 以上でなければならない: {value}")
+    return value
+
+
+def _require_home(paths: Paths) -> None:
+    validate_home(paths.home)
+
+
+class BackupError(Exception):
+    """移行前の控えを作れない（移行しない 終了コード 1）。"""
+
+
+def _backup_before_migration(paths: Paths, conn) -> Path:
+    """移行の前に backups/companion-<日時>.sqlite3 を作る（backups が無ければ 0700 で作る 同じ名前があっても上書きしない）。"""
+    import time
+    try:
+        if not paths.backups.exists():
+            paths.backups.mkdir(mode=0o700)
+            os.chmod(paths.backups, 0o700)
+        stamp = time.strftime("companion-%Y%m%dT%H%M%SZ", time.gmtime())
+        dest = paths.backups / f"{stamp}.sqlite3"
+        n = 0
+        while dest.exists() or dest.is_symlink():
+            n += 1
+            dest = paths.backups / f"{stamp}-{n}.sqlite3"
+        _write_backup(conn, dest)
+    except Exception as exc:  # noqa: BLE001 控えが無ければ移行しない
+        raise BackupError(type(exc).__name__) from None
+    return dest
+
+
+def _ensure_schema_with_backup(paths: Paths, conn):
+    """古い版（初期化済み）なら移行の前に控えを作ってから ensure_schema。未初期化・移行済みでは作らない。呼び出し側が WriterLock を持つこと。"""
+    version = current_version(conn)
+    if version is not None and version < SCHEMA_VERSION:
+        _backup_before_migration(paths, conn)
+    return ensure_schema(conn)
+
+
+def _open_db(paths: Paths, *, query_only: bool = False):
+    if not paths.db.exists():
+        raise ConfigError("DB が無い（先に init を実行する）")
+    conn = connect(paths.db, query_only=query_only, create=False)
+    try:
+        if query_only:
+            version = current_version(conn)
+            if version is None:
+                raise ConfigError("DB が初期化されていない（先に init を実行する）")
+            if version < SCHEMA_VERSION:
+                # 古い版は読む前に移行する（ロックを取り 読み書きで開いて移行し 読み取り専用で開き直す）。
+                conn.close()
+                with WriterLock(paths.lock):
+                    migrating = connect(paths.db, create=False)
+                    try:
+                        _ensure_schema_with_backup(paths, migrating)
+                    finally:
+                        migrating.close()
+                conn = connect(paths.db, query_only=True, create=False)
+        else:
+            _ensure_schema_with_backup(paths, conn)    # 書き込み系は呼び出し側が WriterLock を持つ
+    except BaseException:
+        conn.close()
+        raise
+    return conn
+
+
+def _open_db_as_is(paths: Paths):
+    """移行せずに読み取り専用で開く（控えを移行の前に取るため）。"""
+    if not paths.db.exists():
+        raise ConfigError("DB が無い（先に init を実行する）")
+    return connect(paths.db, query_only=True, create=False)
+
+
+def _redactor(paths: Paths) -> Redactor:
+    try:
+        return Redactor(load_key(paths.redact_key))
+    except FileNotFoundError:
+        raise ConfigError("redact.key が無い（先に init を実行する）") from None
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from None
+
+
+def _fields(report: object, names: tuple[str, ...]) -> dict:
+    return {name: getattr(report, name) for name in names}
+
+
+def _print_kv(label: str, fields: dict) -> None:
+    print(f"{label}: " + " ".join(f"{k}={v}" for k, v in fields.items()))
+
+
+DISCOVER_FIELDS = ("found", "new", "resolved", "unresolved", "no_id", "reverted", "missing", "restored", "herdr")
+
+
+def _ingest_fields(report: IngestReport) -> dict:
+    return {
+        "sources": len(report.sources),
+        "events": report.total("events"),
+        "quarantined": report.total("quarantined"),
+        "not_stored": report.total("stats"),
+        "bytes": report.total("bytes"),
+        "stale": report.count_status("stale"),
+        "missing": report.count_status("missing"),
+        "no_progress": report.count_status("no_progress"),
+        "errors": report.errors,
+    }
+
+
+REPLAY_FIELDS = (
+    "quarantine_checked", "quarantine_resolved", "sources_resolved", "generations_reingested",
+    "generations_skipped", "events_added",
+)
+
+
+# --- init ----------------------------------------------------------------------------------------------
+
+def cmd_init(args: argparse.Namespace) -> int:
+    paths = resolve_paths()
+    state: dict[str, str] = {}
+    existed_home = paths.home.exists()
+    validate_home(paths.home, create=True)
+    if not existed_home:
+        state["home"] = "created"
+    for sub in (paths.logs, paths.projection, paths.backups):
+        if not sub.exists():
+            sub.mkdir(mode=0o700)
+            os.chmod(sub, 0o700)
+        info = sub.lstat()
+        if not sub.is_dir() or sub.is_symlink() or (hasattr(os, "getuid") and info.st_uid != os.getuid()) or info.st_mode & 0o077:
+            raise ConfigError(f"専用ディレクトリは user-owned mode 0700 が必要: {sub.name}")
+
+    with WriterLock(paths.lock):
+        if paths.config.exists():
+            state["config"] = "kept"
+        else:  # 既存の設定は上書きしない
+            fd = os.open(paths.config, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(CONFIG_TEMPLATE)
+            state["config"] = "created"
+        cfg = load_config(paths.config, require_projects=False)
+
+        state["redact_key"] = _ensure_key(paths)
+
+        existed = paths.db.exists()
+        conn = connect(paths.db)
+        try:
+            version, action = _ensure_schema_with_backup(paths, conn)
+        finally:
+            conn.close()
+        state["db"] = "kept" if existed and action == "current" else ("migrated" if action == "migrated" else "created")
+        state["schema_version"] = str(version)
+
+    print("init: " + " ".join(f"{k}={v}" for k, v in state.items()) + f" projects={len(cfg.projects)}")
+    print("許可 project: " + (", ".join(f"{p.id}={list(p.paths)}" for p in cfg.projects) if cfg.projects else
+                           "なし（config.toml の [[projects]] を編集するまで discover・ingest は拒否される）"))
+    print("ログ root: " + ", ".join(f"{s.agent_kind}={s.root}" for s in cfg.sources if s.enabled))
+    print("次の手順：config.toml の [[projects]] を確認し discover → ingest（または run）を実行する")
+    write_run_log(paths, cfg.timezone, "init", state, EXIT_OK)
+    return EXIT_OK
+
+
+def _ensure_key(paths: Paths) -> str:
+    """redact.key（乱数 32 バイト 権限 0600）を作る。既にあれば作り直さない（過去のタグと照合できなくなるため）。"""
+    if paths.redact_key.exists():
+        mode = paths.redact_key.stat().st_mode & 0o777
+        if mode & 0o077:
+            os.chmod(paths.redact_key, 0o600)
+        try:
+            load_key(paths.redact_key)
+        except ValueError as exc:  # 短すぎる鍵は作り直さず 利用者に知らせる（過去のタグと照合できなくなるため）
+            raise ConfigError(f"{exc}（redact.key を確認する）") from None
+        return "kept"
+    fd = os.open(paths.redact_key, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(secrets.token_bytes(KEY_BYTES))
+    return "created"
+
+
+# --- discover・ingest・run・replay ---------------------------------------------------------------------------
+
+def cmd_discover(args: argparse.Namespace) -> int:
+    paths = resolve_paths()
+    _require_home(paths)
+    cfg = load_config(paths.config)
+    with WriterLock(paths.lock):
+        conn = _open_db(paths)
+        try:
+            report = discover(conn, cfg)
+        finally:
+            conn.close()
+    fields = _fields(report, DISCOVER_FIELDS)
+    _print_kv("discover", fields)
+    code = EXIT_ERROR if report.errors else EXIT_OK
+    write_run_log(paths, cfg.timezone, "discover", fields, code)
+    return code
+
+
+def cmd_ingest(args: argparse.Namespace) -> int:
+    paths = resolve_paths()
+    _require_home(paths)
+    cfg = load_config(paths.config)
+    redactor = _redactor(paths)
+    with WriterLock(paths.lock):
+        conn = _open_db(paths)
+        try:
+            if args.source and not eligible_sources(conn, cfg, args.source):
+                raise ConfigError(f"取込の対象に無いソース: {args.source}")
+            report = run_ingest(conn, cfg, redactor, source_id=args.source, max_bytes=args.max_bytes)
+        finally:
+            conn.close()
+    fields = _ingest_fields(report)
+    _print_kv("ingest", fields)
+    code = EXIT_ERROR if report.errors else EXIT_OK
+    write_run_log(paths, cfg.timezone, "ingest", fields, code)
+    return code
+
+
+def cmd_ct_ingest(args: argparse.Namespace) -> int:
+    from .conversation import hdb
+    from .conversation.ingest import run_ct_ingest
+    paths = resolve_paths()
+    _require_home(paths)
+    cfg = load_config(paths.config, require_projects=False)
+    redactor = _redactor(paths)
+    with WriterLock(paths.lock):
+        conn = _open_db(paths)     # 何も取り込まないときも 最初のコマンドなら控えの後に移行する
+        try:
+            if not cfg.conversation.hermes_db:
+                print("ct ingest: [conversation].hermes_db が未設定のため何も取り込まない")
+                return EXIT_OK
+            if not Path(cfg.conversation.hermes_db).is_file():
+                print("ct ingest: 設定した入力 DB が無いため何も取り込まない")
+                return EXIT_OK
+            try:
+                report = run_ct_ingest(conn, cfg, redactor, full=args.full)
+            except hdb.SourceUnavailable as exc:
+                print(f"ct ingest: 入力 DB を開けないため今回は取り込まない（次回に再試行）: {exc}")
+                return EXIT_OK
+            except hdb.SourceFormatError as exc:
+                print(f"ct ingest: 入力 DB の形式が想定と違う: {exc}", file=sys.stderr)
+                return EXIT_ERROR
+        finally:
+            conn.close()
+    _print_kv("ct ingest", report.fields())
+    return EXIT_OK
+
+
+def cmd_ct_build(args: argparse.Namespace) -> int:
+    from .conversation.build import build_tree
+    from .review.provider import make_provider
+    paths=resolve_paths(); _require_home(paths)
+    cfg=load_config(paths.config, require_projects=False)
+    provider_name=getattr(args, 'provider', None) or cfg.review.provider
+    provider=make_provider(provider_name, model=getattr(args,'model',None), effort=getattr(args,'effort',None),
+                           purpose='conversation_summary') if not args.dry_run and provider_name != 'none' else None
+    lock = WriterLock(paths.lock)
+    if args.dry_run:
+        # Never invoke _open_db here: its schema migration path may back up/write the DB.
+        conn = _open_db_as_is(paths)
+    else:
+        lock.__enter__()
+        conn = _open_db(paths)
+    try:
+        result=build_tree(conn, provider, line_limit=cfg.conversation.line_max_bytes, limit=args.limit,
+                          daily_budget=cfg.review.daily_token_budget, timezone_name=cfg.timezone, dry_run=args.dry_run,
+                          hermes_db=cfg.conversation.hermes_db, redactor=_redactor(paths),
+                          max_input_tokens=cfg.review.review_max_input_tokens, retry_failed=args.retry_failed,
+                          origin=(provider_name, getattr(provider, 'last_model', None) or getattr(provider, 'model', None), getattr(provider, 'effort', None)) if provider else None)
+    finally:
+        conn.close()
+        if not args.dry_run:
+            lock.__exit__(None, None, None)
+    _print_kv('ct build', {'calls':result.calls,'built':result.built,'dry_run':args.dry_run,'budget':result.budget_exhausted,'usage_limit':result.usage_limit,'failures':result.failures,'failure_kinds':result.failure_kinds})
+    return EXIT_ERROR if result.stopped_after_errors else EXIT_BUDGET if result.budget_exhausted or result.usage_limit else EXIT_OK
+
+
+def cmd_ct_view(args: argparse.Namespace) -> int:
+    from .conversation.view import refresh_view, latest_view
+    paths=resolve_paths(); _require_home(paths)
+    if args.refresh:
+        with WriterLock(paths.lock):
+            conn=_open_db(paths)
+            try:
+                _, warning=refresh_view(conn)
+                if warning: print('警告: 親が未生成のため上限を超過した view を保存')
+            finally: conn.close()
+    conn=_open_db(paths,query_only=True)
+    try:
+        view=latest_view(conn)
+        if view is None: raise ConfigError('保存済み view がありません（ct view --refresh を実行）')
+        if getattr(args, "summary", False):
+            print(f"ct view: entries={len(view['entries'])}")
+        else:
+            print(view['body'])
+    finally: conn.close()
+    return EXIT_OK
+
+
+def cmd_ct_sync(args: argparse.Namespace) -> int:
+    """取込・木の生成・view・index を順に更新する。"""
+    print("ct sync: ingest")
+    code = cmd_ct_ingest(argparse.Namespace(full=False))
+    if code != EXIT_OK:
+        return code
+    print("ct sync: build")
+    build_code = cmd_ct_build(argparse.Namespace(
+        dry_run=False, retry_failed=False, limit=args.limit, provider=None, model=None, effort=None))
+    # 予算超過時も取り込み済みデータの view と index は更新する。
+    if build_code not in (EXIT_OK, EXIT_BUDGET):
+        return build_code
+    print("ct sync: view")
+    view_code = cmd_ct_view(argparse.Namespace(refresh=True, summary=True))
+    if view_code != EXIT_OK:
+        return view_code
+    print("ct sync: index")
+    index_code = cmd_ct_index(argparse.Namespace(write=True))
+    if index_code != EXIT_OK:
+        return index_code
+    return build_code
+
+
+def cmd_ct_index(args: argparse.Namespace) -> int:
+    from .conversation.index import render_index, write_index
+    paths=resolve_paths(); _require_home(paths)
+    conn=_open_db(paths,query_only=not args.write)
+    try: text=render_index(conn)
+    finally: conn.close()
+    if args.write: write_index(paths.home/'conversation'/'index.md',text)
+    else: print(text,end='')
+    return EXIT_OK
+
+
+def cmd_ct_expand(args: argparse.Namespace) -> int:
+    from .conversation.expand import run_expand
+    paths = resolve_paths()
+    _require_home(paths)
+    cfg = load_config(paths.config, require_projects=False)
+    redactor = _redactor(paths)
+    conn = _open_db(paths, query_only=True)
+    try:
+        run_expand(conn, cfg, redactor, args.id, args.size, project=getattr(args, 'project', None))
+    finally:
+        conn.close()
+    return EXIT_OK
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    """discover → （parser_version が異なる世代の再取込）→ ingest。P1 は取込まで 提供元（Provider）は初期化しない。"""
+    paths = resolve_paths()
+    _require_home(paths)
+    cfg = load_config(paths.config)
+    redactor = _redactor(paths)
+    with WriterLock(paths.lock):
+        conn = _open_db(paths)
+        try:
+            found = discover(conn, cfg)
+            reingest = reingest_stale(conn, cfg, redactor)
+            ingested = run_ingest(conn, cfg, redactor)
+        finally:
+            conn.close()
+    discover_fields = _fields(found, DISCOVER_FIELDS)
+    ingest_fields = _ingest_fields(ingested)
+    _print_kv("discover", discover_fields)
+    if reingest.generations_reingested or reingest.generations_skipped:
+        _print_kv("reingest", _fields(reingest, ("generations_reingested", "generations_skipped", "events_added")))
+    _print_kv("ingest", ingest_fields)
+    code = EXIT_ERROR if (found.errors or ingested.errors) else EXIT_OK
+    write_run_log(paths, cfg.timezone, "run", {**discover_fields, **ingest_fields,
+                                                "reingested": reingest.generations_reingested}, code)
+    return code
+
+
+def cmd_triage(args: argparse.Namespace) -> int:
+    """Safe persisted events → deterministic digest and judge queue; never calls a provider."""
+    paths = resolve_paths()
+    _require_home(paths)
+    cfg = load_config(paths.config)
+    with WriterLock(paths.lock):
+        conn = _open_db(paths)
+        try:
+            report = triage_events(conn, cfg.projects)
+        finally:
+            conn.close()
+    _print_kv("triage", report)
+    write_run_log(paths, cfg.timezone, "triage", report, EXIT_OK)
+    return EXIT_OK
+
+
+def cmd_learn(args: argparse.Namespace) -> int:
+    """discover → ingest → triage → Provider（Pi）→ 検証 → 公開。provider が none なら Provider は作らない。"""
+    from .learn import run_learn
+    from .review.provider import make_provider
+    paths = resolve_paths()
+    _require_home(paths)
+    cfg = load_config(paths.config)
+    redactor = _redactor(paths)
+    chosen = getattr(args, "provider", None)
+    provider_name = chosen or cfg.review.provider
+    if provider_name == "fake":
+        raise ConfigError("learn は fake に対応しない（fake は試験用）")
+    same = not chosen or chosen == cfg.review.provider      # 設定の model / effort は同じ実行役のときだけ使う
+    model = getattr(args, "model", None) or (cfg.review.model("review") if same else "") or None
+    effort = getattr(args, "effort", None) or (cfg.review.effort if same else "") or None
+    if provider_name != "none":
+        try:
+            model, effort = resolve_selection(provider_name, model, effort)
+        except ValueError as exc:
+            raise ConfigError(str(exc)) from None
+    with WriterLock(paths.lock):
+        conn = _open_db(paths)
+        try:
+            found = discover(conn, cfg)
+            reingest_stale(conn, cfg, redactor)
+            ingested = run_ingest(conn, cfg, redactor)
+            triaged = triage_events(conn, cfg.projects)
+        finally:
+            conn.close()
+        _print_kv("ingest", _ingest_fields(ingested))
+        _print_kv("triage", triaged)
+        code = EXIT_ERROR if (found.errors or ingested.errors) else EXIT_OK
+        if provider_name == "none":
+            print("learn: review.provider = none のため実行役は起動しない")
+            fields: dict = {"provider": "none"}
+        else:
+            try:
+                provider = make_provider(provider_name, model=model, effort=effort)
+            except ValueError as exc:
+                raise ConfigError(str(exc)) from None
+            report = run_learn(paths.db, cfg, provider, redactor, limit=args.limit)
+            fields = {"published": report.published, "no_learn": report.no_learn, "failed": report.failed,
+                      "duplicate": report.duplicate, "processed": report.processed, "tokens": report.input_tokens + report.output_tokens,
+                      "elapsed_ms": report.elapsed_ms, "stopped": report.stopped,
+                      "provider": provider.name, "model": provider.model, "effort": provider.effort or "-"}
+            if report.failures:
+                print("learn: 失敗の種別 " + " ".join(f"{k}={v}" for k, v in sorted(report.failures.items())))
+            if report.stopped == "usage_limit":
+                print(f"learn: {provider.name} の利用上限に達したため停止 この job は失敗に数えない"
+                      " 上限の解除後に learn を再実行すると続きから再開する")
+                code = EXIT_BUDGET
+            if report.stopped == "provider_error":
+                print(f"learn: {provider.name} の失敗が続いたため停止 失敗した job は隔離せず 間隔を空けて再試行する")
+                code = EXIT_ERROR
+            if report.stopped == "budget":
+                print("learn: 日次トークン上限（review.daily_token_budget）に達したため停止")
+                code = EXIT_BUDGET
+    _print_kv("learn", fields)
+    write_run_log(paths, cfg.timezone, "learn", fields, code)
+    return code
+
+
+def _search_print_knowledge(rows):
+    for _, row, matched in rows:
+        text = " ".join(str(row["text"]).split())
+        print(f"{row['kind']} {row['id']} v{row['version']} scope={row['scope']} matched={','.join(matched)}")
+        print(f"  {text}")
+
+
+def cmd_knowledge_search(args: argparse.Namespace) -> int:
+    from .conversation.search import search_knowledge
+    paths=resolve_paths(); _require_home(paths)
+    conn=_open_db(paths, query_only=True)
+    try: rows=search_knowledge(conn,args.query,args.project,args.limit)
+    finally: conn.close()
+    _search_print_knowledge(rows)
+    print(f"knowledge search: results={len(rows)}")
+    return EXIT_OK
+
+
+def cmd_ct_origin(args: argparse.Namespace) -> int:
+    from .conversation.origin import evidence_rows, knowledge_state, origin_rows
+    paths = resolve_paths(); _require_home(paths)
+    conn = _open_db(paths, query_only=True)
+    try:
+        rows = knowledge_state(conn, args.knowledge_id, args.version)
+        if not rows:
+            print(f"knowledge {args.knowledge_id}: 見つからない")
+            return EXIT_OK
+        newest = max(int(row['version']) for row in rows)
+        for row in rows:
+            state = row['status']
+            if state == 'published' and int(row['version']) < newest: state = '新しい版あり'
+            print(f"knowledge {row['id']} v{row['version']} status={state}")
+        refs = origin_rows(conn, args.knowledge_id, args.version)
+        if refs:
+            print("会話木:")
+            for row in refs: print(f"  {row['seq']}:1 session={row['session_id']} message={row['message_uid']}")
+        else:
+            print("会話木の出所なし")
+        evidence = evidence_rows(conn, args.knowledge_id, args.version)
+        for row in evidence:
+            print(f"知識の由来: v{row['version']} origin={row['origin']} by={row['provider'] or row['author']}")
+            if row['digest_id']:
+                print(f"原ログ: digest={row['digest_id']} source={row['source_id'] or '-'} generation={row['generation'] or '-'} bytes={row['byte_start'] or 0}:{row['byte_end'] or 0}")
+        if not evidence: print("知識の由来記録なし")
+    finally: conn.close()
+    return EXIT_OK
+
+
+def cmd_ct_search(args: argparse.Namespace) -> int:
+    from .conversation.search import search_tree
+    paths=resolve_paths(); _require_home(paths)
+    conn=_open_db(paths, query_only=True)
+    try: rows=search_tree(conn,args.query,args.project,args.limit)
+    finally: conn.close()
+    for score,level,idx,line in rows: print(f"{idx * (2 ** level)}:{2 ** level} score={score} {line}")
+    print(f"ct search: results={len(rows)}")
+    return EXIT_OK
+
+
+def cmd_ct_ask(args: argparse.Namespace) -> int:
+    from .conversation.search import route, search_tree, search_knowledge
+    paths=resolve_paths(); _require_home(paths)
+    decision,cue=route(args.query)
+    conn=_open_db(paths, query_only=True)
+    verify_details=[]
+    try:
+        tree=[]; knowledge=[]
+        if decision in ('tree','verify'): tree=search_tree(conn,args.query,args.project,args.limit)
+        if decision in ('knowledge','verify'): knowledge=search_knowledge(conn,args.query,args.project,args.limit)
+        if decision == 'verify' and args.knowledge:
+            from .conversation.origin import knowledge_state
+            knowledge = [(1, row, []) for row in knowledge_state(conn, args.knowledge)]
+        if decision == 'tree' and not tree: knowledge=search_knowledge(conn,args.query,args.project,args.limit)
+        elif decision == 'knowledge' and not knowledge: tree=search_tree(conn,args.query,args.project,args.limit)
+        if decision == 'verify':
+            from .conversation.origin import knowledge_state
+            for _, row, _ in knowledge:
+                versions = knowledge_state(conn, row['id'])
+                selected = next((v for v in versions if int(v['version']) == int(row['version'])), None)
+                newest = max((int(v['version']) for v in versions), default=int(row['version']))
+                state = selected['status'] if selected else '状態不明'
+                if state == 'published' and int(row['version']) < newest: state = '新しい版あり'
+                verify_details.append((row['id'], row['version'], state))
+    finally: conn.close()
+    searched=[]
+    if decision in ('tree','verify'): searched.append('tree')
+    if decision in ('knowledge','verify'): searched.append('knowledge')
+    if decision == 'tree' and not tree: searched.append('knowledge')
+    if decision == 'knowledge' and not knowledge: searched.append('tree')
+    first_empty = not (tree if decision == 'tree' else knowledge) if decision != 'verify' else False
+    print(f"route={decision} rule=v1 cue={cue or 'なし'} searched={','.join(searched)} empty_first={str(first_empty).lower()}")
+    if decision == 'verify':
+        from .conversation.origin import read_workspace_status
+        workspace_status, workspace_error = read_workspace_status()
+        if workspace_error:
+            print(f"verify: 作業状態を確認できなかった（{workspace_error}。検索結果だけで正しさを判定しない）")
+        else:
+            print("verify: Task Workspace の実測")
+            for task_id, session_id, state, repos in workspace_status:
+                print(f"  task={task_id} session={session_id} state={state}")
+                for alias, repo_state in repos:
+                    print(f"    repo={alias} state={repo_state}")
+        if verify_details:
+            for knowledge_id, version, state in verify_details:
+                print(f"verify knowledge: {knowledge_id} v{version} status={state}")
+        elif args.knowledge:
+            print(f"verify knowledge: {args.knowledge} 見つからない")
+    if tree:
+        print('会話木:')
+        for score,level,idx,line in tree: print(f"  {idx * (2 ** level)}:{2 ** level} score={score} {line}")
+    if knowledge:
+        print('知識:'); _search_print_knowledge(knowledge)
+    if not tree and not knowledge: print('結果なし')
+    return EXIT_OK
+
+
+def cmd_knowledge_list(args: argparse.Namespace) -> int:
+    paths = resolve_paths()
+    _require_home(paths)
+    conn = _open_db(paths, query_only=True)
+    try:
+        rows = conn.execute(
+            """SELECT 'memory' AS kind, m.memory_id AS id, m.version, m.scope, m.statement AS text, p.digest_id,
+                      COALESCE(o.origin,'auto') AS origin, o.provider AS provider, o.model AS model, o.effort AS effort
+               FROM memory_entries m LEFT JOIN provenance p ON p.knowledge_id=m.memory_id AND p.version=m.version
+               LEFT JOIN knowledge_origins o ON o.knowledge_id=m.memory_id AND o.version=m.version
+               WHERE m.status='published'
+               UNION ALL
+               SELECT 'skill', s.skill_id, v.version, s.scope, s.name, p.digest_id, COALESCE(o.origin,'auto'), o.provider, o.model, o.effort
+               FROM skill_versions v JOIN skills s ON s.skill_id=v.skill_id
+               LEFT JOIN provenance p ON p.knowledge_id=v.skill_id AND p.version=v.version
+               LEFT JOIN knowledge_origins o ON o.knowledge_id=v.skill_id AND o.version=v.version
+               WHERE v.status='published'
+               ORDER BY 4, 2""").fetchall()
+        from . import session_start as ss
+        unc = ss.uncertainty_labels(conn, [(r["kind"], r["id"], r["text"]) for r in rows])
+    finally:
+        conn.close()
+    if getattr(args, "origin", None):
+        rows = [r for r in rows if r["origin"] == args.origin]
+    for row in rows:
+        text = " ".join(str(row["text"]).split())
+        label = "手動" if row["origin"] == "manual" else "自動"
+        print(f'{row["kind"]} {row["id"]} v{row["version"]} {label} scope={row["scope"]} digest={row["digest_id"] or "-"} '
+              f'by={"/".join(row[k] or "-" for k in ("provider", "model", "effort")) if row["provider"] or row["model"] or row["effort"] else "-"}')
+        print(f"  {text}")
+        for u in unc.get(row["id"], []):
+            print(f"  未確認: {u}")
+    print(f"knowledge: published={len(rows)}")
+    return EXIT_OK
+
+
+def _origin_field(value: str | None, name: str, redactor) -> str | None:
+    """由来の記録欄：空白を整え 64 文字まで 秘匿化が反応したら拒否する。"""
+    text = " ".join((value or "").split())
+    if not text:
+        return None
+    if len(text) > 64:
+        raise ValueError(f"--{name} は 64 文字までにする")
+    if redactor.redact_text(text)[1]:
+        raise ValueError(f"--{name} に秘密情報らしい文字列が含まれる")
+    return text
+
+
+def cmd_knowledge_add(args: argparse.Namespace) -> int:
+    from . import session_start as ss
+    from .store.knowledge import add_manual
+    paths = resolve_paths()
+    _require_home(paths)
+    cfg = load_config(paths.config)
+    project_id = ss.resolve_project(cfg, args.project, os.getcwd())
+    redactor = _redactor(paths)
+    with WriterLock(paths.lock):
+        conn = _open_db(paths)
+        try:
+            try:
+                origin = {k: _origin_field(getattr(args, k), k, redactor) for k in ("provider", "model", "effort")}
+                kid, version = add_manual(conn, project_id, args.text, redactor=redactor,
+                                          author=" ".join(args.by.split()) or "owner", note=args.note, **origin)
+            except ValueError as exc:
+                raise ConfigError(str(exc)) from None
+        finally:
+            conn.close()
+    print(f"knowledge add: id={kid} v{version} project={project_id} origin=manual")
+    return EXIT_OK
+
+
+def cmd_knowledge_context(args: argparse.Namespace) -> int:
+    from .project_knowledge import run_context
+    return run_context(args.database, args.project)
+
+
+def cmd_knowledge_session(args: argparse.Namespace) -> int:
+    from .project_knowledge import run_session
+    return run_session(args.database, args.project, args.consumer)
+
+
+def cmd_knowledge_revoke(args: argparse.Namespace) -> int:
+    from .store.knowledge import revoke
+    reason = " ".join(args.reason.split())
+    if not reason:
+        raise ConfigError("--reason は空にできない")
+    paths = resolve_paths()
+    _require_home(paths)
+    redactor = _redactor(paths)
+    reason = redactor.redact_text(reason)[0]
+    with WriterLock(paths.lock):
+        conn = _open_db(paths)
+        try:
+            exists = conn.execute("SELECT 1 FROM memory_entries WHERE memory_id=? UNION ALL SELECT 1 FROM skill_versions WHERE skill_id=?",
+                                  (args.knowledge_id, args.knowledge_id)).fetchone()
+            if exists is None:
+                raise ConfigError(f"存在しない id: {args.knowledge_id}")
+            live = conn.execute("SELECT 1 FROM memory_entries WHERE memory_id=? AND status='published' UNION ALL SELECT 1 FROM skill_versions WHERE skill_id=? AND status='published'",
+                                (args.knowledge_id, args.knowledge_id)).fetchone()
+            if live is None:
+                raise ConfigError(f"公開中でない（取り消し済みなど）: {args.knowledge_id}")
+            revoke(conn, args.knowledge_id, actor="owner", reason=reason)
+        finally:
+            conn.close()
+    print(f"knowledge revoke: id={args.knowledge_id}")
+    return EXIT_OK
+
+
+def cmd_start(args: argparse.Namespace) -> int:
+    """公開中の project 知識を渡して Codex を起動する。DB を閉じ ロックを持たない状態で exec する。"""
+    from . import session_start as ss
+    paths = resolve_paths()
+    _require_home(paths)
+    cfg = load_config(paths.config)
+    project_id = ss.resolve_project(cfg, args.project, os.getcwd())
+    conn = _open_db(paths, query_only=True)
+    try:
+        items = ss.published_items(conn, project_id)
+        origins = ss.origin_labels(conn, items)
+        unc = ss.uncertainty_labels(conn, items)
+    finally:
+        conn.close()
+    instructions = ss.build_instructions(project_id, items, origins, unc) if items else None
+    if args.print_only:
+        print(instructions if instructions else f"（project {project_id} の公開中の知識は 0 件 渡す内容なし）")
+        return EXIT_OK
+    argv = ss.codex_argv(instructions, getattr(args, "passthrough", []))
+    sys.stdout.flush()
+    try:
+        os.execvp(argv[0], argv)
+    except OSError as exc:
+        raise ConfigError(f"codex を起動できない: {exc.strerror}") from None
+    return EXIT_OK  # 到達しない
+
+
+def cmd_hook_context(args: argparse.Namespace) -> int:
+    """SessionStart フック：何があっても何も出さず 0 で終える（失敗の詳細も出さない）。"""
+    from . import claude_hook
+    return claude_hook.run_context()
+
+
+def cmd_hook_install(args: argparse.Namespace) -> int:
+    from . import claude_hook
+    path = claude_hook.install(args.project_dir)
+    print(f"hook install: {path}")
+    return EXIT_OK
+
+
+def cmd_hook_uninstall(args: argparse.Namespace) -> int:
+    from . import claude_hook
+    path, removed = claude_hook.uninstall(args.project_dir)
+    print(f"hook uninstall: {path}" if removed else f"hook uninstall: 自分のフックは見つからない（変更なし）: {path}")
+    return EXIT_OK
+
+
+def _write_backup(conn, dest: Path) -> None:
+    """SQLite backup API で dest（新規 0600）へ控えを作る。既存は上書きしない。"""
+    import sqlite3
+    if not dest.parent.is_dir():
+        raise ConfigError(f"出力先のディレクトリが無い: {dest.parent}")
+    try:
+        os.close(os.open(dest, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+    except FileExistsError:
+        raise ConfigError(f"既に存在する（上書きしない）: {dest}") from None
+    out = sqlite3.connect(str(dest))
+    try:
+        conn.backup(out)
+    except BaseException:
+        out.close()
+        dest.unlink(missing_ok=True)
+        raise
+    out.close()
+    os.chmod(dest, 0o600)
+
+
+def cmd_backup(args: argparse.Namespace) -> int:
+    import time
+    paths = resolve_paths()
+    _require_home(paths)
+    conn = _open_db_as_is(paths)
+    try:
+        if args.output:
+            dest = Path(args.output).expanduser()
+        else:
+            if not paths.backups.exists():
+                paths.backups.mkdir(mode=0o700)
+            dest = paths.backups / time.strftime("companion-%Y%m%dT%H%M%SZ.sqlite3", time.gmtime())
+        _write_backup(conn, dest)
+    finally:
+        conn.close()
+    print(f"backup: path={dest} bytes={dest.stat().st_size}")
+    return EXIT_OK
+
+
+def _schedule_int(lo: int, hi: int) -> Callable[[str], int]:
+    def parse(text: str) -> int:
+        try:
+            value = int(text)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"整数でない: {text!r}") from None
+        if not lo <= value <= hi:
+            raise argparse.ArgumentTypeError(f"{lo}〜{hi} でなければならない: {value}")
+        return value
+    return parse
+
+
+def cmd_schedule_install(args: argparse.Namespace) -> int:
+    from . import schedule
+    paths = resolve_paths()
+    _require_home(paths)
+    cfg = load_config(paths.config)
+    target = schedule.install(cfg, paths, args.hour, args.minute, args.limit)
+    print(f"schedule install: path={target} time={args.hour:02d}:{args.minute:02d} limit={args.limit}")
+    return EXIT_OK
+
+
+def cmd_schedule_uninstall(args: argparse.Namespace) -> int:
+    from . import schedule
+    target, removed, existed = schedule.uninstall()
+    print(f"schedule uninstall: 削除した: {target}" if removed else f"schedule uninstall: 登録されていない（変更なし）: {target}")
+    return EXIT_OK
+
+
+def cmd_schedule_status(args: argparse.Namespace) -> int:
+    from . import schedule
+    paths = resolve_paths()
+    cfg = load_config(paths.config)
+    for line in schedule.status_lines(cfg, paths):
+        print(line)
+    return EXIT_OK
+
+
+def cmd_schedule_run(args: argparse.Namespace) -> int:
+    """launchd から呼ぶ入口：DB の控え → 自動の控えの世代管理 → learn。終了コードは learn のもの。"""
+    from . import schedule
+    paths = resolve_paths()
+    _require_home(paths)
+    schedule.rotate_log(schedule.log_path(paths))
+    conn = _open_db_as_is(paths)
+    try:
+        if not paths.backups.exists():
+            paths.backups.mkdir(mode=0o700)
+        dest = paths.backups / schedule.auto_backup_name()
+        _write_backup(conn, dest)
+    except Exception as exc:  # noqa: BLE001 控えに失敗したら learn を実行しない
+        print(f"schedule run: 控えに失敗したため learn を実行しない: {type(exc).__name__}", file=sys.stderr)
+        return EXIT_ERROR
+    finally:
+        conn.close()
+    removed = schedule.prune_backups(paths.backups)
+    print(f"schedule run: backup={dest.name} pruned={len(removed)}")
+    learn_code = cmd_learn(argparse.Namespace(limit=args.limit, provider=None, model=None, effort=None))
+    sync_code = cmd_ct_sync(argparse.Namespace(limit=5))
+    return learn_code if learn_code != EXIT_OK else sync_code
+
+
+# Provider は未承認・未実装。テストでのみ差し替え、製品実行時は常に未設定。
+REJECT_JUDGE_FACTORY = None
+
+
+def cmd_judge_reject(args: argparse.Namespace) -> int:
+    """人が明示実行した場合だけ注入境界を呼ぶ。通常処理はこの関数を呼ばない。"""
+    from .review.reject import judge_knowledge
+
+    paths = resolve_paths()
+    _require_home(paths)
+    with WriterLock(paths.lock):
+        conn = _open_db(paths)
+        try:
+            judge = REJECT_JUDGE_FACTORY() if REJECT_JUDGE_FACTORY is not None else None
+            result = judge_knowledge(conn, args.target_id, judge, started=True, actor="human-ai")
+        finally:
+            conn.close()
+    if result == "unavailable":
+        print("不採用判定は未対応: 実判定器が設定されていません（データは変更していません）", file=sys.stderr)
+        return EXIT_ERROR
+    if result not in ("excluded", "kept"):
+        print(f"不採用判定に失敗: {result}（データは変更していません）", file=sys.stderr)
+        return EXIT_ERROR
+    print(f"judge-reject: target={args.target_id} result={result}")
+    return EXIT_OK
+
+
+def cmd_replay(args: argparse.Namespace) -> int:
+    paths = resolve_paths()
+    _require_home(paths)
+    cfg = load_config(paths.config)
+    redactor = _redactor(paths)
+    with WriterLock(paths.lock):
+        conn = _open_db(paths)
+        try:
+            report = replay_source(conn, cfg, redactor, args.source, args.from_generation)
+        finally:
+            conn.close()
+    fields = _fields(report, REPLAY_FIELDS)
+    _print_kv("replay", fields)
+    write_run_log(paths, cfg.timezone, "replay", fields, EXIT_OK)
+    return EXIT_OK
+
+
+# --- hint・status -------------------------------------------------------------------------------------------
+
+def normalize_hint_name(name: str) -> str:
+    """購読名のドット表記で記録する（受信の event が pane_agent_detected 形式なら pane.agent_detected）。"""
+    if "." not in name:
+        for prefix in HERDR_PREFIXES:
+            if name.startswith(prefix + "_"):
+                return prefix + "." + name[len(prefix) + 1:]
+    return name
+
+
+HINT_DETAIL_KEYS = frozenset({
+    "pane_id", "status", "agent_status", "agent", "workspace_id", "tab_id", "worktree_id", "event", "reason",
+})
+HINT_VALUE_MAX_CHARS = 200
+
+
+def sanitize_hint_detail(detail: dict, redactor: Redactor) -> dict:
+    """hint の detail：許可キーだけ 値は文字列・数値・真偽値のみ 秘匿化と長さ上限を通す（m-6）。"""
+    out: dict = {}
+    for key, value in detail.items():
+        if key not in HINT_DETAIL_KEYS:
+            continue
+        if isinstance(value, str):
+            text, _ = redactor.redact_text(clean_str(value))
+            out[key] = truncate_chars(text, HINT_VALUE_MAX_CHARS)[0]
+        elif isinstance(value, bool) or (isinstance(value, (int, float)) and math.isfinite(value)):
+            out[key] = value
+    return out
+
+
+def cmd_hint(args: argparse.Namespace) -> int:
+    paths = resolve_paths()
+    if not paths.db.exists():
+        raise ConfigError("DB が無い（先に init を実行する）")
+    detail: dict | None = None
+    if args.detail is not None:
+        try:
+            detail = json.loads(args.detail)
+        except ValueError:
+            raise ConfigError("--detail は JSON でなければならない") from None
+        if not isinstance(detail, dict):
+            raise ConfigError("--detail は JSON のオブジェクトでなければならない")
+    if args.pane:
+        detail = {**(detail or {}), "pane_id": args.pane}
+    if detail is not None:
+        detail = sanitize_hint_detail(detail, _redactor(paths))
+    name = normalize_hint_name(args.name)
+    origin = "herdr" if name.split(".", 1)[0] in HERDR_PREFIXES else "manual"
+    hint_id = append_hint(paths.db, origin, name, detail)  # ロックを取らない 追記だけ
+    print(f"hint: id={hint_id} origin={origin} name={name}")
+    return EXIT_OK
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    paths = resolve_paths()
+    _require_home(paths)
+    cfg = load_config(paths.config, require_projects=False)
+    conn = _open_db(paths, query_only=True)
+    try:
+        data = collect_status(conn, cfg, args.project)
+    finally:
+        conn.close()
+    print(render_status(data))
+    return EXIT_OK
+
+
+# --- 引数解析 --------------------------------------------------------------------------------------------------
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="cos_memory", description="Codex / Claude Code のログ取込と会話由来の知識管理")
+    parser.add_argument("--version", action="version", version=f"Chief of Staff {__version__}")
+    sub = parser.add_subparsers(dest="command", required=True, metavar="<command>")
+
+    p = sub.add_parser("init", help="DB・設定の雛形・秘匿化の鍵（redact.key）を作成する")
+    p.set_defaults(func=cmd_init)
+
+    p = sub.add_parser("discover", help="ログを発見し セッションと project を解決する（許可外は隔離）")
+    p.set_defaults(func=cmd_discover)
+
+    p = sub.add_parser("ingest", help="増分取込")
+    p.add_argument("--source", metavar="ID", help="取り込むソース ID（既定は全件）")
+    p.add_argument("--max-bytes", type=_positive_int, metavar="N", help="1 回で読む上限バイト数（既定は設定の max_read_bytes）")
+    p.set_defaults(func=cmd_ingest)
+
+    p = sub.add_parser("run", help="discover → ingest を順に実行する（LLM は呼ばない）")
+    p.set_defaults(func=cmd_run)
+
+    p = sub.add_parser("triage", help="保存済み safe events から digest と judge job を作る（LLM は呼ばない）")
+    p.set_defaults(func=cmd_triage)
+
+    p = sub.add_parser("learn", help="取込 → triage → 実行役（Pi / Codex / Claude / Apple FM）→ 検証 → 公開 を1回実行する（既定は5件まで）")
+    p.add_argument("--limit", type=_positive_int, default=5, metavar="N", help="1 回で処理する job の上限（既定 5）")
+    p.add_argument("--provider", choices=PROVIDER_CHOICES, help="この 1 回だけ使う実行役（省略時は review.provider）")
+    p.add_argument("--model", metavar="MODEL", help="この 1 回だけ使うモデル（省略時は設定または実行役の既定）")
+    p.add_argument("--effort", metavar="EFFORT", help="この 1 回だけ使う effort（省略時は設定または実行役の既定）")
+    p.set_defaults(func=cmd_learn)
+
+    p = sub.add_parser("knowledge", help="公開中の知識を扱う")
+    ksub = p.add_subparsers(dest="knowledge_command", required=True, metavar="<action>")
+    kp = ksub.add_parser("search", help="公開中の知識を語で検索する")
+    kp.add_argument("query")
+    kp.add_argument("--project", metavar="ID")
+    kp.add_argument("--limit", type=_positive_int, default=10)
+    kp.set_defaults(func=cmd_knowledge_search)
+
+    kp = ksub.add_parser("list", help="公開中の知識と由来の digest を表示する")
+    kp.add_argument("--origin", choices=("manual", "auto"), help="由来で絞る（manual=手動 auto=自動）")
+    kp.set_defaults(func=cmd_knowledge_list)
+
+    kp = ksub.add_parser("add", help="知識を手動で追加して公開する（300文字まで 秘匿化の対象は拒否）")
+    kp.add_argument("text", metavar="文", help="知識の文")
+    kp.add_argument("--project", metavar="ID", help="project ID（省略時は cwd から決める）")
+    kp.add_argument("--by", default="owner", metavar="作成者", help="作成者（既定 owner）")
+    kp.add_argument("--note", metavar="根拠", help="根拠・メモ")
+    kp.add_argument("--provider", metavar="実行役", help="由来の実行役名を記録する（任意の名前 64 文字まで）")
+    kp.add_argument("--model", metavar="MODEL", help="モデル名を記録する")
+    kp.add_argument("--effort", metavar="EFFORT", help="effort を記録する")
+    kp.set_defaults(func=cmd_knowledge_add)
+
+    kp = ksub.add_parser("revoke", help="公開中の知識を理由付きで取り消す（次の start に含まれず 次の learn で再提案しない）")
+    kp.add_argument("knowledge_id", metavar="ID", help="知識 ID（knowledge list で確認）")
+    kp.add_argument("--reason", required=True, metavar="理由", help="取り消す理由")
+    kp.set_defaults(func=cmd_knowledge_revoke)
+
+    kp = ksub.add_parser(
+        "context", help="指定した DB から project の公開中の知識を表示する（読み取りのみ）",
+        description="Print current project-scoped published knowledge from an explicitly selected DB.",
+        epilog="Evidence is provenance reference data only; referenced evidence existence and content are not independently verified.")
+    kp.add_argument("--database", required=True, type=Path, help="explicit existing knowledge SQLite database (opened read-only)")
+    kp.add_argument("--project", required=True, help="project identifier; global is forbidden")
+    kp.set_defaults(func=cmd_knowledge_context)
+
+    kp = ksub.add_parser(
+        "session", help="新しい Codex / Claude Code セッションへ貼る project 知識を表示する（読み取りのみ）",
+        description=(
+            "Print a read-only, project-scoped knowledge briefing suitable for "
+            "pasting into a new Codex or Claude Code development session."
+        ),
+        epilog=(
+            "Examples (run from the repository root):\n"
+            "  PYTHONPATH=src python3 -m cos_memory knowledge session "
+            "--database /explicit/path/knowledge.sqlite --project my-project --consumer codex\n"
+            "  PYTHONPATH=src python3 -m cos_memory knowledge session "
+            "--database /explicit/path/knowledge.sqlite --project my-project --consumer claude_code\n"
+            "Copy the output into that session's initial prompt. To compose a prompt in a shell, "
+            "capture this command's output explicitly; the command itself never invokes an agent. "
+            "The database is opened read-only and is never selected implicitly. Existing AGENTS.md, "
+            "CLAUDE.md, settings, and global knowledge are not read or changed."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter)
+    kp.add_argument("--database", required=True, type=Path, help="explicit existing knowledge SQLite database (opened read-only)")
+    kp.add_argument("--project", required=True,
+                    help="project identifier; only this project's published, eligible knowledge is included")
+    kp.add_argument("--consumer", required=True, choices=("codex", "claude_code"),
+                    help="intended consumer; used to label the briefing, not to launch it")
+    kp.set_defaults(func=cmd_knowledge_session)
+
+    p = sub.add_parser("ct", help="管理役の会話を木（連番・葉・親）で扱う（COS Memory）")
+    csub = p.add_subparsers(dest="ct_command", required=True, metavar="<action>")
+    cp = csub.add_parser("search", help="会話木を語で検索する")
+    cp.add_argument("query")
+    cp.add_argument("--project", metavar="ID")
+    cp.add_argument("--limit", type=_positive_int, default=10)
+    cp.set_defaults(func=cmd_ct_search)
+    cp = csub.add_parser("ask", help="問いを振り分けて会話木・知識を検索する")
+    cp.add_argument("query")
+    cp.add_argument("--project", metavar="ID")
+    cp.add_argument("--knowledge", metavar="ID")
+    cp.add_argument("--limit", type=_positive_int, default=10)
+    cp.set_defaults(func=cmd_ct_ask)
+    cp = csub.add_parser("sync", help="取込・木・view・index を順に更新する")
+    cp.add_argument('--limit', type=_positive_int, default=5)
+    cp.set_defaults(func=cmd_ct_sync)
+    cp = csub.add_parser("ingest", help="管理役の入力 DB を読み取り専用で取り込む（本文は表示しない モデルは呼ばない）")
+    cp.add_argument("--full", action="store_true", help="位置の最適化を使わず全件を読み直す（重複はしない）")
+    cp.set_defaults(func=cmd_ct_ingest)
+    cp = csub.add_parser("build", help="未生成の葉と親を上限内で生成する")
+    cp.add_argument('--dry-run', action='store_true', help='見積もりのみ（書込み・実行役呼出なし）')
+    cp.add_argument('--retry-failed', action='store_true', help='failed の作業を再試行可能に戻す')
+    cp.add_argument('--limit', type=_positive_int, default=5)
+    cp.add_argument('--provider', choices=PROVIDER_CHOICES)
+    cp.add_argument('--model')
+    cp.add_argument('--effort')
+    cp.set_defaults(func=cmd_ct_build)
+    cp = csub.add_parser("expand", help="枝を子へ 葉を元の発言まで展開する")
+    cp.add_argument("--id", type=int, required=True, help="先頭の連番（0 以上で --size の倍数）")
+    cp.add_argument("--size", type=int, required=True, help="覆う件数（1 以上の 2 の冪）")
+    cp.add_argument('--project', metavar='ID')
+    cp.set_defaults(func=cmd_ct_expand)
+    cp = csub.add_parser('origin', help='知識から会話木・原ログの出所をたどる')
+    cp.add_argument('knowledge_id')
+    cp.add_argument('--version')
+    cp.set_defaults(func=cmd_ct_origin)
+    cp = csub.add_parser('view', help='保存済み会話 view を表示または更新')
+    cp.add_argument('--refresh', action='store_true')
+    cp.set_defaults(func=cmd_ct_view)
+    cp = csub.add_parser('index', help='会話 index を表示または書き込む')
+    cp.add_argument('--write', action='store_true')
+    cp.set_defaults(func=cmd_ct_index)
+
+    p = sub.add_parser("start", help="公開中の project 知識を渡してエージェントを起動する（-- の後ろは codex へそのまま渡す）")
+    ssub = p.add_subparsers(dest="start_agent", required=True, metavar="<agent>")
+    sp = ssub.add_parser("codex", help="Codex を起動する")
+    sp.add_argument("--project", metavar="ID", help="project ID（省略時は cwd から決める）")
+    sp.add_argument("--print", dest="print_only", action="store_true", help="渡す内容を表示して起動しない")
+    sp.set_defaults(func=cmd_start)
+
+    p = sub.add_parser("hook", help="Claude Code の SessionStart フックで project 知識を渡す（install / uninstall / context）")
+    hsub = p.add_subparsers(dest="hook_action", required=True, metavar="<action>")
+    hp = hsub.add_parser("context", help="フックから呼ばれる：公開中の知識を SessionStart の JSON で出す（失敗しても何も出さない）")
+    hp.add_argument("agent", choices=("claude",))
+    hp.set_defaults(func=cmd_hook_context)
+    for name, fn, text in (("install", cmd_hook_install, "<project>/.claude/settings.local.json へフックを追加する"),
+                           ("uninstall", cmd_hook_uninstall, "自分のフックだけを外す")):
+        hp = hsub.add_parser(name, help=text)
+        hp.add_argument("agent", choices=("claude",))
+        hp.add_argument("--project-dir", metavar="PATH", help="対象のフォルダ（既定は cwd）")
+        hp.set_defaults(func=fn)
+
+    p = sub.add_parser("backup", help="DB のコピーを作る（SQLite backup API 権限 0600 既存ファイルは上書きしない）")
+    p.add_argument("--output", metavar="PATH", help="出力先（既定は backups/ 配下）")
+    p.set_defaults(func=cmd_backup)
+
+    p = sub.add_parser("schedule", help="毎朝の自動 learn を登録・解除・確認する（macOS の launchd）")
+    schsub = p.add_subparsers(dest="schedule_action", required=True, metavar="<action>")
+    sp = schsub.add_parser("install", help="LaunchAgent を登録する（既定 7:00 10件 再実行で1つだけ）")
+    sp.add_argument("--hour", type=_schedule_int(0, 23), default=7, metavar="H", help="時（0〜23 既定 7）")
+    sp.add_argument("--minute", type=_schedule_int(0, 59), default=0, metavar="M", help="分（0〜59 既定 0）")
+    sp.add_argument("--limit", type=_schedule_int(1, 50), default=10, metavar="N", help="1 回の job 上限（1〜50 既定 10）")
+    sp.set_defaults(func=cmd_schedule_install)
+    sp = schsub.add_parser("uninstall", help="自分の LaunchAgent だけを外す")
+    sp.set_defaults(func=cmd_schedule_uninstall)
+    sp = schsub.add_parser("status", help="登録の有無・時刻・前回の learn の結果を表示する（読み取りのみ）")
+    sp.set_defaults(func=cmd_schedule_status)
+    sp = schsub.add_parser("run", help="launchd から呼ぶ：DB の控え → learn")
+    sp.add_argument("--limit", type=_schedule_int(1, 50), default=10, metavar="N", help="1 回の job 上限（1〜50 既定 10）")
+    sp.set_defaults(func=cmd_schedule_run)
+
+    p = sub.add_parser("hint", help="herdr などの合図を hints へ追記する（ロックを取らない）")
+    p.add_argument("name", help="購読名（ドット表記 例 pane.agent_status_changed）")
+    p.add_argument("--pane", metavar="ID", help="ペイン ID")
+    p.add_argument("--detail", metavar="JSON", help="詳細（JSON のオブジェクト）")
+    p.set_defaults(func=cmd_hint)
+
+    p = sub.add_parser("status", help="取込の状況を表示する（本文は表示しない）")
+    p.add_argument("--project", metavar="ID", help="project で絞り込む")
+    p.set_defaults(func=cmd_status)
+
+    p = sub.add_parser("judge-reject", help="知識の不採用を明示的に判定する（現在は判定器未実装）")
+    p.add_argument("target_id", metavar="ID", help="対象知識 ID")
+    p.set_defaults(func=cmd_judge_reject)
+
+    p = sub.add_parser("replay", help="生ログから取込を見直す（既存の events は残る）")
+    p.add_argument("--source", required=True, metavar="ID", help="ソース ID")
+    p.add_argument("--from-generation", type=_positive_int, metavar="N", help="この世代以降だけ")
+    p.set_defaults(func=cmd_replay)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    argv = list(sys.argv[1:] if argv is None else argv)
+    passthrough: list[str] = []
+    if "--" in argv:
+        index = argv.index("--")
+        argv, passthrough = argv[:index], argv[index + 1:]
+    args = parser.parse_args(argv)
+    args.passthrough = passthrough
+    func: Callable[[argparse.Namespace], int] = args.func
+    is_schedule_run = getattr(args, "schedule_action", None) == "run"
+    paths = resolve_paths() if is_schedule_run else None
+    try:
+        code = func(args)
+    except ConfigError as exc:
+        print(f"設定の誤り: {exc}", file=sys.stderr)
+        code = EXIT_CONFIG
+    except (SourceNotFound, UnknownProject) as exc:
+        print(f"指定が見つからない: {exc}", file=sys.stderr)
+        code = EXIT_CONFIG
+    except LockBusy:
+        print("他のプロセスがロック中のため今回は実行しない", file=sys.stderr)
+        code = EXIT_LOCKED
+    except SchemaError as exc:
+        print(f"DB のスキーマ: {exc}", file=sys.stderr)
+        code = EXIT_ERROR
+    except BackupError as exc:
+        print(f"移行前の控えを作れないため移行しない: {exc}", file=sys.stderr)
+        code = EXIT_ERROR
+    except Exception as exc:  # noqa: BLE001 想定外
+        print(f"想定外のエラー: {type(exc).__name__}", file=sys.stderr)
+        if os.environ.get("AI_COMPANION_DEBUG"):
+            traceback.print_exc()
+        code = EXIT_ERROR
+    if is_schedule_run and paths is not None:
+        try:
+            validate_home(paths.home)
+            from . import schedule
+            schedule.record_run(paths, code)
+        except (ConfigError, OSError) as exc:
+            print(f"schedule run: 結果を記録できない: {type(exc).__name__}", file=sys.stderr)
+    return code

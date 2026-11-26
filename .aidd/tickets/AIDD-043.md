@@ -9,7 +9,7 @@
 - 目的：公開中の知識を渡して Codex を開始し 誤った知識を理由付きで取り消して次の学習へ反映する
 - 現状：知識の書き出しと取り消しは内部関数と手動スクリプトだけ
 - 非対象：安全境界・モデル品質・知識の質の評価・global・Claude Code・既存の AGENTS.md / CLAUDE.md / `~/.codex` の書換え・自動起動
-- 変更可のファイル / 変更禁止のファイル：変更可 `src/ai_companion/cli.py`・`src/ai_companion/learn.py`・新規 `src/ai_companion/session_start.py`・`scripts/project_knowledge_context.py`・`scripts/project_knowledge_session.py`・`README.md`・関連テスト / 変更禁止 その他
+- 変更可のファイル / 変更禁止のファイル：変更可 `src/cos_memory/cli.py`・`src/cos_memory/learn.py`・新規 `src/cos_memory/session_start.py`・`src/cos_memory/project_knowledge.py`・`src/cos_memory/project_knowledge.py`・`README.md`・関連テスト / 変更禁止 その他
 - 受け入れ条件：
   - `start codex` で 公開中の project 知識を渡して Codex が起動（知識0件でも起動 `--print` で渡す内容を表示）
   - `knowledge revoke <id> --reason <理由>` で取り消すと 次の `start codex` に含まれず 理由が次の `learn` のプロンプトに入る
@@ -30,8 +30,8 @@
 
 ## 作業・検証の結果
 
-- 実装：`src/ai_companion/session_start.py`・`cli.py` の `start codex`・`knowledge revoke`・`backup`・`learn.py` の取り消し理由の入力
-- テスト：対象69件成功 全件 `./scripts/check.sh` 678件成功（2件 skip 未追跡の `tests/test_mac_private_triage.py` を含む作業ツリー）
+- 実装：`src/cos_memory/session_start.py`・`cli.py` の `start codex`・`knowledge revoke`・`backup`・`learn.py` の取り消し理由の入力
+- テスト：対象69件成功 全件 `./check.sh` 678件成功（2件 skip 未追跡の `tests/test_mac_private_triage.py` を含む作業ツリー）
 - Codex への渡し方：`codex -c developer_instructions=… debug prompt-input`（モデル呼出なし）で developer メッセージに入ることを確認
 - 初回手順：一時 HOME で init → 設定 → `start codex --print`・`knowledge list`・`backup` が成功（知識0件）
 - README：v0 は Codex の会話だけのため `[sources.claude_code]` の無効化を手順に追加

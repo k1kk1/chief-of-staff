@@ -7,7 +7,7 @@
 - Implementer / Reviewer：aidd_dev_mid / aidd_reviewer
 - 関連：AIDD-063〜068 の本番手順と既存の自動 `learn` 設定
 - 目的：本番DBで会話木の取込と学習を実行し定期学習を有効にする
-- 非対象：データの消去や作り直し・従量課金・`.cos/AGENTS.md` と `.cos-dev/` の変更
+- 非対象：データの消去や作り直し・従量課金・`.cos/AGENTS.md` と `.aidd/tickets/COS-*.md` の変更
 - 変更可：本番DBとその設定・定期実行設定・事前バックアップ（必要な範囲のみ）
 - 変更禁止：リポジトリ内の実装・他者の作業・上記非対象
 - 受け入れ条件：

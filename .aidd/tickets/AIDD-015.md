@@ -8,7 +8,7 @@
 - 関連する仕様 / 依存するチケット：詳細設計 §4・§5.1・§10、AIDD-011。AIDD-004 の m14・m15。P2
 - 目的 / 現状と期待する動作：`review/` と `orchestrator.py` の責務矛盾を解消し、Provider のテキスト入出力境界、fake provider、tier 別 model、`nice` と `daily_token_budget` の根拠、HOME の権限を仕様と実装で一致させる。
 - 非対象：実 LLM provider の導入・呼出、料金枠・提供元選定、外部送信。
-- 変更可のファイル / 変更禁止のファイル：変更可 `src/ai_companion/config.py`・P2 review/orchestrator 新規実装・`src/ai_companion/__init__.py`・関連テスト・詳細設計同期・本チケット。その他は変更禁止。DB 書込は store の正規経路を維持。
+- 変更可のファイル / 変更禁止のファイル：変更可 `src/cos_memory/config.py`・P2 review/orchestrator 新規実装・`src/cos_memory/__init__.py`・関連テスト・詳細設計同期・本チケット。その他は変更禁止。DB 書込は store の正規経路を維持。
 - 受け入れ条件：
   - review 層はテキスト入出力の結果を返し、orchestrator が検証した後に正規 store 経由で保存する契約が実装と詳細設計で一致する。
   - `none` と決定論的な `fake` が利用でき、tier 別 model 設定の形式と未設定時の扱いが文書化・テストされる。
@@ -31,7 +31,7 @@
 
 詳細設計 §4・§5.1・§10・§13.2 の境界に沿って実装。config は `nice` の 0..19、provider `none/fake`、tier model 3種、budget・入力上限の型を検証する。HOME は実ディレクトリ・現在ユーザー所有・mode 0700 を要求し、init で新規作成時のみ作成権限を適用。review Provider は text-in/text-out の `FakeProvider` と none のみで、orchestrator は raw text の検証後に保存コールバックを実行し、未設定・不正応答は保存しない。`__version__` を 0.2.0 に更新。OD-04 は未決のまま。
 
-対象確認：`PYTHONPATH=src python3 -m unittest tests.test_review_provider tests.test_config tests.test_cli` — 59 tests 成功。fake 以外の provider 生成を拒否、none の no-call、複数 review job で `os.nice` を一度だけ呼ぶことを確認。テストではプロセス優先度変更を mock 化。`git diff --check` 成功。実 provider 呼出は存在せず未実施。
+対象確認：`PYTHONPATH=src python3 -m unittest tests.memory.test_review_provider tests.memory.test_config tests.memory.test_cli` — 59 tests 成功。fake 以外の provider 生成を拒否、none の no-call、複数 review job で `os.nice` を一度だけ呼ぶことを確認。テストではプロセス優先度変更を mock 化。`git diff --check` 成功。実 provider 呼出は存在せず未実施。
 
 状態遷移：2026-11-20 BACKLOG → IN_PROGRESS → IN_REVIEW（親 Manager 委任・設計同期・実装・対象テスト）。
 
@@ -55,4 +55,4 @@
 
 ## 完了判定
 
-受け入れ条件：設定検証・fake/none Provider 境界・validate-before-save と review 開始時の単回 niceness 適用を実装し対象59テストで確認。独立レビュー MAJOR/BLOCKER なし、統合確認 `./scripts/check.sh` 453件成功。残るリスク：日次 budget 200,000 の実利用適合は未検証。OD-04 の実 provider/費用上限は未決で実接続はチケット非対象。
+受け入れ条件：設定検証・fake/none Provider 境界・validate-before-save と review 開始時の単回 niceness 適用を実装し対象59テストで確認。独立レビュー MAJOR/BLOCKER なし、統合確認 `./check.sh` 453件成功。残るリスク：日次 budget 200,000 の実利用適合は未検証。OD-04 の実 provider/費用上限は未決で実接続はチケット非対象。

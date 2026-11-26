@@ -7,13 +7,13 @@
 - Implementer / Reviewer：aidd_dev_mid / aidd_reviewer
 - 関連：会話木の詳細設計・`ct build`・`schedule run`
 - 目的：会話木の要約が学習判定 JSON になる不具合を修正し本番の対象ノードを復旧
-- 非対象：従量課金・会話木以外の本番データの消去・`.cos/` と `.cos-dev/` の変更
-- 変更可：`src/ai_companion/` の修正に必要なファイル・対象テスト・承認された本番DBと定期実行設定・バックアップ
+- 非対象：従量課金・会話木以外の本番データの消去・`.cos/` と `.aidd/tickets/COS-*.md` の変更
+- 変更可：`src/cos_memory/` の修正に必要なファイル・対象テスト・承認された本番DBと定期実行設定・バックアップ
 - 受け入れ条件：
-  - 要約生成は要約文を返し学習判定 JSON を拒否することを Mock テストで確認し `./scripts/check.sh` が成功
+  - 要約生成は要約文を返し学習判定 JSON を拒否することを Mock テストで確認し `./check.sh` が成功
   - DB全体をバックアップして会話木だけを作り直し level=0 summary の学習判定 JSON が0件・`ct_items` が351件以上であることをクエリで確認
   - 定期実行の会話木生成を再開し状態を確認
-- 検証：対象テスト・`./scripts/check.sh`・本番DBの件数クエリ・定期実行の状態
+- 検証：対象テスト・`./check.sh`・本番DBの件数クエリ・定期実行の状態
 - 承認：2026-11-27 オーナーが修正・事前バックアップ付きの本番対象ノード置換・定期実行の一時停止と再開・push を COS Orchestrator 経由で指示
 
 ## 段階
@@ -31,7 +31,7 @@
 
 2026-11-27 定期実行全体を一時停止（`schedule uninstall`） plist・launchd とも登録なし 停止前は 07:00・limit=10
 
-再開：`PYTHONPATH=src python3 -m ai_companion schedule install --hour 7 --minute 0 --limit 10` 後に `schedule status` で登録を確認
+再開：`PYTHONPATH=src python3 -m cos_memory schedule install --hour 7 --minute 0 --limit 10` 後に `schedule status` で登録を確認
 
 原因：`ct build` が学習判定用の固定指示を使用 修正（ae1574e・bd8dd72） 版0.11.2（e6a336a） 対象23件・全733件成功（ResourceWarning あり） 修正差分の独立レビュー重大指摘0件
 

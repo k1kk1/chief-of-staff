@@ -5,10 +5,10 @@
 - 重さ：normal
 - Manager：Claude Code（Opus 5.5）
 - Implementer / Reviewer（別の担当）：aidd_dev_junior / aidd_reviewer
-- 関連する仕様 / 依存するチケット：`docs/ai-companion-requirements-v1.3.md` §4.2・§11 / `docs/ai-companion-basic-design-v1.0.md` §3.2・§11.3 依存：AIDD-001（同じファイルのため順に実施）
+- 関連する仕様 / 依存するチケット：`docs/memory/requirements-v1.3.md` §4.2・§11 / `docs/memory/basic-design-v1.0.md` §3.2・§11.3 依存：AIDD-001（同じファイルのため順に実施）
 - 目的 / 現状と期待する動作：要件 §4.2 の概念データ名（`skill_candidates` など）が基本設計 §3.2（`knowledge_proposals` など）と異なる 要件 D-01〜08 と基本設計 OD-01〜08 の番号と中身がずれ D-03・D-05 の行き先が不明
 - 非対象：データモデルの設計変更 未決事項の決定
-- 変更可のファイル / 変更禁止のファイル：変更可：`docs/ai-companion-requirements-v1.3.md`（§4.2 の概念データの段落のみ） `docs/ai-companion-basic-design-v1.0.md`（§11.3 のみ）/ 変更禁止：その他
+- 変更可のファイル / 変更禁止のファイル：変更可：`docs/memory/requirements-v1.3.md`（§4.2 の概念データの段落のみ） `docs/memory/basic-design-v1.0.md`（§11.3 のみ）/ 変更禁止：その他
 - 受け入れ条件：
   - 要件 §4.2 の概念データ名を基本設計 §3.2 に合わせ 追加の4単位（projects・log_templates・projections・audit_metrics）を明記
   - 基本設計 §11.3 に D-01〜08 と OD-01〜08 の対応表を追加し D-03・D-05 の扱いを明記

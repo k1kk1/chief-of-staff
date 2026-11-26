@@ -56,21 +56,21 @@ flowchart TB
 ## 起動
 
 ```sh
-python3 scripts/pi-delegate.py \
+PYTHONPATH=src python3 -m cos_orchestrator.pi_delegate \
   --style research \
   --goal 'COS オーケストレーターの返却手順の事実と未決事項を整理する' \
-  --context '.hermes.md と scripts/task_workspace.py' \
+  --context '.hermes.md と src/cos_orchestrator/task_workspace.py' \
   --constraints '読み取り専用 実ログを読まない 外部送信しない' \
   --done-when '根拠をファイル:行で示し 未確認事項を分けて返す'
 ```
 
 - launcher は `.hermes/styles/<style>.md` の `pi_skill` と `.pi/skills/<pi_skill>/SKILL.md` の存在を確認して `orca agent launch --agent pi` へ `/skill:` と4要素を渡す
-- `--workspace <絶対パス> --repo-alias <別名>`を指定した場合は`docs/management/workspace-context-contract.md`に従い  タスクの初回briefとworktreeの同一性を照合してからPiへ渡す  新規作成時は登録元の未コミット差分を拒否  未指定時は従来どおり現在の作業ツリーで起動
+- `--workspace <絶対パス> --repo-alias <別名>`を指定した場合は`docs/orchestrator/workspace-context-contract.md`に従い  タスクの初回briefとworktreeの同一性を照合してからPiへ渡す  新規作成時は登録元の未コミット差分を拒否  未指定時は従来どおり現在の作業ツリーで起動
 - Workspaceモードは起動前に排他的な予約を作り  成功したPiセッションIDをタスクに記録  起動結果が不明なら予約を保持して照合まで再試行しない  Hermesが終了後に返却を収集しDone whenを照合するまでOverviewを完了扱いにしない  自動監視と実Pi起動のE2Eは未検証
-- Pi が `done` になったら `python3 scripts/pi-task-return.py collect --workspace <絶対パス> --session <PiセッションID>` で返却を保存する。表示された私的な返却ファイルを読み 根拠を照合した Hermes だけが `python3 scripts/pi-task-return.py verify --workspace <絶対パス> --session <PiセッションID> --done-when-met yes|no --evidence '<根拠>'` を実行する。`collect` 後は `awaiting_verification`、`verify` 後は判定に応じて `completed` または `blocked`。返却未収集なら検証できない。自動監視は行わない。
+- Pi が `done` になったら `PYTHONPATH=src python3 -m cos_orchestrator.pi_task_return collect --workspace <絶対パス> --session <PiセッションID>` で返却を保存する。表示された私的な返却ファイルを読み 根拠を照合した Hermes だけが `python3 -m cos_orchestrator.pi_task_return verify --workspace <絶対パス> --session <PiセッションID> --done-when-met yes|no --evidence '<根拠>'` を実行する。`collect` 後は `awaiting_verification`、`verify` 後は判定に応じて `completed` または `blocked`。返却未収集なら検証できない。自動監視は行わない。
 - 起動時の `git status --short --untracked-files=all` を brief に添付し 既存変更の保護を明示する
 - 4要素の欠落・空欄・未知のスタイル・スタイル定義や Pi スキルの欠落・Git 状態取得失敗では起動しない
 - レビューと調査の読み取り専用はスキルの指示上の制約 Pi のツール権限で強制されない
-- 不可逆な操作の承認と既存変更の保護は共通。COS オーケストレーターの開発では `.hermes.md` と `.cos-dev/COS-001.md`、COS Memory の開発では `AGENTS.md` の AIDD 防護柵・固有ルールを参照する（両者の役割・台帳・検証例外を混ぜない）
+- 不可逆な操作の承認と既存変更の保護は共通。COS オーケストレーターの開発では `.hermes.md` と `.aidd/tickets/COS-001.md`、COS Memory の開発では `AGENTS.md` の AIDD 防護柵・固有ルールを参照する（両者の役割・台帳・検証例外を混ぜない）
 - 起動後は `orca agent list` と `orca agent read` で返却・未検証を確認する
 - 以前の `.aidd/scripts/pi-manager.sh` は AIDD 専用の再開互換として残す

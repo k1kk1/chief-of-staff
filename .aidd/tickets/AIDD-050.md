@@ -9,7 +9,7 @@
 - 目的：モデルが添えた不確かな点を 人と次の Codex に伝える
 - 現状：`knowledge_proposals.uncertainties` に残るが `knowledge list` と `start codex` に出ない
 - 非対象：安全境界・モデル品質・知識の質の評価・手動の知識への不確かな点の追加・schema の変更
-- 変更可のファイル / 変更禁止のファイル：変更可 `src/ai_companion/cli.py`・`src/ai_companion/session_start.py`・`README.md`・関連テスト / 変更禁止 その他
+- 変更可のファイル / 変更禁止のファイル：変更可 `src/cos_memory/cli.py`・`src/cos_memory/session_start.py`・`README.md`・関連テスト / 変更禁止 その他
 - 受け入れ条件：
   - `knowledge list` に公開中の版の不確かな点を表示（なければ表示しない）
   - `start codex` に渡す内容と `--print` に 不確かな点を「未確認」として知識の直後に付ける（1件の知識で最大3点・各150文字）

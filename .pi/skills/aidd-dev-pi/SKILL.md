@@ -58,7 +58,7 @@ orca orchestration worker-start --agent pi \
 **Manager はファイルの所有範囲を持たず 統合・台帳・確認だけを行う**
 
 - 台帳とチケットの更新・区切りコミット：Manager
-- 確認コマンド（`./scripts/check.sh`）：バッチ末尾に Manager が1回実行
+- 確認コマンド（`./check.sh`）：バッチ末尾に Manager が1回実行
 - レビュー指摘の修正と再レビュー：最大2周（`AGENTS.md` 防護柵3）
 - worker の返却が `failure` や `escalation`：直す worker を `orca orchestration send` で指示 同じ原因で3回失敗したら計画を見直す
 - オーナーの判断が必要：チケットを WAITING_DIRECTOR にして「## 質問」へ書き キューの次へ進む

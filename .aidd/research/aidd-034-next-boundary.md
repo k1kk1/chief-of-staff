@@ -8,11 +8,11 @@
 
 ## 境界の実在性と限界
 
-- `src/ai_companion/store/review_jobs.py:89-138` の `propose_skill_patch` は `candidate_text` を引数で受け、文字数と redaction を確認し、proposal に保存する。候補の生成者・その出力の根拠・型付き事実の観測主体を検証しない。
+- `src/cos_memory/store/review_jobs.py:89-138` の `propose_skill_patch` は `candidate_text` を引数で受け、文字数と redaction を確認し、proposal に保存する。候補の生成者・その出力の根拠・型付き事実の観測主体を検証しない。
 - 同関数は `evidence_refs` を入力 digest 一件に限定し、`scope` は入力 project または `global` を許す。これは参照の整合性であり、独立した根拠や global 適格性の立証ではない。
-- `src/ai_companion/store/knowledge.py:27-104` は再秘匿化、digest の存在、digest project と scope の整合を検査する。global は任意注入 checker が厳密に `True` を返さない限り quarantine され、checker 未指定・例外も肯定にならない。quarantine は先行して記録されるため、後続の checker `True` による再呼出しも早期 return で公開されない。
+- `src/cos_memory/store/knowledge.py:27-104` は再秘匿化、digest の存在、digest project と scope の整合を検査する。global は任意注入 checker が厳密に `True` を返さない限り quarantine され、checker 未指定・例外も肯定にならない。quarantine は先行して記録されるため、後続の checker `True` による再呼出しも早期 return で公開されない。
 - 現行 checker の引数は自由文・evidence・project ID。実在する決定的 fact extractor や独立性検査は呼び出し側に存在しない。checker を差し込んで positive を作る試験は、実装されていない境界を仮装するため対象外とする。
-- `src/ai_companion/distribute.py:10-33` は global を配布対象にしない。従って既存の保守的隔離と project 配布分離は検査できるが、global positive の安全性を示さない。
+- `src/cos_memory/distribute.py:10-33` は global を配布対象にしない。従って既存の保守的隔離と project 配布分離は検査できるが、global positive の安全性を示さない。
 
 ## 開示適格性と独立根拠
 
@@ -28,7 +28,7 @@
 
 ## 到達可能な狭い段階と対象試験
 
-現段階では新たな production 型・checker・schema 変更を加えず、既存の保守的動作だけを対象とする。関連する対象試験 `tests.test_global_quarantine_regression` および `tests.test_global_gate_fixture` を実行し、次を確認する。
+現段階では新たな production 型・checker・schema 変更を加えず、既存の保守的動作だけを対象とする。関連する対象試験 `tests.memory.test_global_quarantine_regression` および `tests.memory.test_global_gate_fixture` を実行し、次を確認する。
 
 1. checker 欠落、False、例外が global proposal を quarantine し、knowledge/provenance/approval を作らない。
 2. quarantine 済み候補は後続 checker `True` を与えても公開に遷移しない。

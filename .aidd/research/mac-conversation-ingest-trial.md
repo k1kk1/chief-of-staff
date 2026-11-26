@@ -18,10 +18,10 @@
 
 ## コード上の根拠
 
-- `src/ai_companion/cli.py` の `run` は discover・再取込・ingest を実行するが、単一セッション指定を持たない。
-- `src/ai_companion/ingest.py` の source 対象は設定・DB上の eligible source 単位であり、単一セッションの選択実行ではない。
+- `src/cos_memory/cli.py` の `run` は discover・再取込・ingest を実行するが、単一セッション指定を持たない。
+- `src/cos_memory/ingest.py` の source 対象は設定・DB上の eligible source 単位であり、単一セッションの選択実行ではない。
 - `triage` は DB 内のイベントを対象に決定的な判定・digest・judge job を作る処理で、会話から知識候補を生成しない。
-- `src/ai_companion/review/provider.py` には外部接続ProviderもローカルモデルProviderもなく、`fake` は固定応答のテスト用。
+- `src/cos_memory/review/provider.py` には外部接続ProviderもローカルモデルProviderもなく、`fake` は固定応答のテスト用。
 
 ## 最小の次実装案
 

@@ -7,14 +7,14 @@
 - Implementer / Reviewer：aidd_dev_mid / aidd_reviewer
 - 関連：`ct sync`・`ct view`・`schedule run`
 - 目的：同期時の view 出力を1行の要約にし定期実行ログの増加を抑える
-- 非対象：本番DBと既存ログの消去・実モデル呼出・`.cos/` と `.cos-dev/` の変更
-- 変更可：`src/ai_companion/cli.py`・`src/ai_companion/__init__.py`・`tests/test_ct_e2e.py`・`tests/test_schedule.py`
+- 非対象：本番DBと既存ログの消去・実モデル呼出・`.cos/` と `.aidd/tickets/COS-*.md` の変更
+- 変更可：`src/cos_memory/cli.py`・`src/cos_memory/__init__.py`・`tests/memory/test_ct_e2e.py`・`tests/memory/test_schedule.py`
 - 変更禁止：その他のファイル
 - 受け入れ条件：
   - `ct sync` と `schedule run` 経由の出力に会話木本文がなく view 段階が1行の要約であることを自動テストで確認
   - `ct view` 単独の従来出力を回帰テストで確認
-  - `./scripts/check.sh` が成功
-- 検証：`PYTHONPATH=src python3 -m unittest tests.test_ct_e2e tests.test_schedule` とバッチ末尾の `./scripts/check.sh`
+  - `./check.sh` が成功
+- 検証：`PYTHONPATH=src python3 -m unittest tests.memory.test_ct_e2e tests.memory.test_schedule` とバッチ末尾の `./check.sh`
 - 承認：2026-11-26 オーナーが修正・push を COS Orchestrator 経由で指示
 
 ## 段階

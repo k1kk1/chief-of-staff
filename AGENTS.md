@@ -1,8 +1,8 @@
 # 開発文脈の切り分け
 
 - このファイルは **`aidd-setup` がこのプロジェクトへ導入した AIDD 開発ルール**。下の `aidd:defaults` 区間は導入キット由来で、「プロジェクト固有」と「恒久ルールの追加」はこのリポジトリで決めた内容。キットの原本やスキルのリポジトリの `AGENTS.md` ではなく、導入済みのこのファイルを開発時の正本として参照する。
-- COS Memory の実装と `.aidd/tickets/` の運用では、親 Manager・作業担当ともにこのファイルと `.aidd/docs/WORKFLOW.md` を読む。COS オーケストレーターの実装には AIDD のチケット・バッチ・4役・Memory 固有の安全境界や検証範囲を適用しない。開発の入口は `.hermes.md` と `.cos-dev/COS-001.md`。
-- COS オーケストレーターを **利用する** 場合は `~/.cos/AGENTS.md`（原本 `.cos/AGENTS.md`）を読む。初期セットアップは `docs/management/cos-orchestrator-setup.md` を参照する。このファイルを導入先プロジェクトへコピーしない。導入先の開発規則はそのプロジェクト自身の `AGENTS.md` に従い、AIDD を導入する場合だけ `aidd-setup` のキットを対象側へ差分統合する。
+- COS Memory の実装と `.aidd/tickets/` の運用では、親 Manager・作業担当ともにこのファイルと `.aidd/docs/WORKFLOW.md` を読む。COS オーケストレーターの実装には AIDD のチケット・バッチ・4役・Memory 固有の安全境界や検証範囲を適用しない。開発の入口は `.hermes.md` と `.aidd/tickets/COS-001.md`。
+- COS オーケストレーターを **利用する** 場合は `~/.cos/AGENTS.md`（原本 `.cos/AGENTS.md`）を読む。初期セットアップは `docs/orchestrator/cos-orchestrator-setup.md` を参照する。このファイルを導入先プロジェクトへコピーしない。導入先の開発規則はそのプロジェクト自身の `AGENTS.md` に従い、AIDD を導入する場合だけ `aidd-setup` のキットを対象側へ差分統合する。
 - このリポジトリの開発セッション（COS Memory の親 Manager・作業セッションと COS オーケストレーターの開発担当）は **Orca で開き、管理する**。Orca はセッションの入口であり、Claude Code・Codex・Pi・Hermes のいずれを選ぶかを固定しない。COS オーケストレーターの一般利用や導入先プロジェクトの開発ルールには持ち込まない。
 - 共通の配慮は既存変更の保護、同一ファイルの同時編集回避、不可逆操作の事前承認。役割・台帳・評価の例外は各対象にだけ適用する。
 
@@ -58,14 +58,14 @@
 
 ## プロジェクト固有（導入時に記入）
 
-- 現状（2026-11-26）：CLI の実装と `tests/` の unittest がある。開発用統合確認は `./scripts/check.sh`
-- 技術スタックと版（2026-11-19 オーナー一任により Manager が選定 詳細は `docs/ai-companion-detailed-design-v1.0.md` §2）
+- 現状（2026-11-26）：CLI の実装と `tests/` の unittest がある。開発用統合確認は `./check.sh`
+- 技術スタックと版（2026-11-19 オーナー一任により Manager が選定 詳細は `docs/memory/detailed-design-v1.0.md` §2）
   - Python 3.11 以上（標準ライブラリ中心 開発機は 3.15.2）
   - SQLite（WAL・FTS5 開発機は 3.53.1）
   - テスト：標準の `unittest`（追加依存なし）
   - 観測対象：herdr 0.9.5（開発機 Mac で確認 Pi は未確認）
 - 保護する互換性（保存形式・API・設定など）：
-  - 資料の優先順：`docs/ai-companion-requirements-v1.3.md`（最上位）→ `docs/ai-companion-basic-design-v1.0.md` → `docs/ai-companion-design-rationale-v1.3.md`（`README.md` 参照）
+  - 資料の優先順：`docs/memory/requirements-v1.3.md`（最上位）→ `docs/memory/basic-design-v1.0.md` → `docs/memory/design-rationale-v1.3.md`（`README.md` 参照）
   - 資料の「確定方針」「推奨案」「要検証」を区別し 推奨案・要検証を確定仕様として扱わない
   - Hermes Agent は実行時に依存しない ソース・プロンプトのコピー・行単位の移植・機械的な翻訳は禁止（参考URL/コミット→抽象仕様→独自実装・テストの記録を残す）
   - herdr イベント・各ログ形式・実行環境（Pi / Mac mini）は実機確認前に確定仕様として扱わない
@@ -80,11 +80,11 @@
 
 | 段階 | 実行方法（コマンド・置き場所・渡し方） |
 | --- | --- |
-| テスト | 差分確認 `PYTHONPATH=src python3 -m unittest tests.<対象モジュール>` 全件は `./scripts/check.sh`（`compileall`＋`unittest discover -s tests`） docs チケットは対象外 |
-| バージョン更新 | コード：`src/ai_companion/__init__.py` の `__version__` 設計資料：各ファイル冒頭の「版」と更新日 |
-| 統合確認（確認コマンド＝ハーネス：単体テスト＋型チェック＋ビルドを1コマンドで） | `./scripts/check.sh`（`compileall`＋`unittest discover -s tests`。型チェックなし） docs チケットは関連文書との同期確認で代替 |
-| 届ける（届け方：成果物の作成・置き場所・渡し方） | リポジトリの作業ツリーをそのまま渡し `PYTHONPATH=src python3 -m ai_companion <command>` で実行 docs チケットはコミット済みの `docs/` |
-| 動作確認（UI E2E・エミュレーター・代替確認の方法。実機確認は求めない） | 匿名化したログのサンプル（`tests/fixtures/`）と一時 DB で CLI を実行 UI 確認はなし（GUI なし） |
+| テスト | 差分確認 `PYTHONPATH=src python3 -m unittest tests.memory.<対象モジュール>`（オーケストレーターは `tests.orchestrator.<対象モジュール>`） 全件は `./check.sh`（`compileall`＋`unittest discover -s tests`） docs チケットは対象外 |
+| バージョン更新 | コード：`src/cos_memory/__init__.py` の `__version__` 設計資料：各ファイル冒頭の「版」と更新日 |
+| 統合確認（確認コマンド＝ハーネス：単体テスト＋型チェック＋ビルドを1コマンドで） | `./check.sh`（`compileall`＋`unittest discover -s tests`。型チェックなし） docs チケットは関連文書との同期確認で代替 |
+| 届ける（届け方：成果物の作成・置き場所・渡し方） | リポジトリの作業ツリーをそのまま渡し `PYTHONPATH=src python3 -m cos_memory <command>` で実行 docs チケットはコミット済みの `docs/` |
+| 動作確認（UI E2E・エミュレーター・代替確認の方法。実機確認は求めない） | 匿名化したログのサンプル（`tests/memory/fixtures/`）と一時 DB で CLI を実行 UI 確認はなし（GUI なし） |
 
 ## 恒久ルールの追加
 

@@ -1,0 +1,367 @@
+"""CLI：init・終了コード（0/1/2/3）・ロック・hint・実行ログ・1 ソースの例外で他を止めない。"""
+
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import unittest
+from unittest import mock
+
+import helpers
+from cos_memory import __version__, cli, ingest
+from cos_memory.store import db
+
+
+class InitTest(helpers.CompanionCase):
+    def test_init_creates_the_home_layout(self):
+        out = self.ok("init")
+        self.assertIn("home=created", out)
+        self.assertEqual(oct(self.home.stat().st_mode & 0o777), "0o700")
+        for name in ("config.toml", "companion.sqlite3", "redact.key", "lock"):
+            self.assertTrue((self.home / name).is_file(), name)
+        for name in ("logs", "projection", "backups"):
+            self.assertTrue((self.home / name).is_dir(), name)
+        self.assertEqual(oct((self.home / "redact.key").stat().st_mode & 0o777), "0o600")
+        self.assertEqual(oct((self.home / "companion.sqlite3").stat().st_mode & 0o777), "0o600")
+        self.assertEqual(len((self.home / "redact.key").read_bytes()), 32)
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["home"])      # 一時ディレクトリの外へは何も作らない
+
+    def test_init_is_idempotent_and_never_overwrites_the_config_or_the_key(self):
+        self.ok("init")
+        config_path = self.home / "config.toml"
+        edited = config_path.read_text(encoding="utf-8").replace("my-project", "mine")
+        config_path.write_text(edited, encoding="utf-8")
+        key = (self.home / "redact.key").read_bytes()
+        out = self.ok("init")
+        self.assertIn("config=kept", out)
+        self.assertIn("redact_key=kept", out)
+        self.assertIn("db=kept", out)
+        self.assertEqual(config_path.read_text(encoding="utf-8"), edited)
+        self.assertEqual((self.home / "redact.key").read_bytes(), key)
+
+    def test_init_template_allows_no_project_and_prints_what_is_allowed(self):
+        out = self.ok("init")
+        self.assertIn("許可 project: なし", out)
+        self.assertIn("ログ root:", out)
+        self.assertIn("codex=", out)
+        for command in ("discover", "ingest"):
+            self.assertEqual(self.cli(command)[0], 2, command)    # 編集するまで拒否
+        self.write_config()
+        out = self.ok("init")
+        self.assertIn("許可 project: proj-a=", out)
+
+    def test_init_tightens_a_loose_key_file_but_keeps_its_content(self):
+        self.ok("init")
+        key_path = self.home / "redact.key"
+        key = key_path.read_bytes()
+        os.chmod(key_path, 0o644)
+        self.ok("init")
+        self.assertEqual(oct(key_path.stat().st_mode & 0o777), "0o600")
+        self.assertEqual(key_path.read_bytes(), key)
+
+    def test_init_with_an_invalid_existing_config_exits_with_2(self):
+        self.home.mkdir(mode=0o700)
+        (self.home / "config.toml").write_text('[[projects]]\nid = "a"\npaths = []\n', encoding="utf-8")
+        code, _, err = self.cli("init")
+        self.assertEqual(code, 2)
+        self.assertIn("設定の誤り", err)
+
+    def test_init_rejects_existing_home_with_group_or_other_permissions(self):
+        self.home.mkdir(mode=0o755)
+        os.chmod(self.home, 0o755)
+        code, _, err = self.cli("init")
+        self.assertEqual(code, 2)
+        self.assertIn("mode 0700", err)
+        self.assertEqual(self.home.stat().st_mode & 0o777, 0o755)
+
+    def test_init_rejects_home_symlink(self):
+        target = self.root / "target"
+        target.mkdir(mode=0o700)
+        self.home.symlink_to(target, target_is_directory=True)
+        code, _, err = self.cli("init")
+        self.assertEqual(code, 2)
+        self.assertIn("シンボリックリンク", err)
+
+    def test_init_with_a_too_short_key_is_a_configuration_error(self):
+        self.ok("init")
+        (self.home / "redact.key").write_bytes(b"short")
+        code, _, err = self.cli("init")
+        self.assertEqual(code, 2, err)
+
+    def test_the_template_config_matches_the_design_example(self):
+        self.ok("init")
+        import tomllib
+        data = tomllib.loads((self.home / "config.toml").read_text(encoding="utf-8"))
+        self.assertNotIn("projects", data)    # 既定では何も許可しない（m-7）
+        self.assertEqual(data["sources"]["codex"]["globs"], ["**/rollout-*.jsonl"])
+        self.assertEqual(data["sources"]["claude_code"]["globs"], ["*/*.jsonl", "*/*/subagents/agent-*.jsonl"])
+        self.assertEqual(data["ingest"]["max_read_bytes"], 8388608)
+        self.assertEqual(data["ingest"]["max_line_bytes"], 4194304)
+        self.assertEqual(data["ingest"]["max_body_bytes"], 4096)
+        self.assertEqual(data["herdr"], {"enabled": True, "command": "herdr"})
+
+    def test_schema_version_and_tables_after_init(self):
+        self.ok("init")
+        self.assertEqual(self.scalar("SELECT value FROM meta WHERE key = 'schema_version'"), "9")
+        self.assertIn("lease_token", {row[1] for row in self.q("PRAGMA table_info(review_jobs)")})
+        self.assertIsNotNone(self.scalar("SELECT 1 FROM sqlite_master WHERE name = 'triage_decisions'"))
+        self.assertIsNone(self.scalar("SELECT 1 FROM sqlite_master WHERE name = 'search_index'"))
+
+
+class ExitCodeTest(helpers.CompanionCase):
+    def test_commands_before_init_exit_with_2(self):
+        for command in (["discover"], ["ingest"], ["run"], ["status"], ["replay", "--source", "x"], ["hint", "pane.created"]):
+            code, _, err = self.cli(*command)
+            self.assertEqual(code, 2, command)
+            self.assertIn("init", err)
+
+    def test_usage_errors_exit_with_2(self):
+        self.init()
+        for argv in ([], ["nosuchcommand"], ["ingest", "--max-bytes", "0"], ["ingest", "--max-bytes", "abc"],
+                     ["replay"], ["review"]):
+            code, _, _ = self.cli(*argv)
+            self.assertEqual(code, 2, argv)
+
+    def _add_published_knowledge(self):
+        conn = db.connect(self.home / "companion.sqlite3", create=False)
+        try:
+            conn.execute("INSERT INTO memory_entries VALUES('knowledge-1',1,'proj-a','fact','published','now')")
+        finally:
+            conn.close()
+
+    def test_explicit_reject_judgement_fails_closed_without_changing_data(self):
+        self.init()
+        self._add_published_knowledge()
+        before = self.scalar("SELECT count(*) FROM approvals")
+        code, _, err = self.cli("judge-reject", "knowledge-1")
+        self.assertEqual(code, 1)
+        self.assertIn("実判定器が設定されていません", err)
+        self.assertIn("データは変更していません", err)
+        self.assertEqual(self.scalar("SELECT count(*) FROM approvals"), before)
+        self.assertEqual(self.scalar("SELECT status FROM memory_entries WHERE memory_id='knowledge-1'"), "published")
+
+    def test_explicit_reject_cli_calls_injected_fake_and_excludes(self):
+        self.init()
+        self._add_published_knowledge()
+        class Fake:
+            calls = 0
+            def judge(inner, **kwargs):
+                inner.calls += 1
+                return {"target_id": kwargs["target_id"], "version": kwargs["version"], "decision": "exclude", "reason": "obsolete"}
+        fake = Fake()
+        with mock.patch.object(cli, "REJECT_JUDGE_FACTORY", return_value=fake):
+            code, out, err = self.cli("judge-reject", "knowledge-1")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("result=excluded", out)
+        self.assertEqual(fake.calls, 1)
+        self.assertEqual(self.scalar("SELECT status FROM memory_entries WHERE memory_id='knowledge-1'"), "revoked")
+        self.assertEqual(self.scalar("SELECT count(*) FROM knowledge_exclusions WHERE knowledge_id='knowledge-1'"), 1)
+
+    def test_explicit_reject_cli_failure_leaves_data_unchanged(self):
+        self.init()
+        self._add_published_knowledge()
+        class Broken:
+            def judge(self, **kwargs): raise RuntimeError("fake failure")
+        before = self.scalar("SELECT count(*) FROM approvals")
+        with mock.patch.object(cli, "REJECT_JUDGE_FACTORY", return_value=Broken()):
+            code, _, err = self.cli("judge-reject", "knowledge-1")
+        self.assertEqual(code, 1)
+        self.assertIn("failed", err)
+        self.assertEqual(self.scalar("SELECT count(*) FROM approvals"), before)
+        self.assertEqual(self.scalar("SELECT status FROM memory_entries WHERE memory_id='knowledge-1'"), "published")
+
+    def test_unknown_source_for_ingest_exits_with_2(self):
+        self.init()
+        code, _, err = self.cli("ingest", "--source", "src:nope")
+        self.assertEqual(code, 2)
+        self.assertIn("src:nope", err)
+
+    def test_version_flag(self):
+        out = self.cli("--version")
+        self.assertEqual(out[0], 0)
+        self.assertIn("Chief of Staff", out[1] + out[2])
+        self.assertIn(__version__, out[1] + out[2])
+
+    def test_locked_writers_exit_with_3_but_hint_and_status_still_work(self):
+        self.init()
+        self.stage_claude("claude_basic.jsonl")
+        self.ok("run")
+        source_id = self.q("SELECT source_id FROM log_sources")[0][0]
+        with db.WriterLock(self.home / "lock"):
+            for command in (["init"], ["discover"], ["ingest"], ["run"], ["replay", "--source", source_id]):
+                code, _, err = self.cli(*command)
+                self.assertEqual(code, 3, command)
+                self.assertIn("ロック", err)
+            self.assertEqual(self.cli("hint", "pane.agent_detected", "--pane", "w1:p1")[0], 0)   # ロックを取らない
+            self.assertEqual(self.cli("status")[0], 0)
+        self.assertEqual(self.cli("run")[0], 0)                                                  # 解放後は実行できる
+
+    def test_lock_is_released_after_a_failure(self):
+        self.init()
+        with mock.patch.object(cli, "discover", side_effect=RuntimeError("boom")):
+            self.assertEqual(self.cli("discover")[0], 1)
+        self.assertEqual(self.cli("discover")[0], 0)
+
+    def test_unexpected_error_exits_with_1_without_a_traceback_by_default(self):
+        self.init()
+        with mock.patch.object(cli, "discover", side_effect=RuntimeError("boom")):
+            code, _, err = self.cli("discover")
+        self.assertEqual(code, 1)
+        self.assertIn("RuntimeError", err)
+        self.assertNotIn("Traceback", err)
+        with mock.patch.object(cli, "discover", side_effect=RuntimeError("boom")), \
+                mock.patch.dict(os.environ, {"AI_COMPANION_DEBUG": "1"}):
+            code, _, err = self.cli("discover")
+        self.assertIn("Traceback", err)
+
+
+class HintTest(helpers.CompanionCase):
+    def setUp(self):
+        super().setUp()
+        self.init()
+
+    def hints(self):
+        return [(r["origin"], r["name"], json.loads(r["detail"]) if r["detail"] else None, r["consumed_at"])
+                for r in self.q("SELECT * FROM hints ORDER BY hint_id")]
+
+    def test_hint_appends_with_dotted_names(self):
+        self.ok("hint", "pane.agent_status_changed", "--pane", "w1:p1", "--detail", '{"agent_status":"idle"}')
+        self.ok("hint", "schedule.tick")
+        self.assertEqual(self.hints(), [
+            ("herdr", "pane.agent_status_changed", {"agent_status": "idle", "pane_id": "w1:p1"}, None),
+            ("manual", "schedule.tick", None, None)])
+
+    def test_event_form_names_are_recorded_in_dot_notation(self):
+        for given in ("pane_agent_detected", "pane_agent_status_changed", "workspace_metadata_updated", "tab_created",
+                      "layout_updated", "worktree_opened"):
+            self.ok("hint", given)
+        names = [h[1] for h in self.hints()]
+        self.assertEqual(names, ["pane.agent_detected", "pane.agent_status_changed", "workspace.metadata_updated",
+                                 "tab.created", "layout.updated", "worktree.opened"])
+        self.assertTrue(all(h[0] == "herdr" for h in self.hints()))
+        self.ok("hint", "pane.agent_detected")                              # 既にドット表記ならそのまま
+        self.assertEqual(self.hints()[-1][1], "pane.agent_detected")
+        self.ok("hint", "custom_event")                                      # herdr の名前空間でなければそのまま
+        self.assertEqual(self.hints()[-1][:2], ("manual", "custom_event"))
+
+    def test_invalid_detail_is_a_configuration_error(self):
+        for bad in ("not json", "[1, 2]", '"text"', "123"):
+            code, _, err = self.cli("hint", "pane.created", "--detail", bad)
+            self.assertEqual(code, 2, bad)
+        self.assertEqual(self.hints(), [])
+
+    def test_hint_changes_no_other_table(self):
+        self.stage_claude("claude_basic.jsonl")
+        self.ok("run")
+        tables = ("events", "sessions", "log_sources", "watermarks", "quarantine", "ingest_stats", "meta", "projects")
+        before = {t: [tuple(r) for r in self.db().execute(f"SELECT * FROM {t}")] for t in tables}
+        self.ok("hint", "pane.agent_detected", "--pane", "w1:p2")
+        after = {t: [tuple(r) for r in self.db().execute(f"SELECT * FROM {t}")] for t in tables}
+        self.assertEqual(after, before)
+
+    def test_run_does_not_consume_hints_in_p1(self):
+        self.ok("hint", "pane.agent_detected")
+        self.ok("run")
+        self.assertIsNone(self.hints()[0][3])
+
+
+class SourceFailureIsolationTest(helpers.CompanionCase):
+    def setUp(self):
+        super().setUp()
+        self.init()
+        self.codex = self.stage_codex("codex_small.jsonl")
+        self.claude = self.stage_claude("claude_basic.jsonl")
+        self.ok("discover")
+
+    def test_one_failing_source_does_not_stop_the_others_and_exits_with_1_at_the_end(self):
+        bad = self.source_id(self.codex)
+        real = ingest.insert_rows
+
+        def failing(conn, converted, *, source_id, **kwargs):
+            if source_id == bad:
+                raise sqlite3.IntegrityError("NOT NULL constraint failed (test)")
+            return real(conn, converted, source_id=source_id, **kwargs)
+
+        with mock.patch.object(ingest, "insert_rows", side_effect=failing):
+            code, out, err = self.cli("ingest")
+        self.assertEqual(code, 1)
+        self.assertIn("errors=1", out)
+        sources = {r["source_id"] for r in self.q("SELECT source_id FROM watermarks")}
+        self.assertEqual(sources, {self.source_id(self.claude)})                    # 失敗したソースの位置は進めない
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM events WHERE source_id = ?", bad), 0)   # 全体を戻す
+        self.assertGreater(self.scalar("SELECT COUNT(*) FROM events"), 0)           # 他のソースは取り込めた
+        self.ok("ingest")                                                            # 直ればやり直せる
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM watermarks"), 2)
+
+    def test_a_real_foreign_key_violation_rolls_back_and_exits_with_1(self):
+        conn = self.db()
+        conn.execute("PRAGMA foreign_keys = OFF")
+        conn.execute("UPDATE log_sources SET session_id = 'sess:dangling' WHERE source_id = ?", (self.source_id(self.codex),))
+        conn.commit()
+        code, out, _ = self.cli("ingest")
+        self.assertEqual(code, 1)
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM events WHERE source_id = ?", self.source_id(self.codex)), 0)
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM watermarks WHERE source_id = ?", self.source_id(self.codex)), 0)
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM watermarks WHERE source_id = ?", self.source_id(self.claude)), 1)
+
+    def test_a_failing_run_still_reports_the_other_stages(self):
+        bad = self.source_id(self.codex)
+        real = ingest.insert_rows
+
+        def failing(conn, converted, *, source_id, **kwargs):
+            if source_id == bad:
+                raise sqlite3.IntegrityError("test")
+            return real(conn, converted, source_id=source_id, **kwargs)
+
+        with mock.patch.object(ingest, "insert_rows", side_effect=failing):
+            code, out, _ = self.cli("run")
+        self.assertEqual(code, 1)
+        self.assertIn("discover:", out)
+        self.assertIn("ingest:", out)
+
+
+class RunLogTest(helpers.CompanionCase):
+    def test_log_lines_hold_ids_and_counts_only(self):
+        self.init()
+        codex = self.stage_codex("codex_basic.jsonl")
+        self.stage_claude("secrets.jsonl")
+        self.ok("run")
+        self.ok("status")
+        logs = list((self.home / "logs").glob("*.log"))
+        self.assertTrue(logs)
+        for log in logs:
+            self.assertRegex(log.name, r"^\d{4}-\d{2}-\d{2}\.log$")
+        text = "\n".join(log.read_text(encoding="utf-8") for log in sorted(logs))
+        lines = [line for line in text.splitlines() if line]
+        self.assertEqual(sorted(l.split()[1] for l in lines), ["command=init", "command=run"])
+        run_line = next(line for line in lines if " command=run " in line)
+        self.assertIn("exit=0", run_line)
+        self.assertIn("found=2", run_line)
+        for forbidden in ("/home/user", str(codex), str(self.home), str(self.root), "テスト", "dummy", "sk-"):
+            self.assertNotIn(forbidden, text)
+
+    def test_failures_are_logged_with_the_exit_code(self):
+        self.init()
+        self.stage_codex("codex_small.jsonl")
+        with mock.patch.object(ingest, "insert_rows", side_effect=sqlite3.IntegrityError("x")):
+            self.cli("run")
+        text = "\n".join(log.read_text(encoding="utf-8") for log in (self.home / "logs").glob("*.log"))
+        self.assertIn("command=run exit=1", text)
+
+
+class ModuleEntryPointTest(unittest.TestCase):
+    def test_python_dash_m_cos_memory(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(os.environ, AI_COMPANION_HOME=os.path.join(tmp, "home"),
+                       PYTHONPATH=str(helpers.REPO / "src"))
+            for args, expected in ((["--version"], 0), (["init"], 0), (["status"], 0), (["nope"], 2)):
+                proc = subprocess.run([sys.executable, "-m", "cos_memory", *args], env=env, capture_output=True,
+                                      text=True, timeout=60, cwd=tmp)
+                self.assertEqual(proc.returncode, expected, proc.stderr)
+            self.assertTrue(os.path.exists(os.path.join(tmp, "home", "companion.sqlite3")))
+
+
+if __name__ == "__main__":
+    unittest.main()

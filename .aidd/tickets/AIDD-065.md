@@ -5,15 +5,15 @@
 - 重さ：normal
 - Manager：Pi 親 Manager
 - Implementer / Reviewer（別の担当）：Pi 作業セッション / 別の Pi レビューセッション
-- 関連する仕様 / 依存するチケット：`docs/cos-memory-conversation-tree-detailed-design.md` CT-DD-04・05・07・08、CT-IMPL-03 / AIDD-064
+- 関連する仕様 / 依存するチケット：`docs/memory/conversation-tree-detailed-design.md` CT-DD-04・05・07・08、CT-IMPL-03 / AIDD-064
 - 目的 / 現状と期待する動作：会話の葉と要約は作れるが、入口の view と index がなく project ごとの枝を読めない → `ct view --refresh` と `ct index --write` を通して辿れる
 - 非対象：CT-IMPL-04〜06、実モデル、本番DB・本番設定、push
-- 変更可のファイル / 変更禁止のファイル：変更可 `src/ai_companion/conversation/`、`src/ai_companion/cli.py`、`tests/test_ct_view.py`、`tests/test_ct_index.py`、必要最小限の `tests/test_ct_expand.py` / 変更禁止 `README.md`、`AGENTS.md`、`.aidd/tickets/`、COS 開発資料、本番DBと本番設定
+- 変更可のファイル / 変更禁止のファイル：変更可 `src/cos_memory/conversation/`、`src/cos_memory/cli.py`、`tests/memory/test_ct_view.py`、`tests/memory/test_ct_index.py`、必要最小限の `tests/memory/test_ct_expand.py` / 変更禁止 `README.md`、`AGENTS.md`、`.aidd/tickets/`、COS 開発資料、本番DBと本番設定
 - 受け入れ条件：
   - `ct view --refresh` で親が生成済みの枝だけを新しい側優先で縮約し、範囲の欠落・重複がない view を保存する。`ct view` で最新の view を読める
   - `ct index --write` が最新 view・件数・未要約・使い方と直近の葉を上限内の `index.md` に原子的に書き、引数なしでは DB 由来を表示する
   - `ct expand --project ID` は `none`・非該当枝を省き、`unknown` は残し、混在する枝を子へ展開して該当発言を辿れる
-- 検証コマンド / 想定する結果 / 証拠の保存先：`PYTHONPATH=src python3.15 -m unittest tests.test_ct_view tests.test_ct_index tests.test_ct_expand` 成功。RED→GREEN と入力DB・一時 home の Mock 自動 E2E を返却に記録。全件 `./scripts/check.sh` は会話木バッチ後段
+- 検証コマンド / 想定する結果 / 証拠の保存先：`PYTHONPATH=src python3.15 -m unittest tests.memory.test_ct_view tests.memory.test_ct_index tests.memory.test_ct_expand` 成功。RED→GREEN と入力DB・一時 home の Mock 自動 E2E を返却に記録。全件 `./check.sh` は会話木バッチ後段
 - ユーザー承認が必要な判断 / 既存の承認：2026-11-26 「1を完了してください」で CT-IMPL-02〜06 の実装を指示。実モデル初回実行・本番会話取込・本番設定変更・push は含めない
 
 ## 段階

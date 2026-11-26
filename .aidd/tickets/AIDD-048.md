@@ -9,7 +9,7 @@
 - 目的：Pi・Codex・Claude・Hermes・Apple FM から実行役を選び 実行役・モデル名・エフォートを知識の版ごとに残す
 - 現状：Pi だけ 知識の由来は手動 / 自動と作成者だけ Sonnet 5.5 の実験は5件すべて検証を通過（1件4.1〜5.1秒）
 - 非対象：安全境界・モデル品質・知識の質の評価・実行役の自動切替・自動起動・API キー
-- 変更可のファイル / 変更禁止のファイル：変更可 `src/ai_companion/`（`adapters/`・`compress/`・`normalize/` を除く）・`README.md`・関連テスト / 変更禁止 その他
+- 変更可のファイル / 変更禁止のファイル：変更可 `src/cos_memory/`（`adapters/`・`compress/`・`normalize/` を除く）・`README.md`・関連テスト / 変更禁止 その他
 - 受け入れ条件：
   - `learn --provider pi|codex|claude|hermes|apple-fm --model <モデル> --effort <段階>` で実行役を選べる（省略時は設定の値 `init` の既定は Pi の `openai/gpt-6-luna`） どの実行役も製品の必須依存にしない
   - 知識の版ごとに実行役・モデル名・エフォートを保存し `knowledge list` に表示 `knowledge add --provider --model --effort` でも記録できる（schema 8 既存の版は空）
@@ -33,7 +33,7 @@
 - 実装：pi・codex・claude・apple-fm と エフォートの選択・記録（schema 8） 既定は Pi の `openai/gpt-6-luna`
 - Hermes：`--help` でツールを止める方法を確認できず実行役として未対応（由来の記録は可能） 製品コードに名前を置かない約束も維持
 - テスト：全件 615件中2件失敗 → 修正 → 616件成功
-- レビュー：1周目・2周目とも BLOCKER 0件・MAJOR 0件 tests/test_learn_providers.py と README は2周目で未読
+- レビュー：1周目・2周目とも BLOCKER 0件・MAJOR 0件 tests/memory/test_learn_providers.py と README は2周目で未読
 - 未検証：実際の codex・claude・apple-fm の呼出（claude の引数は実験の5件で動作）
 - 既知の問題：apple-fm は出力512トークンまで Codex の機能名が変わると `--disable` がエラーになり得る
 - 注意：要件の「Hermes Agent は実行時に依存しない」は維持（任意の実行役として CLI を呼ぶだけ Hermes なしでも動く） Hermes の課金の形は未確認

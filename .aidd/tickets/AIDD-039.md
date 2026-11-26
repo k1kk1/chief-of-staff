@@ -5,10 +5,10 @@
 - 重さ：normal
 - Manager：Pi Manager
 - Implementer / Reviewer：aidd_dev_mid / aidd_reviewer
-- 関連仕様：詳細設計 §9、`src/ai_companion/distribute.py`
+- 関連仕様：詳細設計 §9、`src/cos_memory/distribute.py`
 - 目的：合成公開 project 知識を明示指定の管理領域に版付きで書き出し、別プロセスから current を参照する。
 - 非対象：実データ、VM、外部送信、課金、global 配布、setup・リンク設置、DB schema 変更。
-- 変更可：新規 `src/ai_companion/project_projection.py`、新規 `tests/test_project_projection.py`、必要な場合のみ `src/ai_companion/distribute.py`。他ファイルは変更禁止。台帳と本チケットは Manager 担当。
+- 変更可：新規 `src/cos_memory/project_projection.py`、新規 `tests/memory/test_project_projection.py`、必要な場合のみ `src/cos_memory/distribute.py`。他ファイルは変更禁止。台帳と本チケットは Manager 担当。
 - 受け入れ条件：
   1. 合成一時 DB と専用一時管理領域で生成し、別プロセスが current/CONTEXT.md と根拠を参照できる。
   2. 対象 project の公開中かつ失効していない知識だけを使い、失効・除外後の再生成で current から消える。他 project・global は含まれない。
@@ -30,12 +30,12 @@
 ## 作業・検証の結果
 
 - 実装：`7901eec`、`71585c6`、`5f999d6`、`715d9c9`。
-- 合成データの対象試験：`PYTHONPATH=src:tests python3 -m unittest tests.test_project_projection` は6件成功。別プロセス読込、他 project・global 除外、失効後の再生成、切替失敗時の旧 current 保持を確認。
+- 合成データの対象試験：`PYTHONPATH=src:tests/memory python3 -m unittest tests.memory.test_project_projection` は6件成功。別プロセス読込、他 project・global 除外、失効後の再生成、切替失敗時の旧 current 保持を確認。
 - 根拠出力：`cfa21a2`、`f9b188c`。`evidence.json` に知識版・同一 project の digest ID・検証済み evidence_refs を記録し、manifest の対象に含める。
-- Python 3.15 の対象試験：`PYTHONPATH=src:tests python3.15 -m unittest tests.test_distribute tests.test_project_projection` は11件成功。合成ログの正規経路から生成した知識と根拠の別プロセス読込、不正 JSON 時の旧 current 保持を確認。
+- Python 3.15 の対象試験：`PYTHONPATH=src:tests/memory python3.15 -m unittest tests.memory.test_distribute tests.memory.test_project_projection` は11件成功。合成ログの正規経路から生成した知識と根拠の別プロセス読込、不正 JSON 時の旧 current 保持を確認。
 - 独立再レビュー：BLOCKER 0件、MAJOR 0件。
 - 整合性修正：`b7b1877`。公開根拠の空 evidence_refs と memory・skill 間の同一 knowledge_id を拒否し、両失敗時の current 不変と legacy generate の既定動作を対象試験で確認。
-- Python 3.15.2 の対象試験：`PYTHONPATH=src:tests python3.15 -m unittest tests.test_distribute tests.test_project_projection` は13件成功。正規合成経路の別プロセス読込を含む。
+- Python 3.15.2 の対象試験：`PYTHONPATH=src:tests/memory python3.15 -m unittest tests.memory.test_distribute tests.memory.test_project_projection` は13件成功。正規合成経路の別プロセス読込を含む。
 - 独立レビュー（`a4efd0b..b7b1877`）：BLOCKER 0件、MAJOR 0件。
 - 統合確認：Python 3.15.2 で compileall と unittest discover を1回実行し、659件成功、2件スキップ。`/tmp/aidd039-integration.pvyZpr`。未コミットの `tests/test_mac_real_triage_launcher.py` を含む dirty 作業ツリーでの結果であり、HEAD 単独は未検証。
 - 台帳は所有者の未コミット変更を保護して未更新。台帳の AIDD-039 BLOCKED 表記は本チケットの DONE と不整合。

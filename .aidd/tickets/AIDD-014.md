@@ -8,7 +8,7 @@
 - 関連する仕様 / 依存するチケット：詳細設計 §6.2・§10.2〜10.3、AIDD-011/012。AIDD-004 の m12。P2/P3
 - 目的 / 現状と期待する動作：設計上の job step が `retry_wait` と期限切れ `leased` を回収しない点、LLM 呼出中の重複 lease、skill_patch 全文の read-before-write と入力上限の不整合を解消する。
 - 非対象：P3 Curator の自動配布・復元手順、OD-04 の実 provider 選定。
-- 変更可のファイル / 変更禁止のファイル：変更可 `src/ai_companion/review/`・job orchestration/store の必要箇所・関連テスト・詳細設計同期・本チケット。その他は変更禁止。DB 書込は正規 store 経由を維持。
+- 変更可のファイル / 変更禁止のファイル：変更可 `src/cos_memory/review/`・job orchestration/store の必要箇所・関連テスト・詳細設計同期・本チケット。その他は変更禁止。DB 書込は正規 store 経由を維持。
 - 受け入れ条件：
   - 実行対象判定が期限到来した `retry_wait` と期限切れ lease を扱い、同一ジョブの二重実行を防ぐ振る舞いがテストされる。
   - LLM 呼出中に DB ロックを保持せず、プロセス停止後も lease の期限に基づいて回復できる。
@@ -33,7 +33,7 @@
 
 `skill_patch` は現行 published 版と全文を正規 store から読み、基底版を含む完全な入力を作る。基底なし/読込不能は Provider を呼ばず retry_wait、基底全文 8,000 文字超または完全入力の推定が `review_max_input_tokens` 超なら Provider を呼ばず quarantine とした。保存時にも同じ transaction 内で `base_version` を再確認し、候補は上限を超える場合に切り詰めず拒否する。運用復旧可能な基底未存在は既定 backoff で最大5回まで再試行する方針を設計に記録。本文を error に保存しない。
 
-対象確認：`PYTHONPATH=src python3 -m unittest tests.test_review_jobs tests.test_review_provider tests.test_store tests.test_cli tests.test_harness` — 75 tests 成功。並行 claim 1件、期限切れ lease 再取得/fencing、heartbeat と Provider 中の別 DB write、retry/backoff・上限 quarantine、skill_patch 入力/保存版検査、JSON parse/未知キー/型違反の quarantine を確認。`git diff --check` 成功。実 provider は未使用。
+対象確認：`PYTHONPATH=src python3 -m unittest tests.memory.test_review_jobs tests.memory.test_review_provider tests.memory.test_store tests.memory.test_cli tests.memory.test_harness` — 75 tests 成功。並行 claim 1件、期限切れ lease 再取得/fencing、heartbeat と Provider 中の別 DB write、retry/backoff・上限 quarantine、skill_patch 入力/保存版検査、JSON parse/未知キー/型違反の quarantine を確認。`git diff --check` 成功。実 provider は未使用。
 
 状態遷移：2026-11-20 BACKLOG → IN_PROGRESS → IN_REVIEW（親 Manager 委任・設計同期・実装・対象テスト）。
 
@@ -58,4 +58,4 @@
 
 ## 完了判定
 
-受け入れ条件：lease/retry/fencing・呼出中の transaction 不保持・skill_patch read-before-write と stale 拒否、validation failure quarantine を実装し、対象75 tests で確認。独立レビュー MAJOR/BLOCKER なし、統合確認 `./scripts/check.sh` 453件成功。残る制約：再試行の時間基準と Provider timeout は詳細設計どおり `2^attempt` 分と lease 未満。実 Provider は OD-04 未決のため未接続（チケット非対象）。
+受け入れ条件：lease/retry/fencing・呼出中の transaction 不保持・skill_patch read-before-write と stale 拒否、validation failure quarantine を実装し、対象75 tests で確認。独立レビュー MAJOR/BLOCKER なし、統合確認 `./check.sh` 453件成功。残る制約：再試行の時間基準と Provider timeout は詳細設計どおり `2^attempt` 分と lease 未満。実 Provider は OD-04 未決のため未接続（チケット非対象）。

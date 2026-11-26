@@ -8,9 +8,9 @@
 - 関連：AIDD-013・018 の評価器 MINOR 2件
 - 目的：single_correction の note を実際の missing_context 値と一致させ テストで固定する
 - 非対象：本体仕様・評価 fixture の変更 外部通信 実ログの利用
-- 変更可：`scripts/fixtures/evaluate_triage.py`・`tests/test_mask_triage.py`
+- 変更可：`tests/memory/fixture_tools/evaluate_triage.py`・`tests/memory/test_mask_triage.py`
 - 受け入れ条件：note と実値が整合し missing_context の期待値と note の整合を対象試験で検証する
-- 検証：`PYTHONPATH=src python3 -m unittest tests.test_mask_triage` と独立レビュー
+- 検証：`PYTHONPATH=src python3 -m unittest tests.memory.test_mask_triage` と独立レビュー
 
 ## 段階
 
@@ -25,13 +25,13 @@
 
 ## 作業・検証の結果
 
-- 調査：`scripts/fixtures/evaluate_triage.py:291-295` の note と値の不一致を確認
-- 修正前：`PYTHONPATH=src python3 -m unittest tests.test_mask_triage` 18件成功
+- 調査：`tests/memory/fixture_tools/evaluate_triage.py:291-295` の note と値の不一致を確認
+- 修正前：`PYTHONPATH=src python3 -m unittest tests.memory.test_mask_triage` 18件成功
 - 所有範囲に既存の未コミット変更なし 保護対象の11ファイルには触れない
 - 修正：`6539aaa` で note を実際の missing_context 値から生成し 試験で値と表現を固定
-- 修正後：`PYTHONPATH=src python3 -m unittest tests.test_mask_triage` 18件成功
+- 修正後：`PYTHONPATH=src python3 -m unittest tests.memory.test_mask_triage` 18件成功
 - 独立レビュー：BLOCKER・MAJOR・MINOR すべて0件
-- 統合確認：`./scripts/check.sh` 終了コード0 502件成功 保護対象の未コミット変更を含む作業ツリーで実行
+- 統合確認：`./check.sh` 終了コード0 502件成功 保護対象の未コミット変更を含む作業ツリーで実行
 - 届ける：修正コミット `6539aaa` と作業ツリー
 
 ## 状態の履歴
