@@ -58,6 +58,7 @@ class DependencyTest(unittest.TestCase):
                 self.assertNotRegex(text, r"hermes[-_]agent|\.hermes/", str(path))
                 continue
             text = re.sub(r"hermes_(db|sources)", "", text)       # 設定のキー名（[conversation]）
+            text = text.replace("'hermes'", "")                   # 入力元の adapter_kind 値
             self.assertNotIn("hermes", re.sub(r"hermes[ _-]*agent[^\n]*(参考|ではない|依存|コピー)[^\n]*", "", text), str(path))
 
     def test_all_sources_compile_on_python_311_syntax(self):

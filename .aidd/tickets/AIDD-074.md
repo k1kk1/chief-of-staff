@@ -39,6 +39,7 @@ Claude JSONL の明示指定と schema 10 を実装。対象テスト65件成功
 
 | 指摘ID | 重要度 | 根拠・再現 | 対応 | 再レビューの結果 | 同じ原因の修正回数 |
 |---|---|---|---|---|---|
+| R1 | MAJOR | 複数テキストを持つ1レコードで一意キーが衝突し取込が失敗 | 同一roleを統合 | 再レビュー待ち | 1 |
 
 ## 状態の履歴
 
@@ -46,6 +47,10 @@ Claude JSONL の明示指定と schema 10 を実装。対象テスト65件成功
 |---|---|---|---|
 | 2026-11-27 | READY → IN_PROGRESS | Manager | オーナー依頼 A に着手 |
 | 2026-11-27 | IN_PROGRESS → IN_REVIEW | Manager | 実装と対象65件成功 |
+| 2026-11-27 | IN_REVIEW → IN_PROGRESS | Manager | R1 修正を依頼 |
+| 2026-11-27 | IN_PROGRESS → IN_REVIEW | Manager | R1 修正と対象25件成功 |
+| 2026-11-27 | IN_REVIEW → IN_PROGRESS | Manager | 全件確認11件失敗を修正 |
+| 2026-11-27 | IN_PROGRESS → IN_REVIEW | Manager | schema 10 期待値修正、全742件成功 |
 
 ## 完了判定
 

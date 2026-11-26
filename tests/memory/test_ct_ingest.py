@@ -144,7 +144,7 @@ class IngestClaudeJsonl(CtCase):
                                "isSidechain": False, "origin": {"kind": "human"} if kind == "user" else None,
                                "message": {"content": content, "stop_reason": "end_turn"}, **extra}, ensure_ascii=False) + "\n"
         log.write_text(row("u1", "user", [{"type": "text", "text": "管理役の依頼"}], "2026-01-01T00:00:00Z") +
-                       row("a1", "assistant", [{"type": "text", "text": "管理役の返答"}], "2026-01-01T00:00:01Z") +
+                       row("a1", "assistant", [{"type": "text", "text": "管理役の返答"}, {"type": "text", "text": "追記ブロック"}], "2026-01-01T00:00:01Z") +
                        row("work", "assistant", [{"type": "text", "text": "作業側"}], "2026-01-01T00:00:02Z", isSidechain=True),
                        encoding="utf-8")
         self.ready_ct(f'claude_jsonl = {json.dumps(str(log))}\n')
@@ -154,6 +154,9 @@ class IngestClaudeJsonl(CtCase):
         self.assertIn("管理役の依頼", self.node(0, 0)["line"])
         self.assertIn("元の発言:", self.ok("ct", "expand", "--id", "0", "--size", "1"))
         self.assertIn("管理役の依頼", self.ok("ct", "expand", "--id", "0", "--size", "1"))
+        expanded = self.ok("ct", "expand", "--id", "1", "--size", "1")
+        self.assertIn("管理役の返答" + chr(10) + "追記ブロック", expanded)
+        self.assertIn("new=0", self.ok("ct", "ingest", "--full"))
         with log.open("a", encoding="utf-8") as stream:
             stream.write(row("a2", "assistant", [{"type": "text", "text": "追記"}], "2026-01-01T00:00:03Z"))
         self.assertIn("new=1", self.ok("ct", "ingest"))

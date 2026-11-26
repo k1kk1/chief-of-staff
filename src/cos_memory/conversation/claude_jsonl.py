@@ -44,12 +44,19 @@ def read(path: str, offset: int, previous_fingerprint: str | None, *, full: bool
             pos = end
             continue
         out = adapter.convert(Line(start + pos, start + end, rec, f"claude:{start + pos}-{start + end}"))
+        messages: dict[str, list[str]] = {"user": [], "assistant": []}
+        occurred_at = None
         for event in out.events:
             if event.kind not in ("user_message", "assistant_message"):
                 continue
             text = event.payload.get("text")
             if isinstance(text, str) and text.strip():
-                rows.append((session, uid, "user" if event.kind == "user_message" else "assistant",
-                             event.occurred_at or "1970-01-01T00:00:00.000Z", text, start + pos))
+                role = "user" if event.kind == "user_message" else "assistant"
+                messages[role].append(text)
+                occurred_at = occurred_at or event.occurred_at
+        for role, texts in messages.items():
+            if texts:
+                rows.append((session, uid, role, occurred_at or "1970-01-01T00:00:00.000Z",
+                             "\n".join(texts), start + pos))
         pos = end
     return rows, start + complete, fp

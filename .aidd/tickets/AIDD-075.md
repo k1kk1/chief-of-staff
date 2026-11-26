@@ -1,6 +1,6 @@
 # AIDD-075：毎朝の学習を30件まで進める
 
-- Status：IN_REVIEW
+- Status：DONE
 - Type：feature
 - 重さ：normal
 - Manager：Pi
@@ -20,13 +20,13 @@
 - [x] テスト
 - [x] レビュー
 - [ ] バージョン更新（対象外：設定・文書の変更のみの場合）
-- [ ] 統合確認
-- [ ] 届ける
+- [x] 統合確認
+- [x] 届ける
 - [x] 動作確認
 
 ## 作業・検証の結果
 
-対象テスト16件成功。独立レビュー重大指摘0件。登録 plist と launchctl の双方で `--limit 30`、plist は Hour 7・Minute 0 を確認。A の並行作業中のため作業ツリーのクリーン確認はその完了後。
+対象テスト16件成功、独立レビュー重大指摘0件。登録 plist と launchctl の双方で `--limit 30`、plist は Hour 7・Minute 0 を確認。設定と README 同期済み。
 
 ## 延期した確認
 
@@ -43,7 +43,8 @@
 |---|---|---|---|
 | 2026-11-27 | READY → IN_PROGRESS | Manager | オーナーが A と並列着手を承認 |
 | 2026-11-27 | IN_PROGRESS → IN_REVIEW | Manager | 資料修正と対象テスト成功 |
+| 2026-11-27 | IN_REVIEW → DONE | Manager | 7時30件登録、独立レビューと全742件成功 |
 
 ## 完了判定
 
-未完了
+登録済み設定・資料・独立レビューを確認。`./check.sh` 742件成功。朝7時の次回実行は未検証。push とクリーン確認は完了報告に記録。
