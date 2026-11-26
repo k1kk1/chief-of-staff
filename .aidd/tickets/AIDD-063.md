@@ -41,7 +41,7 @@
 ## 本番適用の結果
 
 - 統合コミット `96419b6`（親 `9f74708`・`7111bf5`）を root `main` に早送り 対象27件・全694件成功 Python 3.15.2
-- 本番 DB は schema 9・`integrity_check` ok 移行前控えは `~/.ai-companion/aidd063-preflight-03DYoo/companion-schema8.sqlite3`（schema 8・`integrity_check` ok）設定控えも同ディレクトリ
+- 本番 DB は schema 9・`integrity_check` ok 移行前控えは `~/.cos-memory/aidd063-preflight-03DYoo/companion-schema8.sqlite3`（schema 8・`integrity_check` ok）設定控えも同ディレクトリ
 - `hermes_db` のみ追加 入力は default profile の `~/.hermes/state.db` owner・列・実ファイル同一性を確認 既存設定は維持
 - hook・learn・schedule の分離テスト64件成功 本番取込・実モデル実行なし 朝の learn は終了コード0・停止中
 - 本番移行の最初の呼出は `WriterLock` の import 誤りで DB を開く前に失敗 正しい import で直後に移行 root 既存26ファイルの内容と権限を保護 push なし

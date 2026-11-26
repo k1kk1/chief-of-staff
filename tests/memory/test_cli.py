@@ -211,7 +211,7 @@ class ExitCodeTest(helpers.CompanionCase):
         self.assertIn("RuntimeError", err)
         self.assertNotIn("Traceback", err)
         with mock.patch.object(cli, "discover", side_effect=RuntimeError("boom")), \
-                mock.patch.dict(os.environ, {"AI_COMPANION_DEBUG": "1"}):
+                mock.patch.dict(os.environ, {"COS_MEMORY_DEBUG": "1"}):
             code, _, err = self.cli("discover")
         self.assertIn("Traceback", err)
 
@@ -354,7 +354,7 @@ class ModuleEntryPointTest(unittest.TestCase):
     def test_python_dash_m_cos_memory(self):
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
-            env = dict(os.environ, AI_COMPANION_HOME=os.path.join(tmp, "home"),
+            env = dict(os.environ, COS_MEMORY_HOME=os.path.join(tmp, "home"),
                        PYTHONPATH=str(helpers.REPO / "src"))
             for args, expected in ((["--version"], 0), (["init"], 0), (["status"], 0), (["nope"], 2)):
                 proc = subprocess.run([sys.executable, "-m", "cos_memory", *args], env=env, capture_output=True,

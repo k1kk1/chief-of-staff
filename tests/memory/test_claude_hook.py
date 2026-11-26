@@ -36,7 +36,7 @@ class HookBase(LearnBase):
 
     def run_command(self, stdin, cwd=None):
         cmd = self.read()["hooks"]["SessionStart"][0]["hooks"][0]["command"]
-        env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "AI_COMPANION_HOME")}
+        env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "COS_MEMORY_HOME", "AI_COMPANION_HOME")}
         return subprocess.run(["/bin/sh", "-c", cmd], input=stdin, env=env, cwd=cwd or self.root,
                               capture_output=True, text=True)
 
@@ -74,7 +74,7 @@ class InstallTest(HookBase):
         cmd = self.read()["hooks"]["SessionStart"][0]["hooks"][0]["command"]
         self.assertIn(str(helpers.REPO / "src"), cmd)
         self.assertIn(sys.executable, cmd)
-        self.assertIn(f"AI_COMPANION_HOME={self.home}", cmd)
+        self.assertIn(f"COS_MEMORY_HOME={self.home}", cmd)
 
     def test_refuses_unsafe_targets_without_changing(self):
         self.init({"proj-a": [str(self.proj)]})
@@ -160,7 +160,7 @@ class ContextTest(HookBase):
     def spawn(self, cwd):
         """閉じない stdin のパイプを持つ子プロセスでフックのコマンドを実行する。"""
         cmd = self.read()["hooks"]["SessionStart"][0]["hooks"][0]["command"]
-        env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "AI_COMPANION_HOME")}
+        env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "COS_MEMORY_HOME", "AI_COMPANION_HOME")}
         return subprocess.Popen(["/bin/sh", "-c", cmd], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, env=env, cwd=cwd, text=True)
 

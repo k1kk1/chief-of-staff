@@ -74,7 +74,7 @@ class InstallTest(ScheduleBase):
         self.assertEqual(data["StartCalendarInterval"], {"Hour": 6, "Minute": 30})
         self.assertNotIn("RunAtLoad", data)
         env = data["EnvironmentVariables"]
-        self.assertEqual(set(env), {"PYTHONPATH", "PATH", "HOME", "AI_COMPANION_HOME"})
+        self.assertEqual(set(env), {"PYTHONPATH", "PATH", "HOME", "COS_MEMORY_HOME"})
         self.assertNotIn("OPENAI_API_KEY", env)
         self.assertEqual(stat.S_IMODE(self.plist.stat().st_mode), 0o644)
         self.ok("schedule", "install")

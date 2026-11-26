@@ -17,11 +17,10 @@ import time
 from pathlib import Path
 
 from . import session_start as ss
-from .config import ConfigError, load_config, resolve_paths
+from .config import ENV_HOME, ConfigError, home_override, load_config, resolve_paths
 from .store.migrate import SCHEMA_VERSION, current_version
 
 MARKER = "cos_memory hook context claude"
-LEGACY_MARKERS = ("ai_companion hook context claude",)  # 改名前に登録したフックも自分のものとして置き換える
 MATCHER = "startup|clear|compact"
 HOOK_TIMEOUT = 10
 MAX_CONTEXT_CHARS = 9000
@@ -150,9 +149,9 @@ def run_context() -> int:
 def hook_command() -> str:
     pkg_parent = Path(__file__).resolve().parent.parent
     parts = [f"PYTHONPATH={shlex.quote(str(pkg_parent))}"]
-    home = os.environ.get("AI_COMPANION_HOME")
+    home = home_override(os.environ)
     if home:
-        parts.append(f"AI_COMPANION_HOME={shlex.quote(home)}")
+        parts.append(f"{ENV_HOME}={shlex.quote(home)}")
     parts += [shlex.quote(sys.executable), "-m", "cos_memory", "hook", "context", "claude"]
     return " ".join(parts)
 
@@ -181,7 +180,7 @@ def _load_settings(path: Path, *, must_exist: bool) -> dict | None:
 
 
 def _is_own(hook: object) -> bool:
-    return isinstance(hook, dict) and isinstance(hook.get("command"), str) and any(m in hook["command"] for m in (MARKER, *LEGACY_MARKERS))
+    return isinstance(hook, dict) and isinstance(hook.get("command"), str) and MARKER in hook["command"]
 
 
 def _session_list(data: dict, path: Path) -> list | None:

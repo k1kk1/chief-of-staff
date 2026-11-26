@@ -96,7 +96,7 @@ class ClaudeProvider(_CliProvider):
         if not isinstance(prompt, str):
             raise TypeError("prompt は文字列でなければならない")
         self.last_usage = self.last_model = None
-        with tempfile.TemporaryDirectory(prefix="ai-companion-claude-") as cwd:
+        with tempfile.TemporaryDirectory(prefix="cos-memory-claude-") as cwd:
             done = self._run(self.argv(), prompt, cwd)
         data = _result_object(done.stdout)
         if done.returncode != 0:
@@ -167,7 +167,7 @@ class CodexProvider(_CliProvider):
         if not isinstance(prompt, str):
             raise TypeError("prompt は文字列でなければならない")
         self.last_usage = self.last_model = None
-        with tempfile.TemporaryDirectory(prefix="ai-companion-codex-") as cwd:
+        with tempfile.TemporaryDirectory(prefix="cos-memory-codex-") as cwd:
             out = Path(cwd) / "last-message.txt"
             done = self._run(self.argv(str(out)), prompt, cwd)
             usage = _codex_usage(done.stdout)

@@ -65,7 +65,7 @@ HermesはPiの終了を確認して`src/cos_orchestrator/task_workspace.py`の`c
 - 深さ：Overviewと関連する短い知識から始め  不足時に作業記録  さらに根拠確認が必要な場合だけ許可範囲のセッション記録・原JSONLを参照
 - 失効：完了したWorkspaceを完了表示で保持  無効化した知識は次の検索・配布から除外  古い配布物の更新・取消は検証課題
 
-ai-companionの知識正本・JSONL・派生物の区別は`docs/memory/knowledge-organization.md:11-21`を参照  Globalへの公開条件や失効方式は同製品の既存設計を優先し ここでは変更しない
+COS Memory の知識正本・JSONL・派生物の区別は`docs/memory/knowledge-organization.md:11-21`を参照  Globalへの公開条件や失効方式は同製品の既存設計を優先し ここでは変更しない
 
 ## 実装前の確認事項
 

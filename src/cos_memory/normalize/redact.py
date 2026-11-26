@@ -3,7 +3,7 @@
 検出する種類（規則表は RULES 版は REDACTION_VERSION）
   private_key / auth_header / url_credential / jwt / token / secret_assignment / email
 置換：[REDACTED:<種類>:<HMAC-SHA256 の先頭 8 文字>]（同じ値の出現を追跡できるが元へは戻せない）
-鍵：init が作る $AI_COMPANION_HOME/redact.key（乱数 32 バイト 権限 0600 DB とは別のファイル）
+鍵：init が作る $COS_MEMORY_HOME/redact.key（乱数 32 バイト 権限 0600 DB とは別のファイル）
 
 規則を変えたら REDACTION_VERSION を上げる（parser_version に含まれ 再取込（replay）の対象になる §7.5）。
   版 2：左境界にログへ残ったエスケープ（リテラルの \\n \\t など）の直後を足した・Authorization の二次時間を解消した

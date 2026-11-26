@@ -18,7 +18,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .config import Config, ConfigError, Paths
+from .config import ENV_HOME, Config, ConfigError, Paths, home_override
 
 LABEL = "dev.chief-of-staff.learn"
 KEEP_BACKUPS = 7
@@ -128,8 +128,8 @@ def check_ready(cfg: Config, path_dirs: list[str]) -> str:
 def build_plist(paths: Paths, path_dirs: list[str], hour: int, minute: int, limit: int) -> dict:
     env = {"PYTHONPATH": str(Path(__file__).resolve().parents[1]), "PATH": os.pathsep.join(path_dirs),
            "HOME": str(Path.home())}
-    if os.environ.get("AI_COMPANION_HOME"):
-        env["AI_COMPANION_HOME"] = str(paths.home)
+    if home_override(os.environ):
+        env[ENV_HOME] = str(paths.home)
     log = str(log_path(paths))
     return {
         "Label": LABEL,

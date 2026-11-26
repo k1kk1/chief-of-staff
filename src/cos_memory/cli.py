@@ -1201,7 +1201,7 @@ def main(argv: list[str] | None = None) -> int:
         code = EXIT_ERROR
     except Exception as exc:  # noqa: BLE001 想定外
         print(f"想定外のエラー: {type(exc).__name__}", file=sys.stderr)
-        if os.environ.get("AI_COMPANION_DEBUG"):
+        if os.environ.get("COS_MEMORY_DEBUG"):
             traceback.print_exc()
         code = EXIT_ERROR
     if is_schedule_run and paths is not None:

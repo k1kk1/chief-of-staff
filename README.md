@@ -6,7 +6,7 @@
 
 Codex / Claude Code の開発ログを取り込み、会話から知識を作成・利用する短命 CLI です。製品・システム仕様は `docs/` の Markdown を参照してください。
 
-COS Memory の Python パッケージは `cos_memory`（CLI コマンドは `cos-memory`）、COS オーケストレーターは `cos_orchestrator` です。既定の保存先 `~/.ai-companion/` と環境変数 `AI_COMPANION_HOME` は既存環境との互換性のため維持します。
+COS Memory の Python パッケージは `cos_memory`（CLI コマンドは `cos-memory`）、COS オーケストレーターは `cos_orchestrator` です。既定の保存先は `~/.cos-memory/` で、環境変数 `COS_MEMORY_HOME` で変えられます（旧名の `AI_COMPANION_HOME` も当面は互換として読み、`COS_MEMORY_HOME` を優先します）。
 
 ## 実行方法
 
@@ -17,7 +17,7 @@ PYTHONPATH=src python3 -m cos_memory --help
 PYTHONPATH=src python3 -m cos_memory init
 ```
 
-`init` は既定で `~/.ai-companion/` に DB・設定ファイル・秘匿化キーを作成します。生成された `config.toml` を開き、取り込みを許可するプロジェクトの `[[projects]]` のコメントを外して、`id` と `paths` を実際のプロジェクトに合わせます。許可する project が未設定の間は `discover` と `ingest` は実行できません。
+`init` は既定で `~/.cos-memory/` に DB・設定ファイル・秘匿化キーを作成します。生成された `config.toml` を開き、取り込みを許可するプロジェクトの `[[projects]]` のコメントを外して、`id` と `paths` を実際のプロジェクトに合わせます。許可する project が未設定の間は `discover` と `ingest` は実行できません。
 
 ```toml
 [[projects]]
@@ -42,7 +42,7 @@ PYTHONPATH=src python3 -m cos_memory status
 
 同じ project で 発話・最終報告・操作が処理済みの要約と同じ job は モデルを呼ばず `duplicate` に数えます（`--limit` に数えません）。公開中と同じ文（NFKC・空白・末尾の句点をそろえて比較）の候補も保存せず `duplicate` に数えます。公開中の知識は新しい順に最大 20 件が入力に入り、進行中の作業や日付に依存する現状は知識にしない規則です。
 
-`~/.ai-companion/config.toml` の設定です。`init` の雛形は `provider = "pi"`・モデル `openai/gpt-6-luna` ですが、`init` だけでは何も送らず、`projects` が空の間は `learn` は実行されません。設定キー自体が無いときの既定は `none`（実行役を起動しない）です。
+`~/.cos-memory/config.toml` の設定です。`init` の雛形は `provider = "pi"`・モデル `openai/gpt-6-luna` ですが、`init` だけでは何も送らず、`projects` が空の間は `learn` は実行されません。設定キー自体が無いときの既定は `none`（実行役を起動しない）です。
 
 実行役の選び方（どれもインストールは任意で、使うものだけ必要です）:
 
@@ -76,7 +76,7 @@ PYTHONPATH=src python3 -m cos_memory knowledge list   # 公開中の知識と由
 
 `cos_memory` は `PYTHONPATH=src python3 -m cos_memory` の略です。
 
-1. `init`：`~/.ai-companion/` に DB・`config.toml`・`redact.key` を作る。
+1. `init`：`~/.cos-memory/` に DB・`config.toml`・`redact.key` を作る。
 2. `config.toml` を編集する：`[[projects]]` の `id` と `paths` を実際の project に合わせ、`[review]` に `provider = "pi"` を書く（上の設定例）。
 3. `learn`：取込・triage のあと選んだ実行役で知識を作る。
 4. `knowledge list`：公開された知識と id を確認する。
@@ -91,7 +91,7 @@ cos_memory knowledge add "文" [--project ID] [--by 作成者] [--note 根拠]  
 cos_memory knowledge list [--origin manual|auto]   # 手動 / 自動を表示し 絞り込める
 # 自動の知識にモデルが添えた不確かな点は「  未確認: ...」として最大3点・各150文字で list と start codex に出る
 cos_memory knowledge revoke <id> --reason "もう当てはまらない"   # 手動の知識にも効く
-cos_memory backup [--output PATH]              # DB のコピー（既定は ~/.ai-companion/backups/ 権限 0600 上書きしない）
+cos_memory backup [--output PATH]              # DB のコピー（既定は ~/.cos-memory/backups/ 権限 0600 上書きしない）
 ```
 
 - `start codex` は `codex -c developer_instructions=...` で渡す。利用者の設定・`AGENTS.md`・`CLAUDE.md`・`~/.codex` は書き換えない。知識が 0 件なら何も渡さずに起動する。

@@ -204,7 +204,7 @@ class ChunkedAppendPropertyTest(helpers.CompanionCase):
     @contextlib.contextmanager
     def fresh_home(self, label):
         home = self.root / label
-        with mock.patch.dict(os.environ, {"AI_COMPANION_HOME": str(home)}):
+        with mock.patch.dict(os.environ, {"COS_MEMORY_HOME": str(home)}):
             previous, self.home = self.home, home
             try:
                 self.ok("init")

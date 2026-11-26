@@ -351,7 +351,7 @@
 
 ### `index.md`
 
-- 置き場所：`$AI_COMPANION_HOME/conversation/index.md`（権限 0600 同じディレクトリに一時ファイルを書いて `rename` で置き換える）
+- 置き場所：`$COS_MEMORY_HOME/conversation/index.md`（権限 0600 同じディレクトリに一時ファイルを書いて `rename` で置き換える）
 - 作るのは `ct index --write`（`ct sync` から呼ぶ）。内容は DB からの派生で、いつでも再生成できる
 - 内容（上から）
   1. 見出しと状態：更新時刻・会話・件数 `T`・最新の view の番号とサイズ・未要約の件数・最終取込の時刻

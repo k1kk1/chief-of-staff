@@ -1,6 +1,6 @@
-"""テスト共通の道具：一時ディレクトリの AI_COMPANION_HOME とログのルートを作る基底クラス。
+"""テスト共通の道具：一時ディレクトリの COS_MEMORY_HOME とログのルートを作る基底クラス。
 
-実データの ~/.ai-companion やユーザーのログには触れない。herdr は試験で一切呼ばない。
+実データの ~/.cos-memory やユーザーのログには触れない。herdr は試験で一切呼ばない。
 PYTHONPATH=src が無くても動くよう src と fixture_tools を sys.path へ足す。
 """
 
@@ -72,7 +72,7 @@ class CompanionCase(unittest.TestCase):
         self.home = self.root / "home"
         self.codex_root = self.root / "codex"
         self.claude_root = self.root / "claude"
-        patcher = mock.patch.dict(os.environ, {"AI_COMPANION_HOME": str(self.home)})
+        patcher = mock.patch.dict(os.environ, {"COS_MEMORY_HOME": str(self.home)})
         patcher.start()
         self.addCleanup(patcher.stop)
         # herdr は試験で呼ばない（実機に herdr があっても触れない）

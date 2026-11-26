@@ -266,7 +266,7 @@
 **基本設計のコンポーネントを1モジュールずつに対応させ アダプタ・レビュー・ストア・配布を独立してテスト可能にする（NFR-10）**
 
 ```text
-ai-companion/
+chief-of-staff/
 ├── pyproject.toml              # パッケージ情報のみ（依存なし）
 ├── check.sh                # ハーネス：PYTHONPATH=src を付けて compileall + unittest discover
 ├── tests/memory/fixture_tools/  # fixture の変換器と検証器（§13.1・§14）
@@ -324,12 +324,12 @@ ai-companion/
 
 ## 5. 設定とデータの置き場所
 
-**設定・DB・配布物を1つのホームディレクトリへ集約 環境変数 `AI_COMPANION_HOME` で変更可能**
+**設定・DB・配布物を1つのホームディレクトリへ集約 環境変数 `COS_MEMORY_HOME` で変更可能（旧名 `AI_COMPANION_HOME` も互換として読み `COS_MEMORY_HOME` を優先）**
 
-既定：`~/.ai-companion/`（以降の記述は `$AI_COMPANION_HOME` で統一）
+既定：`~/.cos-memory/`（以降の記述は `$COS_MEMORY_HOME` で統一）
 
 ```text
-$AI_COMPANION_HOME/
+$COS_MEMORY_HOME/
 ├── config.toml
 ├── companion.sqlite3
 ├── lock                       # 書き手のロックファイル
@@ -347,7 +347,7 @@ timezone = "Asia/Tokyo"
 nice = 10                       # 学習ジョブ開始時の OS niceness 増分（0..19、DR-07）
 
 [[projects]]
-id = "ai-companion"
+id = "chief-of-staff"
 paths = ["~/src/chief-of-staff"]  # この配下の cwd を本プロジェクトとみなす（`~` 展開・正規化・パス要素単位の前方一致 §7.1）
 scope = "project"               # project / global の共有可否は公開時の検証で判定
 
@@ -394,7 +394,7 @@ stale_days = 90                 # 仮置き Hermes の既定値を模倣しな�
 
 検証の規則
 
-- `AI_COMPANION_HOME` は user-owned の実ディレクトリでなければならない。`init` は新規作成時に mode 0700 とし、既存ディレクトリに group/other 権限がある場合は自動 chmod せず設定エラーにする（利用者が内容を確認して権限を直す）。シンボリックリンク・非ディレクトリ・所有者不一致も拒否する。配下のログ・DB・鍵・バックアップを含む専用ディレクトリは 0700、秘密ファイルは 0600 とする。
+- `COS_MEMORY_HOME` は user-owned の実ディレクトリでなければならない。`init` は新規作成時に mode 0700 とし、既存ディレクトリに group/other 権限がある場合は自動 chmod せず設定エラーにする（利用者が内容を確認して権限を直す）。シンボリックリンク・非ディレクトリ・所有者不一致も拒否する。配下のログ・DB・鍵・バックアップを含む専用ディレクトリは 0700、秘密ファイルは 0600 とする。
 - `general.nice` は 0..19 の整数で、learning/review 処理開始時にプロセスへ一度だけ適用する唯一の優先度設定。launchd/cron/systemd の起動コマンドで追加の `nice` を指定しない。
 - `review.provider` は `none` / `fake` / `pi` / `codex` / `claude` / `apple-fm` を受け付ける。`none` は Provider を呼ばず job を保留状態のまま残す。`fake` はテスト用で、テストから与えられた固定応答文字列を返す（`learn` は受け付けない）。`review.effort` は空（実行役の既定）か実行役ごとの許可値（§10.7）。許可外は設定エラー（終了コード 2）。
 - `[review.models]` の `judge` / `review` / `merge` は tier ごとの任意文字列。v0 の `learn` が使うのは `review` だけ（空なら実行役の既定モデル）。`none` と `fake` はこれらを使わない。
@@ -882,7 +882,7 @@ Claude Code（`type`）
 
 書き手の整列
 
-- 書き込みを行うコマンドは開始時に `$AI_COMPANION_HOME/lock` へ `fcntl.flock(LOCK_EX | LOCK_NB)`（`hint` を除く）
+- 書き込みを行うコマンドは開始時に `$COS_MEMORY_HOME/lock` へ `fcntl.flock(LOCK_EX | LOCK_NB)`（`hint` を除く）
 - 取得できなければ終了コード 3 で終了（スケジューラの重複起動を無害化）
 - `hint` はロックを取らず `hints` へ追記だけを行う（短いトランザクション `busy_timeout` 内で待つ 他の表は更新しない）
 - LLM の呼出中はロックを持たない（§10.2）
@@ -939,7 +939,7 @@ Claude Code（`type`）
 
 置換：`[REDACTED:<種類>:<HMAC-SHA256 の先頭8文字>]`（同じ値の出現を追跡できるが元へは戻せない）
 
-- 鍵：`init` が作る `$AI_COMPANION_HOME/redact.key`（乱数 32 バイト 権限 0600）DB とは別のファイル
+- 鍵：`init` が作る `$COS_MEMORY_HOME/redact.key`（乱数 32 バイト 権限 0600）DB とは別のファイル
 - ハッシュだけにしない理由：短い値や推測しやすい値が 8 文字の接頭辞から総当たりで復元されるのを防ぐ（鍵がなければ照合できない）
 - 鍵を失った場合は新しい鍵を作る（過去のタグとの照合ができなくなるだけ）
 
@@ -1056,9 +1056,9 @@ Claude Code（`type`）
 
 ## 9. 知識の配布（F-07）
 
-**ai-companion の管理領域へ配布物を作り 各エージェントの標準の読込位置には初回の明示セットアップでリンクだけを置く（FR-30〜33・BD-11）**
+**COS Memory の管理領域へ配布物を作り 各エージェントの標準の読込位置には初回の明示セットアップでリンクだけを置く（FR-30〜33・BD-11）**
 
-配布物（`$AI_COMPANION_HOME/projection/<project_id>/`）
+配布物（`$COS_MEMORY_HOME/projection/<project_id>/`）
 
 ```text
 <project_id>/
@@ -1091,7 +1091,7 @@ Claude Code（`type`）
 
 **方針（2026-11-21 オーナー決定）：知識は人の承認なしで自動取り込み・利用し 事後に訂正・無効化・削除する**（D-05「MVP で全件人間承認」は取り下げ）この方針は要件 v1.4 の §0.2 に確定方針として取り込み済みで 本書は同期済み（AIDD-020）用語は要件 §0.2 の「用語の区別」に従う 削除は「無効化（配布から除外・版は残す）」と「削除（無効化に加え 再処理で復活させない記録を残す）」の2段階とし 物理消去は DD-Q5 の回答まで規定しない 自動の巻戻しは置かない（巻戻しはユーザー操作のみ）
 
-区分の基準：変更先が `$AI_COMPANION_HOME` の内側か ユーザー環境（`~/.claude`・`~/.codex`・各プロジェクトのリポジトリ）か 版を残して戻せるか
+区分の基準：変更先が `$COS_MEMORY_HOME` の内側か ユーザー環境（`~/.claude`・`~/.codex`・各プロジェクトのリポジトリ）か 版を残して戻せるか
 
 | 実行 | 起動主体 | 自動で行う操作 | 人の承認（確認）が要る操作 | 承認が得られない場合 |
 |---|---|---|---|---|
@@ -1140,7 +1140,7 @@ protect の対象（根拠なく書き換えない・削除しない）
 
 ### 9.4 P3 と P4 の境界
 
-- P3（知識の正本）：自動取り込み・訂正・無効化・`rollback`・`curate`（表示のみ）の実装 書込みは `$AI_COMPANION_HOME` の DB の内側だけ 終点は `projections` への `planned` の記録（§10.5 の自動公開の手順 6）
+- P3（知識の正本）：自動取り込み・訂正・無効化・`rollback`・`curate`（表示のみ）の実装 書込みは `$COS_MEMORY_HOME` の DB の内側だけ 終点は `projections` への `planned` の記録（§10.5 の自動公開の手順 6）
 - P4（配布）：`project` の `rev-<N>` 生成・`setup`・取消・導入先の実機確認（OD-06）ユーザー環境への書込みは P4 から 本節の確認条件を実装する
 - `restore` は P5 のコマンド 退避と確認の規則は本節で定め 実装は P5 `restore` 後の `project` の全再実行は P4 の機能を使う（§12.3）
 
@@ -1440,7 +1440,7 @@ P1 で表示する項目
 
 ### 12.2 記録
 
-- 実行ログ：`$AI_COMPANION_HOME/logs/<日付>.log`（ID と件数だけ 本文とフルパスは残さない）
+- 実行ログ：`$COS_MEMORY_HOME/logs/<日付>.log`（ID と件数だけ 本文とフルパスは残さない）
 - 計測：`audit_metrics` へジョブごとに記録（FR-38）
 
 ### 12.3 バックアップと復元

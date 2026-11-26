@@ -170,17 +170,21 @@ class ProjectResolutionTest(unittest.TestCase):
 
 class PathsTest(unittest.TestCase):
     def test_home_from_environment(self):
-        paths = config.resolve_paths({"AI_COMPANION_HOME": "/tmp/ac-home"})
+        paths = config.resolve_paths({"COS_MEMORY_HOME": "/tmp/ac-home"})
         self.assertEqual(str(paths.home), "/tmp/ac-home")
         self.assertEqual(paths.db.name, "companion.sqlite3")
         self.assertEqual(paths.config.name, "config.toml")
         self.assertEqual(paths.lock.name, "lock")
         self.assertEqual(paths.redact_key.name, "redact.key")
 
+    def test_legacy_home_variable_is_read_but_new_one_wins(self):
+        self.assertEqual(str(config.resolve_paths({"AI_COMPANION_HOME": "/tmp/old"}).home), "/tmp/old")
+        self.assertEqual(str(config.resolve_paths({"AI_COMPANION_HOME": "/tmp/old", "COS_MEMORY_HOME": "/tmp/new"}).home), "/tmp/new")
+
     def test_default_home(self):
         with mock.patch.dict(os.environ, {"HOME": "/home/tester"}):
             paths = config.resolve_paths({})
-        self.assertEqual(str(paths.home), "/home/tester/.ai-companion")
+        self.assertEqual(str(paths.home), "/home/tester/.cos-memory")
 
     def test_home_rejects_insecure_type_mode_and_symlink(self):
         with tempfile.TemporaryDirectory() as temp:

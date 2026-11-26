@@ -35,11 +35,11 @@
 
 原因：`ct build` が学習判定用の固定指示を使用 修正（ae1574e・bd8dd72） 版0.11.2（e6a336a） 対象23件・全733件成功（ResourceWarning あり） 修正差分の独立レビュー重大指摘0件
 
-本番復旧：オーナーが会話木のみの再作成を承認 DB全体の控えは `/Users/kikki/.ai-companion/backups/companion-pre-ct-rebuild-20261126T152315Z.sqlite3`（0600・integrity_check ok）
+本番復旧：オーナーが会話木のみの再作成を承認 DB全体の控えは `/Users/kikki/.cos-memory/backups/companion-pre-ct-rebuild-20261126T152315Z.sqlite3`（0600・integrity_check ok）
 
 控えのコピーで会話木の再作成と復元を予行後 本番の会話木のみ再作成（2026-11-27 00:38 JST・exit 0） ct_items=351・不変トリガー2件・非ct全表の内容一致・外部キー整合・view 351件の被覆を確認 要約待ち144件
 
-旧indexの控え：`/Users/kikki/.ai-companion/conversation.pre-ct-rebuild-20261126T153909Z/index.md`
+旧indexの控え：`/Users/kikki/.cos-memory/conversation.pre-ct-rebuild-20261126T153909Z/index.md`
 
 - 修正済み `ct build --limit 5`：exit 0・生成5・失敗0・使用2,898 tokens・要約待ち141件
 - 再生成後：ct_items=351・level=0 summary の学習判定JSON 0件・不変トリガー2件・FK整合・integrity ok
@@ -62,7 +62,7 @@
 - 質問：事前バックアップ後に対象ノードと依存する上位ノードに限り不変トリガーを一時解除して再生成し 元のトリガーを復元する方針を承認するか
 - 背景：詳細設計と既存コマンドには保存済みノードの置換手順がなく 追記専用のままでは対象ノードを修正できない 定期実行は停止中
 - 提案：対象の特定・置換範囲・復旧手順を一時DBで検証し 独立レビューを経てから本番に適用する バックアップと復元手段の確認を先行する
-- 回答：2026-11-27 オーナー決定 会話木の `ct_*` 表と `~/.ai-companion/conversation/` の view・index だけを捨て Hermes state.db から作り直す 会話木以外は維持 DB全体のバックアップを先に作成 不変トリガーを維持 既存の日次上限を守り未要約は許容
+- 回答：2026-11-27 オーナー決定 会話木の `ct_*` 表と `~/.cos-memory/conversation/` の view・index だけを捨て Hermes state.db から作り直す 会話木以外は維持 DB全体のバックアップを先に作成 不変トリガーを維持 既存の日次上限を守り未要約は許容
 
 ## 状態の履歴
 

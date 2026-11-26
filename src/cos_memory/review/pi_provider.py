@@ -81,7 +81,7 @@ class PiProvider:
             raise TypeError("prompt は文字列でなければならない")
         self.last_usage = None
         self.last_model = None
-        with tempfile.TemporaryDirectory(prefix="ai-companion-pi-") as cwd:
+        with tempfile.TemporaryDirectory(prefix="cos-memory-pi-") as cwd:
             try:
                 done = subprocess.run(self.argv(), input=prompt.encode("utf-8"), capture_output=True,
                                       timeout=self.timeout, cwd=cwd, env=_env(), shell=False, check=False)

@@ -12,8 +12,9 @@ from pathlib import Path
 from .providers import EFFORTS
 from .util import normalize_cwd, normalize_path, path_within, sha256_hex
 
-ENV_HOME = "AI_COMPANION_HOME"
-DEFAULT_HOME = "~/.ai-companion"
+ENV_HOME = "COS_MEMORY_HOME"
+LEGACY_ENV_HOME = "AI_COMPANION_HOME"  # 旧名（当面の互換として読む ENV_HOME を優先）
+DEFAULT_HOME = "~/.cos-memory"
 
 SCOPES = ("project", "global")
 
@@ -152,10 +153,15 @@ class Paths:
     backups: Path
 
 
+def home_override(environ) -> str | None:
+    """環境変数で指定された home（無ければ None）。"""
+    return environ.get(ENV_HOME) or environ.get(LEGACY_ENV_HOME)
+
+
 def resolve_paths(env: dict | None = None) -> Paths:
-    """$AI_COMPANION_HOME（既定 ~/.ai-companion）から各パスを決める。"""
+    """$COS_MEMORY_HOME（既定 ~/.cos-memory）から各パスを決める。"""
     environ = os.environ if env is None else env
-    raw = environ.get(ENV_HOME) or DEFAULT_HOME
+    raw = home_override(environ) or DEFAULT_HOME
     home = Path(os.path.abspath(os.path.expanduser(raw)))
     return Paths(
         home=home,
@@ -179,21 +185,21 @@ def validate_home(home: Path, *, create: bool = False) -> None:
         except FileExistsError:
             pass
         except OSError as exc:
-            raise ConfigError(f"AI_COMPANION_HOME を作成できない: {exc}") from None
+            raise ConfigError(f"COS_MEMORY_HOME を作成できない: {exc}") from None
     try:
         info = home.lstat()
     except FileNotFoundError:
         raise ConfigError("ホームディレクトリが無い（先に init を実行する）") from None
     except OSError as exc:
-        raise ConfigError(f"AI_COMPANION_HOME を確認できない: {exc}") from None
+        raise ConfigError(f"COS_MEMORY_HOME を確認できない: {exc}") from None
     if stat.S_ISLNK(info.st_mode):
-        raise ConfigError("AI_COMPANION_HOME はシンボリックリンクにできない")
+        raise ConfigError("COS_MEMORY_HOME はシンボリックリンクにできない")
     if not stat.S_ISDIR(info.st_mode):
-        raise ConfigError("AI_COMPANION_HOME はディレクトリでなければならない")
+        raise ConfigError("COS_MEMORY_HOME はディレクトリでなければならない")
     if hasattr(os, "getuid") and info.st_uid != os.getuid():
-        raise ConfigError("AI_COMPANION_HOME の所有者が現在のユーザーではない")
+        raise ConfigError("COS_MEMORY_HOME の所有者が現在のユーザーではない")
     if info.st_mode & 0o077:
-        raise ConfigError("AI_COMPANION_HOME に group/other 権限がある（内容を確認して mode 0700 にする）")
+        raise ConfigError("COS_MEMORY_HOME に group/other 権限がある（内容を確認して mode 0700 にする）")
 
 
 def _table(data: dict, key: str, where: str = "") -> dict:
@@ -399,7 +405,7 @@ def load_config(path: Path, *, require_projects: bool = True) -> Config:
 
 
 CONFIG_TEMPLATE = """\
-# ai-companion の設定（init が作成した雛形）。詳細は docs/memory/detailed-design-v1.0.md §5.1
+# cos-memory の設定（init が作成した雛形）。詳細は docs/memory/detailed-design-v1.0.md §5.1
 [general]
 timezone = "Asia/Tokyo"
 nice = 10                       # learning/review 開始時に一度適用する唯一の優先度設定（0..19）
