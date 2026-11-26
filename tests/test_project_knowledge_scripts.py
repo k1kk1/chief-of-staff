@@ -81,6 +81,16 @@ class ProjectKnowledgeScriptsTest(unittest.TestCase):
         self.assertEqual(missing_project.returncode, 2)
         self.assertIn("project knowledge rejected", missing_project.stderr)
 
+        missing_session_project = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "project_knowledge_session.py"),
+             "--database", str(self.database), "--project", "missing", "--consumer", "codex"],
+            cwd=ROOT, env=dict(os.environ, PYTHONPATH=f"{ROOT / 'src'}:{ROOT / 'scripts'}"),
+            text=True, capture_output=True, check=False,
+        )
+        self.assertEqual(missing_session_project.returncode, 2)
+        self.assertEqual(missing_session_project.stdout, "")
+        self.assertIn("project knowledge session rejected", missing_session_project.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
