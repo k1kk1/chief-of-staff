@@ -7,7 +7,13 @@ import re
 import sqlite3
 
 
-def generate(conn: sqlite3.Connection, project_id: str, *, include_evidence: bool = False) -> dict[str, bytes]:
+def generate(
+    conn: sqlite3.Connection,
+    project_id: str,
+    *,
+    include_evidence: bool = False,
+    max_context_chars: int | None = 2000,
+) -> dict[str, bytes]:
     """Return projection files without writing anywhere; only project-scoped knowledge is eligible.
 
     Global knowledge is deliberately excluded until the global eligibility checker is
@@ -37,8 +43,8 @@ def generate(conn: sqlite3.Connection, project_id: str, *, include_evidence: boo
     lines.extend(["", "## Skills"])
     lines.extend(f"- {row['name']} (see `skills/{row['skill_id']}/SKILL.md`)" for row in skills)
     context = "\n".join(lines) + "\n"
-    if len(context) > 2000:
-        raise ValueError("CONTEXT.md exceeds 2,000 characters")
+    if max_context_chars is not None and len(context) > max_context_chars:
+        raise ValueError(f"CONTEXT.md exceeds {max_context_chars:,} characters")
     files = {"CONTEXT.md": context.encode("utf-8")}
     evidence = {}
     if include_evidence:

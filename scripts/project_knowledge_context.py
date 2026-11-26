@@ -41,7 +41,7 @@ def render(database: Path, project_id: str) -> dict[str, bytes]:
         project = conn.execute("SELECT project_id, scope FROM projects WHERE project_id=?", (project_id,)).fetchone()
         if project is None or project["scope"] != "project":
             raise ValueError("project does not exist as a project-scoped project in selected DB")
-        return generate(conn, project_id, include_evidence=True)
+        return generate(conn, project_id, include_evidence=True, max_context_chars=None)
     finally:
         conn.close()
 
