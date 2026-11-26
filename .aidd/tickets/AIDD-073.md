@@ -29,7 +29,7 @@
 
 ## 作業・検証の結果
 
-対象 unittest 25件成功。版 0.13.0。`scripts/check.sh` は着手時点で存在しない。実際のハーネスを確認する。
+対象 unittest 25件成功。版 0.13.0。`scripts/check.sh` は存在せず `./check.sh` が738件成功。本番の未要約親直下に concat が表示される不備を修正中。
 
 ## 延期した確認
 
@@ -49,6 +49,8 @@
 | 2026-11-27 | IN_PROGRESS → IN_REVIEW | Manager | 対象25件成功、独立レビューへ |
 | 2026-11-27 | IN_REVIEW → IN_PROGRESS | Manager | R1 の修正を依頼 |
 | 2026-11-27 | IN_PROGRESS → IN_REVIEW | Manager | R1 修正と対象17件成功 |
+| 2026-11-27 | IN_REVIEW → IN_PROGRESS | Manager | 本番確認で未要約親直下の concat 表示を検出 |
+| 2026-11-27 | IN_PROGRESS → IN_REVIEW | Manager | 子 concat の修正と対象テスト成功 |
 
 ## 完了判定
 

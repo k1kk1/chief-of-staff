@@ -27,6 +27,18 @@ def _node_line(conn, level: int, idx: int) -> str:
     return PENDING_LABEL if row is None else row["line"]
 
 
+def _show_child(conn, item_id: int, size: int, indent: str, out) -> None:
+    level = size.bit_length() - 1
+    idx = item_id // size
+    row = conn.execute("SELECT kind FROM ct_nodes WHERE conv_id=? AND level=? AND idx=?", (CONV_ID, level, idx)).fetchone()
+    if size > 1 and row is not None and row['kind'] == 'concat':
+        half = size // 2
+        _show_child(conn, item_id, half, indent, out)
+        _show_child(conn, item_id + half, half, indent, out)
+        return
+    out(f"{indent}{item_id}:{size} {_node_line(conn, level, idx)}")
+
+
 def original(cfg: Config, redactor: Redactor, item) -> tuple[str | None, str]:
     """元の発言を入力 DB から引く。戻り値は (本文 状態)。状態は ok・changed・gone。固定した content_hash に一致する版を選ぶ。"""
     path = cfg.conversation.hermes_db
@@ -88,7 +100,7 @@ def run_expand(conn, cfg: Config, redactor: Redactor, item_id: int, size: int, o
         out(f"{item_id}:{size} {_node_line(conn, level, idx)}")
         half = size // 2
         for child_id in (item_id, item_id + half):
-            out(f"  {child_id}:{half} {_node_line(conn, level - 1, child_id // half)}")
+            _show_child(conn, child_id, half, "  ", out)
         return
     if project and (state == 'none' or (state == 'set' and project not in members)):
         return

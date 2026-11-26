@@ -78,6 +78,44 @@ class Expand(CtCase):
         self.assertNotIn("5:1", out)     # 別 project
         self.assertNotIn("7:1", out)     # none
 
+    def _seed_nested_concat_children(self, root_kind=None):
+        conn = self.db()
+        for seq in range(4, 8):
+            conn.execute("INSERT INTO ct_items VALUES('main',?,?,?,?,?,?,?,?,?,?,0)",
+                         (seq, 's', 'x', str(seq), 'body', 'user', 't', 't', 'h', 1))
+            conn.execute("INSERT INTO ct_nodes(conv_id,level,idx,kind,line,line_bytes,created_at) VALUES('main',0,?,'verbatim',?,1,'now')",
+                         (seq, f'L{seq}'))
+        for idx in range(1, 4):
+            conn.execute("INSERT INTO ct_nodes(conv_id,level,idx,kind,line,line_bytes,created_at) VALUES('main',1,?,'concat',?,5,'now')",
+                         (idx, f'c{idx}'))
+        for idx in range(2):
+            conn.execute("INSERT INTO ct_nodes(conv_id,level,idx,kind,line,line_bytes,created_at) VALUES('main',2,?,'concat',?,5,'now')",
+                         (idx, f'C{idx}'))
+        if root_kind:
+            conn.execute("INSERT INTO ct_nodes(conv_id,level,idx,kind,line,line_bytes,created_at) VALUES('main',3,0,?,?,6,'now')",
+                         (root_kind, '要約' if root_kind == 'summary' else '未要約'))
+        conn.commit()
+
+    def test_unbuilt_parent_recursively_opens_concat_children_without_originals(self):
+        self._seed_nested_concat_children()
+        out = self.ok("ct", "expand", "--id", "0", "--size", "8")
+        self.assertIn("0:8 未要約", out)
+        self.assertNotIn(":4 c", out)
+        self.assertNotIn(":2 c", out)
+        for seq in range(8):
+            text = "最初の依頼です" if seq == 0 else "了解しました" if seq == 1 else "未要約" if seq == 2 else "四つ目" if seq == 3 else f"L{seq}"
+            self.assertIn(f"{seq}:1 {text}", out)
+        self.assertNotIn("元の発言:", out)
+
+    def test_summary_parent_recursively_opens_multilevel_concat_children(self):
+        self._seed_nested_concat_children("summary")
+        out = self.ok("ct", "expand", "--id", "0", "--size", "8")
+        self.assertIn("0:8 要約", out)
+        self.assertNotIn(":4 C", out)
+        self.assertNotIn(":2 c", out)
+        self.assertEqual(sum(f"{seq}:1 " in out for seq in range(8)), 8)
+        self.assertNotIn("元の発言:", out)
+
     def test_project_filter_uses_latest_rule_and_recurses_mixed_branches(self):
         conn = self.db()
         # Four leaves: leaf 0 matches, leaf 1 is nonmatching, leaf 2 unknown, leaf 3 none.
