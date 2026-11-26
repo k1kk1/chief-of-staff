@@ -72,6 +72,41 @@ class View(CtCase):
         self.assertIn("0:1 aa", latest_view(c)['body'])
         self.assertIn("1:1 bb", latest_view(c)['body'])
 
+    def test_concat_chain_transparency_warns_when_expanded_output_cannot_fit(self):
+        import sqlite3
+        from cos_memory.conversation.schema import create_tables
+        from cos_memory.conversation.view import refresh_view, latest_view
+        c = sqlite3.connect(':memory:'); c.row_factory = sqlite3.Row
+        create_tables(c); c.execute("INSERT INTO ct_conversations VALUES('main','now')")
+        for i in range(4):
+            c.execute("INSERT INTO ct_items VALUES('main',?,?,?,?,?,?,?,?,?,?,0)", (i,'s','x',str(i),'body','user','t','t','h',1))
+            c.execute("INSERT INTO ct_nodes(conv_id,level,idx,kind,line,line_bytes,created_at) VALUES('main',0,?,'verbatim','x',1,'now')", (i,))
+        for level, idx, line in ((1,0,'x x'),(1,1,'x x'),(2,0,'x x x x')):
+            c.execute("INSERT INTO ct_nodes(conv_id,level,idx,kind,line,line_bytes,created_at) VALUES('main',?,?,'concat',?,?, 'now')", (level,idx,line,len(line)))
+        entries, warning = refresh_view(c, limit_bytes=1, target_bytes=0)
+        self.assertTrue(warning)
+        self.assertEqual(entries, [(0,0),(0,1),(0,2),(0,3)])
+        self.assertGreater(len(latest_view(c)['body'].encode()), 1)
+        self.assertNotIn('concat', latest_view(c)['body'])
+
+    def test_view_shrinks_rendered_size_using_nonconcat_parent(self):
+        import sqlite3
+        from cos_memory.conversation.schema import create_tables
+        from cos_memory.conversation.view import refresh_view, latest_view
+        c = sqlite3.connect(':memory:'); c.row_factory = sqlite3.Row
+        create_tables(c); c.execute("INSERT INTO ct_conversations VALUES('main','now')")
+        for i in range(4):
+            line = chr(ord('a') + i) * 80
+            c.execute("INSERT INTO ct_items VALUES('main',?,?,?,?,?,?,?,?,?,?,0)", (i,'s','x',str(i),'body','user','t','t','h',1))
+            c.execute("INSERT INTO ct_nodes(conv_id,level,idx,kind,line,line_bytes,created_at) VALUES('main',0,?,'verbatim',?,?, 'now')", (i,line,len(line)))
+        c.execute("INSERT INTO ct_nodes(conv_id,level,idx,kind,line,line_bytes,created_at) VALUES('main',1,0,'concat','a b',3,'now')")
+        c.execute("INSERT INTO ct_nodes(conv_id,level,idx,kind,line,line_bytes,created_at) VALUES('main',1,1,'summary','要約',6,'now')")
+        entries, warning = refresh_view(c, limit_bytes=220, target_bytes=0)
+        self.assertFalse(warning)
+        self.assertEqual(entries, [(0,0),(0,1),(1,1)])
+        self.assertLessEqual(len(latest_view(c)['body'].encode()), 220)
+        self.assertNotIn('1:2 a b', latest_view(c)['body'])
+
     def test_refresh_save_load_and_pending_parent_limit(self):
         from cos_memory.conversation.view import refresh_view, latest_view
         import sqlite3

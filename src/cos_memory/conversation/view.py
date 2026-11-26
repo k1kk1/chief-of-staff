@@ -63,19 +63,23 @@ def refresh_view(conn, limit_bytes=128000, target_bytes=64000):
                 refreshed.append((level,idx))
         refreshed.extend((0,i) for i in range(old_total,total))
         entries=refreshed
+    # Size and shrink the rendered, concat-transparent sequence rather than
+    # compacting first and expanding afterward (which can exceed the limit).
+    entries = _expand_concat_entries(conn, entries)
     warning=False
     def size_now(): return byte_len('\n'.join(_render(conn,idx*(2**lv),lv,idx)[0] for lv,idx in entries))
     while size_now()>limit_bytes:
         candidates=[]
         for i in range(len(entries)-1):
             l,a=entries[i]; r,b=entries[i+1]
-            if l==r and a%2==0 and b==a+1 and conn.execute('SELECT 1 FROM ct_nodes WHERE conv_id=? AND level=? AND idx=?',(CONV_ID,l+1,a//2)).fetchone():
-                candidates.append((due(total,l,a), (a+1)*(2**(l+1))-1, i, l, a//2))
+            if l==r and a%2==0 and b==a+1:
+                parent=conn.execute('SELECT kind FROM ct_nodes WHERE conv_id=? AND level=? AND idx=?',(CONV_ID,l+1,a//2)).fetchone()
+                if parent is not None and parent['kind'] != 'concat':
+                    candidates.append((due(total,l,a), (a+1)*(2**(l+1))-1, i, l, a//2))
         if not candidates: warning=True; break
         _,_,i,l,p=min(candidates,key=lambda x:(-x[0],x[1]))
         entries[i:i+2]=[(l+1,p)]
         if size_now()<=target_bytes: break
-    entries = _expand_concat_entries(conn, entries)
     if not validate_entries(entries,total): raise ValueError('view coverage invalid')
     rendered=[]; pending=[]
     for lv,idx in entries:
