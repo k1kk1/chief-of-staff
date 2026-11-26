@@ -20,6 +20,17 @@ def validate_entries(entries, total):
     return pos == total
 
 
+def _expand_concat_entries(conn, entries):
+    expanded = []
+    for level, idx in entries:
+        row = conn.execute('SELECT kind FROM ct_nodes WHERE conv_id=? AND level=? AND idx=?',(CONV_ID,level,idx)).fetchone()
+        if level and row is not None and row['kind'] == 'concat':
+            expanded.extend(_expand_concat_entries(conn, [(level-1, idx*2), (level-1, idx*2+1)]))
+        else:
+            expanded.append((level, idx))
+    return expanded
+
+
 def _render(conn, start, level, idx):
     size = 2 ** level
     row = conn.execute('SELECT line FROM ct_nodes WHERE conv_id=? AND level=? AND idx=?',(CONV_ID,level,idx)).fetchone()
@@ -64,6 +75,7 @@ def refresh_view(conn, limit_bytes=128000, target_bytes=64000):
         _,_,i,l,p=min(candidates,key=lambda x:(-x[0],x[1]))
         entries[i:i+2]=[(l+1,p)]
         if size_now()<=target_bytes: break
+    entries = _expand_concat_entries(conn, entries)
     if not validate_entries(entries,total): raise ValueError('view coverage invalid')
     rendered=[]; pending=[]
     for lv,idx in entries:

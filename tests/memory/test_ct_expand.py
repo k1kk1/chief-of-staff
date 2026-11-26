@@ -45,9 +45,9 @@ class Expand(CtCase):
 
     def test_branch_shows_children_and_pending(self):
         out = self.ok("ct", "expand", "--id", "0", "--size", "2")
-        self.assertIn("0:2 最初の依頼です 了解しました", out)
-        self.assertIn("  0:1 最初の依頼です", out)
-        self.assertIn("  1:1 了解しました", out)
+        self.assertNotIn("0:2 最初の依頼です 了解しました", out)  # concat は段として表示しない
+        self.assertIn("0:1 最初の依頼です", out)
+        self.assertIn("1:1 了解しました", out)
         out = self.ok("ct", "expand", "--id", "2", "--size", "2")                  # 親は未生成（子の葉も未生成）
         self.assertIn("2:2 未要約", out)
         self.assertIn("  2:1 未要約", out)
@@ -55,6 +55,28 @@ class Expand(CtCase):
         out = self.ok("ct", "expand", "--id", "2", "--size", "1")                  # 未生成の葉は未要約と元の発言
         self.assertIn("2:1 未要約", out)
         self.assertIn("元の発言:\n" + "長い" * 200, out)
+
+    def test_concat_chain_expands_to_multiple_children_and_preserves_size(self):
+        # Use four short leaves so both level-1 nodes and their level-2 parent are concat.
+        add_msg(self.h, "u4", "user", "五つ目", ts=5)
+        add_msg(self.h, "u5", "user", "六つ目", ts=6)
+        add_msg(self.h, "u6", "user", "七つ目", ts=7)
+        add_msg(self.h, "u7", "user", "八つ目", ts=8)
+        self.ok("ct", "ingest")
+        conn = self.db()
+        for seq, state, projects in ((4, "set", ("proj-a",)), (5, "set", ("proj-b",)),
+                                     (6, "unknown", ()), (7, "none", ())):
+            conn.execute("INSERT INTO ct_projects VALUES('main',0,?,'zz-v2',?)", (seq, state))
+            for project_id in projects:
+                conn.execute("INSERT INTO ct_project_members VALUES('main',0,?,'zz-v2',?)", (seq, project_id))
+        conn.commit()
+        out = self.ok("ct", "expand", "--project", "proj-a", "--id", "4", "--size", "4")
+        self.assertNotIn("4:4", out)
+        self.assertNotIn("4:2", out)
+        self.assertIn("4:1 五つ目", out)
+        self.assertIn("6:1 七つ目", out)  # unknown project は残す
+        self.assertNotIn("5:1", out)     # 別 project
+        self.assertNotIn("7:1", out)     # none
 
     def test_project_filter_uses_latest_rule_and_recurses_mixed_branches(self):
         conn = self.db()

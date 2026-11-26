@@ -39,9 +39,14 @@ def search_tree(conn, query, project=None, limit=10):
             return
         visited.add(key)
         row = conn.execute(
-            "SELECT line FROM ct_nodes WHERE conv_id='main' AND level=? AND idx=?", key
+            "SELECT kind,line FROM ct_nodes WHERE conv_id='main' AND level=? AND idx=?", key
         ).fetchone()
         if row is None:
+            return
+        if row['kind'] == 'concat':
+            if level:
+                visit(level - 1, idx * 2)
+                visit(level - 1, idx * 2 + 1)
             return
         if project is not None:
             state = conn.execute(

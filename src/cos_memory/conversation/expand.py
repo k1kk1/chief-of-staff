@@ -71,7 +71,13 @@ def run_expand(conn, cfg: Config, redactor: Redactor, item_id: int, size: int, o
     row = conn.execute("SELECT rule_version,state FROM ct_projects WHERE conv_id=? AND level=? AND idx=? ORDER BY rule_version DESC LIMIT 1", (CONV_ID, level, idx)).fetchone()
     state = row['state'] if row else 'unknown'
     members = {r[0] for r in conn.execute("SELECT project_id FROM ct_project_members WHERE conv_id=? AND level=? AND idx=? AND rule_version=?", (CONV_ID, level, idx, row['rule_version'] if row else ''))}
+    node = conn.execute("SELECT kind FROM ct_nodes WHERE conv_id=? AND level=? AND idx=?", (CONV_ID, level, idx)).fetchone()
     if size > 1:
+        if node is not None and node['kind'] == 'concat':
+            half = size // 2
+            run_expand(conn, cfg, redactor, item_id, half, out, project)
+            run_expand(conn, cfg, redactor, item_id + half, half, out, project)
+            return
         if project and state == 'none': return
         if project and state == 'set' and project not in members: return
         if project and (state == 'unknown' or (state == 'set' and len(members)>1)):

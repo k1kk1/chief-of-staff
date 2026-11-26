@@ -65,10 +65,12 @@ class View(CtCase):
         c.execute("INSERT INTO ct_nodes(conv_id,level,idx,kind,line,line_bytes,created_at) VALUES('main',1,0,'concat','aa bb',5,'now')")
         for level, idx in ((0,0),(0,1),(1,0)):
             c.execute("INSERT INTO ct_projects VALUES('main',?,?, 'v1','none')", (level,idx))
-        entries, warning = refresh_view(c, limit_bytes=12, target_bytes=9)
+        entries, warning = refresh_view(c, limit_bytes=128, target_bytes=64)
         self.assertFalse(warning)
-        self.assertEqual(entries, [(1,0)])
-        self.assertEqual(len(latest_view(c)['body'].encode()), 9)
+        self.assertEqual(entries, [(0,0),(0,1)])
+        self.assertNotIn("1:2 aa bb", latest_view(c)['body'])
+        self.assertIn("0:1 aa", latest_view(c)['body'])
+        self.assertIn("1:1 bb", latest_view(c)['body'])
 
     def test_refresh_save_load_and_pending_parent_limit(self):
         from cos_memory.conversation.view import refresh_view, latest_view

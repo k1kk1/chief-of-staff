@@ -20,8 +20,15 @@ class RouteTests(unittest.TestCase):
 
     def test_tree_search_and_project(self):
         db=sqlite3.connect(':memory:'); db.row_factory=sqlite3.Row
-        db.executescript("CREATE TABLE ct_nodes(conv_id,level,idx,line); CREATE TABLE ct_projects(conv_id,level,idx,rule_version,state); CREATE TABLE ct_project_members(conv_id,level,idx,rule_version,project_id);")
-        db.execute("INSERT INTO ct_nodes VALUES('main',0,3,'青い会話の記録')")
+        db.executescript("CREATE TABLE ct_nodes(conv_id,level,idx,kind,line); CREATE TABLE ct_projects(conv_id,level,idx,rule_version,state); CREATE TABLE ct_project_members(conv_id,level,idx,rule_version,project_id);")
+        db.execute("INSERT INTO ct_nodes VALUES('main',0,3,'verbatim','青い会話の記録')")
         self.assertEqual(search_tree(db,'青い会話')[0][2],3)
         db.execute("INSERT INTO ct_projects VALUES('main',0,3,'v1','none')")
         self.assertEqual(search_tree(db,'青い会話',project='p'),[])
+
+    def test_search_skips_concat_and_returns_matching_descendants(self):
+        db=sqlite3.connect(':memory:'); db.row_factory=sqlite3.Row
+        db.executescript("CREATE TABLE ct_nodes(conv_id,level,idx,kind,line); CREATE TABLE ct_projects(conv_id,level,idx,rule_version,state); CREATE TABLE ct_project_members(conv_id,level,idx,rule_version,project_id);")
+        db.executemany("INSERT INTO ct_nodes VALUES('main',?,?,?,?)", [(1,0,'concat','青い会話 赤い会話'), (0,0,'verbatim','青い会話'), (0,1,'verbatim','赤い会話'), (0,2,'summary','青い会話の要約')])
+        result=search_tree(db,'青い会話')
+        self.assertEqual([(r[1],r[2],r[3]) for r in result], [(0,0,'青い会話'), (0,2,'青い会話の要約')])
