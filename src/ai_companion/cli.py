@@ -332,7 +332,10 @@ def cmd_ct_view(args: argparse.Namespace) -> int:
     try:
         view=latest_view(conn)
         if view is None: raise ConfigError('保存済み view がありません（ct view --refresh を実行）')
-        print(view['body'])
+        if getattr(args, "summary", False):
+            print(f"ct view: entries={len(view['entries'])}")
+        else:
+            print(view['body'])
     finally: conn.close()
     return EXIT_OK
 
@@ -350,7 +353,7 @@ def cmd_ct_sync(args: argparse.Namespace) -> int:
     if build_code not in (EXIT_OK, EXIT_BUDGET):
         return build_code
     print("ct sync: view")
-    view_code = cmd_ct_view(argparse.Namespace(refresh=True))
+    view_code = cmd_ct_view(argparse.Namespace(refresh=True, summary=True))
     if view_code != EXIT_OK:
         return view_code
     print("ct sync: index")
