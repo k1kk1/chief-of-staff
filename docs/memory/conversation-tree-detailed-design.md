@@ -1,6 +1,6 @@
 # COS Memory 会話木と知識DB 詳細設計書
 
-> **版**：v0.3（AIDD-074：明示指定した Claude Code JSONL を入力元に追加）
+> **版**：v0.4（AIDD-076：SessionStart 対応記録と Orca title による認定済み JSONL 取込を追加）
 > **更新日**：2026-11-27
 > **上位文書**：`docs/memory/conversation-tree-basic-design.md`（v0.1）→ `docs/memory/conversation-tree-requirements.md`（v0.2）、`docs/memory/detailed-design-v1.0.md`（§5.1・§6・§7.3・§8.1・§10.7・§11 を前提とする）
 > **決定区分**：本書は設計提案。オーナーの決定は次の3つだけ
@@ -134,9 +134,11 @@
 - 既存の行の本文が後から書き換わる場合は watermark では検出できない。`--full` と `content_hash` の比較で扱う（**要検証**）
 - 実行は `WriterLock`（既存）の下で行い、ロックが取れなければ終了コード 3
 
-### Claude Code JSONL 入力（AIDD-074）
+### Claude Code JSONL 入力（AIDD-074・AIDD-076）
 
-- `[conversation].claude_jsonl` が指定された場合、そのファイルだけを読む。探索・Orca タブ名による判定はしない。
+- `[conversation].claude_jsonl` の明示指定に加え、SessionStart フックが記録した対応のうち Orca `agent show <id> --json` でタイトル接頭辞 `COS Orchestrator |` を確認できた transcript だけを読む。本文内の ID による識別やログ探索はしない。
+- SessionStart 入力の `session_id`・`transcript_path` と `ORCA_AGENT_SESSION_ID` を `$COS_MEMORY_HOME/conversation/claude-sessions.json` に記録する。判定できない対応は保留し、`ct ingest` 時にも再判定する。いったん認定された対応は Orca が使えない間も読み込みを継続する。ファイル置換時を含め各 transcript は既存の source key・offset watermark・message UID 重複排除を使う。
+- 導入はオーケストレーターの起動ディレクトリ（許可 project 内）で `python3 -m cos_memory hook install claude --project-dir <起動ディレクトリ>` を実行する。既存の project-local SessionStart hook に統合される。起動ディレクトリが許可 project 外なら設定の `projects.paths` に追加してから導入する。導入先の設定変更は明示的に行う。
 - Claude Code の既存アダプタを通し、user/assistant の本文イベントだけを取り込む。`isSidechain=true` は除外し、`uuid` を原レコード識別子として使う。tool の本文・メタデータは会話項目にしない。
 - 完全な改行終端行までを読み、ファイル識別子（device/inode）と byte offset を watermark に持つ。途中行は次回へ残し、ファイル置換・縮小時は先頭から読み直す。
 - 原文展開は指定 JSONL を再読込し、同一 sessionId/uuid の本文を秘匿化・hash 照合して表示する。Claude 用 watermark は Hermes の `ct_watermarks` と分ける。既存 Hermes source の kind と項目、会話木ノードは変更しない。

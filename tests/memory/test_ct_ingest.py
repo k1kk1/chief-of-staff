@@ -6,6 +6,7 @@ import json
 import sqlite3
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from helpers import CompanionCase
 
@@ -162,6 +163,29 @@ class IngestClaudeJsonl(CtCase):
         self.assertIn("new=1", self.ok("ct", "ingest"))
         self.assertIn("new=0", self.ok("ct", "ingest"))
         self.assertEqual(self.scalar("SELECT COUNT(*) FROM ct_items"), 3)
+
+    def test_certified_manager_transcripts_merge_chronologically_and_incrementally(self):
+        from cos_memory.conversation import claude_sessions
+        older, newer = self.root / "older.jsonl", self.root / "newer.jsonl"
+        def record(path, session, uid, text, timestamp):
+            path.write_text(json.dumps({"type": "user", "uuid": uid, "sessionId": session, "timestamp": timestamp, "origin": {"kind": "human"},
+                                        "message": {"content": [{"type": "text", "text": text}]}}) + "\n")
+        record(older, "manager-1", "m1", "first", "2026-01-01T00:00:00Z")
+        record(newer, "manager-2", "m2", "second", "2026-01-01T00:00:01Z")
+        record(self.root / "worker.jsonl", "worker", "w1", "exclude", "2026-01-01T00:00:02Z")
+        self.ready_ct()
+        claude_sessions.register(self.home, {"session_id": "m1", "transcript_path": str(older)}, "orca_session_id:manager1")
+        claude_sessions.register(self.home, {"session_id": "m2", "transcript_path": str(newer)}, "orca_session_id:manager2")
+        claude_sessions.register(self.home, {"session_id": "w1", "transcript_path": str(self.root / "worker.jsonl")}, "orca_session_id:worker")
+        with mock.patch.object(claude_sessions, "_title", side_effect=lambda sid: "COS Orchestrator | Manager" if "manager" in sid else "Worker"):
+            self.assertIn("new=2", self.ok("ct", "ingest"))
+        self.assertEqual([(r["session_id"], r["message_uid"]) for r in self.items()], [("manager-1", "m1"), ("manager-2", "m2")])
+        with mock.patch.object(claude_sessions, "_title", side_effect=AssertionError("certified sessions use saved status")):
+            self.assertIn("new=0", self.ok("ct", "ingest"))
+        record(newer, "manager-2", "m3", "third", "2026-01-01T00:00:02Z")
+        with mock.patch.object(claude_sessions, "_title", side_effect=AssertionError("certified sessions use saved status")):
+            self.assertIn("new=1", self.ok("ct", "ingest"))
+        self.assertEqual([r["message_uid"] for r in self.items()], ["m1", "m2", "m3"])
 
 
 class IngestHermesDb(CtCase):

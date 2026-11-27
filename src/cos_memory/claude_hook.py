@@ -31,26 +31,20 @@ SETTINGS_REL = Path(".claude") / "settings.local.json"
 
 # --- hook context claude --------------------------------------------------------------------------
 
-def _cwd_from(raw: bytes) -> str | None:
-    try:
-        data = json.loads(raw.decode("utf-8"))
-    except (ValueError, UnicodeDecodeError):
-        return None
-    if isinstance(data, dict) and isinstance(data.get("cwd"), str) and data["cwd"]:
-        return data["cwd"]
-    return None
-
-
-def _read_stdin_cwd(deadline_s: float = STDIN_DEADLINE_S) -> str | None:
-    """stdin から少しずつ読み JSON が完結した時点か EOF か時間切れで終える。"""
+def _read_stdin_data(deadline_s: float = STDIN_DEADLINE_S) -> dict:
+    """SessionStart JSON を短い期限で読み取る。"""
     try:
         fd = sys.stdin.fileno()
     except (AttributeError, ValueError, OSError):      # 差し替えられた stdin（fileno なし）
         raw = sys.stdin.read(MAX_STDIN_BYTES)
         raw = raw.encode("utf-8") if isinstance(raw, str) else raw
-        return _cwd_from(raw)
+        try:
+            value = json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw)
+            return value if isinstance(value, dict) else {}
+        except (ValueError, UnicodeDecodeError):
+            return {}
     if os.isatty(fd):
-        return None
+        return {}
     end = time.monotonic() + deadline_s
     buf = b""
     while len(buf) < MAX_STDIN_BYTES:
@@ -64,21 +58,24 @@ def _read_stdin_cwd(deadline_s: float = STDIN_DEADLINE_S) -> str | None:
         if not chunk:
             break
         buf += chunk
-        cwd = _cwd_from(buf)
-        if cwd is not None:
-            return cwd
-    return _cwd_from(buf)
-
-
-def _read_cwd() -> str:
-    """stdin の JSON の cwd。端末・空・不正・時間切れ・cwd なしは os.getcwd()。"""
+        try:
+            value = json.loads(buf.decode("utf-8"))
+            if isinstance(value, dict):
+                return value
+        except (ValueError, UnicodeDecodeError):
+            pass
     try:
-        cwd = _read_stdin_cwd()
-        if cwd:
-            return cwd
+        value = json.loads(buf.decode("utf-8"))
+        return value if isinstance(value, dict) else {}
+    except (ValueError, UnicodeDecodeError):
+        return {}
+
+
+def _read_hook_data() -> dict:
+    try:
+        return _read_stdin_data()
     except Exception:  # noqa: BLE001
-        pass
-    return os.getcwd()
+        return {}
 
 
 def _newest_first(conn: sqlite3.Connection, items: list[tuple[str, str, str]]) -> list[tuple[str, str, str]]:
@@ -133,7 +130,11 @@ def build_context(cwd: str) -> str | None:
 def run_context() -> int:
     """標準出力は成功時の JSON 1 行だけ。例外は全て握りつぶし 終了コード 0。"""
     try:
-        text = build_context(_read_cwd())
+        hook_data = _read_hook_data()
+        from .conversation.claude_sessions import register
+        register(resolve_paths().home, hook_data, os.environ.get("ORCA_AGENT_SESSION_ID"))
+        cwd = hook_data.get("cwd") if isinstance(hook_data.get("cwd"), str) else os.getcwd()
+        text = build_context(cwd)
         if text:
             out = {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}
             data = (json.dumps(out, ensure_ascii=False) + "\n").encode("utf-8")

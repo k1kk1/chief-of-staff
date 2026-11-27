@@ -129,6 +129,20 @@ class ContextTest(HookBase):
         self.ok("knowledge", "revoke", mid, "--reason", "不要")
         self.assertEqual(self.context().stdout, "")
 
+    def test_session_start_records_claude_transcript_and_orca_id_without_affecting_context(self):
+        self.init({"proj-a": [str(self.proj)]})
+        self.install()
+        cmd = self.read()["hooks"]["SessionStart"][0]["hooks"][0]["command"]
+        env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "COS_MEMORY_HOME", "AI_COMPANION_HOME")}
+        env["COS_MEMORY_HOME"] = str(self.home)
+        env["ORCA_AGENT_SESSION_ID"] = "orca_session_id:manager"
+        payload = json.dumps({"cwd": str(self.proj), "session_id": "claude-session", "transcript_path": "/tmp/manager.jsonl"})
+        result = subprocess.run(["/bin/sh", "-c", cmd], input=payload, env=env, cwd=self.root, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0)
+        record = json.loads((self.home / "conversation" / "claude-sessions.json").read_text())["sessions"]["claude-session"]
+        self.assertEqual((record["transcript_path"], record["orca_id"], record["pending"]),
+                         ("/tmp/manager.jsonl", "orca_session_id:manager", True))
+
     def test_budget_newest_first_and_omitted_line(self):
         items = [("memory", f"m{i}", "あ" * 300) for i in range(60)]
         text = claude_hook.compose_context("p", items, {}, {})
