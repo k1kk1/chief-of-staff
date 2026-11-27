@@ -7,6 +7,7 @@ from pathlib import Path
 from cos_memory.conversation.schema import create_tables
 from cos_memory.conversation.tree import add_leaf, TreeStats
 from cos_memory.conversation.build import build_tree
+from cos_memory.util import now_iso
 
 class Fake:
     name='fake'; model='fake-model'; effort=''
@@ -117,7 +118,8 @@ class TreeBuildTests(unittest.TestCase):
 
     def test_daily_limit_leaves_work_for_next_run(self):
         fake=Fake()
-        self.db.execute("INSERT INTO audit_metrics VALUES('learn','x',1,0,0,0,NULL,'2026-11-27T00:00:00+00:00')")
+        self.db.execute("INSERT INTO audit_metrics VALUES('learn','x',1,0,0,0,NULL,?)", (now_iso(),))
+        self.db.commit()
         result=build_tree(self.db, fake, line_limit=512, limit=10, daily_budget=1, timezone_name='UTC', hermes_db=self.hermes)
         self.assertTrue(result.budget_exhausted)
         self.assertEqual(len(fake.calls),0)
