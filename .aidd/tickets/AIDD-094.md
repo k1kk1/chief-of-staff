@@ -23,7 +23,7 @@
 
 ## 延期した確認
 
-実ログ・自動発見・自動同期は未検証。
+実ログ・自動発見・自動同期は未検証。分岐の複数 leaf は明示指定が必要、既取込後の枝切替は拒否。prefix検証は O(file size)。
 
 ## 状態の履歴
 
@@ -33,3 +33,5 @@
 | 2026-11-28 | BACKLOG → READY | Manager | 文書化済み形式と対象・初段所有範囲を確定 |
 | 2026-11-28 | READY → IN_PROGRESS | Manager | reader 初段を委任 |
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | CLI 接続返却・対象8件成功 |
+| 2026-11-28 | IN_REVIEW → IN_PROGRESS | Manager | 更新検知と分岐の重大指摘2件を修正 |
+| 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 修正返却・対象11件成功 |

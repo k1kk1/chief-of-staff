@@ -32,15 +32,25 @@ class PiJsonlReaderTests(unittest.TestCase):
                  record(self.entry("u3", "a1", "user", "branch two", "2025-01-01T00:00:04Z")),
                  record(self.entry("u2", "a1", "user", "duplicate", "2025-01-01T00:00:03Z"))]
         self.path.write_bytes(b"".join(lines))
-        rows, offset, fp = pi_jsonl.read(str(self.path), 0, None)
+        rows, offset, fp = pi_jsonl.read(str(self.path), 0, None, leaf_id="u2")
         self.assertEqual([(r[0], r[1], r[2], r[4]) for r in rows], [
             ("session-synthetic", "u1", "user", "question"),
             ("session-synthetic", "a1", "assistant", "answer"),
-            ("session-synthetic", "u2", "user", "branch one"),
-            ("session-synthetic", "u3", "user", "branch two")])
+            ("session-synthetic", "u2", "user", "branch one")])
         self.assertEqual(offset, self.path.stat().st_size)
-        rows_again, _, _ = pi_jsonl.read(str(self.path), offset, fp)
+        rows_again, _, _ = pi_jsonl.read(str(self.path), offset, fp, leaf_id="u2")
         self.assertEqual(rows_again, [])
+
+    def test_ambiguous_active_leaf_requires_explicit_leaf_and_rejects_invalid_leaf(self):
+        self.path.write_bytes(record(self.header) + record(self.entry("root", None, "user", "common", "2025-01-01T00:00:01Z")) +
+                              record(self.entry("left", "root", "assistant", "left branch", "2025-01-01T00:00:02Z")) +
+                              record(self.entry("right", "root", "assistant", "right branch", "2025-01-01T00:00:03Z")))
+        with self.assertRaisesRegex(pi_jsonl.PiSessionFormatError, "multiple branch leaves"):
+            pi_jsonl.read(str(self.path), 0, None)
+        with self.assertRaisesRegex(pi_jsonl.PiSessionFormatError, "current leaf"):
+            pi_jsonl.read(str(self.path), 0, None, leaf_id="root")
+        rows, _, _ = pi_jsonl.read(str(self.path), 0, None, leaf_id="left")
+        self.assertEqual([row[1] for row in rows], ["root", "left"])
 
     def test_partial_line_is_retried_and_incremental_rows_keep_session_id(self):
         first = record(self.header) + record(self.entry("u1", None, "user", "hello", "2025-01-01T00:00:01Z"))
@@ -95,6 +105,21 @@ class PiJsonlIngestTests(CompanionCase):
         self.assertEqual(self.scalar("SELECT COUNT(*) FROM ct_watermarks"), 1)
         self.assertEqual(self.scalar("SELECT last_rowid FROM ct_watermarks"), self.path.stat().st_size)
 
+    def test_same_inode_rewrite_rewinds_then_deduplicates_old_ids(self):
+        self.append("u1", "user", "first")
+        initial = ingest.ingest_pi_jsonl(self.db(), self.cfg, self.redactor, self.path)
+        self.assertEqual(initial.new, 1)
+        old_inode = self.path.stat().st_ino
+        rewritten = record(self.header) + record({"type": "message", "id": "u1", "parentId": None, "timestamp": "2025-01-01T00:00:01Z",
+                     "message": {"role": "user", "content": "first but edited", "timestamp": 1735689600000}}) + record({
+                     "type": "message", "id": "u2", "parentId": "u1", "timestamp": "2025-01-01T00:00:02Z",
+                     "message": {"role": "assistant", "content": "new suffix", "timestamp": 1735689601000}})
+        self.path.write_bytes(rewritten)
+        self.assertEqual(self.path.stat().st_ino, old_inode)
+        report = ingest.ingest_pi_jsonl(self.db(), self.cfg, self.redactor, self.path)
+        self.assertEqual((report.new, report.duplicates), (1, 1))
+        self.assertEqual([row["message_uid"] for row in self.items()], ["u1", "u2"])
+
     def test_partial_line_waits_for_completion_then_ingests_once(self):
         partial = record({"type": "message", "id": "u1", "parentId": None, "timestamp": "2025-01-01T00:00:01Z",
                           "message": {"role": "user", "content": "partial", "timestamp": 1735689600000}})[:-1]
@@ -119,6 +144,26 @@ class PiJsonlIngestTests(CompanionCase):
         repeated = self.ok("ct", "ingest", "--pi-session", str(self.path), "--conversation", "cos-orchestrator:global")
         self.assertIn("new=0", repeated)
         self.assertEqual(self.scalar("SELECT COUNT(*) FROM ct_sources"), 1)
+
+    def test_cli_requires_branch_leaf_and_rejects_irreversible_branch_switch(self):
+        fork = record(self.header) + record({"type": "message", "id": "root", "parentId": None, "timestamp": "2025-01-01T00:00:01Z",
+                 "message": {"role": "user", "content": "common", "timestamp": 1735689600000}}) + record({
+                 "type": "message", "id": "left", "parentId": "root", "timestamp": "2025-01-01T00:00:02Z",
+                 "message": {"role": "assistant", "content": "left", "timestamp": 1735689601000}}) + record({
+                 "type": "message", "id": "right", "parentId": "root", "timestamp": "2025-01-01T00:00:03Z",
+                 "message": {"role": "assistant", "content": "right", "timestamp": 1735689602000}})
+        self.path.write_bytes(fork)
+        code, _, err = self.cli("ct", "ingest", "--pi-session", str(self.path))
+        self.assertEqual(code, 2)
+        self.assertIn("multiple branch leaves", err)
+        chosen = self.ok("ct", "ingest", "--pi-session", str(self.path), "--pi-leaf", "left")
+        self.assertIn("new=2", chosen)
+        code, _, err = self.cli("ct", "ingest", "--pi-session", str(self.path), "--pi-leaf", "right")
+        self.assertEqual(code, 2)
+        self.assertIn("differs from already imported history", err)
+        with self.assertRaisesRegex(pi_jsonl.PiSessionFormatError, "differs from already imported history"):
+            ingest.ingest_pi_jsonl(self.db(), self.cfg, self.redactor, self.path, leaf_id="right", full=True)
+        self.assertEqual([row["message_uid"] for row in self.items()], ["root", "left"])
 
     def test_cli_invalid_pi_path_errors_and_legacy_entry_keeps_old_behavior(self):
         code, _, err = self.cli("ct", "ingest", "--pi-session", str(self.root / "missing.jsonl"))

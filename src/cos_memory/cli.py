@@ -313,7 +313,7 @@ def cmd_ct_ingest(args: argparse.Namespace) -> int:
                 try:
                     report = ingest_pi_jsonl(conn, cfg, redactor, pi_session,
                                              conv_id=getattr(args, "conversation", None) or "main",
-                                             full=args.full)
+                                             full=args.full, leaf_id=getattr(args, "pi_leaf", None))
                 except FileNotFoundError:
                     print("ct ingest: 指定した Pi session path がありません", file=sys.stderr)
                     return EXIT_ERROR
@@ -1322,6 +1322,7 @@ def build_parser() -> argparse.ArgumentParser:
     cp = csub.add_parser("ingest", help="管理役の入力 DB を読み取り専用で取り込む（本文は表示しない モデルは呼ばない）")
     cp.add_argument("--full", action="store_true", help="位置の最適化を使わず全件を読み直す（重複はしない）")
     cp.add_argument("--pi-session", type=Path, help="明示指定した単一 Pi JSONL session のみ取り込む（自動探索しない）")
+    cp.add_argument("--pi-leaf", help="分岐sessionでは選択するleaf entry ID（Pi JSONLにactive leafは永続化されない）")
     cp.add_argument("--conversation")
     cp.set_defaults(func=cmd_ct_ingest)
     cp = csub.add_parser("build", help="未生成の葉と親を上限内で生成する")

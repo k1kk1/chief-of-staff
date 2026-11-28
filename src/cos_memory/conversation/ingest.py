@@ -224,7 +224,7 @@ def _ingest_claude_jsonls(conn, cfg, redactor: Redactor, paths: list[tuple[str, 
             conn.execute("UPDATE ct_source_metadata SET fingerprint=?,byte_offset=? WHERE source_key=?", (fingerprint, offset, key))
 
 
-def ingest_pi_jsonl(conn, cfg: Config, redactor: Redactor, path: str | Path, *, conv_id: str = CONV_ID, full: bool = False) -> CtIngestReport:
+def ingest_pi_jsonl(conn, cfg: Config, redactor: Redactor, path: str | Path, *, conv_id: str = CONV_ID, full: bool = False, leaf_id: str | None = None) -> CtIngestReport:
     """Incrementally ingest one explicitly selected Pi session file; never discovers sessions."""
     from . import pi_jsonl
 
@@ -243,7 +243,7 @@ def ingest_pi_jsonl(conn, cfg: Config, redactor: Redactor, path: str | Path, *, 
         watermark = conn.execute("SELECT last_rowid,fingerprint FROM ct_watermarks WHERE source_key=?", (key,)).fetchone()
         offset = 0 if full or watermark is None else int(watermark["last_rowid"])
         rows, new_offset, fingerprint = pi_jsonl.read(str(source_path), offset,
-            None if full or watermark is None else watermark["fingerprint"], full=full)
+            None if watermark is None else watermark["fingerprint"], full=full, leaf_id=leaf_id)
         report.messages = len(rows)
         fresh = []
         for session, uid, role, occurred, raw, position in rows:
