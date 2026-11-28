@@ -1,6 +1,6 @@
 # AIDD-085：cos から既存コマンドを呼ぶ
 
-- Status：IN_REVIEW / Type：feature / 重さ：normal
+- Status：DONE / Type：feature / 重さ：normal
 - Manager：Pi / Implementer：aidd_dev_mid / Reviewer：aidd_reviewer
 - 仕様：`docs/orchestrator/cos-command-detailed-design.md` §2・8（順1）
 - 目的：新しい振分け入口で既存 Memory・Orchestrator の CLI を呼び出す
@@ -16,15 +16,15 @@
 - [x] 計画
 - [x] 実装
 - [x] テスト
-- [ ] レビュー
-- [ ] バージョン更新
-- [ ] 統合確認
-- [ ] 届ける
-- [ ] 動作確認
+- [x] レビュー
+- [ ] バージョン更新（対象外：統合後に更新）
+- [x] 統合確認
+- [x] 届ける
+- [x] 動作確認
 
 ## 作業・検証の結果
 
-dispatcher と module 入口を実装、対象7件成功。restart は089、setup・launch拡張は090まで未対応を非0で明示。独立レビュー待ち。
+dispatcher と module 入口を実装、対象7件・全801件成功。独立レビュー重大指摘0件。restart は089、setup・launch拡張は090まで未対応を非0で明示。
 
 ## 延期した確認
 
@@ -42,7 +42,8 @@ dispatcher と module 入口を実装、対象7件成功。restart は089、setu
 | 2026-11-28 | BACKLOG → READY | Manager | 設計を受け実装順1として起票 |
 | 2026-11-28 | READY → IN_PROGRESS | Manager | 実装担当へ委任 |
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 対象7件成功 |
+| 2026-11-28 | IN_REVIEW → DONE | Manager | 独立レビュー重大指摘0件・全801件成功 |
 
 ## 完了判定
 
-未完了。
+対象範囲を確認。後続の host・restart・setup・launch と bin/cos は未実装。
