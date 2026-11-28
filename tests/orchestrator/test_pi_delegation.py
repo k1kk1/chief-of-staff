@@ -42,7 +42,7 @@ class PiDelegationTest(unittest.TestCase):
         )
         git.chmod(0o755)
         self.env = {**os.environ, "PATH": f"{directory}:{os.environ['PATH']}",
-                    "ORCA_CAPTURE": str(self.capture)}
+                    "ORCA_CAPTURE": str(self.capture), "COS_HOME": str(directory / "cos")}
 
     def launch(self, *args, src=SRC):
         return subprocess.run([sys.executable, "-m", "cos_orchestrator.pi_delegate", *args],
@@ -50,10 +50,10 @@ class PiDelegationTest(unittest.TestCase):
 
     def isolated_launcher(self, style_text, skill: str | None = "alternate-review"):
         root = self.directory / "isolated"
-        script = root / "src" / "cos_orchestrator" / "pi_delegate.py"
-        script.parent.mkdir(parents=True)
-        script.write_bytes(LAUNCHER.read_bytes())
-        (script.parent / "__init__.py").write_bytes((LAUNCHER.parent / "__init__.py").read_bytes())
+        package = root / "src" / "cos_orchestrator"
+        package.mkdir(parents=True)
+        for module in LAUNCHER.parent.glob("*.py"):
+            (package / module.name).write_bytes(module.read_bytes())
         style = root / ".hermes" / "styles" / "review.md"
         style.parent.mkdir(parents=True)
         style.write_text(style_text, encoding="utf-8")

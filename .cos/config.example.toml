@@ -1,0 +1,22 @@
+# COS オーケストレーターの端末ごとの設定（python3 -m cos_orchestrator setup が作成）
+# 委任・起動のエージェントは --agent > [projects.<ID>] > [default] の順に決まる
+
+[default]
+agent = "pi"
+
+[agents.claude]
+# model = "<provider model id>"  # effort には model が必要
+
+[agents.codex]
+# model = "<provider model id>"  # effort には model が必要
+
+[agents.hermes]
+# model = "<provider model id>"  # effort には model が必要
+
+[agents.pi]
+model = "openai/gpt-6.1-terra"
+effort = "medium"
+
+# プロジェクトごとの委任先（ID は Task Workspace の project_ids）
+# [projects.<ID>]
+# agent = "<agent ID>"

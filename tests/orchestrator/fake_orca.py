@@ -32,6 +32,15 @@ if argv[:2] == ["worktree", "create"]:
     print(json.dumps({"ok": True, "result": {"worktree": {
         "id": "synthetic-repo::" + str(path), "path": str(path),
         "branch": "refs/heads/" + option("--branch")}}}))
+elif argv[:2] == ["agent", "installed"]:
+    if os.environ.get("ORCA_INSTALLED_FAIL") == "1":
+        sys.exit(1)
+    print(json.dumps({"ok": True, "result": {"agents": [
+        {"id": name, "name": name, "default": name == "claude"} for name in ("claude", "codex", "pi", "hermes")]}}))
+elif argv[:2] in (["chat", "rename"], ["terminal", "rename"]):
+    if os.environ.get("ORCA_RENAME_FAIL") == "1":
+        refuse("rename_failed")
+    print(json.dumps({"ok": True, "result": {}}))
 elif argv[:2] == ["agent", "read"]:
     print(json.dumps({"result": {"orcaSessionId": "synthetic-pi", "state": "done",
                                  "entries": [{"kind": "message", "role": "assistant", "text": "Pi verified output"}]}}))
@@ -45,7 +54,11 @@ else:
     if os.environ.get("ORCA_BAD_REPLY") == "1":
         print("not-json")
     else:
-        print(json.dumps({"ok": True, "result": {"outcome": {"sessionId": "synthetic-pi"}}}))
+        kind = os.environ.get("ORCA_LAUNCH_KIND", "chat")
+        outcome = {"kind": kind, "sessionId": "synthetic-pi"}
+        if kind == "terminal":
+            outcome["handle"] = "term_synthetic"
+        print(json.dumps({"ok": True, "result": {"outcome": outcome}}))
 '''
 
 

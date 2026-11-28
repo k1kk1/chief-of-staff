@@ -259,16 +259,19 @@ def source_changes(workspace: Path, alias: str) -> list[str]:
     return changes
 
 
-def record_launch(workspace: Path, session_id: str) -> Path:
-    """Keep the Pi session ID with this task before any return is accepted."""
+def record_launch(workspace: Path, session_id: str, *, agent: str | None = None) -> Path:
+    """Keep the agent session ID with this task before any return is accepted."""
     session_id = _name(session_id)
+    receipt = {"session_id": session_id, "launched_at": datetime.now(timezone.utc).isoformat()}
+    if agent is not None:
+        receipt["agent"] = _name(agent)
     task = Path(workspace) / "task"
     pending = task / "launch-pending.json"
     destination = task / "launches" / f"{session_id}.json"
     if pending.is_symlink() or not pending.is_file() or destination.exists() or destination.is_symlink():
         raise ValueError("launch reservation is missing or session ID already exists")
     with pending.open("w", encoding="utf-8") as out:
-        json.dump({"session_id": session_id, "launched_at": datetime.now(timezone.utc).isoformat()}, out)
+        json.dump(receipt, out)
         out.write("\n")
         out.flush()
         os.fsync(out.fileno())

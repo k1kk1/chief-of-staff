@@ -34,6 +34,7 @@ class PiWorkspaceDelegationTest(unittest.TestCase):
         self.orca = fake_orca.install(self.bin)
         self.env = {**os.environ, "PYTHONPATH": str(ROOT / "src"), "PATH": f"{self.bin}:{os.environ['PATH']}",
                     "ORCA_CAPTURE": str(self.capture), "ORCA_LAUNCH_COUNT": str(self.counter),
+                    "COS_HOME": str(self.tmp / "cos"),
                     "GIT_AUTHOR_NAME": "Synthetic",
                     "GIT_AUTHOR_EMAIL": "synthetic@example.invalid",
                     "GIT_COMMITTER_NAME": "Synthetic", "GIT_COMMITTER_EMAIL": "synthetic@example.invalid"}
