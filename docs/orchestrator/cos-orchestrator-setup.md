@@ -68,7 +68,7 @@
 
 - `--evidence` は複数回指定可能
 - 通知や収集だけでは完了扱いにしない
-- 未確認：Task Workspace 経由の委任から返却までの一巡（Chief of Staff 登録の記録）
+- 確認済み：Task Workspace 経由の委任から返却までの一巡（2026-11-28 `cos-001-setup-doc`。記録は `.aidd/tickets/COS-001.md`）
 
 ## 関連する置き場所
 
