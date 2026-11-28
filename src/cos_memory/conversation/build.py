@@ -114,7 +114,14 @@ def build_tree(conn, provider, *, line_limit=512, limit=5, daily_budget=200000,
                 conn.execute('DELETE FROM ct_work WHERE conv_id=? AND level=? AND idx=?',(conv_id,level,idx)); grow_parents(conn,level,idx,line_limit,now_iso(),TreeStats(),conv_id)
                 conn.execute("INSERT INTO audit_metrics(job_kind,job_ref,input_tokens,output_tokens,retries,elapsed_ms,cpu_ms,recorded_at) VALUES(?,?,?,?,0,?,NULL,?)",(job_kind,f'{level}:{idx}',usage[0],usage[1],elapsed_ms,now_iso()))
             result.built+=1; consecutive=0
-        except ProviderUsageLimit:
+        except ProviderUsageLimit as exc:
+            elapsed_ms=int((time.monotonic()-started)*1000)
+            job_kind='ct_summary' if not getattr(provider,'last_exempt',False) else 'ct_summary_fm'
+            usage=getattr(provider,'last_usage',None) or getattr(exc,'usage',None)
+            input_tokens=usage[0] if usage else estimate_tokens(prompt)
+            output_tokens=usage[1] if usage else 0
+            with write_transaction(conn):
+                conn.execute("INSERT INTO audit_metrics(job_kind,job_ref,input_tokens,output_tokens,retries,elapsed_ms,cpu_ms,recorded_at) VALUES(?,?,?,?,0,?,NULL,?)",(job_kind,f'{level}:{idx}',input_tokens,output_tokens,elapsed_ms,now_iso()))
             result.usage_limit=True; blocked=True
         except FallbackBudgetExhausted:
             result.budget_exhausted=True; skipped.add((level,idx))

@@ -44,6 +44,8 @@
 |---|---|---|---|
 | 2026-11-28 | BACKLOG → READY → IN_PROGRESS | Manager | ユーザー指示・作業担当へ委任 |
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 対象18件成功 |
+| 2026-11-28 | IN_REVIEW → IN_PROGRESS | Manager | usage limit 時の監査時間欠落を修正 |
+| 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 対象19件成功 |
 
 ## 完了判定
 

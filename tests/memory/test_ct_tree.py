@@ -80,6 +80,25 @@ class TreeBuildTests(unittest.TestCase):
         rows = self.db.execute("select elapsed_ms from audit_metrics where job_kind='ct_summary' order by rowid").fetchall()
         self.assertEqual([row[0] for row in rows], [125, 250])
 
+    def test_usage_limit_audit_records_elapsed_without_retrying_work(self):
+        from cos_memory.review.provider import ProviderUsageLimit
+
+        class Limited(Fake):
+            def complete(self, prompt):
+                self.calls.append(prompt)
+                raise ProviderUsageLimit('daily_limit')
+
+        clock = iter((40.0, 40.625))
+        with mock.patch('cos_memory.conversation.build.time.monotonic', side_effect=lambda: next(clock)):
+            result = build_tree(self.db, Limited(), line_limit=512, limit=10,
+                                daily_budget=10000, timezone_name='UTC', hermes_db=self.hermes)
+        self.assertTrue(result.usage_limit)
+        self.assertEqual(result.failures, 0)
+        work = self.db.execute('select attempts,state from ct_work where level=0 and idx=1').fetchone()
+        self.assertEqual(tuple(work), (0, 'ready'))
+        audit = self.db.execute("select job_ref,elapsed_ms,retries from audit_metrics where job_kind='ct_summary'").fetchone()
+        self.assertEqual(tuple(audit), ('0:1', 625, 0))
+
     def test_long_leaf_and_parents_are_built_by_mock(self):
         fake=Fake()
         result=build_tree(self.db, fake, line_limit=512, limit=10, daily_budget=10000, timezone_name='UTC', hermes_db=self.hermes)
