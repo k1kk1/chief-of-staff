@@ -5,7 +5,7 @@
 - Manager：Pi / Implementer：aidd_dev_mid / Reviewer：aidd_reviewer
 - 目的：AIDD-077 本番 ct build の ValueError の原因を特定し、動作不良なら修正する
 - 制約：本番DB変更禁止、実ログ確認は指示範囲だけ、従量課金禁止
-- 所有範囲：`src/cos_memory/conversation/` と `tests/memory/test_ct_*.py`。その他は変更しない
+- 所有範囲：`src/cos_memory/conversation/` と `tests/memory/test_ct_*.py`。ただし `conversation/search.py`・`test_ct_search.py` は080担当、それ以外は変更しない
 - 受け入れ条件：
   1. 該当失敗の原因を確認し、修正可能なら Mock 回帰テストで再発を防ぐ。想定済み不正応答なら証拠と理由を記録する
   2. 対象テスト・独立レビュー・`./check.sh` 成功
