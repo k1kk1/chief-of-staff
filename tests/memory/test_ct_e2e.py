@@ -87,9 +87,9 @@ class ConversationSyncE2E(CtCase):
              mock.patch("cos_memory.cli.cmd_ct_view", side_effect=lambda args: view_args.append(args) or 0), \
              mock.patch("cos_memory.cli.cmd_ct_index", side_effect=lambda args: index_args.append(args) or 0):
             self.ok("ct", "sync")
-            self.assertEqual(build_args[-1].conversation, "main")
-            self.assertEqual(view_args[-1].conversation, "main")
-            self.assertEqual(index_args[-1].conversation, "main")
+            self.assertEqual([args.conversation for args in build_args], ["main", "cos-orchestrator:global"])
+            self.assertEqual([args.conversation for args in view_args], ["main", "cos-orchestrator:global"])
+            self.assertEqual([args.conversation for args in index_args], ["main", "cos-orchestrator:global"])
             self.assertEqual(self.scalar("SELECT COUNT(*) FROM ct_items WHERE conv_id='cos-orchestrator:global'"), 1)
             with log.open("a", encoding="utf-8") as stream:
                 stream.write(row("u2", "explicit main", 1))
@@ -110,6 +110,34 @@ class ConversationSyncE2E(CtCase):
         self.assertIsNone(ingest_args[0].conversation)
         self.assertEqual((compat_build[0].conversation, compat_view[0].conversation, compat_index[0].conversation),
                          ("main", "main", "main"))
+
+    def test_sync_shares_limit_and_refreshes_all_conversations_after_budget(self):
+        from argparse import Namespace
+        from types import SimpleNamespace
+        from cos_memory import cli
+
+        self.init()
+        db = self.db()
+        db.execute("INSERT OR IGNORE INTO ct_conversations VALUES ('main','now')")
+        db.execute("INSERT OR IGNORE INTO ct_conversations VALUES ('cos-orchestrator:global','now')")
+        db.commit()
+        build_args, view_args, index_args = [], [], []
+
+        def build(args):
+            build_args.append(args)
+            args._result_sink.append(SimpleNamespace(calls=3 if len(build_args) == 1 else 0))
+            return 0 if len(build_args) == 1 else cli.EXIT_BUDGET
+
+        with mock.patch.object(cli, "cmd_ct_ingest", return_value=0), \
+             mock.patch.object(cli, "cmd_ct_build", side_effect=build), \
+             mock.patch.object(cli, "cmd_ct_view", side_effect=lambda args: view_args.append(args) or 0), \
+             mock.patch.object(cli, "cmd_ct_index", side_effect=lambda args: index_args.append(args) or 0):
+            self.assertEqual(cli.cmd_ct_sync(Namespace(limit=5)), cli.EXIT_BUDGET)
+
+        self.assertEqual([(a.conversation, a.limit) for a in build_args],
+                         [("main", 5), ("cos-orchestrator:global", 2)])
+        self.assertEqual([a.conversation for a in view_args], ["main", "cos-orchestrator:global"])
+        self.assertEqual([a.conversation for a in index_args], ["main", "cos-orchestrator:global"])
 
     def test_sync_stops_on_ingest_error_without_running_later_stages(self):
         add_msg(self.h, "u1", "user", "短い発言", ts=1)

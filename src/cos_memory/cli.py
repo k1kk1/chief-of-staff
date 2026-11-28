@@ -387,6 +387,9 @@ def cmd_ct_build(args: argparse.Namespace) -> int:
         if not args.dry_run:
             lock.__exit__(None, None, None)
     _print_kv('ct build', {'calls':result.calls,'built':result.built,'dry_run':args.dry_run,'budget':result.budget_exhausted,'usage_limit':result.usage_limit,'failures':result.failures,'failure_kinds':result.failure_kinds})
+    result_sink = getattr(args, '_result_sink', None)
+    if result_sink is not None:
+        result_sink.append(result)
     return EXIT_ERROR if result.stopped_after_errors else EXIT_BUDGET if result.budget_exhausted or result.usage_limit else EXIT_OK
 
 
@@ -419,20 +422,46 @@ def cmd_ct_sync(args: argparse.Namespace) -> int:
     code = cmd_ct_ingest(argparse.Namespace(full=False, conversation=conversation))
     if code != EXIT_OK:
         return code
+
+    if conversation is None:
+        paths = resolve_paths()
+        conn = _open_db(paths, query_only=True)
+        try:
+            conversations = [row[0] for row in conn.execute(
+                "SELECT conv_id FROM ct_conversations ORDER BY conv_id").fetchall()]
+        finally:
+            conn.close()
+        # main の互換動作（優先順・index.md）を保ち、未登録DBでも従来どおり main を処理する。
+        conversations = sorted(set(conversations) | {"main"}, key=lambda cid: (cid != "main", cid))
+    else:
+        # 明示指定時は既存どおり指定した会話だけを処理する。
+        conversations = [conversation]
+
+    remaining = args.limit
+    build_code = EXIT_OK
     print("ct sync: build")
-    build_code = cmd_ct_build(argparse.Namespace(
-        dry_run=False, retry_failed=False, limit=args.limit, provider=None, model=None, effort=None, conversation=conversation or "main"))
-    # 予算超過時も取り込み済みデータの view と index は更新する。
-    if build_code not in (EXIT_OK, EXIT_BUDGET):
-        return build_code
-    print("ct sync: view")
-    view_code = cmd_ct_view(argparse.Namespace(refresh=True, summary=True, conversation=conversation or "main"))
-    if view_code != EXIT_OK:
-        return view_code
-    print("ct sync: index")
-    index_code = cmd_ct_index(argparse.Namespace(write=True, conversation=conversation or "main"))
-    if index_code != EXIT_OK:
-        return index_code
+    for conv_id in conversations:
+        results = []
+        current_code = cmd_ct_build(argparse.Namespace(
+            dry_run=False, retry_failed=False, limit=remaining, provider=None, model=None, effort=None,
+            conversation=conv_id, _result_sink=results))
+        if results:
+            remaining = max(0, remaining - results[0].calls)
+        if current_code not in (EXIT_OK, EXIT_BUDGET):
+            return current_code
+        if current_code == EXIT_BUDGET:
+            build_code = EXIT_BUDGET
+
+    # 予算超過時も取り込み済みデータの view と index は全会話で更新する。
+    for conv_id in conversations:
+        print("ct sync: view")
+        view_code = cmd_ct_view(argparse.Namespace(refresh=True, summary=True, conversation=conv_id))
+        if view_code != EXIT_OK:
+            return view_code
+        print("ct sync: index")
+        index_code = cmd_ct_index(argparse.Namespace(write=True, conversation=conv_id))
+        if index_code != EXIT_OK:
+            return index_code
     return build_code
 
 

@@ -340,7 +340,7 @@
 | `ct ask <問い> [--project P] [--knowledge ID] [--limit N]` | 振り分けと探索（CT-DD-06） | しない | なし |
 | `ct origin <knowledge_id> [--version V]` | 知識から会話木・原ログへ | しない | なし |
 | `ct index [--write]` | `index.md` を作る。`--write` で置き場所へ書く | `--write` のみ | なし |
-| `ct sync [--limit N]` | `ct ingest` → `ct build` → `ct view --refresh` → `ct index --write` を順に実行 | する | あり（要約のみ） |
+| `ct sync [--limit N]` | `ct ingest` → 登録済み全会話（mainを先頭、以降ID昇順）のbuild → 各会話の`ct view --refresh`・`ct index --write`を順に実行。`--conversation`指定時は従来どおり指定会話のみ | する | あり（要約のみ。limitは同期全体の合計） |
 | `ct status` | 件数・未要約・失敗・最終取込・直近の消費トークン | しない | なし |
 | `ct check` | 連続性・親子・view の検査（CT-DD-04） | しない | なし |
 | `knowledge search <query> [--project ID] [--limit N]` | 知識の検索（CT-DD-05） | しない | なし |
