@@ -19,6 +19,8 @@ _FUNCTIONS = ("learn", "ct_summary")
 _OTHER_FUNCTIONS = ("orchestrator", "delegate")  # Orchestrator の機能 agent の可否は cos_orchestrator が判断する
 _COMMON = "default"
 _ENTRY_KEYS = frozenset({"agent", "model", "effort"})
+# COS recognizes Hermes as an agent, though Memory cannot execute it.
+_KNOWN_COMMON_AGENTS = frozenset((*PROVIDER_NAMES, "hermes"))
 _DEFAULT_AGENT = {"learn": "pi", "ct_summary": "apple-fm"}
 
 
@@ -62,6 +64,8 @@ def _validate(functions: dict) -> None:
                 raise ValueError("[functions.default] takes agent only")
             if not isinstance(entry["agent"], str) or not entry["agent"]:
                 raise ValueError("[functions.default] agent must be a non-empty string")
+            if entry["agent"] not in _KNOWN_COMMON_AGENTS:
+                raise ValueError(f"[functions.default] agent {entry['agent']!r} is not supported")
             continue
         if name not in _FUNCTIONS and name not in _OTHER_FUNCTIONS:
             raise ValueError(f"[functions.{name}]: unknown function")

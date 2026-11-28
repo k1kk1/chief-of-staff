@@ -64,6 +64,15 @@ class FunctionSelectTest(helpers.CompanionCase):
         with self.assertRaises(ConfigError):
             self.pick("learn", self.cfg(), '[functions.learn]\nagent = "hermes"\n')
 
+    def test_unknown_common_agent_is_config_error(self):
+        with self.assertRaises(ConfigError):
+            self.pick("learn", self.cfg(), '[functions.default]\nagent = "unknown-agent"\n')
+
+    def test_known_but_unsupported_common_agent_is_skipped(self):
+        cfg = self.cfg('[review]\nprovider = "claude"\n')
+        sel = self.pick("learn", cfg, '[functions.default]\nagent = "hermes"\n')
+        self.assertEqual((sel.provider, sel.source), ("claude", "review"))
+
     def test_functions_only_cos_config_without_default_table(self):
         path = self.root / "cos.toml"
         path.write_text('[functions.learn]\nagent = "codex"\n', encoding="utf-8")
