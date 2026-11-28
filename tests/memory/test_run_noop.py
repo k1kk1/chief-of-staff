@@ -46,7 +46,8 @@ class RunNoopTest(helpers.CompanionCase):
 
     def test_run_never_imports_a_provider_or_review_module(self):
         for name in list(sys.modules):
-            if name.startswith("cos_memory.review") or name.startswith("cos_memory.compress"):
+            if (name.startswith("cos_memory.review") or name.startswith("cos_memory.compress")
+                    or name == "cos_memory.distribute"):
                 del sys.modules[name]
         self.ok("run")
         self.ok("run")
