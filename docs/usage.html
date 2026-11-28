@@ -325,6 +325,19 @@ td pre { margin-top: 8px; }
   .pairs { grid-template-columns: 1fr; }
   .msg { max-width: 94%; }
 }
+.map-title { font-size: 14px; color: var(--muted); margin-top: 16px; display: flex; gap: 8px; align-items: baseline; }
+.map-title b { color: var(--ink); font-size: 15px; }
+.features { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 22px; }
+.feature { border: 1px solid var(--line); border-top: 3px solid var(--blue); border-radius: var(--radius); padding: 14px 16px; background: var(--paper); display: grid; gap: 8px; align-content: start; min-width: 0; }
+.feature.mem { border-top-color: var(--accent); }
+.feature .kind-tag { font: 12px/1.6 ui-monospace, monospace; color: var(--muted); }
+.feature h3 { font-size: 16px; }
+.feature p { font-size: 14px; color: var(--muted); }
+.feature .ask-chip { justify-self: start; background: var(--blue); color: #fff; border-radius: 12px 12px 3px 12px; padding: 4px 12px; font-size: 13px; }
+.feature .auto-chip { justify-self: start; border: 1px dashed var(--accent); color: var(--accent); border-radius: 999px; padding: 3px 12px; font-size: 13px; }
+@media (prefers-color-scheme: dark) { .feature .ask-chip { background: #2f5f8a; } }
+@media (max-width: 1050px) { .features { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 600px) { .features { grid-template-columns: 1fr; } }
 
   </style>
 </head>
@@ -336,9 +349,9 @@ td pre { margin-top: 8px; }
     <span class="mobile-nav-hint" aria-hidden="true">目次を横へ →</span>
     <p class="sidebar-title">使い方ガイド</p>
     <nav aria-label="ページ内目次 / 狭い画面では横スクロール可能">
-      <a href="#flow.example"><span>01</span>1回のやり取り</a>
-      <a href="#feature.report"><span>02</span>報告の読み方</a>
-      <a href="#feature.phrases"><span>03</span>頼み方</a>
+      <a href="#feature.list"><span>01</span>できること</a>
+      <a href="#flow.example"><span>02</span>1回のやり取り</a>
+      <a href="#feature.report"><span>03</span>報告の読み方</a>
       <a href="#concept.approval"><span>04</span>承認</a>
     </nav>
     <div class="sidebar-footer"><a href="#concept.purpose">冒頭へ戻る</a></div>
@@ -346,13 +359,41 @@ td pre { margin-top: 8px; }
   <main class="page" id="main">
     <header class="masthead" id="concept.purpose">
       <p class="document-id"><b>Chief of Staff</b>使い方ガイド</p>
-      <h1>話しかけて 判断だけ返す</h1>
-      <p class="lead">Orca のタブ「COS Orchestrator | Claude Code」が窓口<br>担当への依頼と結果の確認はオーケストレーターが実施</p>
+      <h1>開発を任せて 会話を記憶する</h1>
+      <p class="lead">作業の委任と照合を行うオーケストレーターと 会話から知識を作る COS Memory の2つで構成<br>窓口は Orca のタブ「COS Orchestrator | Claude Code」</p>
     </header>
+
+    <!-- === feature.list === -->
+    <section class="section" id="feature.list" aria-labelledby="ui.features-title">
+      <div class="section-heading"><span class="section-number">01</span><h2 id="ui.features-title">作業を進める仕組みと 記憶する仕組み</h2></div>
+      <p class="map-title"><b>作業を進める</b>オーケストレーター</p>
+      <ol class="route four" aria-label="作業を進める流れ">
+        <li><strong>あなたが依頼</strong><p>チャットで1行</p></li>
+        <li><strong>担当へ委任</strong><p>Pi Manager・作業セッションを起動</p></li>
+        <li><strong>結果を照合</strong><p>テスト・Git・データで確認</p></li>
+        <li><strong>報告</strong><p>判断が必要なことだけ質問</p></li>
+      </ol>
+      <p class="map-title"><b>記憶する</b>COS Memory</p>
+      <ol class="route four" aria-label="記憶する流れ">
+        <li><strong>会話を取込</strong><p>Claude Code・Codex・オーケストレーターの会話</p></li>
+        <li><strong>毎朝7時に学習</strong><p>自動で知識と会話の索引を更新</p></li>
+        <li><strong>知識DB・会話木</strong><p>決めたこと・やり取りを保存</p></li>
+        <li><strong>次の作業で使う</strong><p>新しいセッションへ知識を配布</p></li>
+      </ol>
+      <div class="features">
+        <article class="feature"><span class="kind-tag">作業を進める</span><h3>開発の委任</h3><p>内容に合う担当を選んで起動 並行する作業は別の作業場所に分けて あなたの作業中の変更を上書きしない</p><span class="ask-chip">〜を直して</span></article>
+        <article class="feature"><span class="kind-tag">作業を進める</span><h3>結果の照合と報告</h3><p>担当の自己申告で完了にせず テスト・Git・データで確認 確認できないことは未検証として報告</p><span class="ask-chip">残り作業はどれくらい？</span></article>
+        <article class="feature"><span class="kind-tag">作業を進める</span><h3>集計と分析</h3><p>実行の記録から件数・使用量・時間を集計して報告</p><span class="ask-chip">〜を分析して</span></article>
+        <article class="feature mem"><span class="kind-tag">記憶する</span><h3>知識の自動配布</h3><p>会話から決めたことや手順を学習 新しいセッションの開始時に自動で渡すので同じ説明を繰り返さない</p><span class="auto-chip">依頼不要 自動で実行</span></article>
+        <article class="feature mem"><span class="kind-tag">記憶する</span><h3>会話の記録と検索</h3><p>オーケストレーターとの会話を1本の記録に保存 過去の依頼や判断を元の発言までたどれる</p><span class="ask-chip">前に〜について何を決めた？</span></article>
+        <article class="feature mem"><span class="kind-tag">記憶する</span><h3>ダッシュボード</h3><p>元の会話と 作られた知識・要約を並べて表示 tailnet 内の端末から閲覧</p><span class="ask-chip">ダッシュボードを更新して</span></article>
+      </div>
+      <p class="note" style="margin-top:10px">吹き出しは頼み方の例 間違った知識は「〜の知識を取り消して」で削除</p>
+    </section>
 
     <!-- === flow.example === -->
     <section class="section" id="flow.example" aria-labelledby="ui.example-title">
-      <div class="section-heading"><span class="section-number">01</span><h2 id="ui.example-title">1回のやり取りはこう進む</h2><p>2026-11-28 の実例を短縮</p></div>
+      <div class="section-heading"><span class="section-number">02</span><h2 id="ui.example-title">1回のやり取りはこう進む</h2><p>2026-11-28 の実例を短縮</p></div>
       <div class="chat" role="img" aria-label="オーナーの依頼から報告までのチャット例">
         <div class="chat-bar"><i></i><span>COS Orchestrator | Claude Code</span></div>
         <div class="chat-body">
@@ -374,7 +415,7 @@ td pre { margin-top: 8px; }
 
     <!-- === feature.report === -->
     <section class="section" id="feature.report" aria-labelledby="ui.report-title">
-      <div class="section-heading"><span class="section-number">02</span><h2 id="ui.report-title">報告は「あなたに求めること」だけ見る</h2></div>
+      <div class="section-heading"><span class="section-number">03</span><h2 id="ui.report-title">報告は「あなたに求めること」だけ見る</h2></div>
       <div class="annot">
         <div class="chat" role="img" aria-label="判断を求める報告のチャット例">
           <div class="chat-bar"><i></i><span>COS Orchestrator | Claude Code</span></div>
@@ -396,30 +437,6 @@ td pre { margin-top: 8px; }
           <div class="callout"><strong>未検証は報告に明記</strong>確認できていないことを完了とは書かない</div>
         </div>
       </div>
-    </section>
-
-    <!-- === feature.phrases === -->
-    <section class="section" id="feature.phrases" aria-labelledby="ui.phrases-title">
-      <div class="section-heading"><span class="section-number">03</span><h2 id="ui.phrases-title">短い言葉で頼める</h2></div>
-      <div class="pairs">
-        <div class="chat"><div class="chat-body">
-          <div class="msg owner"><div class="bubble">残り作業はどれくらい？</div></div>
-          <div class="msg cos"><div class="bubble">残りは2件 おすすめ順に並べました</div></div>
-        </div></div>
-        <div class="chat"><div class="chat-body">
-          <div class="msg owner"><div class="bubble">進めて</div></div>
-          <div class="msg cos"><div class="bubble">前回の「次の一手」から始めます</div></div>
-        </div></div>
-        <div class="chat"><div class="chat-body">
-          <div class="msg owner"><div class="bubble">〜を分析して</div></div>
-          <div class="msg cos"><div class="bubble">件数と使用量を集計しました</div></div>
-        </div></div>
-        <div class="chat"><div class="chat-body">
-          <div class="msg owner"><div class="bubble">ダッシュボードを更新して</div></div>
-          <div class="msg cos"><div class="bubble">更新しました<a class="linkcard" href="https://mac-mini.tail5255ae.ts.net/cos-memory/"><b>COS Memory ダッシュボード</b>会話・知識・実行結果（tailnet 内だけ）</a></div></div>
-        </div></div>
-      </div>
-      <p class="note" style="margin-top:12px">記憶の仕組みは毎朝7時に自動で更新 結果はダッシュボードで確認</p>
     </section>
 
     <!-- === concept.approval === -->
