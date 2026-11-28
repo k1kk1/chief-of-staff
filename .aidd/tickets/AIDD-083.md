@@ -1,6 +1,6 @@
 # AIDD-083：フォルダを登録し全会話の取込を選ぶ
 
-- Status：IN_REVIEW
+- Status：WAITING_DIRECTOR
 - Type：feature / 重さ：normal
 - Manager：Pi / Implementer：aidd_dev_mid / Reviewer：aidd_reviewer
 - 目的：コマンドで project のフォルダを追加・一覧・削除し、明示的なフルアクセスで未登録の会話も取り込む
@@ -36,7 +36,13 @@ project add/list/remove・access切替・フルアクセス時の安定IDと再�
 
 | 指摘ID | 重要度 | 根拠・再現 | 対応 | 再レビューの結果 | 同じ原因の修正回数 |
 |---|---|---|---|---|---|
-| R1 | MAJOR | 非Gitフォルダではcwdごとに別projectとなる | markerを基準に識別、曖昧は隔離 | 再レビュー待ち | 1 |
+| R1 | MAJOR | 非Gitフォルダではcwdごとに別projectとなる | markerを基準に識別、曖昧は隔離 | 全会話を取り込めず重大指摘1件 | 1 |
+
+## 質問
+
+- 質問：フルアクセスで root を特定できない場合、cwd ごと、cwd がない場合はログ単位の別 project として取り込んでよいか。
+- 背景：Git root・既存登録・project marker がない場合、同じ project の親子なのか別 project なのか特定できない。隔離のままでは「すべての会話」に届かない。
+- 提案：cwd があれば正規化 cwd のハッシュ、なければログの安定IDを project ID にする。混同は避けるが、同じ project が複数に分かれる場合がある。
 
 ## 状態の履歴
 
@@ -46,6 +52,7 @@ project add/list/remove・access切替・フルアクセス時の安定IDと再�
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 対象94件成功 |
 | 2026-11-28 | IN_REVIEW → IN_PROGRESS | Manager | R1 修正依頼 |
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 非Git root 修正・対象99件成功 |
+| 2026-11-28 | IN_REVIEW → WAITING_DIRECTOR | Manager | root 不明ログの取込と project 分離の両立について判断待ち |
 
 ## 完了判定
 
