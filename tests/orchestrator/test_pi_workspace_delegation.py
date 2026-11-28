@@ -80,10 +80,25 @@ class PiWorkspaceDelegationTest(unittest.TestCase):
         self.assertIn("research-1", prompt)
         self.assertIn('"Done when": "根拠を返す"', prompt)
         self.assertIn("(clean)", prompt)
+        self.assertNotIn("登録元に未コミットの変更", prompt)
         self.assertEqual(self.git("status", "--porcelain"), "")
         receipt = self.workspace / "task" / "launches" / "synthetic-pi.json"
         self.assertEqual(json.loads(receipt.read_text())["session_id"], "synthetic-pi")
         self.assertIn("state: delegated", (self.workspace / "task" / "overview.md").read_text())
+
+    def test_dirty_source_is_delegated_with_its_changes_listed(self):
+        (self.source / "AGENTS.md").write_text("# owner edit\n", encoding="utf-8")
+        (self.source / "owner-note.txt").write_text("owner work\n", encoding="utf-8")
+        result = self.launch()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        record = json.loads((self.workspace / "task" / "source-changes" / "main.json").read_text())
+        self.assertEqual(record["changes"], [" M AGENTS.md", "?? owner-note.txt"])
+        launch = json.loads(self.capture.read_text())
+        prompt = launch["argv"][launch["argv"].index("--prompt") + 1]
+        self.assertIn("登録元に未コミットの変更があり、この worktree には含まれない", prompt)
+        self.assertIn(" M AGENTS.md\n?? owner-note.txt", prompt)
+        self.assertIn("(clean)", prompt)  # the task worktree itself starts at HEAD
+        self.assertEqual((self.source / "AGENTS.md").read_text(), "# owner edit\n")
 
     def test_changed_done_when_does_not_launch_a_pi_session(self):
         result = self.launch("--done-when", "別の成果物")

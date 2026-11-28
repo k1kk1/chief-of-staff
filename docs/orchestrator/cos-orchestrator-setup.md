@@ -56,6 +56,7 @@
 - `--style` に `development`・`review`・`research` のいずれかを指定
 - `--goal`・`--context`・`--constraints`・`--done-when` に各要素を指定
 - 既存の Task Workspace を使う場合：`--workspace` に既存タスクの絶対パス `--repo-alias` に登録済みリポジトリの別名を指定
+- 登録元に未コミットの変更がある場合：委任は止まらない  worktree は登録元の最後のコミットから作られ 未コミットの変更は含まれない  変更の一覧は Task Workspace の `task/source-changes/<別名>.json` とPiへのプロンプトに入る  Pi に必要な変更は委任前にコミット
 - Workspace の作成と起動時の条件：`docs/orchestrator/workspace-context-contract.md` を参照
 - 起動結果が不明な場合：重複起動せず Orca で既存セッションと予約を確認
 

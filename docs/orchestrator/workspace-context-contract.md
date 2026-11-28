@@ -31,6 +31,7 @@
     task/overview.md         Hermesが更新する短い発見用の投影
     task/changes/            briefの追加・変更履歴
     task/worktrees/<alias>.json  Orca管理worktreeのパス・ブランチ・Orcaのworktree ID
+    task/source-changes/<alias>.json  委任時点の登録元の未コミット変更の一覧（worktreeには含まれない）
     task/launch-pending.json  起動前の排他的予約  結果不明時は残して再起動を止める
     task/launches/           PiセッションIDとの対応  内容は最小限
     task/returns/            Piからの返却とHermesによる照合結果
@@ -41,7 +42,7 @@
 - `overview.md`：作成時はtask ID・created状態・最終確認は未確認のプレースホルダのみ  将来はHermesが確認したGoal  対象Project  担当セッション  次の一手  未解決事項  根拠への参照  最終確認時刻を表示  詳細本文と秘密情報は載せない
 - `returns/`：PiセッションID  Done whenごとの達成・未達・未確認  変更箇所  検証コマンドと結果  残るリスクを記録  Hermesが確認するまで完了扱いにしない
 - `notes/`：対象Projectと出所を明記  他Projectへの自動共有をしない  有効な知識として扱うには知識DB側の公開条件を通す
-- worktree：登録元がクリーンな場合だけ`orca worktree create --repo path:<登録元> --name cos-<task-id>-<repo-alias> --branch cos/<task-id>/<repo-alias> --base-branch <登録元HEAD> --no-parent --setup skip`でOrca管理のworktreeを作成  Orcaは自分が作ったworktreeでしかエージェントを起動できないため  `git worktree add`やシンボリックリンクは使わない  作成先はOrcaが決め  返されたパスを`task/worktrees/<alias>.json`（0600）へ記録  登録元の未コミット変更を暗黙に複写しない  再利用時は記録したパスのトップレベル・ブランチ・Git共通ディレクトリを照合  Orcaが`ok:false`を返したら停止  応答不明は`orca worktree list`で照合するまで停止  `repo/<repo-alias>`に旧方式のworktreeが残る場合は削除を求めて停止
+- worktree：`orca worktree create --repo path:<登録元> --name cos-<task-id>-<repo-alias> --branch cos/<task-id>/<repo-alias> --base-branch <登録元HEAD> --no-parent --setup skip`でOrca管理のworktreeを作成  Orcaは自分が作ったworktreeでしかエージェントを起動できないため  `git worktree add`やシンボリックリンクは使わない  作成先はOrcaが決め  返されたパスを`task/worktrees/<alias>.json`（0600）へ記録  登録元の未コミット変更（未追跡を含む）は複写も上書きもせず委任を止めない  委任のたびに`git status --porcelain=v1 --untracked-files=all`の一覧を`task/source-changes/<alias>.json`（毎回置き換え）へ記録し  Piへのプロンプトに「登録元に未コミットの変更があり、このworktreeには含まれない」と一覧を添える  再利用時は記録したパスのトップレベル・ブランチ・Git共通ディレクトリを照合  Orcaが`ok:false`を返したら停止  応答不明は`orca worktree list`で照合するまで停止  `repo/<repo-alias>`に旧方式のworktreeが残る場合は削除を求めて停止
 
 `src/cos_orchestrator/task_workspace.py`の`create_task`はID省略時に新しいIDを発行し  類似した依頼から既存タスクを自動検索しない  `resume_task`はID・Project・対象repo・briefの4要素すべての一致を確認し  元のindexを変更しない  一致しなければ停止しbrief変更の履歴化または別タスク作成を求める  保存先は親ディレクトリのシンボリックリンクを解決してから検証  ファイル権限は初期metadataが0600  ディレクトリが0700
 

@@ -132,7 +132,7 @@ def _git(source: Path, *args: str) -> str:
     proc = subprocess.run(["git", "-C", str(source), *args], text=True, capture_output=True)
     if proc.returncode:
         raise ValueError(f"git command failed: {' '.join(args)}") from None
-    return proc.stdout.strip()
+    return proc.stdout.rstrip()  # keep the leading status column of porcelain output
 
 
 def _common_dir(repo: Path) -> Path:
@@ -150,7 +150,10 @@ def _check_worktree(target: Path, source: Path, branch: str) -> None:
 
 
 def attach_worktree(workspace: Path, alias: str, *, orca: str = "orca") -> Path:
-    """Attach a clean source at HEAD to an Orca-managed task branch; never copy dirty state."""
+    """Attach the source HEAD to an Orca-managed task branch; never copy uncommitted state.
+
+    Uncommitted source changes are recorded in task/source-changes/<alias>.json instead.
+    """
     workspace = Path(workspace)
     alias = _name(alias)
     task_id = _name(workspace.name)
@@ -191,9 +194,9 @@ def attach_worktree(workspace: Path, alias: str, *, orca: str = "orca") -> Path:
         except (json.JSONDecodeError, KeyError, TypeError):
             raise ValueError("invalid task worktree metadata") from None
         _check_worktree(target, source, branch)
+        _record_source_changes(workspace, alias, source)
         return target
-    if _git(source, "status", "--porcelain=v1", "--untracked-files=all"):
-        raise ValueError("source repository is dirty; refusing to omit owner changes")
+    _record_source_changes(workspace, alias, source)
     proc = subprocess.run([orca, "worktree", "create", "--repo", f"path:{source}",
                            "--name", f"cos-{task_id}-{alias}", "--branch", branch,
                            "--base-branch", _git(source, "rev-parse", "HEAD"),
@@ -219,6 +222,41 @@ def attach_worktree(workspace: Path, alias: str, *, orca: str = "orca") -> Path:
                    "orca_worktree_id": worktree.get("id")}, out, ensure_ascii=False)
         out.write("\n")
     return target
+
+
+def _record_source_changes(workspace: Path, alias: str, source: Path) -> None:
+    """Snapshot owner changes that stay in the source and are absent from the task worktree."""
+    folder = workspace / "task" / "source-changes"
+    if folder.is_symlink():
+        raise ValueError("workspace metadata cannot be a symlink")
+    folder.mkdir(mode=0o700, exist_ok=True)
+    status = _git(source, "status", "--porcelain=v1", "--untracked-files=all")
+    record = {"alias": alias, "source": str(source), "captured_at": datetime.now(timezone.utc).isoformat(),
+              "changes": status.splitlines()}
+    # Each delegation refreshes the snapshot; replace atomically so readers never see a partial file.
+    fd, temp = tempfile.mkstemp(dir=folder, prefix=f".{alias}.", suffix=".json")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            json.dump(record, out, ensure_ascii=False, indent=2)
+            out.write("\n")
+        os.replace(temp, folder / f"{alias}.json")
+    except BaseException:
+        Path(temp).unlink(missing_ok=True)
+        raise
+
+
+def source_changes(workspace: Path, alias: str) -> list[str]:
+    """Return the last recorded uncommitted source changes for a repository alias."""
+    path = Path(workspace) / "task" / "source-changes" / f"{_name(alias)}.json"
+    if path.is_symlink():
+        raise ValueError("workspace metadata cannot be a symlink")
+    try:
+        changes = json.loads(path.read_text(encoding="utf-8"))["changes"]
+    except (json.JSONDecodeError, KeyError, TypeError):
+        raise ValueError("invalid source change metadata") from None
+    if not isinstance(changes, list) or not all(isinstance(line, str) for line in changes):
+        raise ValueError("invalid source change metadata")
+    return changes
 
 
 def record_launch(workspace: Path, session_id: str) -> Path:

@@ -35,8 +35,9 @@ def main() -> int:
         parser.error("--workspace and --repo-alias must be specified together")
 
     repo_root = ROOT
+    source_note = ""
     if args.workspace:
-        from .task_workspace import attach_worktree, ensure_task_idle, resume_task
+        from .task_workspace import attach_worktree, ensure_task_idle, resume_task, source_changes
         workspace = args.workspace
         index = workspace / "task" / "index.yaml"
         if (not workspace.is_absolute() or workspace.is_symlink()
@@ -48,8 +49,14 @@ def main() -> int:
             resume_task(workspace.parent, workspace.name, brief, record["project_ids"], repos)
             ensure_task_idle(workspace)
             repo_root = attach_worktree(workspace, args.repo_alias)
+            pending_changes = source_changes(workspace, args.repo_alias)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             parser.error(f"could not select task workspace: {exc}")
+        if pending_changes:
+            source_note = (
+                "\n登録元に未コミットの変更があり、この worktree には含まれない"
+                f"（登録元: {record['repos'][args.repo_alias]}）：\n" + "\n".join(pending_changes)
+            )
 
     try:
         baseline = subprocess.run(
@@ -82,6 +89,7 @@ def main() -> int:
         f"{json.dumps(brief, ensure_ascii=False, indent=2)}\n"
         "着手時の Git 状態（既存の変更は所有者の作業として保全）：\n"
         f"{baseline or '(clean)'}"
+        + source_note
     )
     command = ["orca", "agent", "launch", "--agent", "pi",
                "--model", "openai/gpt-6.1-terra", "--effort", "medium",
