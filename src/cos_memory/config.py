@@ -94,6 +94,7 @@ class ConversationDef:
     hermes_sources: tuple[str, ...] = ("local",)   # 取り込む sessions.source 提案値
     claude_jsonl: str | None = None       # 明示指定された管理役 JSONL のみ
     line_max_bytes: int = 512             # 葉・連結の1行の上限（作者の設計値 COS では未検証）
+    schedule_sync_limit: int = 5           # schedule run の ct sync 上限
 
 
 @dataclass(frozen=True)
@@ -278,6 +279,7 @@ def _parse_conversation(data: dict) -> ConversationDef:
         hermes_sources=tuple(dict.fromkeys(sources)),
         claude_jsonl=claude_jsonl,
         line_max_bytes=_positive_int(table, "line_max_bytes", ConversationDef.line_max_bytes, "conversation."),
+        schedule_sync_limit=_positive_int(table, "schedule_sync_limit", ConversationDef.schedule_sync_limit, "conversation."),
     )
 
 
@@ -471,4 +473,5 @@ stale_days = 90
 # claude_jsonl = "<管理役の Claude Code JSONL のパス>"
 # hermes_sources = ["local"]    # 取り込む sessions.source
 # line_max_bytes = 512          # 葉・連結の1行の上限
+# schedule_sync_limit = 5       # schedule run の ct sync 上限（1 以上）
 """

@@ -852,6 +852,7 @@ def cmd_schedule_run(args: argparse.Namespace) -> int:
     from . import schedule
     paths = resolve_paths()
     _require_home(paths)
+    cfg = load_config(paths.config)
     schedule.rotate_log(schedule.log_path(paths))
     conn = _open_db_as_is(paths)
     try:
@@ -867,7 +868,7 @@ def cmd_schedule_run(args: argparse.Namespace) -> int:
     removed = schedule.prune_backups(paths.backups)
     print(f"schedule run: backup={dest.name} pruned={len(removed)}")
     learn_code = cmd_learn(argparse.Namespace(limit=args.limit, provider=None, model=None, effort=None))
-    sync_code = cmd_ct_sync(argparse.Namespace(limit=5))
+    sync_code = cmd_ct_sync(argparse.Namespace(limit=cfg.conversation.schedule_sync_limit))
     return learn_code if learn_code != EXIT_OK else sync_code
 
 

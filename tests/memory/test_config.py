@@ -35,6 +35,14 @@ class ValidationTest(unittest.TestCase):
         self.assertEqual(cfg.review.provider, "none")
         self.assertEqual(cfg.review.daily_token_budget, 200000)
         self.assertEqual(cfg.review.model("judge"), "")
+        self.assertEqual(cfg.conversation.schedule_sync_limit, 5)
+
+    def test_conversation_schedule_sync_limit_is_a_positive_integer(self):
+        cfg = parse(MINIMAL + "[conversation]\nschedule_sync_limit = 30\n")
+        self.assertEqual(cfg.conversation.schedule_sync_limit, 30)
+        for value in (0, -1, 1.5, '"30"', "true"):
+            with self.subTest(value=value), self.assertRaises(ConfigError):
+                parse(MINIMAL + f"[conversation]\nschedule_sync_limit = {value}\n")
 
     def test_review_settings_and_nice_are_validated(self):
         configured = parse(MINIMAL + '[general]\nnice = 0\n[review]\nprovider = "fake"\ndaily_token_budget = 17\n'

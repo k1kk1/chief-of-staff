@@ -162,14 +162,26 @@ class RunTest(ScheduleBase):
         for n in names:
             (self.home / "backups" / n).write_bytes(b"x")
 
-    def test_schedule_run_calls_sync_after_learn_without_changing_registration(self):
+    def test_schedule_run_uses_default_ct_sync_limit(self):
         self.ready()
         from cos_memory import cli
         calls = []
-        with mock.patch.object(cli, "cmd_learn", side_effect=lambda args: calls.append("learn") or 0), mock.patch.object(
-                cli, "cmd_ct_sync", side_effect=lambda args: calls.append("sync") or 0):
+        with mock.patch.object(cli, "cmd_learn", return_value=0), mock.patch.object(
+                cli, "cmd_ct_sync", side_effect=lambda args: calls.append(args.limit) or 0):
             self.ok("schedule", "run", "--limit", "1")
-        self.assertEqual(calls, ["learn", "sync"])
+        self.assertEqual(calls, [5])
+        self.assertFalse(self.plist.exists())
+
+    def test_schedule_run_uses_configured_ct_sync_limit(self):
+        self.ready()
+        from cos_memory import cli
+        config_path = self.home / "config.toml"
+        config_path.write_text(config_path.read_text() + '\n[conversation]\nschedule_sync_limit = 30\n')
+        calls = []
+        with mock.patch.object(cli, "cmd_learn", return_value=0), mock.patch.object(
+                cli, "cmd_ct_sync", side_effect=lambda args: calls.append(args.limit) or 0):
+            self.ok("schedule", "run", "--limit", "1")
+        self.assertEqual(calls, [30])
         self.assertFalse(self.plist.exists())
 
     def test_schedule_run_summarizes_view_without_printing_conversation_body(self):
