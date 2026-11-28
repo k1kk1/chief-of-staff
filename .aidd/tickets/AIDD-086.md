@@ -1,6 +1,6 @@
 # AIDD-086：用途に応じたホストを選ぶ
 
-- Status：READY / Type：feature / 重さ：normal
+- Status：IN_REVIEW / Type：feature / 重さ：normal
 - 依存：AIDD-085
 - 仕様：`docs/orchestrator/cos-command-detailed-design.md` §3・5・8（順2）
 - 所有範囲：`src/cos_command/config.py` と関連テスト
@@ -13,9 +13,9 @@
 
 ## 段階
 
-- [ ] 計画
-- [ ] 実装
-- [ ] テスト
+- [x] 計画
+- [x] 実装
+- [x] テスト
 - [ ] レビュー
 - [ ] バージョン更新
 - [ ] 統合確認
@@ -24,7 +24,7 @@
 
 ## 作業・検証の結果
 
-未着手。
+実装担当 ctx_e9b6d4cf2c86 が返却。対象テスト4件成功（Manager が再確認）。独立レビュー待ち。
 
 ## 延期した確認
 
@@ -35,6 +35,8 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-28 | BACKLOG → READY | Manager | 設計を受け実装順2として起票 |
+| 2026-11-28 | READY → IN_PROGRESS | Manager | 実装担当へ委任 |
+| 2026-11-28 20:07 +0900 | IN_PROGRESS → IN_REVIEW | Manager | 実装返却・対象4件成功 |
 
 ## 完了判定
 
