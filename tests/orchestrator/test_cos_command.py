@@ -26,13 +26,33 @@ class DispatcherTests(unittest.TestCase):
                 self.assertEqual(dispatcher.main([verb, "--flag"]), 23)
                 run.assert_called_once_with([verb, "--flag"])
 
-    def test_start_forwards_to_orchestrator(self):
-        with patch("cos_orchestrator.__main__.main", return_value=9) as run:
-            self.assertEqual(dispatcher.main(["start", "--print"]), 9)
-        run.assert_called_once_with(["start", "--print"])
+    def test_start_and_restart_forward_to_start_main(self):
+        for argv, restart in ((["start", "--print", "--host", "orca"], False),
+                              (["restart", "--agent", "codex"], True)):
+            with self.subTest(argv=argv), patch("cos_command.start.main", return_value=9) as run, \
+                    patch("cos_orchestrator.__main__.main") as legacy:
+                self.assertEqual(dispatcher.main(argv), 9)
+            run.assert_called_once_with(argv[1:], restart=restart)
+            legacy.assert_not_called()
+
+    def test_bare_cos_starts_without_restart(self):
+        with patch("cos_command.start.main", return_value=0) as run:
+            self.assertEqual(dispatcher.main([]), 0)
+        run.assert_called_once_with([], restart=False)
+
+    def test_start_exit_values_pass_through(self):
+        for code in (0, 1, 2, 3):
+            with self.subTest(code=code), patch("cos_command.start.main", return_value=code):
+                self.assertEqual(dispatcher.main(["restart"]), code)
+
+    def test_legacy_orchestrator_start_entry_is_unchanged(self):
+        with patch("cos_orchestrator.start.main", return_value=5) as run:
+            from cos_orchestrator import __main__ as legacy
+            self.assertEqual(legacy.main(["start", "--print"]), 5)
+        run.assert_called_once_with(["--print"])
 
     def test_deferred_verbs_fail_with_followup_ticket(self):
-        for verb, ticket in (("restart", "AIDD-089"), ("setup", "AIDD-090"), ("launch", "AIDD-090")):
+        for verb, ticket in (("setup", "AIDD-090"), ("launch", "AIDD-090")):
             stderr = io.StringIO()
             with self.subTest(verb=verb), contextlib.redirect_stderr(stderr):
                 self.assertNotEqual(dispatcher.main([verb]), 0)

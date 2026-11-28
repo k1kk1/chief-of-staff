@@ -1,0 +1,181 @@
+"""`cos start` / `cos restart`: show the previous launch, add unreconciled delegations, start once.
+
+restart synchronizes the conversation tree first and does not launch when that fails. Plain start does not
+synchronize (SYNC_ON_START): ct sync ingests logs and may call the model, and its duration has not been
+measured on a production tree (design §12), so the launch record keeps each sync's duration and exit code
+for that decision. An unknown launch outcome is reported and never retried.
+"""
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import sys
+import time
+from typing import Callable, Mapping
+
+from cos_orchestrator import config as agent_config
+from cos_orchestrator import start as legacy
+from cos_orchestrator import task_workspace
+
+from . import config as host_config
+from . import state
+from .hosts import KNOWN, HostError, LaunchFailed, LaunchRequest, get_adapter
+
+SYNC_ON_START = False
+MAX_PENDING = 20
+
+
+def pending_delegations(env: Mapping[str, str] | None = None) -> list[str]:
+    """Delegations with no verification record, read from the Task Workspace each time (no copied state)."""
+    try:
+        root = task_workspace.default_root(env)
+    except ValueError as exc:
+        return [f"確認不能（Task Workspace の場所: {exc}）"]
+    if not root.is_dir():
+        return []
+    found = []
+    for workspace in sorted(root.iterdir()):
+        task = workspace / "task"
+        if workspace.is_symlink() or not task.is_dir() or task.is_symlink():
+            continue
+        if (task / "launch-pending.json").exists():
+            found.append(f"{workspace.name}: 委任の起動結果が不明（Orca でセッションを確認。再委任しない）")
+        for launch in sorted((task / "launches").glob("*.json")):
+            session = launch.stem
+            if (task / "returns" / f"{session}-verification.json").exists():
+                continue
+            returned = (task / "returns" / f"{session}.json").is_file()
+            found.append(f"{workspace.name}: session {session} " + ("返却済み・検証待ち（verify）" if returned
+                                                               else "返却待ち（collect）"))
+    return found
+
+
+def compose_prompt(base: str, last_line: str | None, pending: list[str]) -> str:
+    lines = []
+    if last_line:
+        lines += [last_line, ""]
+    if pending:
+        lines += [f"未照合の委任（{len(pending)} 件。verify 記録がないもの）:"]
+        lines += [f"- {item}" for item in pending[:MAX_PENDING]]
+        if len(pending) > MAX_PENDING:
+            lines.append(f"- …ほか {len(pending) - MAX_PENDING} 件")
+        lines.append("collect と verify が済むまで完了扱いにしない。")
+    else:
+        lines.append("未照合の委任: なし")
+    return base + "\n\n" + "\n".join(lines)
+
+
+def run_sync() -> int:
+    from cos_memory import cli as memory
+    return memory.main(["ct", "sync"])
+
+
+def main(argv: list[str] | None = None, *, restart: bool = False,
+         sync: Callable[[], int] | None = None, env: Mapping[str, str] | None = None,
+         clock: Callable[[], datetime] | None = None, monotonic: Callable[[], float] = time.monotonic,
+         adapter_for: Callable[[str], object] = get_adapter) -> int:
+    environ = os.environ if env is None else env
+    clock = clock or (lambda: datetime.now(timezone.utc))
+    parser = argparse.ArgumentParser(prog="cos restart" if restart else "cos start",
+                                     description="Start the orchestrator with the previous launch and open delegations")
+    parser.add_argument("--host", help="orca, herdr or here")
+    parser.add_argument("--agent", help="agent ID (default: config [default])")
+    parser.add_argument("--model")
+    parser.add_argument("--effort")
+    parser.add_argument("--worktree", help="Orca workspace selector (default: path:$COS_HOME)")
+    parser.add_argument("--print", action="store_true", help="print the launch; do not synchronize, record or start")
+    args = parser.parse_args(argv)
+
+    home = agent_config.cos_home(environ)
+    try:  # configuration errors stop before any side effect
+        host = host_config.resolve(host_config.load(home / "config.toml"), use="start", host=args.host)
+        choice = agent_config.resolve(agent_config.load(home / "config.toml"), agent=args.agent,
+                                      model=args.model, effort=args.effort)
+    except ValueError as exc:
+        parser.error(str(exc))
+
+    previous = state.last(home)
+    last_line = state.describe(previous, clock()) if previous else None
+    if last_line:
+        print(last_line)
+
+    sync_result = None
+    if restart and not args.print:
+        began = monotonic()
+        try:
+            code = (sync or run_sync)()
+        except Exception as exc:  # a failed sync must never fall through to a launch on a stale index
+            print(f"restart: sync raised {type(exc).__name__}: {exc}; nothing was started", file=sys.stderr)
+            return 1
+        sync_result = {"seconds": round(monotonic() - began, 3), "code": code}
+        if code:
+            print(f"restart: conversation tree sync failed (exit {code}); nothing was started. "
+                  "Fix it and run restart again", file=sys.stderr)
+            return code if isinstance(code, int) else 1
+
+    prompt = compose_prompt(legacy.entry_prompt(legacy.index_path(environ)), last_line, pending_delegations(environ))
+    title = legacy.TITLE.format(agent=choice["agent"])
+    request = LaunchRequest(agent=choice["agent"], prompt=prompt, options=tuple(agent_config.launch_options(choice)[2:]),
+                            worktree=args.worktree or f"path:{home}", cwd=home if home.is_dir() else None,
+                            model=choice["model"], effort=choice["effort"])
+    try:
+        adapter = adapter_for(host)
+    except HostError as exc:
+        print(f"start: {exc}", file=sys.stderr)
+        return 2
+    if args.print:
+        argv_out = adapter.launch_argv(request) if hasattr(adapter, "launch_argv") else None
+        print(json.dumps({"host": host, "title": title, "argv": argv_out, "prompt": prompt},
+                         ensure_ascii=False, indent=2))
+        return 0
+
+    command = [host, choice["agent"], *request.options]
+    try:
+        record = state.begin(home, agent=choice["agent"], host=host, command=command, now=clock())
+    except OSError as exc:
+        print(f"start: could not save the launch record ({exc}); nothing was started", file=sys.stderr)
+        return 1
+
+    def save(**fields) -> bool:
+        try:
+            state.finish(record, **fields)
+            return True
+        except (OSError, ValueError) as exc:
+            print(f"start: launch record {record} was not updated ({exc}); {fields}", file=sys.stderr)
+            return False
+
+    try:
+        receipt = adapter.start(request)
+    except LaunchFailed as exc:
+        sys.stdout.write(exc.stdout)
+        sys.stderr.write(exc.stderr)
+        if not exc.stdout and not exc.stderr:
+            print(f"start: {exc}", file=sys.stderr)
+        save(result=state.FAILED, sync=sync_result, note=str(exc))
+        return exc.returncode or 1
+    except Exception as exc:  # the host may have started: report, never relaunch
+        save(result=state.UNKNOWN, sync=sync_result, note=f"{type(exc).__name__}: {exc}")
+        print(f"start: launch outcome unknown ({exc}); check the host for a new session. "
+              "Do not start again until you have", file=sys.stderr)
+        return 1
+    sys.stdout.write(receipt.stdout)
+    sys.stderr.write(receipt.stderr)
+    result = state.STARTED if receipt.status == KNOWN else state.UNKNOWN
+    saved = save(result=result, sync=sync_result, session=receipt.session, handle=receipt.handle)
+    if receipt.status != KNOWN:
+        print("start: launch outcome unknown; check the host for the session. Do not start again until you have",
+              file=sys.stderr)
+        return 1
+    try:
+        adapter.rename(receipt, title)
+    except HostError as exc:
+        if host != "here":  # here runs in this terminal and has no tab to name
+            save(note=f"tab not named: {exc}")
+            print(f"start: launch succeeded, but the tab was not named {title!r}; rename it before talking, "
+                  f"or the conversation tree will not record it: {exc}", file=sys.stderr)
+            return 1
+    print(f"started {title}", file=sys.stderr)
+    return 0 if saved else 1

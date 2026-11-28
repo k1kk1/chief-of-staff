@@ -12,7 +12,6 @@ MEMORY_VERBS = frozenset({
 })
 ORCHESTRATOR_VERBS = frozenset({"delegate", "collect", "verify"})
 UNIMPLEMENTED = {
-    "restart": "restart synchronization is scheduled for AIDD-089",
     "launch": "launch extension is scheduled for AIDD-090",
     "setup": "combined setup is scheduled for AIDD-090",
 }
@@ -26,7 +25,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     if verb in UNIMPLEMENTED:
         print(f"cos {verb}: not implemented ({UNIMPLEMENTED[verb]})", file=sys.stderr)
         return 2
-    if verb in ORCHESTRATOR_VERBS or verb == "start":
+    if verb in ("start", "restart"):
+        from . import start
+        return start.main(rest, restart=verb == "restart")
+    if verb in ORCHESTRATOR_VERBS:
         from cos_orchestrator import __main__ as orchestrator
         return orchestrator.main(args)
     if verb in MEMORY_VERBS:

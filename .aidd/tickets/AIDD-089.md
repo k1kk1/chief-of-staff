@@ -1,9 +1,9 @@
 # AIDD-089：未照合の委任を引き継いで管理役を再起動する
 
-- Status：READY / Type：feature / 重さ：normal
+- Status：IN_REVIEW / Type：feature / 重さ：normal
 - 依存：AIDD-086・087
 - 仕様：`docs/orchestrator/cos-command-detailed-design.md` §5・6・8（順5）
-- 所有範囲：`src/cos_command/start.py`・`state.py`、関連テスト
+- 所有範囲：`src/cos_command/start.py`・`state.py`・`dispatcher.py`、関連テスト
 - 目的：起動履歴を表示し、未照合の委任と会話木の更新を起動・再作成へ接続する
 - 制約：再作成時の同期は必須。通常起動での同期は計測結果で決める。二重起動は止めず、起動結果不明の自動再実行は禁止
 - 受け入れ条件：
@@ -13,9 +13,9 @@
 
 ## 段階
 
-- [ ] 計画
-- [ ] 実装
-- [ ] テスト
+- [x] 計画
+- [x] 実装
+- [x] テスト
 - [ ] レビュー
 - [ ] バージョン更新
 - [ ] 統合確認
@@ -24,7 +24,7 @@
 
 ## 作業・検証の結果
 
-未着手。
+起動履歴・委任引継ぎ・restart 同期と CLI 入口を実装、対象31件成功（担当報告）。通常起動の同期は本番計測未了のため保留。独立レビュー待ち。
 
 ## 延期した確認
 
@@ -35,6 +35,8 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-28 | BACKLOG → READY | Manager | 設計を受け実装順5として起票 |
+| 2026-11-28 | READY → IN_PROGRESS | Manager | 実装担当へ委任 |
+| 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | CLI 接続返却・対象31件成功 |
 
 ## 完了判定
 
