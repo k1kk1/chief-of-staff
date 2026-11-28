@@ -38,24 +38,28 @@ def main(argv: Sequence[str] | None = None) -> int:
     if verb in ("-h", "--help", "help"):
         print(USAGE)
         return 0
+    # Help belongs to the selected command's parser, not the top-level usage.
+    command_help = bool(rest and rest[-1] in ("-h", "--help"))
     if verb == "setup":
         from . import setup
-        return setup.main(rest)
+        return setup.main(rest, prog="cos setup") if command_help else setup.main(rest)
     if verb == "launch":  # everything after "--" reaches codex untouched
         from cos_memory import cli as memory
         before, marker, after = _split_passthrough(rest)
-        return memory.main(["start", "codex", *before, *([marker, *after] if marker else [])])
+        launch_args = ["start", "codex", *before, *([marker, *after] if marker else [])]
+        return memory.main(launch_args, prog="cos launch") if command_help else memory.main(launch_args)
     if verb in ("start", "restart"):
         from . import start
         return start.main(rest, restart=verb == "restart")
     if verb in ORCHESTRATOR_VERBS:
         from cos_orchestrator import __main__ as orchestrator
-        return orchestrator.main(args)
+        return orchestrator.main(args, public=True) if command_help else orchestrator.main(args)
     if verb in MEMORY_VERBS:
         mapped_reject = verb == "knowledge" and bool(rest) and rest[0] == "reject"
         if mapped_reject:
             rest = ["judge-reject", *rest[1:]]
         from cos_memory import cli as memory
-        return memory.main(rest if mapped_reject else [verb, *rest])
+        memory_args = rest if mapped_reject else [verb, *rest]
+        return memory.main(memory_args, prog=f"cos {verb}" if command_help else None) if command_help else memory.main(memory_args)
     print(f"cos: unknown command {verb!r}", file=sys.stderr)
     return 2

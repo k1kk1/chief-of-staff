@@ -24,8 +24,8 @@ def installed_agents(orca: str = "orca") -> list[str] | None:
         return None
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="cos_orchestrator setup",
+def main(argv: list[str] | None = None, *, prog: str = "cos_orchestrator setup") -> int:
+    parser = argparse.ArgumentParser(prog=prog,
                                      description="Write ~/.cos/config.toml (default agent, model, effort)")
     parser.add_argument("--agent", help="default agent ID (default: Orca's default in `orca agent installed`)")
     parser.add_argument("--model", help="model for the default agent")

@@ -8,11 +8,12 @@ import sys
 from .task_workspace import collect_pi_return, verify_return
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Record a Pi return and manager verification")
+def main(argv: list[str] | None = None, *, prog_prefix: str = "cos_orchestrator ") -> int:
+    parser = argparse.ArgumentParser(prog=f"{prog_prefix}collect|verify",
+                                     description="Record a Pi return and manager verification")
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("collect", "verify"):
-        command = commands.add_parser(name)
+        command = commands.add_parser(name, prog=f"{prog_prefix}{name}")
         command.add_argument("--workspace", type=Path, required=True)
         command.add_argument("--session", required=True)
         if name == "verify":

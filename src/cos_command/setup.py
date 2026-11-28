@@ -20,8 +20,8 @@ def _stage_failed(name: str, code: int) -> int:
     return code if isinstance(code, int) and code else 1
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="cos setup",
+def main(argv: list[str] | None = None, *, prog: str = "cos setup") -> int:
+    parser = argparse.ArgumentParser(prog=prog,
                                      description="Create the COS config (kept if present) and initialise Memory")
     parser.add_argument("--agent", help="default agent ID")
     parser.add_argument("--model", help="model for the default agent")

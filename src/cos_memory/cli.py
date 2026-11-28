@@ -1203,9 +1203,9 @@ def cmd_status(args: argparse.Namespace) -> int:
 
 # --- 引数解析 --------------------------------------------------------------------------------------------------
 
-def build_parser() -> argparse.ArgumentParser:
+def build_parser(*, prog: str = "cos_memory") -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="cos_memory", description="Codex / Claude Code のログ取込と会話由来の知識管理")
+        prog=prog, description="Codex / Claude Code のログ取込と会話由来の知識管理")
     parser.add_argument("--version", action="version", version=f"Chief of Staff {__version__}")
     sub = parser.add_subparsers(dest="command", required=True, metavar="<command>")
 
@@ -1441,8 +1441,8 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = build_parser()
+def main(argv: list[str] | None = None, *, prog: str = "cos_memory") -> int:
+    parser = build_parser(prog=prog)
     argv = list(sys.argv[1:] if argv is None else argv)
     passthrough: list[str] = []
     if "--" in argv:

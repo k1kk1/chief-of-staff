@@ -67,6 +67,23 @@ class DispatcherTests(unittest.TestCase):
             self.assertEqual(dispatcher.main(["setup", "--yes"]), 6)
         run.assert_called_once_with(["--yes"])
 
+    def test_command_help_dispatches_with_public_prog(self):
+        with patch("cos_memory.cli.main", return_value=12) as memory:
+            self.assertEqual(dispatcher.main(["status", "--help"]), 12)
+        memory.assert_called_once_with(["status", "--help"], prog="cos status")
+        with patch("cos_memory.cli.main", return_value=13) as memory:
+            self.assertEqual(dispatcher.main(["launch", "--help"]), 13)
+        memory.assert_called_once_with(["start", "codex", "--help"], prog="cos launch")
+        with patch("cos_orchestrator.__main__.main", return_value=14) as orch:
+            self.assertEqual(dispatcher.main(["delegate", "--help"]), 14)
+        orch.assert_called_once_with(["delegate", "--help"], public=True)
+
+    def test_help_only_special_cases_at_top_level(self):
+        with patch("builtins.print") as output:
+            self.assertEqual(dispatcher.main(["--help"]), 0)
+            self.assertEqual(dispatcher.main(["help"]), 0)
+        self.assertEqual(output.call_count, 2)
+
     def test_unknown_verb_fails(self):
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertNotEqual(dispatcher.main(["not-a-command"]), 0)

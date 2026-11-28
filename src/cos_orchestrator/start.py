@@ -136,8 +136,8 @@ def already_open(title: str, open_sessions: dict[str, dict] | None, prog: str = 
     return None
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="cos_orchestrator start",
+def main(argv: list[str] | None = None, *, prog: str = "cos_orchestrator start") -> int:
+    parser = argparse.ArgumentParser(prog=prog,
                                      description="Start the global orchestrator in ~/.cos, or a project one in "
                                                  "~/.cos/projects/<slug>/ with --project")
     parser.add_argument("--project", help="registered project slug (~/.cos/projects/<slug>.md)")
