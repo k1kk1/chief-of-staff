@@ -7,6 +7,11 @@ from .tree import byte_len, grow_parents, TreeStats, normalize_line
 from ..util import now_iso
 from ..store.db import write_transaction
 
+class _InvalidSummary(ValueError):
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason
+
 @dataclass
 class BuildResult:
     calls: int = 0
@@ -89,9 +94,12 @@ def build_tree(conn, provider, *, line_limit=512, limit=5, daily_budget=200000,
             skipped.add((level,idx)); continue
         try:
             answer=provider.complete(prompt); called+=1; result.calls+=1
-            line=str(answer).strip()
-            if not line or '\n' in line or '\r' in line or byte_len(line)>line_limit: raise ValueError('invalid_summary')
-            if _is_learning_decision_json(line): raise ValueError('invalid_summary')
+            line=str(answer)
+            if '\n' in line or '\r' in line: raise _InvalidSummary('invalid_summary_multiline')
+            line=line.strip()
+            if not line: raise _InvalidSummary('invalid_summary_empty')
+            if byte_len(line)>line_limit: raise _InvalidSummary('invalid_summary_too_long')
+            if _is_learning_decision_json(line): raise _InvalidSummary('invalid_summary_learning_decision_json')
             usage=getattr(provider,'last_usage',None) or (estimate_tokens(prompt),estimate_tokens(line))
             meta=origin or (getattr(provider,'name',None),getattr(provider,'last_model',None) or getattr(provider,'model',None),getattr(provider,'effort',None))
             with write_transaction(conn):
@@ -107,8 +115,9 @@ def build_tree(conn, provider, *, line_limit=512, limit=5, daily_budget=200000,
             current=current_row[0]
             attempts=current+1; state='failed' if attempts>=max_attempts else 'retry_wait'
             nxt=(datetime.now(timezone.utc)+timedelta(minutes=attempts*retry_wait_minutes)).isoformat()
-            with write_transaction(conn): conn.execute('UPDATE ct_work SET attempts=?,state=?,next_attempt_at=?,last_error=? WHERE conv_id=? AND level=? AND idx=?',(attempts,state,nxt,type(exc).__name__,CONV_ID,level,idx))
-            result.failures+=1; result.failure_kinds[type(exc).__name__]=result.failure_kinds.get(type(exc).__name__,0)+1; consecutive+=1
+            failure_kind=exc.reason if isinstance(exc,_InvalidSummary) else type(exc).__name__
+            with write_transaction(conn): conn.execute('UPDATE ct_work SET attempts=?,state=?,next_attempt_at=?,last_error=? WHERE conv_id=? AND level=? AND idx=?',(attempts,state,nxt,failure_kind,CONV_ID,level,idx))
+            result.failures+=1; result.failure_kinds[failure_kind]=result.failure_kinds.get(failure_kind,0)+1; consecutive+=1
             if consecutive>=3: result.stopped_after_errors=True; break
     return result
 
