@@ -21,7 +21,7 @@ class SetupTests(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         # never ask a real Orca which agents exist
-        probe = patch("cos_orchestrator.setup.installed_agents", return_value=[])
+        probe = patch("cos_orchestrator.setup.installed_agents", return_value=["pi"])  # Orca's default first
         probe.start()
         self.addCleanup(probe.stop)
         self.config = self.root / "cos" / "config.toml"

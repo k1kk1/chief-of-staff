@@ -38,11 +38,13 @@ class PiWorkspaceDelegationTest(unittest.TestCase):
                     "GIT_AUTHOR_NAME": "Synthetic",
                     "GIT_AUTHOR_EMAIL": "synthetic@example.invalid",
                     "GIT_COMMITTER_NAME": "Synthetic", "GIT_COMMITTER_EMAIL": "synthetic@example.invalid"}
-        (self.source / ".hermes" / "styles").mkdir(parents=True)
-        (self.source / ".hermes" / "styles" / "research.md").write_text(
+        # the delegated repository has no .hermes/.pi; the style and task-brief are per-host rules
+        self.local = self.tmp / "cos" / "local"
+        (self.local / "styles").mkdir(parents=True)
+        (self.local / "styles" / "research.md").write_text(
             "---\npi_skill: pi-research\n---\n# Research\n", encoding="utf-8")
         for skill in ("pi-research", "task-brief"):
-            path = self.source / ".pi" / "skills" / skill
+            path = self.local / "skills" / skill
             path.mkdir(parents=True)
             (path / "SKILL.md").write_text(f"# {skill}\n", encoding="utf-8")
         (self.source / "AGENTS.md").write_text("# Synthetic project rules\n", encoding="utf-8")
@@ -77,7 +79,10 @@ class PiWorkspaceDelegationTest(unittest.TestCase):
         self.assertFalse((self.workspace / "repo" / "main").exists())
         record = json.loads(self.capture.read_text())
         prompt = record["argv"][record["argv"].index("--prompt") + 1]
-        self.assertIn("/skill:pi-research", prompt)
+        self.assertFalse(prompt.startswith("/skill:"))  # the worktree has no .pi/skills
+        self.assertIn(str(self.local / "styles" / "research.md"), prompt)
+        self.assertIn(str(self.local / "skills" / "pi-research" / "SKILL.md"), prompt)
+        self.assertIn(str(self.local / "skills" / "task-brief" / "SKILL.md"), prompt)
         self.assertIn("research-1", prompt)
         self.assertIn('"Done when": "根拠を返す"', prompt)
         self.assertIn("(clean)", prompt)
@@ -86,6 +91,22 @@ class PiWorkspaceDelegationTest(unittest.TestCase):
         receipt = self.workspace / "task" / "launches" / "synthetic-pi.json"
         self.assertEqual(json.loads(receipt.read_text())["session_id"], "synthetic-pi")
         self.assertIn("state: delegated", (self.workspace / "task" / "overview.md").read_text())
+
+    def test_generic_launch_without_style_or_local_rules_carries_brief_and_git_state(self):
+        shutil.rmtree(self.local)
+        args = [sys.executable, *LAUNCHER, "--goal", BRIEF["Goal"], "--context", BRIEF["Context"],
+                "--constraints", BRIEF["Constraints"], "--done-when", BRIEF["Done when"],
+                "--workspace", str(self.workspace), "--repo-alias", "main"]
+        result = subprocess.run(args, cwd=ROOT, env=self.env, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        record = json.loads(self.capture.read_text())
+        prompt = record["argv"][record["argv"].index("--prompt") + 1]
+        self.assertTrue(prompt.startswith("タスクID: research-1\n以下の4要素を着手前に照合し"), prompt)
+        for field, value in BRIEF.items():
+            self.assertIn(f'"{field}": "{value}"', prompt)
+        self.assertIn("(clean)", prompt)
+        self.assertNotIn("スタイル：", prompt)
+        self.assertNotIn("task-brief", prompt)
 
     def test_dirty_source_is_delegated_with_its_changes_listed(self):
         (self.source / "AGENTS.md").write_text("# owner edit\n", encoding="utf-8")

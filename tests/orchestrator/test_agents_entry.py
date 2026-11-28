@@ -34,6 +34,7 @@ class AgentsEntryTest(unittest.TestCase):
                     "ORCA_LAUNCH_COUNT": str(self.tmp / "count.txt"),
                     "GIT_AUTHOR_NAME": "Synthetic", "GIT_AUTHOR_EMAIL": "synthetic@example.invalid",
                     "GIT_COMMITTER_NAME": "Synthetic", "GIT_COMMITTER_EMAIL": "synthetic@example.invalid"}
+        (self.cos / "config.toml").write_text('[default]\nagent = "pi"\n', encoding="utf-8")
 
     def run_cli(self, *args, stdin=subprocess.DEVNULL):
         return subprocess.run([sys.executable, "-m", "cos_orchestrator", *args], cwd=ROOT, env=self.env,
@@ -46,16 +47,18 @@ class AgentsEntryTest(unittest.TestCase):
         return argv[argv.index(name) + 1] if name in argv else None
 
     # setup
-    def test_setup_writes_config_with_pi_as_the_default(self):
+    def test_setup_writes_config_with_orcas_default_agent_and_no_model(self):
+        (self.cos / "config.toml").unlink()
         result = self.run_cli("setup", "--yes")
         self.assertEqual(result.returncode, 0, result.stderr)
         loaded = config.load(self.cos / "config.toml")
-        self.assertEqual(loaded["default"]["agent"], "pi")
-        self.assertEqual(loaded["agents"]["pi"]["model"], "openai/gpt-6.1-terra")
+        self.assertEqual(loaded["default"]["agent"], "claude")  # fake Orca marks claude as its default
+        self.assertFalse(any(loaded["agents"].values()))  # no model: the agent's own default
         self.assertIn("[agents.codex]", (self.cos / "config.toml").read_text())  # installed agents listed
         self.assertIn(["agent", "installed", "--json"], [call["argv"] for call in fake_orca.calls(self.orca)])
 
     def test_setup_flags_choose_another_agent_and_never_overwrite(self):
+        (self.cos / "config.toml").unlink()
         result = self.run_cli("setup", "--agent", "codex", "--model", "gpt-6-astra", "--effort", "high")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(config.resolve(config.load(self.cos / "config.toml")),
@@ -64,11 +67,16 @@ class AgentsEntryTest(unittest.TestCase):
         self.assertNotEqual(self.run_cli("setup", "--yes").returncode, 0)
         self.assertEqual((self.cos / "config.toml").read_text(), before)
         self.assertEqual(self.run_cli("setup", "--yes", "--force").returncode, 0)
-        self.assertEqual(config.load(self.cos / "config.toml")["default"]["agent"], "pi")
+        self.assertEqual(config.load(self.cos / "config.toml")["default"]["agent"], "claude")
 
-    def test_setup_without_orca_list_still_writes_the_default(self):
+    def test_setup_without_orca_list_needs_an_agent_flag(self):
+        (self.cos / "config.toml").unlink()
         self.env["ORCA_INSTALLED_FAIL"] = "1"
         result = self.run_cli("setup", "--yes")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("pass --agent", result.stderr)
+        self.assertFalse((self.cos / "config.toml").exists())
+        result = self.run_cli("setup", "--yes", "--agent", "pi")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("確認不能", result.stderr)
         self.assertEqual(config.load(self.cos / "config.toml")["default"]["agent"], "pi")
@@ -76,11 +84,11 @@ class AgentsEntryTest(unittest.TestCase):
     # delegate
     def make_workspace(self, project="synthetic"):
         source = self.tmp / "source"
-        (source / ".hermes" / "styles").mkdir(parents=True)
-        (source / ".hermes" / "styles" / "research.md").write_text("---\npi_skill: pi-research\n---\n", encoding="utf-8")
-        for skill in ("pi-research", "task-brief"):
-            (source / ".pi" / "skills" / skill).mkdir(parents=True)
-            (source / ".pi" / "skills" / skill / "SKILL.md").write_text("# skill\n", encoding="utf-8")
+        (source / ".pi" / "skills" / "pi-research").mkdir(parents=True)
+        (source / ".pi" / "skills" / "pi-research" / "SKILL.md").write_text("# skill\n", encoding="utf-8")
+        (self.cos / "local" / "styles").mkdir(parents=True)
+        (self.cos / "local" / "styles" / "research.md").write_text("---\npi_skill: pi-research\n---\n",
+                                                                   encoding="utf-8")
         for args in (("init", "-q"), ("add", "."), ("commit", "-qm", "base")):
             subprocess.run(["git", "-C", str(source), *args], env=self.env, check=True, capture_output=True)
         return create_task(self.tmp / "workspaces", BRIEF, [project], {"main": source}, task_id="task-1")
@@ -109,7 +117,7 @@ class AgentsEntryTest(unittest.TestCase):
         self.assertEqual(collected.returncode, 0, collected.stderr)
         self.assertIn("state: awaiting_verification", (workspace / "task" / "overview.md").read_text())
 
-    def test_delegate_flag_overrides_config_and_default_is_pi(self):
+    def test_delegate_flag_overrides_config_and_no_agent_is_an_error(self):
         workspace = self.make_workspace()
         self.assertEqual(self.delegate(workspace, "--agent", "claude").returncode, 0)
         [argv] = self.launches()
@@ -120,8 +128,12 @@ class AgentsEntryTest(unittest.TestCase):
                               "--constraints", "x", "--done-when", "d")
         self.assertEqual(result.returncode, 0, result.stderr)
         argv = self.launches()[-1]
-        self.assertEqual(argv[2:8], ["--agent", "pi", "--model", "openai/gpt-6.1-terra", "--effort", "medium"])
-        self.assertTrue(self.option(argv, "--prompt").startswith("/skill:"))
+        self.assertEqual(argv[2:5], ["--agent", "pi", "--worktree"])  # no model: the agent's own default
+        (self.cos / "config.toml").unlink()
+        result = self.run_cli("delegate", "--goal", "g", "--context", "c", "--constraints", "x", "--done-when", "d")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("cos setup", result.stderr)
+        self.assertEqual(len(self.launches()), 2)
 
     def test_invalid_config_does_not_launch(self):
         (self.cos / "config.toml").write_text('[default]\nagent = "../x"\n', encoding="utf-8")

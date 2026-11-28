@@ -17,9 +17,8 @@ AGENTS_BY_FUNCTION = {
     "delegate": _ORCH_AGENTS,
 }
 
-DEFAULT_AGENT = {"learn": "pi", "ct_summary": "apple-fm", "orchestrator": "pi", "delegate": "pi"}
-# Built-in model per (function, agent); mirrors cos_memory.providers.DEFAULT_MODELS.
-DEFAULT_MODEL = {("learn", "pi"): "openai/gpt-6-luna", ("ct_summary", "apple-fm"): "fm/system"}
+# No built-in agent or model: `cos setup` picks agents from `orca agent installed`,
+# and a missing model means the agent's own default.
 _ENTRY_KEYS = frozenset({"agent", "model", "effort"})
 COMMON = "default"  # [functions.default]: explicit common agent for every function that can run it
 _ALL_AGENTS = _MEMORY_AGENTS | _ORCH_AGENTS
@@ -31,7 +30,7 @@ class Choice:
     agent: str
     model: str | None
     effort: str | None
-    source: str  # override / functions / default / review / builtin
+    source: str  # override / functions / default / review
 
 
 def validate(functions: dict | None) -> dict:
@@ -65,8 +64,8 @@ def resolve(function: str, *, functions: dict | None = None, common_agent: str |
     """Resolve agent/model/effort for one function.
 
     Precedence (agent): override > [functions.<f>] > [functions.default] > `common_agent` argument
-    (legacy [default], passed by the caller) > legacy Memory [review] (learn only) > built-in.
-    A common agent the function cannot run is skipped.
+    (legacy [default], passed by the caller) > legacy Memory [review] (learn only).
+    A common agent the function cannot run is skipped; no agent at all is an error.
     Model/effort come from the same layer that chose the agent; an entry that names only
     effort or model keeps the agent chosen by lower layers. `agents` ([agents.<id>] legacy
     tables) fill model/effort for orchestrator and delegate only.
@@ -93,13 +92,16 @@ def resolve(function: str, *, functions: dict | None = None, common_agent: str |
             legacy["agent"] = legacy.pop("provider")
         entries.append(("review", legacy))
 
-    agent, source = DEFAULT_AGENT[function], "builtin"
+    agent = source = None
     for src, item in entries:
         if "agent" in item:
             if item["agent"] not in allowed and not (open_ids and src in ("override", "default")):
                 raise ValueError(f"agent {item['agent']!r} is not supported for {function} ({src})")
             agent, source = item["agent"], src
             break
+    if agent is None:
+        raise ValueError(f"no agent configured for {function}: run `cos setup`, "
+                         f"set [functions.{function}] in ~/.cos/config.toml, or pass --agent")
 
     model = effort = None
     for _src, item in entries:  # an entry only contributes when it targets the chosen agent
@@ -111,7 +113,6 @@ def resolve(function: str, *, functions: dict | None = None, common_agent: str |
         legacy_agent = (agents or {}).get(agent) or {}
         model = model or legacy_agent.get("model")
         effort = effort or legacy_agent.get("effort")
-    model = model or DEFAULT_MODEL.get((function, agent))
     return Choice(function, agent, model, effort, source)
 
 

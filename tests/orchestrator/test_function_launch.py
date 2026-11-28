@@ -47,7 +47,7 @@ class SetupAndStartTests(unittest.TestCase):
                                       "COS_MEMORY_HOME": str(self.root / "mem")})
         env.start()
         self.addCleanup(env.stop)
-        probe = patch("cos_orchestrator.setup.installed_agents", return_value=[])
+        probe = patch("cos_orchestrator.setup.installed_agents", return_value=["pi"])  # Orca's default first
         probe.start()
         self.addCleanup(probe.stop)
         self.config = self.root / "cos" / "config.toml"
