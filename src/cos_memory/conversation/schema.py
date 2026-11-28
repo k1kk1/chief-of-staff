@@ -6,6 +6,16 @@ import sqlite3
 
 CONV_ID = "main"   # v0.1 は会話1本だけ
 
+
+def validate_conv_id(value: str) -> str:
+    """Accept legacy main and only the stable COS Orchestrator identifiers."""
+    import re
+    if value == CONV_ID or value == "cos-orchestrator:global":
+        return value
+    if re.fullmatch(r"cos-orchestrator:project:[a-z0-9][a-z0-9-]{0,62}", value):
+        return value
+    raise ValueError("会話IDは main / cos-orchestrator:global / cos-orchestrator:project:<slug> のいずれか")
+
 DDL = (
     """CREATE TABLE IF NOT EXISTS ct_conversations (
         conv_id TEXT PRIMARY KEY, created_at TEXT NOT NULL)""",

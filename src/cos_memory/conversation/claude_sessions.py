@@ -4,12 +4,23 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import re
 import subprocess
 import tempfile
 from pathlib import Path
 
 PREFIX = "COS Orchestrator |"
 TIMEOUT = 1.5
+
+
+def conversation_id(title: str | None) -> str:
+    """Map only the newly agreed tab titles; legacy/unknown titles remain on main."""
+    if title == f"{PREFIX} 全体":
+        return "cos-orchestrator:global"
+    match = re.fullmatch(re.escape(PREFIX) + r" ([a-z0-9][a-z0-9-]{0,62})", title or "")
+    if match:
+        return "cos-orchestrator:project:" + match.group(1)
+    return "main"
 
 
 def _title(orca_id: str) -> str | None:
@@ -95,6 +106,7 @@ def certified_files(home: Path) -> list[str]:
                 title = _title(str(record.get("orca_id", "")))
                 if title is not None:
                     record["certified"] = title.startswith(PREFIX)
+                    record["title"] = title
                     record["pending"] = False
                     changed = True
             if record.get("certified") and isinstance(record.get("transcript_path"), str):
@@ -102,3 +114,18 @@ def certified_files(home: Path) -> list[str]:
         if changed:
             _atomic(path, obj)
         return result
+
+
+def certified_conversations(home: Path) -> list[tuple[str, str]]:
+    """Certified transcript paths paired with a strict tab-derived conversation ID."""
+    paths = certified_files(home)
+    path = home / "conversation" / "claude-sessions.json"
+    obj = _load(path)
+    by_path = {}
+    for record in obj["sessions"].values():
+        if not isinstance(record, dict) or not record.get("certified"):
+            continue
+        transcript = record.get("transcript_path")
+        if isinstance(transcript, str):
+            by_path[transcript] = conversation_id(record.get("title"))
+    return [(p, by_path.get(p, "main")) for p in paths]

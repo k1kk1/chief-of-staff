@@ -25,7 +25,7 @@ class BuildResult:
 def build_tree(conn, provider, *, line_limit=512, limit=5, daily_budget=200000,
                timezone_name='UTC', dry_run=False, max_attempts=3, retry_wait_minutes=60,
                hermes_db=None, claude_jsonl=None, redactor=None, max_input_tokens=4000, retry_failed=False,
-               origin=None):
+               origin=None, conv_id=CONV_ID):
     from ..learn import tokens_used_today, estimate_tokens
     from ..review.provider import ProviderError, ProviderUsageLimit
     from .apple_fm import FallbackBudgetExhausted
@@ -34,20 +34,20 @@ def build_tree(conn, provider, *, line_limit=512, limit=5, daily_budget=200000,
     from .expand import original
     if retry_failed and not dry_run:
         with write_transaction(conn):
-            conn.execute("UPDATE ct_work SET state='ready',attempts=0,next_attempt_at=NULL,last_error=NULL WHERE state='failed'")
+            conn.execute("UPDATE ct_work SET state='ready',attempts=0,next_attempt_at=NULL,last_error=NULL WHERE state='failed' AND conv_id=?", (conv_id,))
     result=BuildResult()
     if dry_run:
-        rows=conn.execute("SELECT level,idx FROM ct_work WHERE state IN ('ready','retry_wait') ORDER BY level,idx").fetchall()
+        rows=conn.execute("SELECT level,idx FROM ct_work WHERE conv_id=? AND state IN ('ready','retry_wait') ORDER BY level,idx", (conv_id,)).fetchall()
         total_calls=0; total_tokens=0
         for r in rows:
             level,idx=r['level'],r['idx']
             if level==0:
-                item=conn.execute('SELECT * FROM ct_items WHERE conv_id=? AND seq=?',(CONV_ID,idx)).fetchone()
+                item=conn.execute('SELECT * FROM ct_items WHERE conv_id=? AND seq=?',(conv_id,idx)).fetchone()
                 text,state=original(_BuildConfig(hermes_db, claude_jsonl),redactor or Redactor(b'0'*32),item)
                 if state!='ok' or byte_len(normalize_line(text))<=line_limit: continue
                 prompt='Summarize this source as one plain-text line:\n'+_truncate_tokens(normalize_line(text),max_input_tokens,estimate_tokens)
             else:
-                children=conn.execute('SELECT line FROM ct_nodes WHERE conv_id=? AND level=? AND idx IN (?,?) ORDER BY idx',(CONV_ID,level-1,idx*2,idx*2+1)).fetchall()
+                children=conn.execute('SELECT line FROM ct_nodes WHERE conv_id=? AND level=? AND idx IN (?,?) ORDER BY idx',(conv_id,level-1,idx*2,idx*2+1)).fetchall()
                 if len(children)!=2: continue
                 joined=normalize_line(' '.join(x['line'] for x in children))
                 if byte_len(joined)<=line_limit: continue
@@ -60,33 +60,33 @@ def build_tree(conn, provider, *, line_limit=512, limit=5, daily_budget=200000,
     exempt=bool(getattr(provider,'budget_exempt',False))
     if exempt: provider.fallback_gate=lambda: tokens_used_today(conn,timezone_name)<daily_budget
     while True:
-        pending=conn.execute("SELECT level,idx FROM ct_work WHERE state='ready' OR (state='retry_wait' AND next_attempt_at<=?) ORDER BY level,idx",(now_iso(),)).fetchall()
+        pending=conn.execute("SELECT level,idx FROM ct_work WHERE conv_id=? AND (state='ready' OR (state='retry_wait' AND next_attempt_at<=?)) ORDER BY level,idx",(conv_id,now_iso())).fetchall()
         row=next((r for r in pending if (r['level'],r['idx']) not in skipped),None)
         if row is None: break
         level,idx=row['level'],row['idx']
-        children=conn.execute('SELECT line FROM ct_nodes WHERE conv_id=? AND level=? AND idx IN (?,?) ORDER BY idx',(CONV_ID,level-1,idx*2,idx*2+1)).fetchall() if level else []
+        children=conn.execute('SELECT line FROM ct_nodes WHERE conv_id=? AND level=? AND idx IN (?,?) ORDER BY idx',(conv_id,level-1,idx*2,idx*2+1)).fetchall() if level else []
         if level and len(children)!=2:
-            with write_transaction(conn): conn.execute('UPDATE ct_work SET state=\'ready\' WHERE conv_id=? AND level=? AND idx=?',(CONV_ID,level,idx))
+            with write_transaction(conn): conn.execute('UPDATE ct_work SET state=\'ready\' WHERE conv_id=? AND level=? AND idx=?',(conv_id,level,idx))
             break
         if level:
             source=normalize_line(' '.join(x['line'] for x in children))
             if byte_len(source)<=line_limit:
                 with write_transaction(conn):
-                    tree._insert_node(conn,level,idx,'concat',source,None,now_iso()); conn.execute('DELETE FROM ct_work WHERE conv_id=? AND level=? AND idx=?',(CONV_ID,level,idx)); grow_parents(conn,level,idx,line_limit,now_iso(),TreeStats())
+                    tree._insert_node(conn,level,idx,'concat',source,None,now_iso(),conv_id); conn.execute('DELETE FROM ct_work WHERE conv_id=? AND level=? AND idx=?',(conv_id,level,idx)); grow_parents(conn,level,idx,line_limit,now_iso(),TreeStats(),conv_id)
                 result.built+=1; continue
             prompt='Summarize these child lines as one plain-text line:\n'+source
         else:
-            item=conn.execute('SELECT * FROM ct_items WHERE conv_id=? AND seq=?',(CONV_ID,idx)).fetchone()
+            item=conn.execute('SELECT * FROM ct_items WHERE conv_id=? AND seq=?',(conv_id,idx)).fetchone()
             text,state=original(_BuildConfig(hermes_db, claude_jsonl),redactor,item)
             if state!='ok':
                 reason='source_gone' if state=='gone' else 'source_changed'; line=tree.GONE_LINE if state=='gone' else tree.CHANGED_LINE
                 with write_transaction(conn):
-                    tree._insert_node(conn,0,idx,'omitted',line,reason,now_iso()); conn.execute('DELETE FROM ct_work WHERE conv_id=? AND level=0 AND idx=?',(CONV_ID,idx)); grow_parents(conn,0,idx,line_limit,now_iso(),TreeStats())
+                    tree._insert_node(conn,0,idx,'omitted',line,reason,now_iso(),conv_id); conn.execute('DELETE FROM ct_work WHERE conv_id=? AND level=0 AND idx=?',(conv_id,idx)); grow_parents(conn,0,idx,line_limit,now_iso(),TreeStats(),conv_id)
                 result.built+=1; continue
             text=normalize_line(text)
             if byte_len(text)<=line_limit:
                 with write_transaction(conn):
-                    tree._insert_node(conn,0,idx,'verbatim',text,None,now_iso()); conn.execute('DELETE FROM ct_work WHERE conv_id=? AND level=0 AND idx=?',(CONV_ID,idx)); grow_parents(conn,0,idx,line_limit,now_iso(),TreeStats())
+                    tree._insert_node(conn,0,idx,'verbatim',text,None,now_iso(),conv_id); conn.execute('DELETE FROM ct_work WHERE conv_id=? AND level=0 AND idx=?',(conv_id,idx)); grow_parents(conn,0,idx,line_limit,now_iso(),TreeStats(),conv_id)
                 result.built+=1; continue
             prompt='Summarize this source as one plain-text line:\n'+_truncate_tokens(text,max_input_tokens,estimate_tokens)
         if blocked or called>=limit:
@@ -107,8 +107,8 @@ def build_tree(conn, provider, *, line_limit=512, limit=5, daily_budget=200000,
             usage=getattr(provider,'last_usage',None) or (estimate_tokens(prompt),estimate_tokens(line))
             meta=origin or (getattr(provider,'name',None),getattr(provider,'last_model',None) or getattr(provider,'model',None),getattr(provider,'effort',None))
             with write_transaction(conn):
-                conn.execute('INSERT INTO ct_nodes(conv_id,level,idx,kind,line,line_bytes,reason,provider,model,effort,created_at) VALUES(?,?,?,\'summary\',?,?,NULL,?,?,?,?)',(CONV_ID,level,idx,line,byte_len(line),*meta,now_iso()))
-                conn.execute('DELETE FROM ct_work WHERE conv_id=? AND level=? AND idx=?',(CONV_ID,level,idx)); grow_parents(conn,level,idx,line_limit,now_iso(),TreeStats())
+                conn.execute('INSERT INTO ct_nodes(conv_id,level,idx,kind,line,line_bytes,reason,provider,model,effort,created_at) VALUES(?,?,?,\'summary\',?,?,NULL,?,?,?,?)',(conv_id,level,idx,line,byte_len(line),*meta,now_iso()))
+                conn.execute('DELETE FROM ct_work WHERE conv_id=? AND level=? AND idx=?',(conv_id,level,idx)); grow_parents(conn,level,idx,line_limit,now_iso(),TreeStats(),conv_id)
                 conn.execute("INSERT INTO audit_metrics(job_kind,job_ref,input_tokens,output_tokens,retries,elapsed_ms,cpu_ms,recorded_at) VALUES(?,?,?,?,0,0,NULL,?)",(job_kind,f'{level}:{idx}',usage[0],usage[1],now_iso()))
             result.built+=1; consecutive=0
         except ProviderUsageLimit:
@@ -116,13 +116,13 @@ def build_tree(conn, provider, *, line_limit=512, limit=5, daily_budget=200000,
         except FallbackBudgetExhausted:
             result.budget_exhausted=True; skipped.add((level,idx))
         except (ProviderError,ValueError,TypeError) as exc:
-            current_row=conn.execute('SELECT attempts FROM ct_work WHERE conv_id=? AND level=? AND idx=?',(CONV_ID,level,idx)).fetchone()
+            current_row=conn.execute('SELECT attempts FROM ct_work WHERE conv_id=? AND level=? AND idx=?',(conv_id,level,idx)).fetchone()
             if current_row is None: continue
             current=current_row[0]
             attempts=current+1; state='failed' if attempts>=max_attempts else 'retry_wait'
             nxt=(datetime.now(timezone.utc)+timedelta(minutes=attempts*retry_wait_minutes)).isoformat()
             failure_kind=exc.reason if isinstance(exc,_InvalidSummary) else type(exc).__name__
-            with write_transaction(conn): conn.execute('UPDATE ct_work SET attempts=?,state=?,next_attempt_at=?,last_error=? WHERE conv_id=? AND level=? AND idx=?',(attempts,state,nxt,failure_kind,CONV_ID,level,idx))
+            with write_transaction(conn): conn.execute('UPDATE ct_work SET attempts=?,state=?,next_attempt_at=?,last_error=? WHERE conv_id=? AND level=? AND idx=?',(attempts,state,nxt,failure_kind,conv_id,level,idx))
             result.failures+=1; result.failure_kinds[failure_kind]=result.failure_kinds.get(failure_kind,0)+1; consecutive+=1
             if consecutive>=3: result.stopped_after_errors=True; break
     return result

@@ -26,7 +26,7 @@ def route(query):
     return "tree", past
 
 
-def search_tree(conn, query, project=None, limit=10):
+def search_tree(conn, query, project=None, limit=10, conv_id="main"):
     words = terms(query)
     if not words:
         return []
@@ -39,7 +39,7 @@ def search_tree(conn, query, project=None, limit=10):
             return
         visited.add(key)
         row = conn.execute(
-            "SELECT kind,line FROM ct_nodes WHERE conv_id='main' AND level=? AND idx=?", key
+            "SELECT kind,line FROM ct_nodes WHERE conv_id=? AND level=? AND idx=?", (conv_id, *key)
         ).fetchone()
         if row is None:
             return
@@ -50,15 +50,15 @@ def search_tree(conn, query, project=None, limit=10):
             return
         if project is not None:
             state = conn.execute(
-                "SELECT rule_version,state FROM ct_projects WHERE conv_id='main' AND level=? AND idx=? ORDER BY rule_version DESC LIMIT 1",
-                key,
+                "SELECT rule_version,state FROM ct_projects WHERE conv_id=? AND level=? AND idx=? ORDER BY rule_version DESC LIMIT 1",
+                (conv_id, *key),
             ).fetchone()
             if state and state['state'] == 'none':
                 return
             if state and state['state'] == 'set':
                 members = {r[0] for r in conn.execute(
-                    "SELECT project_id FROM ct_project_members WHERE conv_id='main' AND level=? AND idx=? AND rule_version=?",
-                    (*key, state['rule_version']),
+                    "SELECT project_id FROM ct_project_members WHERE conv_id=? AND level=? AND idx=? AND rule_version=?",
+                    (conv_id, *key, state['rule_version']),
                 )}
                 if project not in members:
                     return
@@ -73,7 +73,7 @@ def search_tree(conn, query, project=None, limit=10):
         if score:
             found.append((score, level, idx, line))
 
-    rows = conn.execute("SELECT level,idx FROM ct_nodes WHERE conv_id='main' ORDER BY level DESC,idx").fetchall()
+    rows = conn.execute("SELECT level,idx FROM ct_nodes WHERE conv_id=? ORDER BY level DESC,idx", (conv_id,)).fetchall()
     # Walk from coarsest nodes; visits handle mixed parents recursively and
     # the visited set avoids emitting a child twice if it is independently listed.
     for row in rows:

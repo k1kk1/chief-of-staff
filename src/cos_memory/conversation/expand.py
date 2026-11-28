@@ -22,21 +22,21 @@ def validate(item_id: int, size: int, total: int) -> None:
         raise ConfigError(f"範囲が会話の件数（{total}）を超えている: id={item_id} size={size}")
 
 
-def _node_line(conn, level: int, idx: int) -> str:
-    row = conn.execute("SELECT line FROM ct_nodes WHERE conv_id=? AND level=? AND idx=?", (CONV_ID, level, idx)).fetchone()
+def _node_line(conn, level: int, idx: int, conv_id=CONV_ID) -> str:
+    row = conn.execute("SELECT line FROM ct_nodes WHERE conv_id=? AND level=? AND idx=?", (conv_id, level, idx)).fetchone()
     return PENDING_LABEL if row is None else row["line"]
 
 
-def _show_child(conn, item_id: int, size: int, indent: str, out) -> None:
+def _show_child(conn, item_id: int, size: int, indent: str, out, conv_id=CONV_ID) -> None:
     level = size.bit_length() - 1
     idx = item_id // size
-    row = conn.execute("SELECT kind FROM ct_nodes WHERE conv_id=? AND level=? AND idx=?", (CONV_ID, level, idx)).fetchone()
+    row = conn.execute("SELECT kind FROM ct_nodes WHERE conv_id=? AND level=? AND idx=?", (conv_id, level, idx)).fetchone()
     if size > 1 and row is not None and row['kind'] == 'concat':
         half = size // 2
-        _show_child(conn, item_id, half, indent, out)
-        _show_child(conn, item_id + half, half, indent, out)
+        _show_child(conn, item_id, half, indent, out, conv_id)
+        _show_child(conn, item_id + half, half, indent, out, conv_id)
         return
-    out(f"{indent}{item_id}:{size} {_node_line(conn, level, idx)}")
+    out(f"{indent}{item_id}:{size} {_node_line(conn, level, idx, conv_id)}")
 
 
 def original(cfg: Config, redactor: Redactor, item) -> tuple[str | None, str]:
@@ -89,39 +89,39 @@ def original(cfg: Config, redactor: Redactor, item) -> tuple[str | None, str]:
     return texts[0][0], "changed"      # 一致する版が無いときだけ 最初の版を印つきで出す
 
 
-def run_expand(conn, cfg: Config, redactor: Redactor, item_id: int, size: int, out=print, project: str | None = None) -> None:
-    total = conn.execute("SELECT COUNT(*) FROM ct_items WHERE conv_id=?", (CONV_ID,)).fetchone()[0]
+def run_expand(conn, cfg: Config, redactor: Redactor, item_id: int, size: int, out=print, project: str | None = None, conv_id=CONV_ID) -> None:
+    total = conn.execute("SELECT COUNT(*) FROM ct_items WHERE conv_id=?", (conv_id,)).fetchone()[0]
     validate(item_id, size, total)
     level = size.bit_length() - 1
     idx = item_id // size
-    row = conn.execute("SELECT rule_version,state FROM ct_projects WHERE conv_id=? AND level=? AND idx=? ORDER BY rule_version DESC LIMIT 1", (CONV_ID, level, idx)).fetchone()
+    row = conn.execute("SELECT rule_version,state FROM ct_projects WHERE conv_id=? AND level=? AND idx=? ORDER BY rule_version DESC LIMIT 1", (conv_id, level, idx)).fetchone()
     state = row['state'] if row else 'unknown'
-    members = {r[0] for r in conn.execute("SELECT project_id FROM ct_project_members WHERE conv_id=? AND level=? AND idx=? AND rule_version=?", (CONV_ID, level, idx, row['rule_version'] if row else ''))}
-    node = conn.execute("SELECT kind FROM ct_nodes WHERE conv_id=? AND level=? AND idx=?", (CONV_ID, level, idx)).fetchone()
+    members = {r[0] for r in conn.execute("SELECT project_id FROM ct_project_members WHERE conv_id=? AND level=? AND idx=? AND rule_version=?", (conv_id, level, idx, row['rule_version'] if row else ''))}
+    node = conn.execute("SELECT kind FROM ct_nodes WHERE conv_id=? AND level=? AND idx=?", (conv_id, level, idx)).fetchone()
     if size > 1:
         if node is not None and node['kind'] == 'concat':
             half = size // 2
-            run_expand(conn, cfg, redactor, item_id, half, out, project)
-            run_expand(conn, cfg, redactor, item_id + half, half, out, project)
+            run_expand(conn, cfg, redactor, item_id, half, out, project, conv_id)
+            run_expand(conn, cfg, redactor, item_id + half, half, out, project, conv_id)
             return
         if project and state == 'none': return
         if project and state == 'set' and project not in members: return
         if project and (state == 'unknown' or (state == 'set' and len(members)>1)):
             half=size//2
-            run_expand(conn,cfg,redactor,item_id,half,out,project)
-            run_expand(conn,cfg,redactor,item_id+half,half,out,project)
+            run_expand(conn,cfg,redactor,item_id,half,out,project,conv_id)
+            run_expand(conn,cfg,redactor,item_id+half,half,out,project,conv_id)
             return
-        out(f"{item_id}:{size} {_node_line(conn, level, idx)}")
+        out(f"{item_id}:{size} {_node_line(conn, level, idx, conv_id)}")
         half = size // 2
         for child_id in (item_id, item_id + half):
-            _show_child(conn, child_id, half, "  ", out)
+            _show_child(conn, child_id, half, "  ", out, conv_id)
         return
     if project and (state == 'none' or (state == 'set' and project not in members)):
         return
-    item = conn.execute("SELECT * FROM ct_items WHERE conv_id=? AND seq=?", (CONV_ID, item_id)).fetchone()
-    out(f"{item_id}:1 {_node_line(conn, 0, item_id)}")
+    item = conn.execute("SELECT * FROM ct_items WHERE conv_id=? AND seq=?", (conv_id, item_id)).fetchone()
+    out(f"{item_id}:1 {_node_line(conn, 0, item_id, conv_id)}")
     out(f"時刻: {item['occurred_at']} 種別: {item['role']}" + (" 遅着" if item["late"] else ""))
-    for ref in conn.execute("SELECT * FROM ct_refs WHERE conv_id=? AND seq=? ORDER BY ordinal", (CONV_ID, item_id)):
+    for ref in conn.execute("SELECT * FROM ct_refs WHERE conv_id=? AND seq=? ORDER BY ordinal", (conv_id, item_id)):
         extra = f" v{ref['version']}" if ref["version"] else ""
         out(f"参照: {ref['ref_type']} {ref['ref_id']}{extra}")
     text, state = original(cfg, redactor, item)

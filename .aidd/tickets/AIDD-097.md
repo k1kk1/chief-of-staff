@@ -1,6 +1,6 @@
 # AIDD-097：管理役のセッションごとに会話木を使う
 
-- Status：IN_PROGRESS / Type：feature / 重さ：normal
+- Status：IN_REVIEW / Type：feature / 重さ：normal
 - 目的：全体用とプロジェクト用の管理役会話を別の会話木・入口から利用する
 - 依存：AIDD-093 完了後。起動側の `--project` は別作業 COS-006 が担当し、同時編集しない
 - オーナー決定：タブ名 `COS Orchestrator | 全体` と `COS Orchestrator | <project slug>` で会話を分ける。旧エージェント名タブと既存 main の扱いは設計で決め理由を記録
@@ -17,8 +17,8 @@
 ## 段階
 
 - [x] 計画
-- [ ] 実装
-- [ ] テスト
+- [x] 実装
+- [x] テスト
 - [ ] レビュー
 - [ ] バージョン更新
 - [ ] 統合確認
@@ -27,7 +27,7 @@
 
 ## 延期した確認
 
-本番 ingest は backup 後に1回。実モデルは使用しない。
+本番 ingest は backup 後に1回。実モデルは使用しない。自動振分けは Orca title が取得できる Claude registry 経路のみ。Hermes 等は main 既定または明示指定、source watermark 共有時の複数会話運用は未検証。
 
 ## 状態の履歴
 
@@ -36,3 +36,4 @@
 | 2026-11-28 | 起票 → BACKLOG | Manager | オーナーが会話木のセッション別分離を承認 |
 | 2026-11-28 | BACKLOG → READY | Manager | main 保存と独立木の方針・範囲を確定 |
 | 2026-11-28 | READY → IN_PROGRESS | Manager | 実装担当へ委任 |
+| 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 実装返却・対象52件成功 |

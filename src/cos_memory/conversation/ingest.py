@@ -88,12 +88,12 @@ def _candidates(msg: hdb.Message, redactor: Redactor, report: CtIngestReport) ->
     return out
 
 
-def run_ct_ingest(conn, cfg: Config, redactor: Redactor, *, full: bool = False) -> CtIngestReport:
+def run_ct_ingest(conn, cfg: Config, redactor: Redactor, *, full: bool = False, conv_id: str = CONV_ID) -> CtIngestReport:
     """hermes_db を取り込む。開けないときは SourceUnavailable（今回は何も変えない）。"""
     conv = cfg.conversation
     if not conv.hermes_db or not Path(conv.hermes_db).is_file():
         report = CtIngestReport(mode="full" if full else "incremental")
-        _ingest_claude_jsonls(conn, cfg, redactor, [p for p in _claude_paths(cfg) if Path(p).is_file()], full, report)
+        _ingest_claude_jsonls(conn, cfg, redactor, [(p, conv_id if p == cfg.conversation.claude_jsonl else cid) for p, cid in _claude_conversation_paths(cfg) if Path(p).is_file()], full, report)
         return report
     key = hdb.source_key(conv.hermes_db)
     limit = conv.line_max_bytes
@@ -102,7 +102,7 @@ def run_ct_ingest(conn, cfg: Config, redactor: Redactor, *, full: bool = False) 
     try:
         with write_transaction(conn):
             now = now_iso()
-            conn.execute("INSERT OR IGNORE INTO ct_conversations (conv_id,created_at) VALUES (?,?)", (CONV_ID, now))
+            conn.execute("INSERT OR IGNORE INTO ct_conversations (conv_id,created_at) VALUES (?,?)", (conv_id, now))
             conn.execute("INSERT OR IGNORE INTO ct_sources (source_key,kind,created_at) VALUES (?,'hermes',?)", (key, now))
             conn.execute("INSERT OR IGNORE INTO ct_source_metadata(source_key,adapter_kind) VALUES (?,'hermes')", (key,))
             wm = conn.execute("SELECT last_rowid,fingerprint FROM ct_watermarks WHERE source_key=?", (key,)).fetchone()
@@ -124,12 +124,12 @@ def run_ct_ingest(conn, cfg: Config, redactor: Redactor, *, full: bool = False) 
                 else:
                     fresh.append(c)
             fresh.sort(key=lambda c: c.sort_key)
-            top = conn.execute("SELECT MAX(seq) AS s, MAX(occurred_at) AS t FROM ct_items WHERE conv_id=?", (CONV_ID,)).fetchone()
+            top = conn.execute("SELECT MAX(seq) AS s, MAX(occurred_at) AS t FROM ct_items WHERE conv_id=?", (conv_id,)).fetchone()
             seq = 0 if top["s"] is None else top["s"] + 1
             newest = top["t"]
             for c in fresh:
                 _store(conn, cfg, key, seq, c, late=newest is not None and c.occurred_at < newest, limit=limit, now=now,
-                       stats=report.tree)
+                       stats=report.tree, conv_id=conv_id)
                 report.late += newest is not None and c.occurred_at < newest
                 report.delegate += c.role == "delegate"
                 report.returns += c.role == "return"
@@ -141,7 +141,7 @@ def run_ct_ingest(conn, cfg: Config, redactor: Redactor, *, full: bool = False) 
                          "fingerprint=excluded.fingerprint, updated_at=excluded.updated_at", (key, max_id, fingerprint, now))
     finally:
         src.close()
-    _ingest_claude_jsonls(conn, cfg, redactor, [p for p in _claude_paths(cfg) if Path(p).is_file()], full, report)
+    _ingest_claude_jsonls(conn, cfg, redactor, [(p, conv_id if p == cfg.conversation.claude_jsonl else cid) for p, cid in _claude_conversation_paths(cfg) if Path(p).is_file()], full, report)
     return report
 
 
@@ -153,16 +153,24 @@ def _claude_paths(cfg: Config) -> list[str]:
     return list(dict.fromkeys(paths))
 
 
-def _ingest_claude_jsonls(conn, cfg, redactor: Redactor, paths: list[str], full: bool, report: CtIngestReport) -> None:
+def _claude_conversation_paths(cfg: Config) -> list[tuple[str, str]]:
+    from .claude_sessions import certified_conversations
+    from ..config import resolve_paths
+    paths = [(cfg.conversation.claude_jsonl, CONV_ID)] if cfg.conversation.claude_jsonl else []
+    paths.extend(certified_conversations(resolve_paths().home))
+    return list(dict.fromkeys(paths))
+
+
+def _ingest_claude_jsonls(conn, cfg, redactor: Redactor, paths: list[tuple[str, str]], full: bool, report: CtIngestReport) -> None:
     from . import claude_jsonl
     if not paths:
         return
     now = now_iso()
-    fresh: list[tuple[str, Candidate]] = []
+    fresh: list[tuple[str, str, Candidate]] = []
     watermarks = []
     with write_transaction(conn):
-        conn.execute("INSERT OR IGNORE INTO ct_conversations (conv_id,created_at) VALUES (?,?)", (CONV_ID, now))
-        for path in paths:
+        for path, source_conv_id in paths:
+            conn.execute("INSERT OR IGNORE INTO ct_conversations (conv_id,created_at) VALUES (?,?)", (source_conv_id, now))
             key = "claude-jsonl:" + hdb.source_key(path).removeprefix("hdb:")
             conn.execute("INSERT OR IGNORE INTO ct_sources (source_key,kind,created_at) VALUES (?,'hermes',?)", (key, now))
             conn.execute("INSERT OR IGNORE INTO ct_source_metadata(source_key,adapter_kind) VALUES (?,'claude_jsonl')", (key,))
@@ -178,32 +186,35 @@ def _ingest_claude_jsonls(conn, cfg, redactor: Redactor, paths: list[str], full:
                 if conn.execute("SELECT 1 FROM ct_items WHERE source_key=? AND session_id=? AND message_uid=? AND part='body'", (key, session, uid)).fetchone():
                     report.duplicates += 1
                     continue
-                fresh.append((key, Candidate(session, uid, "body", role, occurred, (occurred, session, position), text, overflow)))
-        fresh.sort(key=lambda item: (*item[1].sort_key, item[0]))
-        top = conn.execute("SELECT MAX(seq) AS s,MAX(occurred_at) AS t FROM ct_items WHERE conv_id=?", (CONV_ID,)).fetchone()
-        seq = 0 if top["s"] is None else top["s"] + 1
-        newest = top["t"]
-        for key, c in fresh:
+                fresh.append((key, source_conv_id, Candidate(session, uid, "body", role, occurred, (occurred, session, position), text, overflow)))
+        fresh.sort(key=lambda item: (*item[2].sort_key, item[0]))
+        sequences = {}
+        for key, source_conv_id, c in fresh:
+            if source_conv_id not in sequences:
+                top = conn.execute("SELECT MAX(seq) AS s,MAX(occurred_at) AS t FROM ct_items WHERE conv_id=?", (source_conv_id,)).fetchone()
+                sequences[source_conv_id] = [0 if top["s"] is None else top["s"] + 1, top["t"]]
+            seq, newest = sequences[source_conv_id]
             late = newest is not None and c.occurred_at < newest
-            _store(conn, cfg, key, seq, c, late=late, limit=cfg.conversation.line_max_bytes, now=now, stats=report.tree)
+            _store(conn, cfg, key, seq, c, late=late, limit=cfg.conversation.line_max_bytes, now=now, stats=report.tree, conv_id=source_conv_id)
+            sequences[source_conv_id][0] += 1
             report.late += late
             seq += 1
         report.new += len(fresh)
-        report.total = seq
+        report.total = sum(v[0] for v in sequences.values()) if sequences else 0
         for fingerprint, offset, key in watermarks:
             conn.execute("UPDATE ct_source_metadata SET fingerprint=?,byte_offset=? WHERE source_key=?", (fingerprint, offset, key))
 
 
-def _store(conn, cfg: Config, key: str, seq: int, c: Candidate, *, late: bool, limit: int, now: str, stats: tree.TreeStats) -> None:
+def _store(conn, cfg: Config, key: str, seq: int, c: Candidate, *, late: bool, limit: int, now: str, stats: tree.TreeStats, conv_id: str = CONV_ID) -> None:
     conn.execute(
         "INSERT INTO ct_items (conv_id,seq,source_key,session_id,message_uid,part,role,occurred_at,appended_at,content_hash,byte_len,late) "
         "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-        (CONV_ID, seq, key, c.session_id, c.uid, c.part, c.role, c.occurred_at, now, hdb.sha256_text(c.text),
+        (conv_id, seq, key, c.session_id, c.uid, c.part, c.role, c.occurred_at, now, hdb.sha256_text(c.text),
          tree.byte_len(c.text), int(late)))
     if c.task_id:
-        conn.execute("INSERT INTO ct_refs (conv_id,seq,ordinal,ref_type,ref_id) VALUES (?,?,0,'task',?)", (CONV_ID, seq, c.task_id))
+        conn.execute("INSERT INTO ct_refs (conv_id,seq,ordinal,ref_type,ref_id) VALUES (?,?,0,'task',?)", (conv_id, seq, c.task_id))
     state, members = tree.leaf_projects(c.text, cfg.projects, bool(c.task_id), c.overflow)
-    tree.record_projects(conn, 0, seq, state, members)
+    tree.record_projects(conn, 0, seq, state, members, conv_id)
     if c.overflow:
         kind, line, reason = "omitted", tree.OVERFLOW_LINE, "redaction_overflow"
     else:
@@ -211,4 +222,4 @@ def _store(conn, cfg: Config, key: str, seq: int, c: Candidate, *, late: bool, l
         if c.line is not None:
             line = tree.truncate_bytes(line, limit)
         kind, reason = ("verbatim" if tree.byte_len(line) <= limit else "summary"), None
-    tree.add_leaf(conn, seq, kind=kind, line=line, reason=reason, limit=limit, now=now, stats=stats)
+    tree.add_leaf(conn, seq, kind=kind, line=line, reason=reason, limit=limit, now=now, stats=stats, conv_id=conv_id)

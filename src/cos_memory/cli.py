@@ -320,7 +320,7 @@ def cmd_ct_ingest(args: argparse.Namespace) -> int:
                     print("ct ingest: 設定した入力元が無いため何も取り込まない")
                 return EXIT_OK
             try:
-                report = run_ct_ingest(conn, cfg, redactor, full=args.full)
+                report = run_ct_ingest(conn, cfg, redactor, full=args.full, conv_id=getattr(args, "conversation", "main"))
             except hdb.SourceUnavailable as exc:
                 print(f"ct ingest: 入力 DB を開けないため今回は取り込まない（次回に再試行）: {exc}")
                 return EXIT_OK
@@ -367,7 +367,7 @@ def cmd_ct_build(args: argparse.Namespace) -> int:
                           hermes_db=cfg.conversation.hermes_db, claude_jsonl=cfg.conversation.claude_jsonl,
                           redactor=_redactor(paths),
                           max_input_tokens=cfg.review.review_max_input_tokens, retry_failed=args.retry_failed,
-                          origin=None if hasattr(provider, 'fallback_gate') or not provider else (provider_name, getattr(provider, 'last_model', None) or getattr(provider, 'model', None), getattr(provider, 'effort', None)))
+                          origin=None if hasattr(provider, 'fallback_gate') or not provider else (provider_name, getattr(provider, 'last_model', None) or getattr(provider, 'model', None), getattr(provider, 'effort', None)), conv_id=getattr(args, "conversation", "main"))
     finally:
         conn.close()
         if not args.dry_run:
@@ -383,12 +383,12 @@ def cmd_ct_view(args: argparse.Namespace) -> int:
         with WriterLock(paths.lock):
             conn=_open_db(paths)
             try:
-                _, warning=refresh_view(conn)
+                _, warning=refresh_view(conn, conv_id=getattr(args, "conversation", "main"))
                 if warning: print('警告: 親が未生成のため上限を超過した view を保存')
             finally: conn.close()
     conn=_open_db(paths,query_only=True)
     try:
-        view=latest_view(conn)
+        view=latest_view(conn, getattr(args, "conversation", "main"))
         if view is None: raise ConfigError('保存済み view がありません（ct view --refresh を実行）')
         if getattr(args, "summary", False):
             print(f"ct view: entries={len(view['entries'])}")
@@ -401,21 +401,21 @@ def cmd_ct_view(args: argparse.Namespace) -> int:
 def cmd_ct_sync(args: argparse.Namespace) -> int:
     """取込・木の生成・view・index を順に更新する。"""
     print("ct sync: ingest")
-    code = cmd_ct_ingest(argparse.Namespace(full=False))
+    code = cmd_ct_ingest(argparse.Namespace(full=False, conversation=getattr(args, "conversation", "main")))
     if code != EXIT_OK:
         return code
     print("ct sync: build")
     build_code = cmd_ct_build(argparse.Namespace(
-        dry_run=False, retry_failed=False, limit=args.limit, provider=None, model=None, effort=None))
+        dry_run=False, retry_failed=False, limit=args.limit, provider=None, model=None, effort=None, conversation=getattr(args, "conversation", "main")))
     # 予算超過時も取り込み済みデータの view と index は更新する。
     if build_code not in (EXIT_OK, EXIT_BUDGET):
         return build_code
     print("ct sync: view")
-    view_code = cmd_ct_view(argparse.Namespace(refresh=True, summary=True))
+    view_code = cmd_ct_view(argparse.Namespace(refresh=True, summary=True, conversation=getattr(args, "conversation", "main")))
     if view_code != EXIT_OK:
         return view_code
     print("ct sync: index")
-    index_code = cmd_ct_index(argparse.Namespace(write=True))
+    index_code = cmd_ct_index(argparse.Namespace(write=True, conversation=getattr(args, "conversation", "main")))
     if index_code != EXIT_OK:
         return index_code
     return build_code
@@ -425,9 +425,15 @@ def cmd_ct_index(args: argparse.Namespace) -> int:
     from .conversation.index import render_index, write_index
     paths=resolve_paths(); _require_home(paths)
     conn=_open_db(paths,query_only=not args.write)
-    try: text=render_index(conn)
+    conv_id=getattr(args, "conversation", "main")
+    from .conversation.schema import validate_conv_id
+    try:
+        conv_id = validate_conv_id(conv_id)
+        text=render_index(conn, conv_id=conv_id)
     finally: conn.close()
-    if args.write: write_index(paths.home/'conversation'/'index.md',text)
+    if args.write:
+        index_path = paths.home/'conversation'/'index.md' if conv_id == 'main' else paths.home/'conversation'/conv_id.replace(':', '-')/'index.md'
+        write_index(index_path,text)
     else: print(text,end='')
     return EXIT_OK
 
@@ -440,7 +446,7 @@ def cmd_ct_expand(args: argparse.Namespace) -> int:
     redactor = _redactor(paths)
     conn = _open_db(paths, query_only=True)
     try:
-        run_expand(conn, cfg, redactor, args.id, args.size, project=getattr(args, 'project', None))
+        run_expand(conn, cfg, redactor, args.id, args.size, project=getattr(args, 'project', None), conv_id=getattr(args, 'conversation', 'main'))
     finally:
         conn.close()
     return EXIT_OK
@@ -637,7 +643,7 @@ def cmd_ct_search(args: argparse.Namespace) -> int:
     from .conversation.search import search_tree
     paths=resolve_paths(); _require_home(paths)
     conn=_open_db(paths, query_only=True)
-    try: rows=search_tree(conn,args.query,args.project,args.limit)
+    try: rows=search_tree(conn,args.query,args.project,args.limit,getattr(args, "conversation", "main"))
     finally: conn.close()
     for score,level,idx,line in rows: print(f"{idx * (2 ** level)}:{2 ** level} score={score} {line}")
     print(f"ct search: results={len(rows)}")
@@ -652,13 +658,13 @@ def cmd_ct_ask(args: argparse.Namespace) -> int:
     verify_details=[]
     try:
         tree=[]; knowledge=[]
-        if decision in ('tree','verify'): tree=search_tree(conn,args.query,args.project,args.limit)
+        if decision in ('tree','verify'): tree=search_tree(conn,args.query,args.project,args.limit,getattr(args, "conversation", "main"))
         if decision in ('knowledge','verify'): knowledge=search_knowledge(conn,args.query,args.project,args.limit)
         if decision == 'verify' and args.knowledge:
             from .conversation.origin import knowledge_state
             knowledge = [(1, row, []) for row in knowledge_state(conn, args.knowledge)]
         if decision == 'tree' and not tree: knowledge=search_knowledge(conn,args.query,args.project,args.limit)
-        elif decision == 'knowledge' and not knowledge: tree=search_tree(conn,args.query,args.project,args.limit)
+        elif decision == 'knowledge' and not knowledge: tree=search_tree(conn,args.query,args.project,args.limit,getattr(args, "conversation", "main"))
         if decision == 'verify':
             from .conversation.origin import knowledge_state
             for _, row, _ in knowledge:
@@ -1285,23 +1291,28 @@ def build_parser() -> argparse.ArgumentParser:
     cp.add_argument("query")
     cp.add_argument("--project", metavar="ID")
     cp.add_argument("--limit", type=_positive_int, default=10)
+    cp.add_argument("--conversation", default="main")
     cp.set_defaults(func=cmd_ct_search)
     cp = csub.add_parser("ask", help="問いを振り分けて会話木・知識を検索する")
     cp.add_argument("query")
     cp.add_argument("--project", metavar="ID")
     cp.add_argument("--knowledge", metavar="ID")
     cp.add_argument("--limit", type=_positive_int, default=10)
+    cp.add_argument("--conversation", default="main")
     cp.set_defaults(func=cmd_ct_ask)
     cp = csub.add_parser("sync", help="取込・木・view・index を順に更新する")
     cp.add_argument('--limit', type=_positive_int, default=5)
+    cp.add_argument('--conversation', default='main')
     cp.set_defaults(func=cmd_ct_sync)
     cp = csub.add_parser("ingest", help="管理役の入力 DB を読み取り専用で取り込む（本文は表示しない モデルは呼ばない）")
     cp.add_argument("--full", action="store_true", help="位置の最適化を使わず全件を読み直す（重複はしない）")
+    cp.add_argument("--conversation", default="main")
     cp.set_defaults(func=cmd_ct_ingest)
     cp = csub.add_parser("build", help="未生成の葉と親を上限内で生成する")
     cp.add_argument('--dry-run', action='store_true', help='見積もりのみ（書込み・実行役呼出なし）')
     cp.add_argument('--retry-failed', action='store_true', help='failed の作業を再試行可能に戻す')
     cp.add_argument('--limit', type=_positive_int, default=5)
+    cp.add_argument('--conversation', default='main')
     cp.add_argument('--provider', choices=PROVIDER_CHOICES)
     cp.add_argument('--model')
     cp.add_argument('--effort')
@@ -1310,6 +1321,7 @@ def build_parser() -> argparse.ArgumentParser:
     cp.add_argument("--id", type=int, required=True, help="先頭の連番（0 以上で --size の倍数）")
     cp.add_argument("--size", type=int, required=True, help="覆う件数（1 以上の 2 の冪）")
     cp.add_argument('--project', metavar='ID')
+    cp.add_argument('--conversation', default='main')
     cp.set_defaults(func=cmd_ct_expand)
     cp = csub.add_parser('origin', help='知識から会話木・原ログの出所をたどる')
     cp.add_argument('knowledge_id')
@@ -1317,9 +1329,11 @@ def build_parser() -> argparse.ArgumentParser:
     cp.set_defaults(func=cmd_ct_origin)
     cp = csub.add_parser('view', help='保存済み会話 view を表示または更新')
     cp.add_argument('--refresh', action='store_true')
+    cp.add_argument('--conversation', default='main')
     cp.set_defaults(func=cmd_ct_view)
     cp = csub.add_parser('index', help='会話 index を表示または書き込む')
     cp.add_argument('--write', action='store_true')
+    cp.add_argument('--conversation', default='main')
     cp.set_defaults(func=cmd_ct_index)
 
     p = sub.add_parser("start", help="公開中の project 知識を渡してエージェントを起動する（-- の後ろは codex へそのまま渡す）")
