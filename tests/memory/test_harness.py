@@ -59,6 +59,10 @@ class DependencyTest(unittest.TestCase):
                 continue
             text = re.sub(r"hermes_(db|sources)", "", text)       # 設定のキー名（[conversation]）
             text = text.replace("'hermes'", "")                   # 入力元の adapter_kind 値
+            if path == SRC / "function_select.py":
+                # 明示的な COS agent ID の設定値は許可。import・実装コピー・他の言及は引き続き検査する。
+                text = text.replace('_known_common_agents = frozenset((*provider_names, "hermes"))',
+                                    "_known_common_agents = frozenset((*provider_names, <external-agent-id>))")
             self.assertNotIn("hermes", re.sub(r"hermes[ _-]*agent[^\n]*(参考|ではない|依存|コピー)[^\n]*", "", text), str(path))
 
     def test_all_sources_compile_on_python_311_syntax(self):

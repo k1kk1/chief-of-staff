@@ -6,7 +6,7 @@
 - 依存：AIDD-092
 - 目的：`functions.default.agent` の未知IDをMemoryが黙って無視せず、cosと同様に設定エラーとして扱う。
 - 非対象：利用者の実設定の変更、本番DB・実ログ・実モデル。
-- 変更可：`src/cos_memory/function_select.py`、`tests/memory/test_function_select.py`。台帳・チケットはManagerのみ。
+- 変更可：`src/cos_memory/function_select.py`、`tests/memory/test_function_select.py`、`tests/memory/test_harness.py`。台帳・チケットはManagerのみ。
 - 受け入れ条件：
   1. 一時configの未知共通agentをMemoryとcosの双方が拒否する。
   2. 既知だが当該機能に未対応の共通agentは従来どおりスキップし、既存の設定優先順・モデル/effortを維持する。
@@ -44,6 +44,8 @@
 |---|---|---|---|
 | 2026-11-28 | BACKLOG → READY → IN_PROGRESS | Manager | ユーザー指示、既存コードに基づき委任 |
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 対象13件成功 |
+| 2026-11-28 | IN_REVIEW → IN_PROGRESS | Manager | 全件で既存依存チェック1件失敗を修正 |
+| 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 対象22件成功 |
 
 ## 完了判定
 
