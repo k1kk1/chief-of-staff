@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -54,6 +55,8 @@ class PiDelegationTest(unittest.TestCase):
         package.mkdir(parents=True)
         for module in LAUNCHER.parent.glob("*.py"):
             (package / module.name).write_bytes(module.read_bytes())
+        shutil.copytree(SRC / "cos_command", root / "src" / "cos_command",
+                        ignore=shutil.ignore_patterns("__pycache__"))  # config imports cos_command.functions
         style = root / ".hermes" / "styles" / "review.md"
         style.parent.mkdir(parents=True)
         style.write_text(style_text, encoding="utf-8")

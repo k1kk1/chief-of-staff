@@ -10,6 +10,7 @@ import argparse
 from pathlib import Path
 import sys
 
+from cos_command import functions as function_choice
 from cos_orchestrator import config as agent_config
 
 
@@ -25,6 +26,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--agent", help="default agent ID")
     parser.add_argument("--model", help="model for the default agent")
     parser.add_argument("--effort", help="reasoning effort for the default agent (needs a model)")
+    parser.add_argument("--common-agent", help="agent for every function that can run it ([functions.default])")
+    for name in function_choice.FUNCTIONS:
+        flag = name.replace("_", "-")
+        for key in ("agent", "model", "effort"):
+            parser.add_argument(f"--{flag}-{key}", dest=f"{name}_{key}", help=f"{key} for the {name} function")
     parser.add_argument("--config", type=Path, help="config path (default: $COS_HOME/config.toml)")
     parser.add_argument("--yes", action="store_true", help="do not ask; use flags and defaults")
     args = parser.parse_args(argv)
@@ -38,6 +44,12 @@ def main(argv: list[str] | None = None) -> int:
         for flag in ("agent", "model", "effort"):
             if getattr(args, flag):
                 forwarded += [f"--{flag}", getattr(args, flag)]
+        if args.common_agent:
+            forwarded += ["--common-agent", args.common_agent]
+        for name in function_choice.FUNCTIONS:
+            for key in ("agent", "model", "effort"):
+                if getattr(args, f"{name}_{key}"):
+                    forwarded += [f"--{name.replace('_', '-')}-{key}", getattr(args, f"{name}_{key}")]
         if args.yes:
             forwarded.append("--yes")
         try:

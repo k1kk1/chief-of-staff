@@ -19,6 +19,7 @@ from typing import Callable, Mapping
 from cos_orchestrator import config as agent_config
 from cos_orchestrator import start as legacy
 from cos_orchestrator import task_workspace
+from cos_orchestrator.function_launch import launch_choice
 
 from . import config as host_config
 from . import state
@@ -92,8 +93,8 @@ def main(argv: list[str] | None = None, *, restart: bool = False,
     home = agent_config.cos_home(environ)
     try:  # configuration errors stop before any side effect
         host = host_config.resolve(host_config.load(home / "config.toml"), use="start", host=args.host)
-        choice = agent_config.resolve(agent_config.load(home / "config.toml"), agent=args.agent,
-                                      model=args.model, effort=args.effort)
+        choice = launch_choice(agent_config.load(home / "config.toml"), "orchestrator", agent=args.agent,
+                               model=args.model, effort=args.effort)
     except ValueError as exc:
         parser.error(str(exc))
 

@@ -18,6 +18,7 @@ from cos_command.hosts import KNOWN, HostError, LaunchFailed, LaunchRequest, Rec
 from cos_command.hosts.orca import OrcaAdapter
 
 from . import config
+from .function_launch import launch_choice
 from .delegate import launch_outcome, session_id
 
 TITLE = "COS Orchestrator | {agent}"
@@ -86,7 +87,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        choice = config.resolve(config.load(), agent=args.agent, model=args.model, effort=args.effort)
+        choice = launch_choice(config.load(), "orchestrator", agent=args.agent, model=args.model, effort=args.effort)
     except ValueError as exc:
         parser.error(str(exc))
     home = config.cos_home()

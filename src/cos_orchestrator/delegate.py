@@ -9,6 +9,7 @@ import subprocess
 import sys
 
 from . import config
+from .function_launch import launch_choice
 
 ROOT = Path(__file__).resolve().parents[2]
 STYLES = ("development", "review", "research")
@@ -79,8 +80,8 @@ def main(argv: list[str] | None = None, *, prog: str | None = None, agent: str |
         except (OSError, ValueError, KeyError, TypeError) as exc:
             parser.error(f"could not select task workspace: {exc}")
     try:
-        choice = config.resolve(config.load(), agent=args.agent, project_ids=project_ids,
-                                model=args.model, effort=args.effort)
+        choice = launch_choice(config.load(), "delegate", agent=args.agent, project_ids=project_ids,
+                               model=args.model, effort=args.effort)
     except ValueError as exc:
         parser.error(str(exc))
     if args.workspace:
