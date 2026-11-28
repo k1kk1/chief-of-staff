@@ -476,6 +476,28 @@ pre.mini { background: var(--rail); color: #edf3f7; padding: 10px 12px; border-r
   .pipe li:nth-child(3n)::after { display: none; }
   .routes3 { grid-template-columns: 1fr; }
 }
+.flowmap { display: grid; gap: 0; margin-top: 4px; }
+.lane-box { border-radius: 8px; padding: 12px 18px 6px; }
+.lane-box.mem { background: var(--accent-soft); }
+.lane-box.win { background: var(--blue-soft); }
+.lane-tag { font-size: 13px; color: var(--muted); }
+.lane-tag b { display: inline-block; color: #fff; background: var(--accent); border-radius: 3px; padding: 0 8px; margin-right: 10px; font-size: 12px; }
+.lane-box.win .lane-tag b { background: var(--blue); }
+.lane-box .pipe { margin: 8px 0 6px; }
+.lane-box.mem .pipe li svg { background: var(--paper); stroke: var(--accent); }
+.lane-box.mem .pipe li.end svg { background: var(--accent); stroke: #fff; }
+.lane-box.win .pipe li svg { background: var(--paper); }
+.lane-box.win .pipe li.end svg { background: var(--blue); stroke: #fff; }
+.lane-box .pipe b { font-size: 14px; }
+.link-row { display: flex; justify-content: center; gap: 40px; padding: 8px 0; font-size: 13px; font-weight: 700; }
+.link-row span:first-child { color: var(--accent); }
+.link-row span:last-child { color: var(--blue); }
+@media (max-width: 760px) {
+  .lane-box .pipe { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lane-box .pipe li:nth-child(2n)::after { display: none; }
+  .lane-box .pipe li:nth-child(3n)::after { display: block; }
+  .link-row { gap: 14px; font-size: 12px; }
+}
 
   </style>
 </head>
@@ -504,20 +526,27 @@ pre.mini { background: var(--rail); color: #edf3f7; padding: 10px 12px; border-r
     <!-- === feature.list === -->
     <section class="section" id="feature.list" aria-labelledby="ui.features-title">
       <div class="section-heading"><span class="section-number">01</span><h2 id="ui.features-title">自動で学んで渡す仕組みと 頼むための窓口</h2></div>
-      <p class="map-title"><b>中核：記憶する</b>COS Memory</p>
-      <ol class="route four" aria-label="記憶する流れ">
-        <li><strong>会話を自動で取込</strong></li>
-        <li><strong>毎朝7時に学習</strong></li>
-        <li><strong>知識DBに保存</strong></li>
-        <li><strong>次のセッションへ</strong></li>
-      </ol>
-      <p class="map-title"><b>窓口：頼む</b>オーケストレーター</p>
-      <ol class="route four" aria-label="作業を進める流れ">
-        <li><strong>あなたが依頼</strong></li>
-        <li><strong>担当へ委任</strong></li>
-        <li><strong>結果を照合</strong></li>
-        <li><strong>報告</strong></li>
-      </ol>
+      <div class="flowmap" role="img" aria-label="記憶する流れと頼む流れ 会話は記憶へ 知識は次の作業へ">
+        <div class="lane-box mem">
+          <p class="lane-tag"><b>中核</b>記憶する　COS Memory</p>
+          <ol class="pipe four">
+            <li><svg><use href="#i-file"/></svg><b>会話を取込</b></li>
+            <li><svg><use href="#i-model"/></svg><b>毎朝7時に学習</b></li>
+            <li><svg><use href="#i-db"/></svg><b>知識DB</b></li>
+            <li class="end"><svg><use href="#i-send"/></svg><b>次のセッションへ</b></li>
+          </ol>
+        </div>
+        <div class="link-row"><span>↑ あなたとの会話も記録</span><span>↓ 知識を作業に配布</span></div>
+        <div class="lane-box win">
+          <p class="lane-tag"><b>窓口</b>頼む　オーケストレーター</p>
+          <ol class="pipe four">
+            <li><svg><use href="#i-user"/></svg><b>あなたが依頼</b></li>
+            <li><svg><use href="#i-play"/></svg><b>担当へ委任</b></li>
+            <li><svg><use href="#i-match"/></svg><b>結果を照合</b></li>
+            <li class="end"><svg><use href="#i-doc"/></svg><b>報告</b></li>
+          </ol>
+        </div>
+      </div>
       <div class="features">
         <article data-detail="detail.collect" class="feature mem"><svg class="ci" aria-hidden="true"><use href="#i-file"/></svg><h3>会話の自動収集</h3><p>続きだけ自動で取込</p><span class="auto-chip">依頼不要 自動で実行</span><button type="button" class="more-btn" aria-haspopup="dialog">仕組み →</button></article>
         <article data-detail="detail.learn" class="feature mem"><svg class="ci" aria-hidden="true"><use href="#i-model"/></svg><h3>知識の自動学習</h3><p>大事な判断だけを知識に</p><span class="auto-chip">依頼不要 毎朝7時</span><button type="button" class="more-btn" aria-haspopup="dialog">仕組み →</button></article>
