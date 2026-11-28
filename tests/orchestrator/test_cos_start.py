@@ -51,6 +51,8 @@ class Base(unittest.TestCase):
 
     def run_cos(self, argv=(), *, restart=False, adapter=None, sync=None, clock=lambda: NOW, **kw):
         adapter = adapter or FakeAdapter()
+        kw.setdefault("sessions", lambda: {})
+        kw.setdefault("orca_folder", lambda path: None)
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = start.main(list(argv), restart=restart, sync=sync, env=self.env, clock=clock,
@@ -130,7 +132,8 @@ class StartTest(Base):
         self.assertIn("COS Orchestrator として起動した", prompt)
         record = state.last(self.home)
         self.assertEqual((record["result"], record["session"], record["host"]), (state.STARTED, "s1", "orca"))
-        self.assertEqual(adapter.renamed, ["COS Orchestrator | pi"])
+        self.assertEqual(adapter.renamed, ["COS Orchestrator | 全体"])
+        self.assertIn("登録済みプロジェクト: なし", prompt)
 
     def test_no_history_omits_line_and_no_pending_says_none(self):
         code, out, _, adapter = self.run_cos()
@@ -203,6 +206,48 @@ class StartTest(Base):
         self.assertEqual(adapter.started, [])
         self.assertFalse((self.home / "state").exists())
         self.assertIn("argv", out)
+
+
+class ProjectStartTest(Base):
+    def register(self):
+        (self.home / "projects").mkdir()
+        (self.home / "projects" / "alpha.md").write_text(f"# Alpha\n- ルート: {self.root / 'alpha'}\n",
+                                                        encoding="utf-8")
+
+    def test_project_start_names_the_tab_and_runs_in_its_workspace(self):
+        self.register()
+        folders = []
+        code, _, err, adapter = self.run_cos(["--project", "alpha"], orca_folder=folders.append)
+        self.assertEqual(code, 0, err)
+        request = adapter.started[0]
+        workdir = self.home / "projects" / "alpha"
+        self.assertEqual((request.worktree, request.cwd, folders), (f"path:{workdir}", workdir, [workdir]))
+        self.assertIn("担当範囲:", request.prompt)
+        self.assertIn("⚠ 担当範囲の外の作業です", request.prompt)
+        self.assertIn(str(Path(self.env["COS_MEMORY_HOME"]) / "conversation" / "projects" / "alpha" / "index.md"),
+                      request.prompt)
+        self.assertEqual(adapter.renamed, ["COS Orchestrator | alpha"])
+
+    def test_open_tab_is_reused_before_sync_and_record(self):
+        self.register()
+        sync = mock.Mock(return_value=0)
+        code, _, err, adapter = self.run_cos(["--project", "alpha"], restart=True, sync=sync,
+                                             sessions=lambda: {"COS Orchestrator | alpha": {"orcaSessionId": "s"}})
+        self.assertEqual((code, adapter.started), (0, []))
+        sync.assert_not_called()
+        self.assertIsNone(state.last(self.home))
+        self.assertIn("already open", err)
+
+    def test_unlisted_tabs_stop_unless_new(self):
+        code, _, _, adapter = self.run_cos(sessions=lambda: None)
+        self.assertEqual((code, adapter.started), (1, []))
+        code, _, _, adapter = self.run_cos(["--new"], sessions=lambda: None)
+        self.assertEqual((code, len(adapter.started)), (0, 1))
+
+    def test_unregistered_project_is_a_usage_error(self):
+        with self.assertRaises(SystemExit) as caught, contextlib.redirect_stderr(io.StringIO()):
+            self.run_cos(["--project", "nowhere"])
+        self.assertEqual(caught.exception.code, 2)
 
 
 class RestartTest(Base):

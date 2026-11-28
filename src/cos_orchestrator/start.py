@@ -1,6 +1,7 @@
-"""Start the orchestrator with the conversation-tree entry in its first prompt.
+"""Start the global orchestrator, or one per registered project, with its entry in the first prompt.
 
-The entry is passed as launch text, so it does not depend on an agent's hooks or rule loading.
+The entry (conversation tree, scope or project overview) is passed as launch text, so it does not depend on
+an agent's hooks or rule loading. A tab with the same title that is already open is reused, never doubled.
 """
 from __future__ import annotations
 
@@ -17,11 +18,13 @@ from typing import Mapping
 from cos_command.hosts import KNOWN, HostError, LaunchFailed, LaunchRequest, Receipt
 from cos_command.hosts.orca import OrcaAdapter
 
-from . import config
+from . import config, projects
 from .function_launch import launch_choice
 from .delegate import launch_outcome, session_id
 
-TITLE = "COS Orchestrator | {agent}"
+TITLE = "COS Orchestrator | {agent}"  # cos start (cos_command) still names the tab after the agent
+GLOBAL_TITLE = "COS Orchestrator | 全体"
+PROJECT_TITLE = "COS Orchestrator | {project}"
 UNKNOWN = "確認不能"
 MAX_INDEX_CHARS = 16000
 _STATE_KEYS = ("会話", "件数", "最新 view", "未要約")
@@ -76,29 +79,107 @@ def rename_tab(reply, title: str, orca: str = "orca") -> None:
         raise ValueError(str(exc)) from exc
 
 
+def sessions(orca: str = "orca") -> dict[str, dict] | None:
+    """Open Orca agents by tab title; None when Orca cannot be asked."""
+    try:
+        reply = json.loads(subprocess.run([orca, "agent", "list", "--json"], text=True, capture_output=True,
+                                          check=True).stdout)
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        return None
+    agents = (reply.get("result") or {}).get("agents") if isinstance(reply, dict) else None
+    if not isinstance(agents, list):
+        return None
+    return {agent["title"]: agent for agent in agents if isinstance(agent, dict) and agent.get("title")}
+
+
+def ensure_orca_folder(directory: Path, orca: str = "orca") -> None:
+    """Register the project workspace as an Orca folder workspace once, so the agent starts there."""
+    target = directory.resolve()
+    try:
+        reply = json.loads(subprocess.run([orca, "worktree", "list", "--json"], text=True, capture_output=True,
+                                          check=True).stdout)
+        listed = (reply.get("result") or {}).get("worktrees") or []
+        if any(Path(item.get("path", "")).resolve() == target for item in listed if isinstance(item, dict)):
+            return
+        subprocess.run([orca, "repo", "add", "--path", str(target), "--kind", "folder", "--json"],
+                       text=True, capture_output=True, check=True)
+    except (OSError, ValueError, AttributeError, subprocess.CalledProcessError) as exc:
+        raise ValueError(f"could not register {target} as an Orca folder workspace: {exc}") from None
+
+
+def project_title(slug: str) -> str:
+    return PROJECT_TITLE.format(project=slug)
+
+
+def target(home: Path, project: projects.Project | None, open_sessions: dict[str, dict] | None,
+           env: Mapping[str, str] | None = None) -> tuple[str, Path, str]:
+    """Tab title, working directory and first prompt for the global or a project orchestrator."""
+    if project:
+        prompt = projects.scope_prompt(home, project, env) + "\n\n" + entry_prompt(projects.tree_index(project, env))
+        return project_title(project.slug), projects.workspace_dir(home, project.slug), prompt
+    return GLOBAL_TITLE, home, (entry_prompt(index_path(env)) + "\n\n"
+                                + projects.overview(home, open_sessions, project_title, env=env))
+
+
+def already_open(title: str, open_sessions: dict[str, dict] | None, prog: str = "start") -> int | None:
+    """Exit code when the launch must not happen (open tab, or Orca cannot tell); None to go on."""
+    if open_sessions is None:
+        print(f"{prog}: could not list Orca agents, so an open {title!r} cannot be ruled out; nothing was "
+              "started. Check Orca, then retry or pass --new", file=sys.stderr)
+        return 1
+    if title in open_sessions:
+        found = open_sessions[title]
+        print(f"{prog}: {title!r} is already open (orca_session_id:{found.get('orcaSessionId')}, "
+              f"{found.get('workspace') or found.get('worktreeId')}, {found.get('state')}); "
+              "use that tab. Nothing was started", file=sys.stderr)
+        return 0
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="cos_orchestrator start",
-                                     description="Start the orchestrator in ~/.cos with the conversation-tree entry")
+                                     description="Start the global orchestrator in ~/.cos, or a project one in "
+                                                 "~/.cos/projects/<slug>/ with --project")
+    parser.add_argument("--project", help="registered project slug (~/.cos/projects/<slug>.md)")
     parser.add_argument("--agent", help="agent ID (default: config [default])")
     parser.add_argument("--model", help="override the configured model")
     parser.add_argument("--effort", help="override the configured effort")
-    parser.add_argument("--worktree", help="Orca workspace selector (default: path:$COS_HOME)")
+    parser.add_argument("--worktree", help="Orca workspace selector (default: path:<working directory>)")
+    parser.add_argument("--new", action="store_true",
+                        help="start even if a session with the same tab title is open or cannot be checked")
     parser.add_argument("--print", action="store_true", help="print the launch command; do not start")
     args = parser.parse_args(argv)
 
+    home = config.cos_home()
+    project = None
     try:
-        choice = launch_choice(config.load(), "orchestrator", agent=args.agent, model=args.model, effort=args.effort)
+        if args.project:
+            project = projects.load(home, args.project)
+        choice = launch_choice(config.load(), "orchestrator", agent=args.agent, model=args.model,
+                               effort=args.effort, project_ids=[args.project] if args.project else [])
     except ValueError as exc:
         parser.error(str(exc))
-    home = config.cos_home()
-    title = TITLE.format(agent=choice["agent"])
-    request = LaunchRequest(agent=choice["agent"], prompt=entry_prompt(index_path()),
-                            options=tuple(config.launch_options(choice)[2:]),
-                            worktree=args.worktree or f"path:{home}", cwd=home if home.is_dir() else None)
+    open_sessions = sessions()
+    title, workdir, prompt = target(home, project, open_sessions)
     adapter = OrcaAdapter()
     if args.print:
-        print(json.dumps({"title": title, "argv": adapter.launch_argv(request)}, ensure_ascii=False, indent=2))
+        request = LaunchRequest(agent=choice["agent"], prompt=prompt, options=tuple(config.launch_options(choice)[2:]),
+                                worktree=args.worktree or f"path:{workdir}", cwd=None)
+        print(json.dumps({"title": title, "workdir": str(workdir), "argv": adapter.launch_argv(request)},
+                         ensure_ascii=False, indent=2))
         return 0
+    if not args.new and (code := already_open(title, open_sessions)) is not None:
+        return code
+    if project:
+        try:
+            projects.prepare_workspace(home, project)
+            if not args.worktree:
+                ensure_orca_folder(workdir)
+        except (OSError, ValueError) as exc:
+            print(f"start: {exc}; nothing was started", file=sys.stderr)
+            return 1
+    request = LaunchRequest(agent=choice["agent"], prompt=prompt, options=tuple(config.launch_options(choice)[2:]),
+                            worktree=args.worktree or f"path:{workdir}", cwd=workdir if workdir.is_dir() else None)
     try:
         receipt = adapter.start(request)
     except LaunchFailed as exc:

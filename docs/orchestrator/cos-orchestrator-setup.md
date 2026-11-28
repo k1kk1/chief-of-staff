@@ -32,10 +32,15 @@
 
 ## 起動：start と会話木の入口
 
-1. 原本リポジトリのルートで `PYTHONPATH=src python3 -m cos_orchestrator start` を実行
-2. 設定のエージェントが `~/.cos` を作業場所として起動し タブ名が `COS Orchestrator | <エージェントID>` になる
+1. 原本リポジトリのルートで `PYTHONPATH=src python3 -m cos_orchestrator start` を実行（`cos start` も同じ）
+2. 設定のエージェントが `~/.cos` を作業場所として全体用で起動し タブ名が `COS Orchestrator | 全体` になる
 3. 起動後に Orca で表示名を確認
 4. オーケストレーターは `~/.cos/AGENTS.md` と対象プロジェクトの登録を読み 依頼を整理
+
+- 全体用の担当：制限なし（登録・振り分け・全体の状況・直接の作業）
+- 全体用の最初の指示：会話木の入口に加え 登録済みプロジェクトごとの状況（プロジェクト用セッションの有無・未照合の委任・Orca の自動実行の最新・台帳 `.aidd/README.md` のキューと次の一手）  取れない項目は「確認不能」
+- 同じタブ名のセッションが開いている場合：新しく起動せず そのセッション ID を表示（Orca でそのタブを使う）
+- Orca の一覧が取れない場合：起動しない  重複を承知で起動するときだけ `--new`
 
 - 別のエージェントで起動：`start --agent <ID>`（`--model`・`--effort` も指定可）
 - 起動せずに渡す内容だけ確認：`start --print`
@@ -46,6 +51,30 @@
 - タブ名の変更に失敗した場合：再起動せずエラーを表示  会話木は `COS Orchestrator |` のタブだけを取り込むため 会話の前に手で名前を付ける
 - 会話木への記録：現在は Claude Code で起動した場合だけ（下の「関連する置き場所」）  既定の `pi` で起動した会話は記録されない
 - Orca の作業場所：`--worktree` の既定は `path:~/.cos` を展開したパス  Orca に別の名前で登録した場合は `--worktree` で指定
+
+## プロジェクト用：start --project
+
+1. `~/.cos/projects/<slug>.md` の登録を確認（`- ルート: <絶対パス>` が必要）
+2. 原本リポジトリのルートで `PYTHONPATH=src python3 -m cos_orchestrator start --project <slug>` を実行（`cos start --project <slug>` も同じ）
+3. 作業場所 `~/.cos/projects/<slug>/` が作られ タブ名が `COS Orchestrator | <slug>` になる
+
+- 作業場所：対象のルートではなく専用ディレクトリ  対象の開発用ルールとオーケストレーターのルールを混ぜない
+- 作業場所のルール：`AGENTS.md` を起動のたびに生成（共通ルール `~/.cos/AGENTS.md` と登録ファイルへのパス・担当範囲）  `CLAUDE.md` は `@AGENTS.md`  `.hermes.md` は `AGENTS.md` へのリンク  編集は共通ルールと登録ファイルで行う
+- Orca への登録：作業場所が Orca の作業場所に無ければ `orca repo add --kind folder` で一度だけ登録  `--worktree` を指定した場合は登録しない
+- 最初の指示：担当範囲（ルート・`git worktree list` の worktree・そのプロジェクトの Task Workspace）・範囲外の確認ルール・そのプロジェクトの会話木の入口
+- 会話木の入口：既定 `$COS_MEMORY_HOME/conversation/projects/<slug>/index.md`  登録ファイルの `- 会話木: <パス>` で上書き  無ければ「確認不能」
+- エージェントの決定順：`--agent` → `[projects.<slug>]` → 設定の既定
+- 範囲外の確認：範囲外への書き込み・委任・コマンド実行の前に確認のメッセージを出す  読むだけは確認しない  オーナーが「進めて」と返したら実行し 範囲外で作業したことを報告に1行残す
+- 同じタブ名のセッションが開いている場合：全体用と同じく新しく起動しない
+
+**確認のメッセージの例**
+
+```
+⚠ 担当範囲の外の作業です
+- このセッション：chief-of-staff（~/src/chief-of-staff）
+- 依頼の対象：~/src/f1-metrics
+このまま進めますか？ 全体用か f1-metrics 用のセッションに任せることもできます
+```
 
 **読込の入口（ルール）**
 
@@ -121,5 +150,5 @@
 | `~/.cos-memory/dashboard/` | ダッシュボードの配信データ |
 
 - ダッシュボード：tailnet の `/cos-memory` で配信
-- 会話木：Orca のタイトルが `COS Orchestrator |` で始まる認定済みセッションを自動取込  SessionStart の対応記録とタイトル確認が必要  タブ名は `start` が付ける  取込の対象は現在 Claude Code のセッションだけ（`src/cos_memory/conversation/claude_sessions.py`）で 他のエージェントで起動した会話は会話木に入らない
+- 会話木：Orca のタイトルが `COS Orchestrator |` で始まる認定済みセッションを自動取込（全体用 `COS Orchestrator | 全体`・プロジェクト用 `COS Orchestrator | <slug>`）  SessionStart の対応記録とタイトル確認が必要  タブ名は `start` が付ける  取込の対象は現在 Claude Code のセッションだけ（`src/cos_memory/conversation/claude_sessions.py`）で 他のエージェントで起動した会話は会話木に入らない
 - 会話木の詳細：`docs/memory/conversation-tree-detailed-design.md`

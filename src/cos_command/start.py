@@ -17,6 +17,7 @@ import time
 from typing import Callable, Mapping
 
 from cos_orchestrator import config as agent_config
+from cos_orchestrator import projects
 from cos_orchestrator import start as legacy
 from cos_orchestrator import task_workspace
 from cos_orchestrator.function_launch import launch_choice
@@ -77,24 +78,29 @@ def run_sync() -> int:
 def main(argv: list[str] | None = None, *, restart: bool = False,
          sync: Callable[[], int] | None = None, env: Mapping[str, str] | None = None,
          clock: Callable[[], datetime] | None = None, monotonic: Callable[[], float] = time.monotonic,
-         adapter_for: Callable[[str], object] = get_adapter) -> int:
+         adapter_for: Callable[[str], object] = get_adapter,
+         sessions: Callable[[], dict | None] = legacy.sessions,
+         orca_folder: Callable[[Path], None] = legacy.ensure_orca_folder) -> int:
     environ = os.environ if env is None else env
     clock = clock or (lambda: datetime.now(timezone.utc))
     parser = argparse.ArgumentParser(prog="cos restart" if restart else "cos start",
                                      description="Start the orchestrator with the previous launch and open delegations")
     parser.add_argument("--host", help="orca, herdr or here")
+    parser.add_argument("--project", help="registered project slug (~/.cos/projects/<slug>.md); omit for 全体")
     parser.add_argument("--agent", help="agent ID (default: config [default])")
     parser.add_argument("--model")
     parser.add_argument("--effort")
     parser.add_argument("--worktree", help="Orca workspace selector (default: path:$COS_HOME)")
+    parser.add_argument("--new", action="store_true", help="start even if the same Orca tab title is open")
     parser.add_argument("--print", action="store_true", help="print the launch; do not synchronize, record or start")
     args = parser.parse_args(argv)
 
     home = agent_config.cos_home(environ)
     try:  # configuration errors stop before any side effect
         host = host_config.resolve(host_config.load(home / "config.toml"), use="start", host=args.host)
+        project = projects.load(home, args.project) if args.project else None
         choice = launch_choice(agent_config.load(home / "config.toml"), "orchestrator", agent=args.agent,
-                               model=args.model, effort=args.effort)
+                               model=args.model, effort=args.effort, project_ids=[args.project] if args.project else [])
     except ValueError as exc:
         parser.error(str(exc))
 
@@ -102,6 +108,12 @@ def main(argv: list[str] | None = None, *, restart: bool = False,
     last_line = state.describe(previous, clock()) if previous else None
     if last_line:
         print(last_line)
+    open_sessions = sessions() if host == "orca" else None  # only Orca can list open tabs
+    title = legacy.project_title(project.slug) if project else legacy.GLOBAL_TITLE
+    if host == "orca" and not args.print and not args.new:
+        code = legacy.already_open(title, open_sessions, parser.prog)
+        if code is not None:
+            return code
 
     sync_result = None
     if restart and not args.print:
@@ -117,10 +129,18 @@ def main(argv: list[str] | None = None, *, restart: bool = False,
                   "Fix it and run restart again", file=sys.stderr)
             return code if isinstance(code, int) else 1
 
-    prompt = compose_prompt(legacy.entry_prompt(legacy.index_path(environ)), last_line, pending_delegations(environ))
-    title = legacy.TITLE.format(agent=choice["agent"])
+    _, workdir, base = legacy.target(home, project, open_sessions, environ)  # after sync: the fresh index
+    prompt = compose_prompt(base, last_line, pending_delegations(environ))
+    if project and not args.print:
+        try:
+            projects.prepare_workspace(home, project)
+            if host == "orca" and not args.worktree:
+                orca_folder(workdir)
+        except (OSError, ValueError) as exc:
+            print(f"start: {exc}; nothing was started", file=sys.stderr)
+            return 1
     request = LaunchRequest(agent=choice["agent"], prompt=prompt, options=tuple(agent_config.launch_options(choice)[2:]),
-                            worktree=args.worktree or f"path:{home}", cwd=home if home.is_dir() else None,
+                            worktree=args.worktree or f"path:{workdir}", cwd=workdir if workdir.is_dir() else None,
                             model=choice["model"], effort=choice["effort"])
     try:
         adapter = adapter_for(host)
