@@ -135,7 +135,7 @@ def _print_kv(label: str, fields: dict) -> None:
     print(f"{label}: " + " ".join(f"{k}={v}" for k, v in fields.items()))
 
 
-DISCOVER_FIELDS = ("found", "new", "resolved", "unresolved", "no_id", "reverted", "missing", "restored", "herdr")
+DISCOVER_FIELDS = ("found", "new", "resolved", "unresolved", "cwd_missing", "no_id", "reverted", "missing", "restored", "herdr")
 
 
 def _ingest_fields(report: IngestReport) -> dict:
@@ -220,6 +220,29 @@ def _ensure_key(paths: Paths) -> str:
     with os.fdopen(fd, "wb") as fh:
         fh.write(secrets.token_bytes(KEY_BYTES))
     return "created"
+
+
+# --- project registry ------------------------------------------------------------------------------------
+
+def cmd_project(args: argparse.Namespace) -> int:
+    from . import project_access
+    paths = resolve_paths()
+    _require_home(paths)
+    if args.project_command == "add":
+        project_access.add(paths.config, args.id, args.paths)
+        print(f"project add: id={args.id}")
+    elif args.project_command == "remove":
+        project_access.remove(paths.config, args.id)
+        print(f"project remove: id={args.id}")
+    elif args.project_command == "access":
+        project_access.set_access(paths.config, args.mode)
+        print(f"project access: mode={args.mode}")
+    else:
+        mode, projects = project_access.list_projects(paths.config)
+        print(f"access: {mode}")
+        for project_id, project_paths, scope in projects:
+            print(f"{project_id} scope={scope} paths={json.dumps(project_paths, ensure_ascii=False)}")
+    return EXIT_OK
 
 
 # --- discover・ingest・run・replay ---------------------------------------------------------------------------
@@ -1112,6 +1135,21 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("init", help="DB・設定の雛形・秘匿化の鍵（redact.key）を作成する")
     p.set_defaults(func=cmd_init)
+
+    project_parser = sub.add_parser("project", help="project 登録とログアクセス範囲を管理する")
+    project_actions = project_parser.add_subparsers(dest="project_command", required=True)
+    project_add = project_actions.add_parser("add")
+    project_add.add_argument("id")
+    project_add.add_argument("paths", nargs="+")
+    project_add.set_defaults(func=cmd_project)
+    project_list = project_actions.add_parser("list")
+    project_list.set_defaults(func=cmd_project)
+    project_remove = project_actions.add_parser("remove")
+    project_remove.add_argument("id")
+    project_remove.set_defaults(func=cmd_project)
+    project_access_parser = project_actions.add_parser("access")
+    project_access_parser.add_argument("mode", choices=("full", "registered"))
+    project_access_parser.set_defaults(func=cmd_project)
 
     p = sub.add_parser("discover", help="ログを発見し セッションと project を解決する（許可外は隔離）")
     p.set_defaults(func=cmd_discover)

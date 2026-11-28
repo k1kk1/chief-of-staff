@@ -1,0 +1,49 @@
+# AIDD-083：フォルダを登録し全会話の取込を選ぶ
+
+- Status：IN_REVIEW
+- Type：feature / 重さ：normal
+- Manager：Pi / Implementer：aidd_dev_mid / Reviewer：aidd_reviewer
+- 目的：コマンドで project のフォルダを追加・一覧・削除し、明示的なフルアクセスで未登録の会話も取り込む
+- 方針：`project add <id> <path...>` / `project list` / `project remove <id>` と `access full|registered`。既定は登録制。フルアクセス時は cwd の Git root または安定した最上位フォルダに基づき識別子を決め、既存 project と重複しない方法で永続的に分離する。特定できない場合の扱いは Manager に相談
+- 制約：秘匿化・project 分離・取消を維持。従量課金禁止・日次上限維持・既存データ消去禁止。本番DB変更前に控え。既存の AGENTS.md / CLAUDE.md の無断変更禁止
+- 所有範囲：`src/cos_memory/` と関連 `tests/memory/`・必要資料。ただし同時作業の `src/cos_memory/distribute.py` と `tests/memory/test_distribute.py`・078資料は除く。AGENTS.md・台帳・チケット・本番は Manager のみ
+- 受け入れ条件：
+  1. project add/list/remove とアクセス切替が設定に反映され、既定登録制・フルアクセスで未登録 project を分離し取込する単体/Mockテストが成功、`./check.sh` 成功
+  2. 本番でフルアクセス有効化後に隔離ログを取り込み直し、log_sources の quarantined（unresolved_project）が0件（件数記録）
+  3. AGENTS.md の許可範囲を更新、commit・push・git status クリーン
+- 承認：2026-11-28 オーナーが全 project の会話 digest をサブスクリプション内で学習へ渡すこと・本番切替・取込と push を指示
+
+## 段階
+
+- [x] 計画
+- [x] 実装
+- [x] テスト
+- [ ] レビュー
+- [ ] バージョン更新
+- [ ] 統合確認
+- [ ] 届ける
+- [ ] 動作確認
+
+## 作業・検証の結果
+
+project add/list/remove・access切替・フルアクセス時の安定IDと再発見を実装。対象94件成功。cwd欠落ログは隔離継続。独立レビュー待ち。
+
+## 延期した確認
+
+なし
+
+## 独立レビューと修正の履歴
+
+| 指摘ID | 重要度 | 根拠・再現 | 対応 | 再レビューの結果 | 同じ原因の修正回数 |
+|---|---|---|---|---|---|
+
+## 状態の履歴
+
+| 日時 | 遷移 | 担当 | 根拠 |
+|---|---|---|---|
+| 2026-11-28 | READY → IN_PROGRESS | Manager | オーナー指示で着手 |
+| 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 対象94件成功 |
+
+## 完了判定
+
+未完了

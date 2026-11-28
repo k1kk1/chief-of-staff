@@ -194,6 +194,7 @@ class DiscoverReport:
     new: int = 0
     resolved: int = 0
     unresolved: int = 0       # この回に解決できなかった（隔離中）ソース
+    cwd_missing: int = 0      # cwd が無く project を推測できなかったソース
     no_id: int = 0
     reverted: int = 0         # 設定から project を外したため unresolved_project へ戻したソース
     missing: int = 0
@@ -283,6 +284,24 @@ def discover(
     # ---- B. 書き込み（短いトランザクション）----
     with write_transaction(conn):
         sync_projects(conn, cfg, now)
+        if cfg.access == "full":
+            dynamic = {r.project_id: r.cwd for r in results if r.outcome == "resolved" and r.project_id
+                       and not any(p.id == r.project_id for p in cfg.projects)}
+            for project_id, cwd in dynamic.items():
+                root = cfg.resolve_project(cwd)[0].paths[0]
+                prior = conn.execute("SELECT paths_json FROM projects WHERE project_id=?", (project_id,)).fetchone()
+                if prior is not None and json.loads(prior["paths_json"]) != [root]:
+                    report.errors += 1
+                    for result in results:
+                        if result.project_id == project_id:
+                            result.outcome = "unresolved"
+                            result.project_id = None
+                            result.session_id = None
+                    continue
+                conn.execute(
+                    "INSERT INTO projects (project_id, paths_json, scope, created_at) VALUES (?, ?, 'project', ?)"
+                    " ON CONFLICT(project_id) DO UPDATE SET paths_json=excluded.paths_json",
+                    (project_id, json.dumps([root]), now))
         for session_id, project_id in reassign.items():   # 同じ cwd を許可する別 id へ付け替え（m-2）
             conn.execute("UPDATE sessions SET project_id = ? WHERE session_id = ?", (project_id, session_id))
         for source_id, kind, path in new_sources:
@@ -364,6 +383,8 @@ def apply_results(
                     report.no_id += 1
                 else:
                     report.unresolved += 1
+                    if r.cwd_kinds == 0 and report:
+                        report.cwd_missing += 1
                     if r.source_id in reverted_ids:
                         report.reverted += 1
 

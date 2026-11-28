@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import stat
+import subprocess
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -102,6 +103,7 @@ class Config:
     timezone: str
     nice: int
     projects: tuple[ProjectDef, ...]
+    access: str
     sources: tuple[SourceDef, ...]
     ingest: IngestDef
     herdr: HerdrDef
@@ -122,7 +124,8 @@ class Config:
 
     def projects_hash(self) -> str:
         """projects の指紋（§7.1 の再評価に使う meta.projects_hash）。"""
-        data = [[p.id, sorted(p.paths), p.scope] for p in sorted(self.projects, key=lambda x: x.id)]
+        data = {"projects": [[p.id, sorted(p.paths), p.scope] for p in sorted(self.projects, key=lambda x: x.id)],
+                "access": self.access}
         return sha256_hex(json.dumps(data, ensure_ascii=False, separators=(",", ":")))[:32]
 
     def resolve_project(self, cwd: object) -> tuple[ProjectDef, str] | None:
@@ -139,7 +142,17 @@ class Config:
                 if path_within(norm, root) and (best is None or len(root) > best[0]):
                     best = (len(root), project)
         if best is None:
-            return None
+            if self.access != "full":
+                return None
+            root = _full_project_root(norm)
+            pid = "project-" + sha256_hex(root)[:16]
+            conflict = next((p for p in self.projects if p.id == pid and root not in p.paths), None)
+            if conflict:
+                raise ConfigError(f"フルアクセス project ID が既存登録と衝突: {pid}")
+            if any(root in p.paths for p in self.projects):
+                registered = next(p for p in self.projects if root in p.paths)
+                return registered, norm
+            return ProjectDef(pid, (root,), "project"), norm
         return best[1], norm
 
 
@@ -232,6 +245,19 @@ def _str(table: dict, key: str, default: str, where: str) -> str:
     return value
 
 
+def _full_project_root(cwd: str) -> str:
+    """Identify an unregistered full-access project by Git root, or by cwd when Git is unavailable."""
+    resolved = str(Path(cwd).resolve())
+    try:
+        result = subprocess.run(["git", "-C", resolved, "rev-parse", "--show-toplevel"],
+                                capture_output=True, text=True, timeout=3, check=False)
+        if result.returncode == 0 and result.stdout.strip():
+            return str(Path(result.stdout.strip()).resolve())
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return resolved
+
+
 def parse_config(data: dict, *, require_projects: bool = True) -> Config:
     """tomllib で読んだ辞書を検証して Config にする。"""
     general = _table(data, "general")
@@ -243,6 +269,10 @@ def parse_config(data: dict, *, require_projects: bool = True) -> Config:
     if isinstance(nice, bool) or not isinstance(nice, int) or not 0 <= nice <= 19:
         raise ConfigError(f"general.nice は 0..19 の整数でなければならない: {nice!r}")
     projects = _parse_projects(data, require_projects)
+    access_table = _table(data, "access")
+    access = access_table.get("mode", "registered")
+    if access not in ("registered", "full"):
+        raise ConfigError("access.mode は 'registered' / 'full' のいずれか")
     sources = _parse_sources(data)
     ingest = _parse_ingest(data)
 
@@ -253,7 +283,7 @@ def parse_config(data: dict, *, require_projects: bool = True) -> Config:
     )
     review = _parse_review(data)
     conversation = _parse_conversation(data)
-    return Config(timezone=timezone, nice=nice, projects=projects, sources=sources, ingest=ingest,
+    return Config(timezone=timezone, nice=nice, projects=projects, access=access, sources=sources, ingest=ingest,
                   herdr=herdr, review=review, conversation=conversation)
 
 

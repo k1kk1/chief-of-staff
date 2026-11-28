@@ -1,6 +1,6 @@
 # AIDD-078：学習した手順をスキルとして公開・配布する
 
-- Status：WAITING_DIRECTOR
+- Status：IN_PROGRESS
 - Type：feature / 重さ：normal
 - Manager：Pi / Implementer：aidd_dev_mid / Reviewer：aidd_reviewer
 - 仕様：`docs/memory/requirements-v1.3.md` FR-23〜26・FR-30、既存の知識・スキル設計と実装
@@ -43,6 +43,7 @@ project scope の skill_new・skill_patch と検証・自動公開、履歴・ro
 - 質問：既存の `CONTEXT.md` 2,000字上限を16,000字に引き上げ、既存の公開知識とスキルを配布してよいか。
 - 背景：本番には project の公開知識69件・本文計6,063字があり、既存2,000字上限では初回 projection 生成が失敗する。設定変更前から超過しており現在配布済み projection はない。全件保持方針と上限維持は両立しない。
 - 提案：上限を16,000字へ引き上げる。将来も超過した場合の別形式化は実運用のフィードバックで検討する。
+- 回答：2026-11-28 オーナーが16,000字への引上げを承認。FR-32 の短い常時注入から離れる点を既知の問題とし、上限に近づいたら見出し化へ切り替える条件を記録。skill 公開は明朝の定期実行で確認してよい。
 
 ## 状態の履歴
 
@@ -52,6 +53,7 @@ project scope の skill_new・skill_patch と検証・自動公開、履歴・ro
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 対象101件成功 |
 | 2026-11-28 | IN_REVIEW → IN_PROGRESS | Manager | R1 の修正を依頼 |
 | 2026-11-28 | IN_PROGRESS → WAITING_DIRECTOR | Manager | 実本番の公開知識が既存配布上限を超過 |
+| 2026-11-28 | WAITING_DIRECTOR → IN_PROGRESS | Manager | オーナーが16,000字への引上げを承認 |
 
 ## 完了判定
 

@@ -2,9 +2,10 @@
 
 import json
 import unittest
+from unittest import mock
 
 import helpers
-from cos_memory import util
+from cos_memory import util, project_access
 from helpers import PROJECT_A, PROJECT_B, synth
 
 OTHER = "/home/user/other"
@@ -112,6 +113,19 @@ class UnresolvedProjectTest(helpers.CompanionCase):
     def stage_other_codex(self):
         return self.stage_codex("codex_basic.jsonl", replace={PROJECT_A: OTHER})
 
+    def test_full_access_rescans_quarantine_and_imports_with_stable_project(self):
+        self.init()
+        self.stage_other_codex()
+        self.ok("discover")
+        project_access.set_access(self.home / "config.toml", "full")
+        with mock.patch("cos_memory.config.subprocess.run", return_value=mock.Mock(returncode=0, stdout="/stable/repo\n")):
+            out = self.ok("discover")
+        self.assertIn("resolved=1", out)
+        self.assertIn("隔離中のソース（unresolved_project）: 0", self.ok("status"))
+        project_id = self.scalar("SELECT project_id FROM sessions")
+        self.assertEqual(project_id, "project-" + util.sha256_hex("/stable/repo")[:16])
+        self.assertEqual(json.loads(self.scalar("SELECT paths_json FROM projects WHERE project_id=?", project_id)), ["/stable/repo"])
+
     def test_source_outside_every_allowed_project_is_quarantined_and_not_ingested(self):
         self.init()
         path = self.stage_other_codex()
@@ -175,7 +189,8 @@ class UnresolvedProjectTest(helpers.CompanionCase):
         for row in log.rows:
             row.pop("cwd")
         self.stage_claude(log.bytes())
-        self.ok("discover")
+        out = self.ok("discover")
+        self.assertIn("cwd_missing=1", out)
         self.assertEqual(self.q("SELECT reason FROM quarantine")[0]["reason"], "unresolved_project")
         meta = json.loads(self.q("SELECT safe_meta FROM quarantine")[0]["safe_meta"])
         self.assertEqual(meta["cwd_kinds"], 0)
