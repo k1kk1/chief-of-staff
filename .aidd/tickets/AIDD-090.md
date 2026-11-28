@@ -1,6 +1,6 @@
 # AIDD-090：cos から設定し知識付きで作業を始める
 
-- Status：READY / Type：feature / 重さ：normal
+- Status：IN_PROGRESS / Type：feature / 重さ：normal
 - 依存：AIDD-085・086
 - 仕様：`docs/orchestrator/cos-command-detailed-design.md` §2・8（順6）
 - 所有範囲：`src/cos_command/dispatcher.py`、setup adapter、関連テスト
@@ -13,7 +13,7 @@
 
 ## 段階
 
-- [ ] 計画
+- [x] 計画
 - [ ] 実装
 - [ ] テスト
 - [ ] レビュー
@@ -35,6 +35,7 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-28 | BACKLOG → READY | Manager | 設計を受け実装順6として起票 |
+| 2026-11-28 | READY → IN_PROGRESS | Manager | 実装担当へ委任 |
 
 ## 完了判定
 

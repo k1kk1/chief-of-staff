@@ -1,10 +1,10 @@
 # AIDD-083：フォルダを登録し全会話の取込を選ぶ
 
-- Status：WAITING_DIRECTOR
+- Status：READY
 - Type：feature / 重さ：normal
 - Manager：Pi / Implementer：aidd_dev_mid / Reviewer：aidd_reviewer
 - 目的：コマンドで project のフォルダを追加・一覧・削除し、明示的なフルアクセスで未登録の会話も取り込む
-- 方針：`project add <id> <path...>` / `project list` / `project remove <id>` と `access full|registered`。既定は登録制。フルアクセス時は cwd の Git root または安定した最上位フォルダに基づき識別子を決め、既存 project と重複しない方法で永続的に分離する。特定できない場合の扱いは Manager に相談
+- 方針：`project add <id> <path...>` / `project list` / `project remove <id>` と `access full|registered`。既定は登録制。フルアクセス時は cwd の Git root または安定した最上位フォルダに基づき識別子を決め、既存 project と重複しない方法で永続的に分離する。root 不明は正規化 cwd ごと、cwd 不明はログの安定 ID ごとに別 project とし、後から project add で登録 project に会話と知識をまとめ直せるようにする
 - 制約：秘匿化・project 分離・取消を維持。従量課金禁止・日次上限維持・既存データ消去禁止。本番DB変更前に控え。既存の AGENTS.md / CLAUDE.md の無断変更禁止
 - 所有範囲：`src/cos_memory/` と関連 `tests/memory/`・必要資料。ただし同時作業の `src/cos_memory/distribute.py` と `tests/memory/test_distribute.py`・078資料は除く。AGENTS.md・台帳・チケット・本番は Manager のみ
 - 受け入れ条件：
@@ -26,7 +26,7 @@
 
 ## 作業・検証の結果
 
-project add/list/remove・access切替・フルアクセス時の安定IDと再発見を実装。対象94件成功。cwd欠落ログは隔離継続。独立レビュー待ち。
+project add/list/remove・access切替・フルアクセス時の安定IDと再発見を実装。対象94件成功。cwd欠落ログは隔離継続。オーナー回答に従う識別と登録後の統合が未実装。統合を別チケットにする場合は理由を記録。
 
 ## 延期した確認
 
@@ -40,7 +40,7 @@ project add/list/remove・access切替・フルアクセス時の安定IDと再�
 
 ## 質問
 
-- 質問：フルアクセスで root を特定できない場合、cwd ごと、cwd がない場合はログ単位の別 project として取り込んでよいか。
+- 回答済み：root 不明は正規化 cwd ごと、cwd 不明はログの安定 ID ごとに別 project とする。後から登録 project に会話と知識をまとめ直せること。
 - 背景：Git root・既存登録・project marker がない場合、同じ project の親子なのか別 project なのか特定できない。隔離のままでは「すべての会話」に届かない。
 - 提案：cwd があれば正規化 cwd のハッシュ、なければログの安定IDを project ID にする。混同は避けるが、同じ project が複数に分かれる場合がある。
 
@@ -53,6 +53,7 @@ project add/list/remove・access切替・フルアクセス時の安定IDと再�
 | 2026-11-28 | IN_REVIEW → IN_PROGRESS | Manager | R1 修正依頼 |
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 非Git root 修正・対象99件成功 |
 | 2026-11-28 | IN_REVIEW → WAITING_DIRECTOR | Manager | root 不明ログの取込と project 分離の両立について判断待ち |
+| 2026-11-28 | WAITING_DIRECTOR → READY | Manager | オーナーが識別と後からの統合を決定 |
 
 ## 完了判定
 
