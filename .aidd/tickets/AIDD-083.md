@@ -1,6 +1,6 @@
 # AIDD-083：フォルダを登録し全会話の取込を選ぶ
 
-- Status：IN_REVIEW
+- Status：DONE
 - Type：feature / 重さ：normal
 - Manager：Pi / Implementer：aidd_dev_mid / Reviewer：aidd_reviewer
 - 目的：コマンドで project のフォルダを追加・一覧・削除し、明示的なフルアクセスで未登録の会話も取り込む
@@ -19,14 +19,14 @@
 - [x] 実装
 - [x] テスト
 - [x] レビュー
-- [ ] バージョン更新
-- [ ] 統合確認
-- [ ] 届ける
-- [ ] 動作確認
+- [x] バージョン更新
+- [x] 統合確認
+- [x] 届ける
+- [x] 動作確認
 
 ## 作業・検証の結果
 
-project add/list/remove・access切替・フルアクセス時の安定IDと再発見を実装。対象94件成功。オーナー回答に従う識別と登録後の統合を実装。担当報告では全868件成功（全件確認は Manager 担当のため以後は依頼しない）。独立レビュー MAJOR 1：部分統合で digest と知識・proposal の scope が不一致となる。移動 digest に対応する知識と proposal の scope を修正、対象4件成功（担当報告）。独立再レビュー重大指摘0件。共有知識を更新対象とする proposal は部分統合後に rejected となり得る既知の問題として残す（未テスト）。本番の隔離0件確認は未実施。
+project add/list/remove・access切替・フルアクセス時の安定IDと再発見を実装。対象94件成功。オーナー回答に従う識別と登録後の統合を実装。担当報告では全868件成功（全件確認は Manager 担当のため以後は依頼しない）。独立レビュー MAJOR 1：部分統合で digest と知識・proposal の scope が不一致となる。移動 digest に対応する知識と proposal の scope を修正、対象4件成功（担当報告）。独立再レビュー重大指摘0件。共有知識を更新対象とする proposal は部分統合後に rejected となり得る既知の問題として残す（未テスト）。全966件成功。DB backup `/Users/kikki/.cos-memory/backups/companion-20261128T122844Z.sqlite3`、設定控え `config-pre-aidd083-20261128T122854Z.toml` 後に full を有効化。discover 新規36・resolved57、ingest 182 sources・1290 events・errors0、unresolved_project の未解決0件。AGENTS.md の許可範囲は既に反映済み。
 
 ## 延期した確認
 
@@ -58,7 +58,8 @@ project add/list/remove・access切替・フルアクセス時の安定IDと再�
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 実装返却・独立レビュー待ち |
 | 2026-11-28 | IN_REVIEW → IN_PROGRESS | Manager | 部分統合時の scope 不一致を修正 |
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 部分統合修正返却・対象4件成功 |
+| 2026-11-28 | IN_REVIEW → DONE | Manager | 全966件・本番取込成功、未解決0件 |
 
 ## 完了判定
 
-未完了
+受入条件の範囲を確認。共有知識を更新する proposal の部分統合時の既知問題は台帳に記録。
