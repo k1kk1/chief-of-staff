@@ -8,6 +8,8 @@ from pathlib import Path
 import subprocess
 import sys
 
+from cos_command import functions as function_choice
+
 from . import config
 
 
@@ -27,6 +29,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--agent", help=f"default agent ID (default: {config.DEFAULT_AGENT})")
     parser.add_argument("--model", help="model for the default agent")
     parser.add_argument("--effort", help="reasoning effort for the default agent (needs a model)")
+    parser.add_argument("--common-agent", help="agent for every function that can run it ([functions.default])")
+    for name in function_choice.FUNCTIONS:
+        flag = name.replace("_", "-")
+        for key in ("agent", "model", "effort"):
+            parser.add_argument(f"--{flag}-{key}", dest=f"{name}_{key}", help=f"{key} for the {name} function")
     parser.add_argument("--config", type=Path, help="config path (default: $COS_HOME/config.toml)")
     parser.add_argument("--force", action="store_true", help="replace an existing config")
     parser.add_argument("--yes", action="store_true", help="do not ask; use flags and defaults")
@@ -54,12 +61,19 @@ def main(argv: list[str] | None = None) -> int:
         agents[agent] = {"model": args.model, **({"effort": args.effort} if args.effort else {})}
     elif args.effort:
         parser.error("--effort requires --model")
+    functions = {function_choice.COMMON: {"agent": args.common_agent}} if args.common_agent else {}
+    for name in function_choice.FUNCTIONS:
+        entry = {key: getattr(args, f"{name}_{key}") for key in ("agent", "model", "effort")
+                 if getattr(args, f"{name}_{key}")}
+        if entry:
+            functions[name] = entry
     try:
+        function_choice.validate(functions)
         config.resolve({"default": {"agent": agent}, "agents": agents, "projects": {}})
     except ValueError as exc:
         parser.error(str(exc))
     path.parent.mkdir(parents=True, exist_ok=True)
-    text = config.render(agent, agents, installed)
+    text = config.render(agent, agents, installed, functions)
     staged = path.with_name(f".{path.name}.{os.getpid()}")
     staged.write_text(text, encoding="utf-8")
     os.replace(staged, path)

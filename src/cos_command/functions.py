@@ -21,6 +21,8 @@ DEFAULT_AGENT = {"learn": "pi", "ct_summary": "apple-fm", "orchestrator": "pi", 
 # Built-in model per (function, agent); mirrors cos_memory.providers.DEFAULT_MODELS.
 DEFAULT_MODEL = {("learn", "pi"): "openai/gpt-6-luna", ("ct_summary", "apple-fm"): "fm/system"}
 _ENTRY_KEYS = frozenset({"agent", "model", "effort"})
+COMMON = "default"  # [functions.default]: explicit common agent for every function that can run it
+_ALL_AGENTS = _MEMORY_AGENTS | _ORCH_AGENTS
 
 
 @dataclass(frozen=True)
@@ -38,8 +40,14 @@ def validate(functions: dict | None) -> dict:
     if not isinstance(functions, dict):
         raise ValueError("[functions] must be a table")
     for name, entry in functions.items():
+        if name == COMMON:
+            if not isinstance(entry, dict) or set(entry) != {"agent"}:
+                raise ValueError("[functions.default] takes agent only")
+            if entry["agent"] not in _ALL_AGENTS:
+                raise ValueError(f"[functions.default] agent {entry['agent']!r} is not supported")
+            continue
         if name not in FUNCTIONS:
-            raise ValueError(f"[functions.{name}]: unknown function (expected {', '.join(FUNCTIONS)})")
+            raise ValueError(f"[functions.{name}]: unknown function (expected {', '.join(FUNCTIONS)}, {COMMON})")
         if not isinstance(entry, dict) or set(entry) - _ENTRY_KEYS:
             raise ValueError(f"[functions.{name}] takes agent, model and effort only")
         for key, value in entry.items():
@@ -56,8 +64,9 @@ def resolve(function: str, *, functions: dict | None = None, common_agent: str |
             override: dict | None = None) -> Choice:
     """Resolve agent/model/effort for one function.
 
-    Precedence (agent): override > [functions.<f>] > explicit common default > legacy Memory
-    [review] (learn only) > built-in. A common default the function cannot run is skipped.
+    Precedence (agent): override > [functions.<f>] > [functions.default] > `common_agent` argument
+    (legacy [default], passed by the caller) > legacy Memory [review] (learn only) > built-in.
+    A common agent the function cannot run is skipped.
     Model/effort come from the same layer that chose the agent; an entry that names only
     effort or model keeps the agent chosen by lower layers. `agents` ([agents.<id>] legacy
     tables) fill model/effort for orchestrator and delegate only.
@@ -68,11 +77,12 @@ def resolve(function: str, *, functions: dict | None = None, common_agent: str |
     entries = []  # (source, entry) highest first
     if override:
         entries.append(("override", dict(override)))
-    entry = validate(functions).get(function)
-    if entry:
-        entries.append(("functions", entry))
-    if common_agent is not None and common_agent in allowed:
-        entries.append(("default", {"agent": common_agent}))
+    functions = validate(functions)
+    if functions.get(function):
+        entries.append(("functions", functions[function]))
+    for common in (functions.get(COMMON, {}).get("agent"), common_agent):
+        if common is not None and common in allowed:
+            entries.append(("default", {"agent": common}))
     if function == "learn" and review:
         legacy = {k: review[k] for k in ("provider", "model", "effort") if review.get(k)}
         if "provider" in legacy:

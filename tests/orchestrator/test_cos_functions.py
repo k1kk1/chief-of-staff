@@ -70,5 +70,36 @@ class FunctionDefaultsTests(unittest.TestCase):
         self.assertEqual(override, {"model": "m"})
 
 
+class CommonFunctionsDefaultTests(unittest.TestCase):
+    def test_explicit_common_applies_to_all_functions_it_can_run(self):
+        f = {"default": {"agent": "claude"}}
+        self.assertEqual({n: fn.resolve(n, functions=f).agent for n in fn.FUNCTIONS},
+                         {n: "claude" for n in fn.FUNCTIONS})
+        self.assertEqual(fn.resolve("learn", functions=f).source, "default")
+        self.assertIsNone(fn.resolve("learn", functions=f).model)
+
+    def test_order_function_then_common_then_legacy_then_review_then_builtin(self):
+        f = {"default": {"agent": "codex"}, "delegate": {"agent": "claude"}}
+        self.assertEqual(fn.resolve("delegate", functions=f, common_agent="pi").agent, "claude")
+        self.assertEqual(fn.resolve("orchestrator", functions=f, common_agent="pi").agent, "codex")
+        self.assertEqual(fn.resolve("orchestrator", common_agent="pi", agents={}).agent, "pi")
+        self.assertEqual(fn.resolve("learn", functions=f, review={"provider": "pi"}).agent, "codex")
+        self.assertEqual(fn.resolve("learn", review={"provider": "claude"}).agent, "claude")
+
+    def test_common_agent_unsupported_by_function_falls_through(self):
+        f = {"default": {"agent": "hermes"}}
+        self.assertEqual(fn.resolve("learn", functions=f).agent, "pi")
+        self.assertEqual(fn.resolve("ct_summary", functions=f).agent, "apple-fm")
+        self.assertEqual(fn.resolve("delegate", functions=f).agent, "hermes")
+        f = {"default": {"agent": "apple-fm"}}
+        self.assertEqual(fn.resolve("delegate", functions=f, common_agent="codex").agent, "codex")
+
+    def test_common_default_validation(self):
+        for bad in ({"default": {"agent": "x"}}, {"default": {"model": "m"}},
+                    {"default": {"agent": "pi", "model": "m"}}, {"default": "pi"}):
+            with self.assertRaises(ValueError):
+                fn.validate(bad)
+
+
 if __name__ == "__main__":
     unittest.main()

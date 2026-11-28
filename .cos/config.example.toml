@@ -20,3 +20,18 @@ effort = "medium"
 # プロジェクトごとの委任先（ID は Task Workspace の project_ids）
 # [projects.<ID>]
 # agent = "<agent ID>"
+
+# 機能ごとの実行役（learn・ct_summary は pi/codex/claude/apple-fm、orchestrator・delegate は pi/codex/claude/hermes）
+# 優先順: 機能別指定 > [functions.default]（全機能の共通 agent） > [default]（orchestrator・delegate のみ） > 既定
+# [functions.default]
+# agent = "claude"  # その機能が実行できない agent は無視される（例: hermes は learn に使えない）
+# 既定: learn=pi/openai/gpt-6-luna ct_summary=apple-fm orchestrator・delegate=[default] の agent
+# [functions.learn]
+# agent = "pi"
+# model = "openai/gpt-6-luna"
+# [functions.ct_summary]
+# agent = "apple-fm"
+# [functions.orchestrator]
+# agent = "pi"
+# [functions.delegate]
+# agent = "pi"
