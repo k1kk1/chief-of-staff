@@ -11,9 +11,10 @@
 | `cos launch [-- args]` | Memory start | `--`以後の引数はcodexへ保持 |
 | `cos delegate/collect/verify` | orchestrator既存main | 引数列を保持 |
 | `cos ct ...` / `knowledge ...` / `learn` / `log ...` / `status` / 管理verb | Memory CLI | 対応する既存subparser契約に従う |
+| `cos knowledge reject <args...>` | Memory CLI `knowledge judge-reject <args...>` | aliasとして同じ既存処理へ引数をそのまま渡し、同じ終了コードを返す。旧 `judge-reject` verbも維持 |
 | `cos setup` | orchestrator setup + Memory init | 既存物を保護し、順序/部分失敗の再開仕様を設計・テスト |
 
-確認済みのMemory verbはread-only `python3 -m cos_memory --help`に列挙されたもの。briefの `reject` は現CLIでは `judge-reject` 名であり、aliasを設けるかは下記Open Questions。
+確認済みのMemory verbはread-only `python3 -m cos_memory --help`に列挙されたもの。briefで承認済みの `reject` は既存 `judge-reject` に別名として振り分け、旧verbも維持する。
 
 ## 3. Host/agent解決
 1. `--host` > project host > `[start] host` または `[delegate] host` > `[default] host`。既定orca。
@@ -69,7 +70,7 @@ orcaの現行`start.py`は `orca agent launch`とタブrenameを直接実行す�
 各チケットは実装者が所有ファイルを分離する。特に順3〜5の `hosts/*` 共有編集は同時に行わず、順序を守る。実機host確認は独立承認後の別作業で、本設計のMockテストで代替して実行しない。
 
 ## 9. 検証計画
-- 単体: dispatcher表、resolver優先順位、adapter入出力、state serialization、legacy entry。
+- 単体: dispatcher表、resolver優先順位、adapter入出力、state serialization、legacy entry。`knowledge reject` と `knowledge judge-reject` に同一の引数列を与え、同じ既存handlerが呼ばれ同じ終了コードになることを比較。
 - Mock E2E: `PATH`・`HOME`・`COS_HOME`・`COS_MEMORY_HOME`を一時dirへ向け、全host起動/read/nameをfake executable/APIで置換。
 - 外部境界: assertで実host CLI未起動、HTTP未送信、モデル未呼出、本番DBパス未参照、hook/launchd未変更を検証。
 - 計測: ct sync時間、モデル呼出有無、起動/read所要時間、件数と失敗数をfake clockまたはMockで記録。
@@ -84,13 +85,13 @@ orcaの現行`start.py`は `orca agent launch`とタブrenameを直接実行す�
 - Memory helpはinit/project/discover/ingest/run/triage/learn/skills/knowledge/ct/start/hook/backup/schedule/hint/status/judge-reject/replayを提示。
 - `cos_orchestrator.start`はOrca直接起動、会話木indexを最大16000文字でpromptに含め、成功後tab renameを試す。
 - `cos_orchestrator.config`はagent/model/effortを扱うがhost設定はない。
+- Memory CLIの既存verbは `knowledge judge-reject`。新入口の `knowledge reject` はこのhandlerへのaliasで、従来verbのCLI契約と終了状態を維持する。
 
 ## 12. Assumptions / Open Questions
 - ASSUMPTION: `cos_memory.cli.main(argv)`にargvを渡せる。異なる場合dispatcher adapterを既存契約に合わせて変更し、旧入口を維持する。
 
 未決定。事実として扱うな。
 - ct sync実測と毎回同期採否。採否が決まるまで通常startの同期挿入は保留。
-- `knowledge reject` を `judge-reject` aliasとして公開するか。
 - `cos setup` PATH配置先、DB initの条件と複合操作の再開契約。
 - herdr API/CLI、pi/hermes one-shot構文、SSH Claude引数、Orca worktree実体一致。
 - stateファイル形式、複数同時run排他、保持期間。
@@ -99,4 +100,5 @@ orcaの現行`start.py`は `orca agent launch`とタブrenameを直接実行す�
 - [ ] 7実装単位の依存が循環せず所有範囲が特定される（検証：チケット化時の依存グラフレビュー）
 - [ ] 全host外部作用がMockで検証可能で、本番接続なしに回帰できる（検証：Mock E2E）
 - [ ] 旧entrypoint・help記載verbとの互換差分が明示される（検証：単体/CLI help snapshot）
+- [ ] `knowledge reject` と `knowledge judge-reject` が引数・終了コード互換である（検証：handler呼出と戻り値を比較するMockテスト）
 - [ ] すべての未検証CLIを確定契約として扱っていない（検証：実装前read-only資料確認とレビュー）

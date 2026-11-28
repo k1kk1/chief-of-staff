@@ -32,6 +32,7 @@
 ## 6. Functional Requirements
 - WHEN `cos` を引数なしで実行 THE SYSTEM SHALL `cos start` と同じ起動要求を扱う。
 - WHEN `cos <既存コマンド>` を実行 THE SYSTEM SHALL 対応する既存mainへ引数を保って委譲する。
+- WHEN `cos knowledge reject <args...>` を実行 THE SYSTEM SHALL 既存の `judge-reject <args...>` と同じ処理へ委譲し、旧 `cos knowledge judge-reject <args...>` を引き続き受け付ける。
 - WHEN `cos restart` を実行 THE SYSTEM SHALL 会話木更新後に未照合委任一覧を含めて新セッションを起動する。
 - WHEN 起動要求がある THE SYSTEM SHALL コマンド指定 > プロジェクト設定 > 用途別既定 > 全体既定の順でhostを決定する。
 - WHEN startまたはdelegateを実行 THE SYSTEM SHALL 対応host adapter経由で起動する。
@@ -49,6 +50,7 @@
 
 ## 8. I/O・Data・API
 - CLI入口: `cos [command] [args...]`; `cos start [--agent --model --effort --host]`; `cos restart`; `cos launch [-- <codex args>]`。
+- `cos knowledge reject <args...>` は `cos knowledge judge-reject <args...>` のalias。引数列を変えず同じ既存処理へ渡し、終了コードも同じ値を返す。
 - Host IDs: `orca`, `herdr`, `here`, `background`; agent IDs: `pi`, `claude`, `codex`, `hermes`。
 - 設定: `[default] host`; `[start] host`; `[delegate] host`; project単位設定。設定ファイル・保存形式の細部は詳細設計で確定。
 - 実例: `cos start --host here`。
@@ -81,5 +83,6 @@
 - [ ] 全コマンドが単一入口から正しい既存mainへ振り分けられる（検証：引数を記録するMock）
 - [ ] host優先順位と用途別可否が一致する（検証：表駆動単体テスト）
 - [ ] 旧Python入口が維持される（検証：旧入口のMock回帰テスト）
+- [ ] `knowledge reject` aliasと旧 `knowledge judge-reject` が同じ引数・終了コードで既存処理を呼ぶ（検証：両形式のMock比較）
 - [ ] 承認なしに既存hook/launchd・本番DB・モデル・外部サービスを操作しない（検証：Mock E2Eと副作用監査）
 - Goal: `cos`共通入口とホスト選択。主要制約: 旧入口互換。Non-Goal: 旧入口削除・既存自動化再登録。
