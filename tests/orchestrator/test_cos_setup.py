@@ -86,6 +86,49 @@ class SetupTests(unittest.TestCase):
         init.assert_not_called()
         self.assertFalse(self.config.exists())
 
+    # COS-010: shared rules and the Memory side of project registration
+    def memory_projects(self):
+        from cos_orchestrator import projects
+        return projects.memory_projects()
+
+    def test_setup_places_shared_rules_and_keeps_existing_ones(self):
+        home = self.root / "cos"
+        home.mkdir()
+        (home / "CLAUDE.md").write_text("mine\n", encoding="utf-8")
+        code, _, _ = self.run_setup()
+        self.assertEqual(code, 0)
+        self.assertIn("COS オーケストレーター", (home / "AGENTS.md").read_text(encoding="utf-8"))
+        self.assertTrue((home / "skills" / "cos-setup" / "SKILL.md").is_file())
+        self.assertEqual(os.readlink(home / ".hermes.md"), "AGENTS.md")
+        self.assertEqual((home / "CLAUDE.md").read_text(encoding="utf-8"), "mine\n")
+
+    def test_register_adds_the_project_to_memory_once(self):
+        repo = self.root / "work" / "alpha"
+        repo.mkdir(parents=True)
+        with patch("pathlib.Path.cwd", return_value=repo):
+            code, out, _ = self.run_setup("--register")
+            self.assertEqual(code, 0, out)
+            self.assertTrue((self.root / "cos" / "projects" / "alpha.md").is_file())
+            self.assertEqual(self.memory_projects(), [("alpha", (str(repo.resolve()),))])
+            code, out, _ = self.run_setup("--register")
+        self.assertEqual(code, 0)
+        self.assertIn("already registered", out)
+        self.assertEqual(self.memory_projects(), [("alpha", (str(repo.resolve()),))])  # no duplicate
+
+    def test_existing_memory_entry_covering_the_root_is_kept(self):
+        repo = self.root / "work" / "beta"
+        repo.mkdir(parents=True)
+        self.run_setup()
+        memory_config = self.root / "mem" / "config.toml"
+        with open(memory_config, "a", encoding="utf-8") as fh:
+            fh.write(f'\n[[projects]]\nid = "mine"\npaths = ["{self.root / "work"}"]\nscope = "project"\n')
+        before = memory_config.read_bytes()
+        with patch("pathlib.Path.cwd", return_value=repo):
+            code, out, _ = self.run_setup("--register")
+        self.assertEqual(code, 0)
+        self.assertIn("[[projects]] mine に登録済み", out)
+        self.assertEqual(before, memory_config.read_bytes())
+
 
 if __name__ == "__main__":
     unittest.main()

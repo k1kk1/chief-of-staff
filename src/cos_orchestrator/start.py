@@ -175,6 +175,7 @@ def route(home: Path, cwd: Path, *, ask=None, register: bool = False, slug: str 
         return 1
     print(f"{prog}: {project.registration} に登録した（ルート {root}）。委任先などは登録ファイルに追記する",
           file=sys.stderr)
+    print(f"{prog}: {projects.sync_memory(project)}", file=sys.stderr)
     return project.slug
 
 

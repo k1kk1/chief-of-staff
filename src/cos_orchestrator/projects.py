@@ -21,6 +21,8 @@ MAX_ITEMS = 15
 QUEUE_SECTIONS = ("キュー", "READY", "WAITING_DIRECTOR", "承認待ち", "REPLAN", "IN_PROGRESS", "IN_REVIEW",
                   "BLOCKED")
 GENERATED = "（`start --project` が起動のたびに生成する。編集は共通ルールと登録ファイルで行う）"
+HOME_TEMPLATE = Path(__file__).with_name("home")  # shipped as package data, so non-editable installs have it
+RULE_FILES = ("AGENTS.md", "CLAUDE.md", "config.example.toml", "skills/cos-setup/SKILL.md")
 
 
 @dataclass(frozen=True)
@@ -142,6 +144,67 @@ def register(home: Path, root: Path, slug: str | None = None, *, note: str = "")
     with open(path, "x", encoding="utf-8") as fh:
         fh.write("\n".join(lines) + "\n")
     return load(home, slug)
+
+
+def place_rules(home: Path) -> list[str]:
+    """Copy the shared rules into the COS home; an existing file or link (e.g. ~/.cos -> checkout) is kept."""
+    placed = []
+    for name in RULE_FILES:
+        target = home / name
+        if target.exists() or target.is_symlink():
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((HOME_TEMPLATE / name).read_bytes())
+        placed.append(name)
+    hermes = home / ".hermes.md"
+    if not hermes.exists() and not hermes.is_symlink():
+        hermes.symlink_to("AGENTS.md")
+        placed.append(".hermes.md")
+    return placed
+
+
+def missing_rules(home: Path) -> list[str]:
+    return [name for name in RULE_FILES if not (home / name).is_file()]
+
+
+def memory_projects(env: Mapping[str, str] | None = None) -> list[tuple[str, tuple[str, ...]]] | None:
+    """(id, paths) of COS Memory's [[projects]]; None when its config is missing or unreadable."""
+    from cos_memory.config import ConfigError, load_config, resolve_paths
+    paths = resolve_paths(None if env is None else dict(env))
+    try:
+        cfg = load_config(paths.config, require_projects=False)
+    except (ConfigError, OSError):
+        return None
+    return [(p.id, p.paths) for p in cfg.projects]
+
+
+def in_memory(project: Project, allowed: list[tuple[str, tuple[str, ...]]]) -> str | None:
+    """The Memory project ID whose paths cover the project root, if any."""
+    from cos_memory.util import normalize_path, path_within
+    roots = {normalize_path(str(project.root)), os.path.realpath(project.root)}  # a symlinked path still counts
+    return next((pid for pid, paths in allowed if any(path_within(root, candidate) for path in paths
+                                                      for candidate in (path, os.path.realpath(path))
+                                                      for root in roots)), None)
+
+
+def sync_memory(project: Project, env: Mapping[str, str] | None = None) -> str:
+    """Allow the project root in COS Memory's [[projects]] once; existing entries are never changed."""
+    from cos_memory import project_access
+    from cos_memory.config import ConfigError, resolve_paths
+    paths = resolve_paths(None if env is None else dict(env))
+    allowed = memory_projects(env)
+    if allowed is None:
+        return f"COS Memory の設定 {paths.config} を読めないため [[projects]] は未登録（cos setup で作成）"
+    found = in_memory(project, allowed)
+    if found:
+        return f"COS Memory の [[projects]] {found} に登録済み"
+    if any(pid == project.slug for pid, _ in allowed):
+        return f"COS Memory の [[projects]] に別のパスの {project.slug} があるため未登録（cos project add <ID> {project.root}）"
+    try:
+        project_access.add(paths.config, project.slug, [str(project.root)])
+    except (ConfigError, OSError) as exc:
+        return f"COS Memory の [[projects]] に登録できない（{exc}）"
+    return f"COS Memory の [[projects]] に {project.slug} を登録（{paths.config}）"
 
 
 def tree_index(project: Project, env: Mapping[str, str] | None = None) -> Path:

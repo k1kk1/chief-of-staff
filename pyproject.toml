@@ -21,3 +21,4 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 cos_memory = ["store/schema.sql", "review/rules/*/SKILL.md"]
+cos_orchestrator = ["home/*.md", "home/*.toml", "home/skills/*/SKILL.md"]

@@ -73,10 +73,8 @@ class PiDelegationTest(unittest.TestCase):
         return path
 
     def launch(self, *args):
-        code = ("import os; from pathlib import Path; import cos_orchestrator.delegate as d; "
-                "d.ROOT=Path(os.environ['TEST_REPO']); from cos_orchestrator.pi_delegate import main; "
-                "raise SystemExit(main())")
-        return subprocess.run([sys.executable, "-c", code, *args], cwd=ROOT,
+        code = "from cos_orchestrator.pi_delegate import main; raise SystemExit(main())"
+        return subprocess.run([sys.executable, "-c", code, *args], cwd=self.env["TEST_REPO"],  # delegate targets the cwd
                               env={**self.env, "PYTHONPATH": str(SRC)}, text=True, capture_output=True)
 
     def brief(self, style=None):

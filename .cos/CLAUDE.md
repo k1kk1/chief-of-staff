@@ -1,1 +1,1 @@
-@AGENTS.md
+../src/cos_orchestrator/home/CLAUDE.md

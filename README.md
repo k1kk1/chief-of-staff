@@ -33,21 +33,16 @@ cos --help
 
 ## はじめての設定
 
-1. `cos setup`：既定のエージェント・機能ごとの LLM・プロジェクトの登録を対話で設定（保存先 `~/.cos/config.toml`）
-2. `cos init`：知識の保存先 `~/.cos-memory/` に DB と設定ファイルを作成
-3. `~/.cos-memory/config.toml` の `[[projects]]` に 取り込みを許可するプロジェクトを記入
-4. `cos status`：設定と状態を確認 「足りないもの」が「なし」なら完了
+1. 取り込みを許可するプロジェクトのフォルダで `cos setup --register` を実行
+   - `~/.cos/config.toml`（既定のエージェント）・`~/.cos/AGENTS.md`（共通ルール）・`~/.cos-memory/`（DB と設定）を作成
+   - 今のフォルダを `~/.cos/projects/<slug>.md` と `~/.cos-memory/config.toml` の `[[projects]]` に登録
+   - 端末から `--register` なしで実行すると 機能ごとの LLM とプロジェクト登録を対話でたずねる
+2. `cos status`：設定と状態を確認 「足りないもの」が「なし」なら完了
 
-`[[projects]]` の例
-
-```toml
-[[projects]]
-id = "my-project"
-paths = ["~/src/my-project"]
-scope = "project"
-```
-
-許可するプロジェクトが未設定の間は 取り込みと学習は動かない
+- 別のプロジェクトを足す：そのフォルダで `cos setup --register`（slug を変えるなら `--slug <slug>`）か `cos start --register`
+- 既存のファイルと登録は上書きしない 何度実行しても同じ登録は増えない
+- 許可するプロジェクトが無い間は 取り込みと学習は動かない
+- 毎朝の自動学習（`cos schedule install`）と `~/.cos/local/` のスタイルは任意
 
 ## 使い方
 

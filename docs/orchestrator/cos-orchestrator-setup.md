@@ -1,8 +1,9 @@
 # COS オーケストレーターのセットアップと利用
 
-**設定したエージェントで `~/.cos` から起動し プロジェクトの登録から委任・返却確認まで進める**
+**導入した `cos` コマンドで設定・プロジェクトの登録・起動・委任・返却確認まで進める**
 
-- 利用時の共通ルール：`~/.cos/AGENTS.md`（原本は `.cos/AGENTS.md`）
+- 手順のコマンドはすべて導入後の `cos`（実行する場所は各手順に記載 原本リポジトリのルートで実行する必要はない）
+- 利用時の共通ルール：`~/.cos/AGENTS.md`（`cos setup` が置く 編集元は原本の `src/cos_orchestrator/home/AGENTS.md` で `.cos/AGENTS.md` はそこへのリンク）
 - 対象プロジェクトの開発ルール：そのプロジェクト自身のルール
 - COS Memory の Pi Manager：オーケストレーターとは別の役割
 
@@ -14,25 +15,29 @@
 4. 既存の Claude Code のフックと毎朝の launchd を導入済みのコマンドへ切り替える場合：`cos-memory hook install claude --project-dir <プロジェクト>` と `cos-memory schedule install` を実行し直す（自分の登録だけを置き換える）
 
 - 更新：`uv tool install --reinstall <同じパス>`（`--editable` の場合は不要）
-- `PYTHONPATH=src python3 -m ...` での起動は開発用として引き続き使える
+- 原本リポジトリでの開発用：`PYTHONPATH=src python3 -m cos_orchestrator ...` も使える（利用の手順には使わない）
 
 ## 初回設定：setup と設定ファイル
 
-1. `~/.cos` が原本リポジトリの `.cos/` を指すことを `readlink ~/.cos` で確認
-2. リンクがない新しい端末では `REPO` に原本リポジトリの絶対パスを設定し `ln -s "$REPO/.cos" "$HOME/.cos"` を実行
-3. 原本リポジトリのルートで `PYTHONPATH=src python3 -m cos_orchestrator setup` を実行
-4. 表示された `orca agent installed` の一覧から既定のエージェントを選択（Enter で Orca の既定）
-5. 作成された `~/.cos/config.toml` を開き 必要ならエージェントごとのモデル・effort とプロジェクトごとの委任先を記入
+1. 取り込みを許可するプロジェクトのフォルダで `cos setup --register` を実行（端末から `--register` なしで実行すると対話）
+2. `~/.cos/config.toml`（既定のエージェント 対話では `orca agent installed` の一覧から選び Enter で Orca の既定）を作成
+3. 共通ルール `~/.cos/AGENTS.md`・`CLAUDE.md`・`.hermes.md`・`config.example.toml`・`skills/cos-setup/SKILL.md` を置く（パッケージに同梱 既存のファイル・リンクは上書きしない）
+4. COS Memory の `~/.cos-memory/`（DB・設定・鍵）を作成
+5. 今のフォルダを `~/.cos/projects/<slug>.md` と `~/.cos-memory/config.toml` の `[[projects]]` に登録
+6. `cos status` の「足りないもの」が「なし」なら完了
 
-- 既存のファイル・ディレクトリ・壊れたリンクがある場合：上書きせず内容と参照先を確認
-- 非対話：`setup --yes`（Orca の既定のエージェント・モデルは指定なし）  別のエージェント：`setup --agent <ID> --model <モデルID> --effort high`
-- 既存の設定ファイルは上書きしない  作り直す場合だけ `--force`
+- 原本リポジトリを開発する端末：`~/.cos` を原本の `.cos/` へのリンクにしてもよい（`ln -s "$REPO/.cos" "$HOME/.cos"`）  その場合は共通ルールがすでにあるため置かない
+- プロジェクトの登録の連動：`cos setup` は `~/.cos/projects/` の登録をすべて COS Memory の `[[projects]]` にも登録する  ルートを含む `[[projects]]` があれば足さない  同じ ID で別のパスがあれば足さずに表示する  既存の記述は変えない
+- `cos start --register` で登録した場合も COS Memory に登録する  `~/.cos-memory/` が無い場合は案内だけを出し 次の `cos setup` で登録する
+- 非対話：`cos setup --yes`（Orca の既定のエージェント・モデルは指定なし）  別のエージェント：`cos setup --agent <ID> --model <モデルID> --effort high`
+- 既存の設定ファイルは上書きしない  作り直す場合は `~/.cos/config.toml` を消してから `cos setup`
 - `cos setup` の対話（端末から実行し `--yes` なしの場合）：`cos status` と同じ順に 機能ごとの LLM（オーケストレーター・委任・学習・会話木の要約 Enter で変更なし）→ プロジェクト登録（今のフォルダが未登録なら slug を入力して登録）
 - 既存の設定への機能ごとの変更：`cos setup --<機能>-agent <ID>`（`--orchestrator-`・`--delegate-`・`--learn-`・`--ct-summary-` と `-model`・`-effort`）  その `[functions.<機能>]` だけを書き換え 他の行は残す  agent を変えると旧 agent の model・effort は外れる  不正な値では書き換えない
 - Orca の一覧が取れない場合：「確認不能」と表示し `--agent` の指定が必要
 - 設定がない・`[default] agent` がない場合：起動・委任は止まり `cos setup` か `--agent` を求める（組み込みの既定のエージェント・モデルはない）
-- 設定ファイルは端末ごと（`.cos/.gitignore` で追跡外）  雛形は `.cos/config.example.toml`
-- 設定の置き場所の変更：環境変数 `COS_HOME`（既定 `~/.cos`）
+- 設定ファイルは端末ごと  雛形は `~/.cos/config.example.toml`
+- 設定の置き場所の変更：環境変数 `COS_HOME`（既定 `~/.cos`）と `COS_MEMORY_HOME`（既定 `~/.cos-memory`）
+- 導入した版を更新しても 置いた共通ルールは書き換えない  新しい版にするには `~/.cos/AGENTS.md` を消して `cos setup`
 
 | 設定 | 意味 |
 | --- | --- |
@@ -72,7 +77,7 @@
 - 未登録のフォルダで非対話（パイプ・`--print`）：案内を出して終了コード 2 で止まる  何も起動・登録しない
 - 登録して開く：`cos start --register`（slug は既定でフォルダ名 変えるなら `--project <slug>`）  登録先は `~/.cos/projects/<slug>.md`（ルートは Git の本体リポジトリ Git の外ならそのフォルダ）  既存の登録は上書きしない
 - 全体用：`cos start --global`  `--project <slug>` は従来どおりそのプロジェクト用
-- 対象：`cos`・`cos start`・`cos restart`  `python3 -m cos_orchestrator start` は従来どおり（`--project` なしは全体用）
+- 対象：`cos`・`cos start`・`cos restart`
 
 ## 全体像：cos status
 
@@ -83,15 +88,16 @@
 | 機能ごとの LLM | オーケストレーター・委任・学習（learn）・会話木の要約の agent・モデル・effort と設定元（`[functions.<機能>]`・`[functions.default]`・`[default] agent`＋`[agents.<ID>]`・COS Memory の互換設定 `[review]`）  未設定は「未設定（既定 ○○）」と直し方の1行 |
 | プロジェクトとオーケストレーター | 全体用と登録済みプロジェクトごとのセッションの有無（`orca agent list` 読めなければ「確認不能」）  今のフォルダの印 |
 | 毎朝の定期実行（launchd） | `cos schedule status` と同じ行（plist・launchd の登録・前回の learn・前回の自動実行） |
-| 足りないもの | 設定ファイルが無い・オーケストレーターと委任の agent が `orca agent installed` に無い・学習と要約のコマンドが PATH に無い・Apple FM の設定で `/usr/bin/fm` が無い・`fm/*` のモデルの設定で `fm serve` が起動していない・`~/.cos/local` が無い・定期実行が未登録 |
+| 足りないもの | 設定ファイルが無い・共通ルール（`~/.cos/AGENTS.md` など）が無い・COS Memory の設定を読めない・COS Memory の `[[projects]]` が無い・登録済みプロジェクトが `[[projects]]` に無い・オーケストレーターと委任の agent が `orca agent installed` に無い・学習と要約のコマンドが PATH に無い・Apple FM の設定で `/usr/bin/fm` が無い・`fm/*` のモデルの設定で `fm serve` が起動していない |
 
+- 任意のもの（`~/.cos/local/` と毎朝の定期実行）は足りないものに数えない  定期実行が未登録なら定期実行の欄に「未登録（任意）」と出す
 - 学習と要約の選択：COS Memory の選択（`cos_memory.function_select`）をそのまま表示
 - Apple FM：agent `apple-fm` は `fm respond` を直接呼ぶため `fm serve` は不要  Pi 経由の `fm/*` のモデルだけ `fm serve`（`~/.pi/agent/models.json` の `providers.fm.baseUrl` 既定 `127.0.0.1:1976`）が必要
 - 従来の取込の状況：`cos status --ingest`（`--project <ID>` などの引数付きも COS Memory の status へ渡る）
 
 ## 起動：start と会話木の入口
 
-1. `cos start --global`（または `~/.cos` で `cos`）を実行  `PYTHONPATH=src python3 -m cos_orchestrator start` も全体用
+1. `cos start --global`（または `~/.cos` で `cos`）を実行
 2. 設定のエージェントが `~/.cos` を作業場所として全体用で起動し タブ名が `COS Orchestrator | 全体` になる
 3. 起動後に Orca で表示名を確認
 4. オーケストレーターは `~/.cos/AGENTS.md` と対象プロジェクトの登録を読み 依頼を整理
@@ -114,7 +120,7 @@
 ## プロジェクト用：start --project
 
 1. `~/.cos/projects/<slug>.md` の登録を確認（`- ルート: <絶対パス>` が必要）
-2. 原本リポジトリのルートで `PYTHONPATH=src python3 -m cos_orchestrator start --project <slug>` を実行（`cos start --project <slug>` も同じ）
+2. 任意の場所で `cos start --project <slug>` を実行（登録済みのルートの中なら `cos` だけでよい）
 3. 作業場所 `~/.cos/projects/<slug>/` が作られ タブ名が `COS Orchestrator | <slug>` になる
 
 - 作業場所：対象のルートではなく専用ディレクトリ  対象の開発用ルールとオーケストレーターのルールを混ぜない
@@ -137,8 +143,8 @@
 
 **読込の入口（ルール）**
 
-- Claude Code：`.cos/CLAUDE.md` の `@AGENTS.md`
-- Hermes：`.cos/.hermes.md` から `AGENTS.md` への相対リンク
+- Claude Code：`~/.cos/CLAUDE.md` の `@AGENTS.md`
+- Hermes：`~/.cos/.hermes.md` から `AGENTS.md` への相対リンク
 - Pi・Codex：利用時の共通ルールを直接参照
 - 読込境界：実パスの親にある開発用ルールも読み得るため 各エージェントに投入される全プロンプトが同一とは限らない
 - 確認済み（2026-11-28）：`~/.cos` で起動した Claude Code の新規セッションに `.cos/AGENTS.md` が入り、ルートの `AGENTS.md` の本文は入らない
@@ -154,7 +160,7 @@
 6. 実作業はオーナーの依頼を受けてから開始
 
 - Chief of Staff の登録：`~/.cos/projects/chief-of-staff.md`（2026-11-28 登録）
-- 登録手順の正本：`.cos/skills/cos-setup/SKILL.md`
+- 登録手順の正本：`~/.cos/skills/cos-setup/SKILL.md`（編集元は原本の `src/cos_orchestrator/home/skills/cos-setup/SKILL.md`）
 - 対象プロジェクトのルールを共通ルールへコピーしない
 
 ## 委任：Pi Manager と delegate
@@ -174,7 +180,8 @@
 **オーケストレーター開発・単発作業：delegate**
 
 - このリポジトリ固有の委任・返却条件：`config/orchestrator/delegation.md`（AIDD Managerとの適用範囲の区別を含む）
-- 対象リポジトリのルートで `PYTHONPATH=src python3 -m cos_orchestrator delegate --help` を実行し 必須引数を確認
+- `cos delegate --help` で必須引数を確認
+- `--workspace` なしの委任先：`cos delegate` を実行したフォルダの Git リポジトリ（worktree ならその worktree）  起動場所と着手時の Git 状態はそのリポジトリのもの  対象のフォルダで実行する
 - `--style <名前>`（省略可）：`~/.cos/local/styles/<名前>.md` を使う  無い名前は起動しない  リポジトリの原本は `config/orchestrator/styles/<名前>.md`  原本は受け手への指示を含む汎用文書で 配布時に既存形式の frontmatter を付ける場合も製品の互換性は維持する
 - `--goal`・`--context`・`--constraints`・`--done-when` に各要素を指定
 - 委任先：設定の決定順で選ぶ  `--agent <ID>`（`orca agent installed` の `id`）で上書き
@@ -182,7 +189,7 @@
 - Task Workspace がない場合：`--project <ID>` で設定の `[projects.<ID>]` を適用
 - プロンプトの中身：既定は4要素と着手時の Git 状態だけ  `~/.cos/local/` にスタイル・task-brief があればそのパスも入る
 - 作業手順の渡し方：利用者端末のスタイルに既存の `pi_skill` があれば対応するスキルを `~/.cos/local/skills/<スキル>/SKILL.md`・対象の `.pi/skills/<スキル>/SKILL.md` の順に探す  対象に `.pi/skills` があり Pi で起動する場合だけ先頭に `/skill:<スキル>` を付ける  スタイル原本は `config/orchestrator/styles/` で このプロジェクト固有の委任条件は `config/orchestrator/delegation.md` に記録
-- 互換の入口：`python3 -m cos_orchestrator.pi_delegate`（既定のエージェントは `pi`  `--agent` で変更可）
+- 互換の入口（開発用）：`python3 -m cos_orchestrator.pi_delegate`（既定のエージェントは `pi`  `--agent` で変更可）
 - 登録元に未コミットの変更がある場合：委任は止まらない  worktree は登録元の最後のコミットから作られ 未コミットの変更は含まれない  変更の一覧は Task Workspace の `task/source-changes/<別名>.json` とプロンプトに入る  必要な変更は委任前にコミット
 - Workspace の作成と起動時の条件：`docs/orchestrator/workspace-context-contract.md` を参照
 - 起動結果が不明な場合：重複起動せず Orca で既存セッションと予約を確認
@@ -191,12 +198,12 @@
 
 1. 作業担当から `orca orchestration send` でオーケストレーター宛てに結果を通知してもらう  宛先や通知形式は `orca orchestration send --help` で確認
 2. 作業セッションの終了と対象セッションを確認
-3. 対象リポジトリのルートで `PYTHONPATH=src python3 -m cos_orchestrator collect --workspace <タスクの絶対パス> --session <セッションID>` を実行
+3. `cos collect --workspace <タスクの絶対パス> --session <セッションID>` を実行
 4. 返却・変更・検証結果を各 Done when と照合し 未確認を区別
-5. `PYTHONPATH=src python3 -m cos_orchestrator verify --workspace <タスクの絶対パス> --session <セッションID> --done-when-met <yesまたはno> --evidence <照合根拠>` で照合結果を記録
+5. `cos verify --workspace <タスクの絶対パス> --session <セッションID> --done-when-met <yesまたはno> --evidence <照合根拠>` で照合結果を記録
 
 - `--evidence` は複数回指定可能
-- 旧来の `python3 -m cos_orchestrator.pi_task_return collect|verify` も同じ動作  どのエージェントの返却も同じ手順
+- 旧来の `python3 -m cos_orchestrator.pi_task_return collect|verify`（開発用）も同じ動作  どのエージェントの返却も同じ手順
 - 通知や収集だけでは完了扱いにしない
 - 確認済み：Task Workspace 経由の委任から返却までの一巡（2026-11-28 `cos-001-setup-doc`。記録は `.aidd/tickets/COS-001.md`）
 

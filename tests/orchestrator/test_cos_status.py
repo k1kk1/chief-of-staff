@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from cos_command import dispatcher
 from cos_memory.function_select import Selection
+from cos_orchestrator import projects
 from cos_orchestrator import setup as orchestrator_setup
 from cos_orchestrator import status
 
@@ -39,6 +40,8 @@ class StatusTest(unittest.TestCase):
         (self.home / "projects" / "alpha.md").write_text(f"# Alpha\n- ルート: {self.repo}\n", encoding="utf-8")
         (self.home / "projects" / "beta.md").write_text(f"# Beta\n- ルート: {self.tmp / 'beta'}\n", encoding="utf-8")
         self.env = {"HOME": str(self.tmp), "COS_HOME": str(self.home)}
+        projects.place_rules(self.home)
+        self.allowed = [("alpha", (str(self.repo),)), ("beta", (str(self.tmp / "beta"),))]
         self.memory = {"learn": Selection("learn", "pi", "provider/small", None, "review"),
                        "ct_summary": Selection("ct_summary", "apple-fm", "fm/system", "off", "builtin"),
                        "_memory_config": "/mem/config.toml"}
@@ -49,7 +52,8 @@ class StatusTest(unittest.TestCase):
         base = dict(sessions=lambda: {"COS Orchestrator | alpha": {"state": "idle", "orcaSessionId": "s-1"}},
                     installed=lambda: ["claude", "pi"], memory=lambda path, env: self.memory,
                     schedule=lambda env: self.schedule, which=lambda cmd: f"/bin/{cmd}",
-                    exists=lambda path: True, port_open=lambda host, port: False, cwd=self.repo)
+                    exists=lambda path: True, port_open=lambda host, port: False, cwd=self.repo,
+                    memory_projects=lambda env: self.allowed)
         base.update(kw)
         return status.Probes(**base)
 
@@ -91,15 +95,26 @@ class StatusTest(unittest.TestCase):
         self.schedule = ["schedule: plist=なし path=/x", "schedule: launchd=登録なし"]
         self.memory["learn"] = Selection("learn", "pi", "fm/system", None, "functions")
         text = self.show(exists=lambda path: False, which=lambda cmd: None)
-        self.assertIn("毎朝の定期実行が登録されていない → cos schedule install", text)
+        self.assertIn("未登録（任意: cos schedule install で毎朝の自動学習）", text)
+        self.assertNotIn("定期実行が登録されていない", text)
+        self.assertNotIn(f"{self.home / 'local'}", text)  # optional: never missing
         self.assertIn("/usr/bin/fm が無い", text)
         self.assertIn("fm serve が起動していない", text)
         self.assertIn("学習（learn）の pi が PATH に無い", text)
-        self.assertIn(f"{self.home / 'local'} が無い", text)
-        (self.home / "local").mkdir()
         self.schedule = ["schedule: plist=あり", "schedule: launchd=登録あり"]
         self.memory["learn"] = Selection("learn", "pi", "provider/small", None, "review")
         self.assertIn("足りないもの\n  なし", self.show(port_open=lambda host, port: True))
+
+    def test_rules_and_memory_projects_are_missing_until_setup_places_them(self):
+        (self.home / "AGENTS.md").unlink()
+        self.allowed = [("alpha", (str(self.repo),))]
+        text = self.show(port_open=lambda host, port: True)
+        self.assertIn(f"共通ルール {self.home / 'AGENTS.md'} が無い → cos setup", text)
+        self.assertIn("beta が COS Memory の [[projects]] に無い → cos setup", text)
+        self.allowed = []
+        self.assertIn("COS Memory の [[projects]] が無い", self.show(port_open=lambda host, port: True))
+        self.assertIn("COS Memory の設定を読めない → cos setup",
+                      self.show(memory_projects=lambda env: None, port_open=lambda host, port: True))
 
     def test_dispatcher_routes_bare_status_to_overview_and_ingest_to_memory(self):
         with patch("cos_orchestrator.status.main", return_value=0) as overview:
