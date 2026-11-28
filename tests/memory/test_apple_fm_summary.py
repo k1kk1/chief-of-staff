@@ -58,6 +58,23 @@ class AppleFmSummaryTest(unittest.TestCase):
             with self.subTest(out=out), self.assertRaises(AppleFmRejected):
                 self.run_with(out)
 
+    def test_accepts_explicit_bracketed_summary_prefixes(self):
+        for out in ("[TODO] 対応方針を確認する", "{要点} 次の手順を確認する",
+                    json.dumps({"line": "[TODO] 対応方針を確認する"}),
+                    json.dumps({"line": "{要点} 次の手順を確認する"})):
+            with self.subTest(out=out):
+                line, _ = self.run_with(out)
+                self.assertIn("確認", line)
+
+    def test_rejects_json_with_trailing_text_and_incomplete_json(self):
+        for out in ('{"line": "要約"} trailing', '{"line": "要約"', "{bad}"):
+            with self.subTest(out=out), self.assertRaises(AppleFmRejected):
+                self.run_with(out)
+
+    def test_valid_json_with_brackets_inside_string_is_parsed(self):
+        line, _ = self.run_with(json.dumps({"line": "要点 [] を確認する"}))
+        self.assertEqual(line, "要点 [] を確認する")
+
     def test_rejects_empty_and_multiline(self):
         for out in ("", "  \n", "一行目\n二行目", json.dumps({"line": "a\nb"}), json.dumps({"line": 1}), "{bad"):
             with self.subTest(out=out), self.assertRaises(AppleFmRejected):

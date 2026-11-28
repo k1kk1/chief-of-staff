@@ -41,35 +41,45 @@ class AppleFmRejected(AppleFmError):
     """出力が1行文字列の条件を満たさない（空・複数行・JSON 形）。"""
 
 
-def _looks_like_json(text: str) -> bool:
+def _plain_bracketed_prefix(text: str) -> bool:
+    """明示的な [label]/ {label} と後続要約からなる通常文か判定する。"""
     if text[:1] not in ("{", "["):
         return False
-    try:
-        json.loads(text)
-    except ValueError:
-        return False
-    return True
+    close = "}" if text[0] == "{" else "]"
+    end = text.find(close, 1)
+    return end > 1 and bool(text[end + 1 :].strip())
+
+
+def _looks_like_json(text: str) -> bool:
+    return text[:1] in ("{", "[")
 
 
 def parse_line(stdout: str) -> str:
     """fm の標準出力から1行要約を取り出す。条件外は AppleFmRejected。"""
     text = stdout.strip()
-    if text[:1] == "{":
+    plain_prefix = False
+    if text[:1] in ("{", "["):
         try:
-            data = json.loads(text)
+            data, end = json.JSONDecoder().raw_decode(text)
         except ValueError:
-            if "}" not in text:
+            if not _plain_bracketed_prefix(text):
                 raise AppleFmRejected("JSON 形の出力を解釈できない") from None
+            plain_prefix = True
         else:
+            if text[end:].strip():
+                raise AppleFmRejected("JSON の後に余剰テキストがある")
+            if text[0] == "[":
+                raise AppleFmRejected("JSON 形の出力")
             line = data.get("line") if isinstance(data, dict) else None
             if not isinstance(line, str):
                 raise AppleFmRejected("line が文字列でない")
             text = line.strip()
+            plain_prefix = _plain_bracketed_prefix(text)
     if not text:
         raise AppleFmRejected("空の出力")
     if "\n" in text or "\r" in text:
         raise AppleFmRejected("複数行の出力")
-    if _looks_like_json(text):
+    if _looks_like_json(text) and not plain_prefix:
         raise AppleFmRejected("JSON 形の1行")
     return text
 
