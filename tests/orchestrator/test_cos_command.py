@@ -96,10 +96,26 @@ class DispatcherTests(unittest.TestCase):
         memory.assert_called_once_with(["status", "--help"], prog="cos status")
         with patch("cos_memory.cli.main", return_value=13) as memory:
             self.assertEqual(dispatcher.main(["launch", "--help"]), 13)
-        memory.assert_called_once_with(["start", "codex", "--help"], prog="cos launch")
+        memory.assert_called_once_with(["start", "codex", "--help"], prog="cos launch",
+                                       command_names={"start": "launch"})
         with patch("cos_orchestrator.__main__.main", return_value=14) as orch:
             self.assertEqual(dispatcher.main(["delegate", "--help"]), 14)
         orch.assert_called_once_with(["delegate", "--help"], public=True)
+
+    def test_launch_help_uses_public_usage_and_legacy_cli_name_is_preserved(self):
+        from cos_memory import cli
+        public_out = io.StringIO()
+        with contextlib.redirect_stdout(public_out), self.assertRaises(SystemExit) as raised:
+            dispatcher.main(["launch", "--help"])
+        self.assertEqual(raised.exception.code, 0)
+        self.assertIn("usage: cos launch ", public_out.getvalue())
+        self.assertNotIn("cos launch start codex", public_out.getvalue())
+
+        direct_out = io.StringIO()
+        with contextlib.redirect_stdout(direct_out), self.assertRaises(SystemExit) as raised:
+            cli.build_parser().parse_args(["start", "codex", "--help"])
+        self.assertEqual(raised.exception.code, 0)
+        self.assertIn("usage: cos_memory start codex ", direct_out.getvalue())
 
     def test_help_only_special_cases_at_top_level(self):
         with patch("builtins.print") as output:

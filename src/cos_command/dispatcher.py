@@ -48,7 +48,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         from cos_memory import cli as memory
         before, marker, after = _split_passthrough(rest)
         launch_args = ["start", "codex", *before, *([marker, *after] if marker else [])]
-        return memory.main(launch_args, prog="cos launch") if command_help else memory.main(launch_args)
+        return memory.main(launch_args, prog="cos launch",
+                           command_names={"start": "launch"}) if command_help else memory.main(launch_args)
     if verb in ("start", "restart"):
         from . import start
         return start.main(rest, restart=verb == "restart")

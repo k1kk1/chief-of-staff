@@ -1383,8 +1383,13 @@ def build_parser(*, prog: str = "cos_memory", command_names: dict[str, str] | No
     cp.set_defaults(func=cmd_ct_index)
 
     p = sub.add_parser("start", help="公開中の project 知識を渡してエージェントを起動する（-- の後ろは codex へそのまま渡す）")
+    public_start = (command_names or {}).get("start")
+    if public_start:
+        p.prog = prog
     ssub = p.add_subparsers(dest="start_agent", required=True, metavar="<agent>")
     sp = ssub.add_parser("codex", help="Codex を起動する")
+    if public_start:
+        sp.prog = prog
     sp.add_argument("--project", metavar="ID", help="project ID（省略時は cwd から決める）")
     sp.add_argument("--print", dest="print_only", action="store_true", help="渡す内容を表示して起動しない")
     sp.set_defaults(func=cmd_start)

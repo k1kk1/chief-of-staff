@@ -1,6 +1,6 @@
 # AIDD-106：cosの各コマンドのhelpを表示する
 
-- Status：IN_REVIEW
+- Status：DONE
 - Type：bugfix / 重さ：normal
 - Manager：Pi / Implementer：aidd_dev_mid / Reviewer：aidd_reviewer
 - 依存：AIDD-091
@@ -19,15 +19,15 @@
 - [x] 再現・原因特定
 - [x] 修正
 - [x] 回帰テスト
-- [ ] レビュー
-- [ ] バージョン更新
-- [ ] 統合確認
-- [ ] 届ける
-- [ ] 動作確認
+- [x] レビュー
+- [x] バージョン更新
+- [x] 統合確認
+- [x] 届ける
+- [x] 動作確認
 
 ## 作業・検証の結果
 
-個別 help を各parserへ委譲し、公開入口名に対応するprogを設定。対象20件成功（担当報告）。`cos_command/setup.py` は既存progの維持のため変更。
+個別helpを各parserへ委譲し公開名に対応。`cos launch --help` の内部名混入を修正し、旧CLI名と引数転送を維持。Memory版 `0.19.3`。対象16件と `./check.sh` 全1039件成功。COS-008の `status` 経路は維持。
 
 ## 延期した確認
 
@@ -37,6 +37,7 @@
 
 | 指摘ID | 重要度 | 根拠・再現 | 対応 | 再レビューの結果 | 同じ原因の修正回数 |
 |---|---|---|---|---|---|
+| R2 | MAJOR | `cos launch --help` が内部名 `cos launch start codex` を表示 | 公開usageに修正 | 重大指摘0件（parser追加差分も確認） | 1 |
 
 ## 状態の履歴
 
@@ -46,7 +47,9 @@
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 対象20件成功 |
 | 2026-11-28 | IN_REVIEW → IN_PROGRESS | Manager | knowledge reject のusage名を修正 |
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 対象15件成功 |
+| 2026-11-29 | IN_REVIEW → IN_PROGRESS | Manager | 旧worker終了後の独立再レビューで公開usage不一致を確認 |
+| 2026-11-29 | IN_PROGRESS → IN_REVIEW → DONE | Manager | 修正・独立再レビュー重大指摘0件・全1039件成功 |
 
 ## 完了判定
 
-未完了。
+合成テスト・独立レビュー・統合確認を完了。実ホストや本番データの操作は対象外。
