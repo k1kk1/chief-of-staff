@@ -193,13 +193,19 @@ class TaskWorkspaceTest(unittest.TestCase):
         self.assertEqual((second_repo / "README.md").read_text(), "original\n")
         self.assertEqual((self.repo / "README.md").read_text(), "original\n")
 
-    def test_dirty_source_is_refused_before_git_worktree_is_created(self):
+    def test_dirty_source_is_attached_at_head_and_changes_are_recorded(self):
         self.init_repo()
         first = self.create(task_id="dirty-task")
         (self.repo / "untracked.txt").write_text("owner work\n")
-        with self.assertRaisesRegex(ValueError, "dirty"):
-            attach_worktree(first, "main", orca=str(self.orca))
-        self.assertEqual(fake_orca.calls(self.orca), [])
+        (self.repo / "README.md").write_text("owner edit\n")
+        target = attach_worktree(first, "main", orca=str(self.orca))
+        self.assertEqual((target / "README.md").read_text(), "original\n")
+        self.assertFalse((target / "untracked.txt").exists())
+        self.assertEqual((self.repo / "README.md").read_text(), "owner edit\n")
+        self.assertEqual(task_workspace.source_changes(first, "main"), [" M README.md", "?? untracked.txt"])
+        (self.repo / "untracked.txt").unlink()
+        self.assertEqual(attach_worktree(first, "main", orca=str(self.orca)), target)
+        self.assertEqual(task_workspace.source_changes(first, "main"), [" M README.md"])  # refreshed on reuse
 
     def test_verification_receipt_cannot_masquerade_as_another_session_return(self):
         workspace = self.create(task_id="receipt-collision")
