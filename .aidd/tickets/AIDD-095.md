@@ -38,3 +38,5 @@
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 実装返却・対象58件成功 |
 | 2026-11-28 | IN_REVIEW → IN_PROGRESS | Manager | 複製DB試行で実FMが schema を拒否 |
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | FM schema 修正・合成実FM成功 |
+| 2026-11-28 | IN_REVIEW → IN_PROGRESS | Manager | 全982件中 fixture 配置の失敗1件を修正 |
+| 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | fixture 配置修正・対象68件成功 |

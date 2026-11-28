@@ -193,7 +193,7 @@ class AppleFmProviderTest(unittest.TestCase):
             schema_path = argv[argv.index("--schema") + 1]
             from pathlib import Path
             self.assertEqual(json.loads(Path(schema_path).read_text()), REVIEW_SCHEMA)
-            fixture = Path(__file__).parent / "fixtures" / "apple_fm_learn.schema.json"
+            fixture = Path(__file__).parent / "schema_fixtures" / "apple_fm_learn.schema.json"
             self.assertEqual(REVIEW_SCHEMA, json.loads(fixture.read_text()))
             self.assertIn("--instructions", argv)
             self.assertEqual(kwargs["timeout"], 0.25)
