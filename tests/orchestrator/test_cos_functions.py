@@ -4,13 +4,13 @@ from cos_command import functions as fn
 
 
 class FunctionDefaultsTests(unittest.TestCase):
-    def test_builtin_defaults(self):
-        got = fn.resolve_all()
-        self.assertEqual((got["learn"].agent, got["learn"].model), ("pi", "openai/gpt-6-luna"))
-        self.assertEqual(got["ct_summary"].agent, "apple-fm")
-        self.assertEqual(got["orchestrator"].agent, "pi")
-        self.assertEqual(got["delegate"].agent, "pi")
-        self.assertTrue(all(c.source == "builtin" for c in got.values()))
+    def test_no_built_in_agent_or_model(self):
+        for name in fn.FUNCTIONS:
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "cos setup"):
+                fn.resolve(name)
+        got = fn.resolve_all(functions={"default": {"agent": "codex"}})
+        self.assertEqual({c.agent for c in got.values()}, {"codex"})
+        self.assertTrue(all(c.model is None and c.source == "default" for c in got.values()))
 
     def test_function_beats_common_default(self):
         functions = {"learn": {"agent": "codex", "model": "m", "effort": "low"}}
@@ -20,9 +20,10 @@ class FunctionDefaultsTests(unittest.TestCase):
 
     def test_common_default_and_inapplicable_skip(self):
         self.assertEqual(fn.resolve("orchestrator", common_agent="codex").agent, "codex")
-        # hermes cannot run learn/ct_summary: skipped, built-in kept
-        self.assertEqual(fn.resolve("learn", common_agent="hermes").agent, "pi")
-        self.assertEqual(fn.resolve("ct_summary", common_agent="hermes").agent, "apple-fm")
+        # hermes cannot run learn/ct_summary: skipped, so nothing is chosen
+        for name in ("learn", "ct_summary"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                fn.resolve(name, common_agent="hermes")
 
     def test_legacy_review_kept_but_cos_wins(self):
         review = {"provider": "codex", "model": "gpt-x", "effort": "low"}
@@ -32,20 +33,21 @@ class FunctionDefaultsTests(unittest.TestCase):
         self.assertEqual((c.agent, c.source), ("claude", "default"))
         self.assertIsNone(c.model)
         c = fn.resolve("learn", review=review, functions={"learn": {"agent": "pi"}})
-        self.assertEqual((c.agent, c.model, c.source), ("pi", "openai/gpt-6-luna", "functions"))
-        self.assertEqual(fn.resolve("delegate", review=review).agent, "pi")  # review is learn-only
+        self.assertEqual((c.agent, c.model, c.source), ("pi", None, "functions"))
+        with self.assertRaises(ValueError):
+            fn.resolve("delegate", review=review)  # review is learn-only
 
     def test_effort_only_entry_keeps_lower_agent(self):
         c = fn.resolve("learn", functions={"learn": {"effort": "high"}}, review={"provider": "codex"})
         self.assertEqual((c.agent, c.effort), ("codex", "high"))
 
     def test_legacy_agents_table_for_orchestrator_and_delegate_only(self):
-        agents = {"pi": {"model": "openai/gpt-6.1-terra", "effort": "medium"}}
-        c = fn.resolve("delegate", agents=agents)
-        self.assertEqual((c.model, c.effort), ("openai/gpt-6.1-terra", "medium"))
-        c = fn.resolve("delegate", agents=agents, functions={"delegate": {"model": "x"}})
+        agents = {"pi": {"model": "model-a", "effort": "medium"}}
+        c = fn.resolve("delegate", agents=agents, common_agent="pi")
+        self.assertEqual((c.model, c.effort), ("model-a", "medium"))
+        c = fn.resolve("delegate", agents=agents, common_agent="pi", functions={"delegate": {"model": "x"}})
         self.assertEqual((c.model, c.effort), ("x", "medium"))
-        self.assertEqual(fn.resolve("learn", agents=agents).model, "openai/gpt-6-luna")
+        self.assertIsNone(fn.resolve("learn", agents=agents, functions={"learn": {"agent": "pi"}}).model)
 
     def test_override_wins_and_is_checked(self):
         c = fn.resolve("learn", override={"agent": "claude", "model": "m"},
@@ -78,7 +80,7 @@ class CommonFunctionsDefaultTests(unittest.TestCase):
         self.assertEqual(fn.resolve("learn", functions=f).source, "default")
         self.assertIsNone(fn.resolve("learn", functions=f).model)
 
-    def test_order_function_then_common_then_legacy_then_review_then_builtin(self):
+    def test_order_function_then_common_then_legacy_then_review(self):
         f = {"default": {"agent": "codex"}, "delegate": {"agent": "claude"}}
         self.assertEqual(fn.resolve("delegate", functions=f, common_agent="pi").agent, "claude")
         self.assertEqual(fn.resolve("orchestrator", functions=f, common_agent="pi").agent, "codex")
@@ -88,8 +90,9 @@ class CommonFunctionsDefaultTests(unittest.TestCase):
 
     def test_common_agent_unsupported_by_function_falls_through(self):
         f = {"default": {"agent": "hermes"}}
-        self.assertEqual(fn.resolve("learn", functions=f).agent, "pi")
-        self.assertEqual(fn.resolve("ct_summary", functions=f).agent, "apple-fm")
+        self.assertEqual(fn.resolve("learn", functions=f, review={"provider": "codex"}).agent, "codex")
+        with self.assertRaises(ValueError):
+            fn.resolve("ct_summary", functions=f)
         self.assertEqual(fn.resolve("delegate", functions=f).agent, "hermes")
         f = {"default": {"agent": "apple-fm"}}
         self.assertEqual(fn.resolve("delegate", functions=f, common_agent="codex").agent, "codex")
@@ -124,4 +127,5 @@ class LegacyOpenAgentIdTests(unittest.TestCase):
     def test_learn_and_summary_do_not_accept_arbitrary_ids(self):
         with self.assertRaises(ValueError):
             fn.resolve("learn", override={"agent": "gemini"})
-        self.assertEqual(fn.resolve("learn", common_agent="gemini").agent, "pi")
+        with self.assertRaises(ValueError):
+            fn.resolve("learn", common_agent="gemini")

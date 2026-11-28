@@ -44,6 +44,7 @@ class Base(unittest.TestCase):
         self.root = Path(tmp.name)
         self.home = self.root / "cos"
         self.home.mkdir()
+        (self.home / "config.toml").write_text('[default]\nagent = "pi"\n', encoding="utf-8")
         self.env = {"HOME": str(self.root), "COS_HOME": str(self.home), "COS_MEMORY_HOME": str(self.root / "mem"),
                     "CHIEF_OF_STAFF_WORKSPACE_ROOT": str(self.root / "ws")}
         (self.root / "mem" / "conversation").mkdir(parents=True)

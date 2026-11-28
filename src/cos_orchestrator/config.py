@@ -11,9 +11,7 @@ import tomllib
 from cos_command import functions as function_choice
 
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
-# Used when no config file exists yet; `setup` writes the same values.
-DEFAULT_AGENT = "pi"
-DEFAULT_AGENT_SETTINGS = {"pi": {"model": "openai/gpt-6.1-terra", "effort": "medium"}}
+NO_AGENT = "no default agent: run `cos setup` (picks from `orca agent installed`) or pass --agent"
 
 
 def cos_home(env: Mapping[str, str] | None = None) -> Path:
@@ -33,16 +31,15 @@ def _agent_id(value, where: str) -> str:
 
 
 def load(path: Path | None = None) -> dict:
-    """Return the validated config; a missing file means the built-in default."""
+    """Return the validated config; a missing file means no agent is chosen yet."""
     path = config_path() if path is None else Path(path)
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return {"default": {"agent": DEFAULT_AGENT}, "agents": json.loads(json.dumps(DEFAULT_AGENT_SETTINGS)),
-                "projects": {}, "functions": {}, "source": None}
+        return {"default": {}, "agents": {}, "projects": {}, "functions": {}, "source": None}
     except (OSError, tomllib.TOMLDecodeError) as exc:
         raise ValueError(f"could not read {path}: {exc}") from None
-    default = raw.get("default", {"agent": DEFAULT_AGENT})  # 表が無いときだけ既定 pi 明示した不正な表は下で拒否
+    default = raw.get("default", {})
     agents = raw.get("agents", {})
     projects = raw.get("projects", {})
     functions = raw.get("functions", {})
@@ -52,7 +49,8 @@ def load(path: Path | None = None) -> dict:
         function_choice.validate(functions)
     except ValueError as exc:
         raise ValueError(f"{path}: {exc}") from None
-    _agent_id(default.get("agent"), f"{path} [default]")
+    if "agent" in default:  # cos_command owns [default] host
+        _agent_id(default["agent"], f"{path} [default]")
     for agent, settings in agents.items():
         _agent_id(agent, f"{path} [agents]")
         if not isinstance(settings, dict) or any(
@@ -73,7 +71,9 @@ def resolve(config: dict, *, agent: str | None = None, project_ids: list[str] = 
     """Pick the agent: explicit flag, then the first registered project, then the default."""
     if agent is None:
         agent = next((config["projects"][project]["agent"] for project in project_ids
-                      if "agent" in config["projects"].get(project, {})), config["default"]["agent"])
+                      if "agent" in config["projects"].get(project, {})), config["default"].get("agent"))
+    if agent is None:
+        raise ValueError(NO_AGENT)
     agent = _agent_id(agent, "--agent")
     settings = config["agents"].get(agent, {})
     model = model or settings.get("model")
@@ -86,9 +86,9 @@ def resolve_function(config: dict, function: str, *, agent: str | None = None,
     """Resolve one COS function (learn, ct_summary, orchestrator, delegate).
 
     Order: --agent > [projects.<ID>] (orchestrator/delegate) > [functions.<f>] > [functions.default]
-    > legacy [default] agent (orchestrator/delegate) > learn's legacy review > built-in.
-    `setup` always writes `[default] agent = "pi"`, so the legacy table never reaches learn/ct_summary
-    (it would replace the built-in apple-fm summary); `[functions.default]` is the explicit common agent.
+    > legacy [default] agent (orchestrator/delegate) > learn's legacy review; nothing chosen is an error.
+    `setup` always writes `[default] agent`, so the legacy table never reaches learn/ct_summary
+    (it would replace Memory's own summary choice); `[functions.default]` is the explicit common agent.
     """
     override = {"agent": _agent_id(agent, "--agent")} if agent else None
     common = None
@@ -130,7 +130,7 @@ def render(agent: str, agents: dict[str, dict], installed: list[str],
     lines += ["# プロジェクトごとの委任先（ID は Task Workspace の project_ids）", "# [projects.<ID>]",
               "# agent = \"<agent ID>\"", "",
               "# 機能ごとの実行役（learn・ct_summary は pi/codex/claude/apple-fm、orchestrator・delegate は pi/codex/claude/hermes）",
-              "# [functions.default] は全機能の共通 agent  未指定の既定: learn=pi/openai/gpt-6-luna ct_summary=apple-fm orchestrator・delegate=[default]"]
+              "# [functions.default] は全機能の共通 agent  未指定は orchestrator・delegate=[default]、learn・ct_summary=Memory の設定 model 未指定はエージェント自身の既定"]
     for name in (function_choice.COMMON, *function_choice.FUNCTIONS):
         entry = (functions or {}).get(name)
         if entry:

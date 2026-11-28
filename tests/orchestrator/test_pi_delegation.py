@@ -1,4 +1,4 @@
-"""The Hermes-to-Pi launcher selects one style and carries a four-part brief."""
+"""The Pi delegation entry carries a four-part brief and an optional style from $COS_HOME/local."""
 from __future__ import annotations
 
 import json
@@ -13,7 +13,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src"
-LAUNCHER = SRC / "cos_orchestrator" / "pi_delegate.py"
+STYLE_SKILLS = {"development": "pi-management-dev", "review": "pi-review", "research": "pi-research"}
 
 
 class PiDelegationTest(unittest.TestCase):
@@ -45,55 +45,80 @@ class PiDelegationTest(unittest.TestCase):
         self.env = {**os.environ, "PATH": f"{directory}:{os.environ['PATH']}",
                     "ORCA_CAPTURE": str(self.capture), "COS_HOME": str(directory / "cos")}
 
-    def launch(self, *args, src=SRC):
+        self.local = directory / "cos" / "local"
+        for style, skill in STYLE_SKILLS.items():
+            self.write_style(style, f"---\npi_skill: {skill}\n---\n# {style}\n")
+        self.write_skill("task-brief")
+
+    def write_style(self, style, text):
+        path = self.local / "styles" / f"{style}.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def write_skill(self, skill):
+        path = self.local / "skills" / skill / "SKILL.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"# {skill}\n", encoding="utf-8")
+        return path
+
+    def launch(self, *args):
         return subprocess.run([sys.executable, "-m", "cos_orchestrator.pi_delegate", *args],
-                              cwd=ROOT, env={**self.env, "PYTHONPATH": str(src)}, text=True, capture_output=True)
+                              cwd=ROOT, env={**self.env, "PYTHONPATH": str(SRC)}, text=True, capture_output=True)
 
-    def isolated_launcher(self, style_text, skill: str | None = "alternate-review"):
-        root = self.directory / "isolated"
-        package = root / "src" / "cos_orchestrator"
-        package.mkdir(parents=True)
-        for module in LAUNCHER.parent.glob("*.py"):
-            (package / module.name).write_bytes(module.read_bytes())
-        shutil.copytree(SRC / "cos_command", root / "src" / "cos_command",
-                        ignore=shutil.ignore_patterns("__pycache__"))  # config imports cos_command.functions
-        style = root / ".hermes" / "styles" / "review.md"
-        style.parent.mkdir(parents=True)
-        style.write_text(style_text, encoding="utf-8")
-        if skill:
-            skill_file = root / ".pi" / "skills" / skill / "SKILL.md"
-            skill_file.parent.mkdir(parents=True)
-            skill_file.write_text("# Review\n", encoding="utf-8")
-        return root / "src"
-
-    def brief(self, style):
-        return ("--style", style, "--goal", "対象の結果", "--context", "仕様と差分",
+    def brief(self, style=None):
+        return (*(("--style", style) if style else ()), "--goal", "対象の結果", "--context", "仕様と差分",
                 "--constraints", "既存変更を保全", "--done-when", "結果と検証を報告")
 
-    def test_each_style_starts_pi_with_its_own_skill_and_four_part_brief(self):
-        skills = {"development": "pi-management-dev", "review": "pi-review",
-                  "research": "pi-research"}
-        for style, skill in skills.items():
+    def prompt(self):
+        argv = json.loads(self.capture.read_text(encoding="utf-8"))
+        return argv[argv.index("--prompt") + 1]
+
+    def test_each_local_style_starts_pi_with_its_repository_skill_and_four_part_brief(self):
+        for style, skill in STYLE_SKILLS.items():
             with self.subTest(style=style):
                 result = self.launch(*self.brief(style))
                 self.assertEqual(result.returncode, 0, result.stderr)
                 argv = json.loads(self.capture.read_text(encoding="utf-8"))
                 self.assertEqual(argv[:4], ["agent", "launch", "--agent", "pi"])
                 self.assertIn("--worktree", argv)
-                prompt = argv[argv.index("--prompt") + 1]
-                self.assertTrue(prompt.startswith(f"/skill:{skill}\n"), prompt)
+                prompt = self.prompt()
+                self.assertTrue(prompt.startswith(f"/skill:{skill}\n"), prompt)  # this repo has .pi/skills
                 for field in ("Goal", "Context", "Constraints", "Done when"):
                     self.assertIn(f'"{field}"', prompt)
-                self.assertIn(f".hermes/styles/{style}.md", prompt)
-                self.assertIn(".pi/skills/task-brief/SKILL.md", prompt)
+                self.assertIn(str(self.local / "styles" / f"{style}.md"), prompt)
+                self.assertIn(str(self.local / "skills" / "task-brief" / "SKILL.md"), prompt)
                 self.assertIn("tests/memory/test_cli.py", prompt)  # captured dirty baseline
 
-    def test_style_can_select_any_existing_project_skill(self):
-        launcher = self.isolated_launcher("---\npi_skill: aidd-dev-pi\n---\n", skill="aidd-dev-pi")
-        result = self.launch(*self.brief("review"), src=launcher)
+    def test_without_style_or_local_rules_the_prompt_is_brief_and_git_state_only(self):
+        shutil.rmtree(self.local)
+        result = self.launch(*self.brief())
         self.assertEqual(result.returncode, 0, result.stderr)
-        argv = json.loads(self.capture.read_text(encoding="utf-8"))
-        self.assertTrue(argv[argv.index("--prompt") + 1].startswith("/skill:aidd-dev-pi\n"))
+        prompt = self.prompt()
+        self.assertTrue(prompt.startswith("以下の4要素を着手前に照合し"), prompt)
+        self.assertNotIn("スタイル：", prompt)
+        self.assertNotIn("task-brief", prompt)
+        self.assertIn('"Done when": "結果と検証を報告"', prompt)
+        self.assertIn("tests/memory/test_cli.py", prompt)
+
+    def test_style_can_select_any_existing_project_skill(self):
+        self.write_style("review", "---\npi_skill: aidd-dev-pi\n---\n")
+        self.assertEqual(self.launch(*self.brief("review")).returncode, 0)
+        self.assertTrue(self.prompt().startswith("/skill:aidd-dev-pi\n"))
+
+    def test_style_skill_found_only_locally_is_given_as_a_path(self):
+        self.write_style("review", "---\npi_skill: alternate-review\n---\n# レビュー\n")
+        skill = self.write_skill("alternate-review")
+        result = self.launch(*self.brief("review"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        prompt = self.prompt()
+        self.assertFalse(prompt.startswith("/skill:"), prompt)
+        self.assertIn(f"作業の手順：{skill}", prompt)
+
+    def test_style_without_front_matter_needs_no_skill(self):
+        self.write_style("plain", "# 手順だけのスタイル\n")
+        self.assertEqual(self.launch(*self.brief("plain")).returncode, 0)
+        self.assertIn(str(self.local / "styles" / "plain.md"), self.prompt())
+        self.assertNotIn("作業の手順", self.prompt())
 
     def test_missing_or_blank_brief_does_not_start_orca(self):
         for args in (("--style", "review", "--goal", "look"),
@@ -104,38 +129,20 @@ class PiDelegationTest(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(self.capture.exists())
 
-    def test_unknown_style_does_not_fall_back_to_development(self):
-        result = self.launch(*self.brief("other"))
-        self.assertNotEqual(result.returncode, 0)
-        self.assertFalse(self.capture.exists())
-
-    def test_style_metadata_selects_the_pi_skill(self):
-        launcher = self.isolated_launcher(
-            "---\npi_skill: alternate-review\n---\n# レビュー\n")
-        result = self.launch(*self.brief("review"), src=launcher)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        argv = json.loads(self.capture.read_text(encoding="utf-8"))
-        prompt = argv[argv.index("--prompt") + 1]
-        self.assertTrue(prompt.startswith("/skill:alternate-review\n"), prompt)
-        self.assertIn(".hermes/styles/review.md", prompt)
-
-    def test_missing_style_does_not_start_orca(self):
-        launcher = self.isolated_launcher("---\npi_skill: alternate-review\n---\n")
-        (launcher.parent / ".hermes" / "styles" / "review.md").unlink()
-        result = self.launch(*self.brief("review"), src=launcher)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertFalse(self.capture.exists())
+    def test_unknown_or_invalid_style_does_not_start_orca(self):
+        for style in ("other", "../styles/review"):
+            with self.subTest(style=style):
+                self.assertNotEqual(self.launch(*self.brief(style)).returncode, 0)
+                self.assertFalse(self.capture.exists())
 
     def test_missing_pi_skill_does_not_start_orca(self):
-        launcher = self.isolated_launcher("---\npi_skill: absent\n---\n", skill=None)
-        result = self.launch(*self.brief("review"), src=launcher)
-        self.assertNotEqual(result.returncode, 0)
+        self.write_style("review", "---\npi_skill: absent\n---\n")
+        self.assertNotEqual(self.launch(*self.brief("review")).returncode, 0)
         self.assertFalse(self.capture.exists())
 
     def test_invalid_pi_skill_name_does_not_start_orca(self):
-        launcher = self.isolated_launcher("---\npi_skill: ../../outside\n---\n", skill=None)
-        result = self.launch(*self.brief("review"), src=launcher)
-        self.assertNotEqual(result.returncode, 0)
+        self.write_style("review", "---\npi_skill: ../../outside\n---\n")
+        self.assertNotEqual(self.launch(*self.brief("review")).returncode, 0)
         self.assertFalse(self.capture.exists())
 
     def test_multiline_brief_is_passed_as_one_argument_without_shell_expansion(self):

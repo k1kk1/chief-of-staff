@@ -49,6 +49,7 @@ class ProjectStartTest(unittest.TestCase):
         self.tmp = Path(temp.name)
         self.cos = self.tmp / "cos"
         (self.cos / "projects").mkdir(parents=True)
+        (self.cos / "config.toml").write_text('[default]\nagent = "pi"\n', encoding="utf-8")
         self.memory = self.tmp / "memory"
         self.orca = fake_orca.install(self.tmp / "bin")
         self.env = {**os.environ, "PYTHONPATH": str(ROOT / "src"), "PATH": f"{self.tmp / 'bin'}:{os.environ['PATH']}",

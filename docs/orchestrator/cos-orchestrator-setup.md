@@ -11,13 +11,14 @@
 1. `~/.cos` が原本リポジトリの `.cos/` を指すことを `readlink ~/.cos` で確認
 2. リンクがない新しい端末では `REPO` に原本リポジトリの絶対パスを設定し `ln -s "$REPO/.cos" "$HOME/.cos"` を実行
 3. 原本リポジトリのルートで `PYTHONPATH=src python3 -m cos_orchestrator setup` を実行
-4. 表示された `orca agent installed` の一覧から既定のエージェントを選択（Enter で `pi`）
+4. 表示された `orca agent installed` の一覧から既定のエージェントを選択（Enter で Orca の既定）
 5. 作成された `~/.cos/config.toml` を開き 必要ならエージェントごとのモデル・effort とプロジェクトごとの委任先を記入
 
 - 既存のファイル・ディレクトリ・壊れたリンクがある場合：上書きせず内容と参照先を確認
-- 非対話：`setup --yes`（既定 `pi`）  別のエージェント：`setup --agent codex --model <モデルID> --effort high`
+- 非対話：`setup --yes`（Orca の既定のエージェント・モデルは指定なし）  別のエージェント：`setup --agent <ID> --model <モデルID> --effort high`
 - 既存の設定ファイルは上書きしない  作り直す場合だけ `--force`
-- Orca の一覧が取れない場合：「確認不能」と表示し 既定 `pi` で作成
+- Orca の一覧が取れない場合：「確認不能」と表示し `--agent` の指定が必要
+- 設定がない・`[default] agent` がない場合：起動・委任は止まり `cos setup` か `--agent` を求める（組み込みの既定のエージェント・モデルはない）
 - 設定ファイルは端末ごと（`.cos/.gitignore` で追跡外）  雛形は `.cos/config.example.toml`
 - 設定の置き場所の変更：環境変数 `COS_HOME`（既定 `~/.cos`）
 
@@ -29,6 +30,18 @@
 
 - エージェントの決定順：コマンドの `--agent` → `[projects.<ID>]` → `[default]`
 - モデル・effort の決定順：コマンドの `--model`・`--effort` → `[agents.<ID>]` → 指定なし（Orca 側の既定）
+
+## 端末ごとの追加ルール：AGENTS.local.md と local/
+
+| 置き場所（追跡外） | 役割 |
+| --- | --- |
+| `~/.cos/AGENTS.local.md` | 利用者個人の好み（報告の形式など） `~/.cos/AGENTS.md` より先に読まれる |
+| `~/.cos/local/styles/<名前>.md` | `delegate --style <名前>` で渡すスタイル 先頭に `---`・`pi_skill: <スキル>`・`---` を置くと作業手順のスキルも渡す |
+| `~/.cos/local/skills/<スキル>/SKILL.md` | スタイルが指すスキル |
+| `~/.cos/local/skills/task-brief/SKILL.md` | あれば委任のたびに「最初に読む」手順として渡す |
+
+- 無くても cos は動く  共通の動作（4要素と Git 状態の受け渡し）だけになる
+- オーナーの端末の中身：原本リポジトリの `.hermes/styles/*.md` と `.pi/skills/{task-brief,pi-*}/` の写し（COS-007）  原本はこのリポジトリの開発用で 移動しない
 
 ## 起動：start と会話木の入口
 
@@ -49,7 +62,7 @@
 - 入口の渡し方：起動コマンドの最初の指示に入れる  エージェントの hook やルールの読込に依存しない
 - 更新時刻は `index.md` のもの（`ct sync` が毎朝更新）  最終取込の時刻とは別
 - タブ名の変更に失敗した場合：再起動せずエラーを表示  会話木は `COS Orchestrator |` のタブだけを取り込むため 会話の前に手で名前を付ける
-- 会話木への記録：現在は Claude Code で起動した場合だけ（下の「関連する置き場所」）  既定の `pi` で起動した会話は記録されない
+- 会話木への記録：現在は Claude Code で起動した場合だけ（下の「関連する置き場所」）  `pi` など他のエージェントで起動した会話は記録されない
 - Orca の作業場所：`--worktree` の既定は `path:~/.cos` を展開したパス  Orca に別の名前で登録した場合は `--worktree` で指定
 
 ## プロジェクト用：start --project
@@ -115,12 +128,13 @@
 **オーケストレーター開発・単発作業：delegate**
 
 - 対象リポジトリのルートで `PYTHONPATH=src python3 -m cos_orchestrator delegate --help` を実行し 必須引数を確認
-- `--style` に `development`・`review`・`research` のいずれかを指定
+- `--style <名前>`（省略可）：`~/.cos/local/styles/<名前>.md` を使う  無い名前は起動しない
 - `--goal`・`--context`・`--constraints`・`--done-when` に各要素を指定
 - 委任先：設定の決定順で選ぶ  `--agent <ID>`（`orca agent installed` の `id`）で上書き
 - 既存の Task Workspace を使う場合：`--workspace` に既存タスクの絶対パス `--repo-alias` に登録済みリポジトリの別名を指定  起動したエージェント ID は `task/launches/<セッションID>.json` の `agent` に記録
 - Task Workspace がない場合：`--project <ID>` で設定の `[projects.<ID>]` を適用
-- 作業手順の渡し方：スタイルの `pi_skill` が指す `.pi/skills/<スキル>/SKILL.md` をプロンプトで示す  Pi だけは先頭に `/skill:<スキル>` も付ける
+- プロンプトの中身：既定は4要素と着手時の Git 状態だけ  `~/.cos/local/` にスタイル・task-brief があればそのパスも入る
+- 作業手順の渡し方：スタイルの `pi_skill` が指すスキルを `~/.cos/local/skills/<スキル>/SKILL.md`・対象の `.pi/skills/<スキル>/SKILL.md` の順に探してパスを示す  対象に `.pi/skills` があり Pi で起動する場合だけ先頭に `/skill:<スキル>` を付ける
 - 互換の入口：`python3 -m cos_orchestrator.pi_delegate`（既定のエージェントは `pi`  `--agent` で変更可）
 - 登録元に未コミットの変更がある場合：委任は止まらない  worktree は登録元の最後のコミットから作られ 未コミットの変更は含まれない  変更の一覧は Task Workspace の `task/source-changes/<別名>.json` とプロンプトに入る  必要な変更は委任前にコミット
 - Workspace の作成と起動時の条件：`docs/orchestrator/workspace-context-contract.md` を参照

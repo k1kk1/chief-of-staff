@@ -1,37 +1,30 @@
 # COS オーケストレーターの端末ごとの設定（python3 -m cos_orchestrator setup が作成）
 # 委任・起動のエージェントは --agent > [projects.<ID>] > [default] の順に決まる
+# setup は `orca agent installed` の既定（default: true）を [default] にする model 未指定はエージェント自身の既定
 
 [default]
-agent = "pi"
+agent = "<agent ID>"  # orca agent installed の id
 
-[agents.claude]
-# model = "<provider model id>"  # effort には model が必要
-
-[agents.codex]
-# model = "<provider model id>"  # effort には model が必要
-
-[agents.hermes]
-# model = "<provider model id>"  # effort には model が必要
-
-[agents.pi]
-model = "openai/gpt-6.1-terra"
-effort = "medium"
+# エージェントごとのモデルと effort（effort には model が必要）
+# [agents.<agent ID>]
+# model = "<provider model id>"
+# effort = "<effort>"
 
 # プロジェクトごとの委任先（ID は Task Workspace の project_ids）
 # [projects.<ID>]
 # agent = "<agent ID>"
 
 # 機能ごとの実行役（learn・ct_summary は pi/codex/claude/apple-fm、orchestrator・delegate は pi/codex/claude/hermes）
-# 優先順: 機能別指定 > [functions.default]（全機能の共通 agent） > [default]（orchestrator・delegate のみ） > 既定
+# 優先順: 機能別指定 > [functions.default]（全機能の共通 agent） > [default]（orchestrator・delegate のみ）
+# 未指定: orchestrator・delegate は [default] の agent learn・ct_summary は COS Memory 側の設定 model 未指定はエージェント自身の既定
 # [functions.default]
-# agent = "claude"  # その機能が実行できない agent は無視される（例: hermes は learn に使えない）
-# 既定: learn=pi/openai/gpt-6-luna ct_summary=apple-fm orchestrator・delegate=[default] の agent
+# agent = "<agent ID>"  # その機能が実行できない agent は無視される（例: hermes は learn に使えない）
 # [functions.learn]
-# agent = "pi"
-# model = "openai/gpt-6-luna"
+# agent = "<agent ID>"
+# model = "<provider model id>"
 # [functions.ct_summary]
-# agent = "apple-fm"
+# agent = "<agent ID>"
 # [functions.orchestrator]
-# agent = "pi"
+# agent = "<agent ID>"
 # [functions.delegate]
-# agent = "pi"
+# agent = "<agent ID>"
