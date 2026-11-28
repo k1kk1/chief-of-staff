@@ -67,6 +67,7 @@ class ScanResult:
     session_id: str | None = None
     project_id: str | None = None
     cwd: str | None = None
+    project_ambiguous: bool = False
     session_exists: bool = False
     format_version: str | None = None
     records: int = 0                # 走査したレコード数（累計）
@@ -120,6 +121,7 @@ def scan_source(cfg: Config, adapter: Adapter, task: ScanTask, lookup: LookupSes
         existing = lookup(task.kind, native_id) if native_id else None
         project = None
         project_cwd: str | None = None
+        project_ambiguous = False
         records = 0
         cwds: set[str] = set()
         version: str | None = None
@@ -156,6 +158,8 @@ def scan_source(cfg: Config, adapter: Adapter, task: ScanTask, lookup: LookupSes
                         resolved = cfg.resolve_project(info.cwd)
                         if resolved:
                             project, project_cwd = resolved
+                        elif cfg.access == "full":
+                            project_ambiguous = True
                 if native_id is not None and (project is not None or existing is not None):
                     done = True
                     break
@@ -168,6 +172,7 @@ def scan_source(cfg: Config, adapter: Adapter, task: ScanTask, lookup: LookupSes
     result = ScanResult(
         source_id=task.source_id, outcome="unresolved", native_id=native_id, format_version=version,
         records=prior_records + records, cwd_kinds=prior_kinds + len(cwds), end=pos,
+        project_ambiguous=project_ambiguous,
     )
     if existing is not None:
         current = current_project_id(cfg, existing)   # 既存セッションの cwd を現設定で再解決する（m-2）
@@ -195,6 +200,7 @@ class DiscoverReport:
     resolved: int = 0
     unresolved: int = 0       # この回に解決できなかった（隔離中）ソース
     cwd_missing: int = 0      # cwd が無く project を推測できなかったソース
+    ambiguous_project: int = 0 # 非 Git で project root を特定できず隔離したソース
     no_id: int = 0
     reverted: int = 0         # 設定から project を外したため unresolved_project へ戻したソース
     missing: int = 0
@@ -385,6 +391,8 @@ def apply_results(
                     report.unresolved += 1
                     if r.cwd_kinds == 0 and report:
                         report.cwd_missing += 1
+                    if r.project_ambiguous and report:
+                        report.ambiguous_project += 1
                     if r.source_id in reverted_ids:
                         report.reverted += 1
 

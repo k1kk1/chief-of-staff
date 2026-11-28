@@ -1,6 +1,4 @@
 """Project/access CLI: TOML preservation and full-access identity boundaries."""
-import json
-import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -30,6 +28,15 @@ class ProjectAccessFileTest(unittest.TestCase):
             cfg = load_config(path, require_projects=False)
             self.assertEqual(cfg.project_ids(), ("one", "two"))
             self.assertEqual(cfg.access, "full")
+
+    def test_add_rejects_duplicate_paths_within_one_command(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.toml"
+            path.write_text('[general]\ntimezone="UTC"\n', encoding="utf-8")
+            before = path.read_text(encoding="utf-8")
+            with self.assertRaises(ConfigError):
+                project_access.add(path, "p", ["/same", "/same/"])
+            self.assertEqual(path.read_text(encoding="utf-8"), before)
 
     def test_remove_is_conservative_about_comments(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -66,6 +73,45 @@ class FullAccessIdentityTest(unittest.TestCase):
         self.assertEqual(a.id, b.id)
         self.assertNotEqual(a.id, c.id)
         self.assertEqual(a.paths, ("/repo",))
+
+    def test_non_git_marker_root_unifies_parent_and_child_but_not_same_name_elsewhere(self):
+        import tomllib
+        from cos_memory.config import parse_config
+        cfg = parse_config(tomllib.loads('[access]\nmode="full"\n'), require_projects=False)
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root_a = base / "first" / "same"
+            root_b = base / "second" / "same"
+            (root_a / "nested").mkdir(parents=True)
+            (root_b / "nested").mkdir(parents=True)
+            (root_a / "pyproject.toml").write_text("[project]\nname='a'\n")
+            (root_b / "pyproject.toml").write_text("[project]\nname='b'\n")
+            with mock.patch("cos_memory.config.subprocess.run", return_value=mock.Mock(returncode=1, stdout="")):
+                parent = cfg.resolve_project(str(root_a))[0]
+                child = cfg.resolve_project(str(root_a / "nested"))[0]
+                other = cfg.resolve_project(str(root_b / "nested"))[0]
+            self.assertEqual(parent.id, child.id)
+            self.assertNotEqual(parent.id, other.id)
+            self.assertEqual(parent.paths, (str(root_a.resolve()),))
+
+    def test_non_git_without_project_marker_fails_closed(self):
+        import tomllib
+        from cos_memory.config import parse_config
+        cfg = parse_config(tomllib.loads('[access]\nmode="full"\n'), require_projects=False)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch(
+                "cos_memory.config.subprocess.run", return_value=mock.Mock(returncode=1, stdout="")):
+            parent = Path(tmp) / "parent"
+            (parent / "child").mkdir(parents=True)
+            self.assertIsNone(cfg.resolve_project(str(parent / "child")))
+
+    def test_registered_path_takes_precedence_without_git_detection(self):
+        import tomllib
+        from cos_memory.config import parse_config
+        cfg = parse_config(tomllib.loads('[[projects]]\nid="registered"\npaths=["/repo"]\n[access]\nmode="full"'), require_projects=False)
+        with mock.patch("cos_memory.config.subprocess.run") as run:
+            project, _ = cfg.resolve_project("/repo/subdir")
+        self.assertEqual(project.id, "registered")
+        run.assert_not_called()
 
     def test_default_access_is_registered(self):
         import tomllib

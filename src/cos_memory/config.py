@@ -145,6 +145,8 @@ class Config:
             if self.access != "full":
                 return None
             root = _full_project_root(norm)
+            if root is None:
+                return None
             pid = "project-" + sha256_hex(root)[:16]
             conflict = next((p for p in self.projects if p.id == pid and root not in p.paths), None)
             if conflict:
@@ -245,8 +247,8 @@ def _str(table: dict, key: str, default: str, where: str) -> str:
     return value
 
 
-def _full_project_root(cwd: str) -> str:
-    """Identify an unregistered full-access project by Git root, or by cwd when Git is unavailable."""
+def _full_project_root(cwd: str) -> str | None:
+    """Find a non-Git project root only when an unambiguous root marker exists."""
     resolved = str(Path(cwd).resolve())
     try:
         result = subprocess.run(["git", "-C", resolved, "rev-parse", "--show-toplevel"],
@@ -255,7 +257,13 @@ def _full_project_root(cwd: str) -> str:
             return str(Path(result.stdout.strip()).resolve())
     except (OSError, subprocess.SubprocessError):
         pass
-    return resolved
+    markers = ("pyproject.toml", "package.json", "Cargo.toml", "go.mod", "pom.xml",
+               "build.gradle", "composer.json", "Gemfile", "setup.py", "Makefile", ".project")
+    current = Path(resolved)
+    for parent in (current, *current.parents):
+        if any((parent / marker).is_file() for marker in markers):
+            return str(parent)
+    return None
 
 
 def parse_config(data: dict, *, require_projects: bool = True) -> Config:

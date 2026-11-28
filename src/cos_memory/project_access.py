@@ -55,6 +55,8 @@ def add(path: Path, project_id: str, paths: list[str]) -> None:
     if any(p.id == project_id for p in cfg.projects):
         raise ConfigError(f"project ID は既に登録されている: {project_id}")
     normalized = [normalize_path(p) for p in paths]
+    if len(set(normalized)) != len(normalized):
+        raise ConfigError("同じ project path が複数指定されている")
     if not normalized:
         raise ConfigError("project path が必要")
     for project in cfg.projects:

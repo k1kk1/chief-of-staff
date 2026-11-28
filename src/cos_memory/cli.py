@@ -135,7 +135,7 @@ def _print_kv(label: str, fields: dict) -> None:
     print(f"{label}: " + " ".join(f"{k}={v}" for k, v in fields.items()))
 
 
-DISCOVER_FIELDS = ("found", "new", "resolved", "unresolved", "cwd_missing", "no_id", "reverted", "missing", "restored", "herdr")
+DISCOVER_FIELDS = ("found", "new", "resolved", "unresolved", "cwd_missing", "ambiguous_project", "no_id", "reverted", "missing", "restored", "herdr")
 
 
 def _ingest_fields(report: IngestReport) -> dict:

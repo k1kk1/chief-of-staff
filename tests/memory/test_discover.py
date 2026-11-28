@@ -113,6 +113,17 @@ class UnresolvedProjectTest(helpers.CompanionCase):
     def stage_other_codex(self):
         return self.stage_codex("codex_basic.jsonl", replace={PROJECT_A: OTHER})
 
+    def test_ambiguous_non_git_full_project_is_quarantined_and_reported(self):
+        self.init()
+        self.stage_other_codex()
+        project_access.set_access(self.home / "config.toml", "full")
+        with mock.patch("cos_memory.config.subprocess.run", return_value=mock.Mock(returncode=1, stdout="")):
+            out = self.ok("discover")
+        self.assertIn("ambiguous_project=1", out)
+        self.assertIn("unresolved=1", out)
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM sessions"), 0)
+        self.assertEqual(self.q("SELECT availability FROM log_sources")[0][0], "quarantined")
+
     def test_full_access_rescans_quarantine_and_imports_with_stable_project(self):
         self.init()
         self.stage_other_codex()

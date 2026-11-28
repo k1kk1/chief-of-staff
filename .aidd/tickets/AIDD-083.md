@@ -36,6 +36,7 @@ project add/list/remove・access切替・フルアクセス時の安定IDと再�
 
 | 指摘ID | 重要度 | 根拠・再現 | 対応 | 再レビューの結果 | 同じ原因の修正回数 |
 |---|---|---|---|---|---|
+| R1 | MAJOR | 非Gitフォルダではcwdごとに別projectとなる | markerを基準に識別、曖昧は隔離 | 再レビュー待ち | 1 |
 
 ## 状態の履歴
 
@@ -43,6 +44,8 @@ project add/list/remove・access切替・フルアクセス時の安定IDと再�
 |---|---|---|---|
 | 2026-11-28 | READY → IN_PROGRESS | Manager | オーナー指示で着手 |
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 対象94件成功 |
+| 2026-11-28 | IN_REVIEW → IN_PROGRESS | Manager | R1 修正依頼 |
+| 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 非Git root 修正・対象99件成功 |
 
 ## 完了判定
 
