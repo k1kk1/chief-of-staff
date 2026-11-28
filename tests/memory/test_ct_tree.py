@@ -3,6 +3,7 @@ import unittest
 import tempfile
 import json
 import hashlib
+from unittest import mock
 from pathlib import Path
 from cos_memory.conversation.schema import create_tables
 from cos_memory.conversation.tree import add_leaf, TreeStats
@@ -48,6 +49,37 @@ class TreeBuildTests(unittest.TestCase):
             self.db.execute("INSERT INTO ct_items(conv_id,seq,source_key,session_id,message_uid,part,role,occurred_at,appended_at,content_hash,byte_len) VALUES ('main',?,?,?,?,?,'user','now','now',?,?)", (i,self.source_key,'s',str(i),'body',hashlib.sha256(text.encode()).hexdigest(),len(text)))
             add_leaf(self.db,i,kind='verbatim' if len(text)<=512 else 'summary',line=text,reason=None,limit=512,now='now',stats=TreeStats())
         self.db.commit()
+    def test_success_and_failure_audits_record_per_call_elapsed_ms(self):
+        from cos_memory.review.provider import ProviderError
+
+        class Outcomes(Fake):
+            def __init__(self):
+                super().__init__()
+                self.outcomes = [ProviderError('temporary'), 'summary']
+            def complete(self, prompt):
+                self.calls.append(prompt)
+                outcome = self.outcomes.pop(0)
+                if isinstance(outcome, Exception):
+                    raise outcome
+                return outcome
+
+        clock = iter((10.0, 10.125, 20.0, 20.375))
+        with mock.patch('cos_memory.conversation.build.time.monotonic', side_effect=lambda: next(clock)):
+            failed = build_tree(self.db, Outcomes(), line_limit=512, limit=10,
+                                daily_budget=10000, timezone_name='UTC', hermes_db=self.hermes)
+        self.assertEqual(failed.failures, 1)
+        row = self.db.execute("select job_ref,elapsed_ms,retries from audit_metrics where job_kind='ct_summary'").fetchone()
+        self.assertEqual(tuple(row), ('0:1', 125, 1))
+        self.db.execute("update ct_work set state='ready', attempts=0, next_attempt_at=NULL where level=0 and idx=1")
+        self.db.commit()
+        clock = iter((30.0, 30.250))
+        with mock.patch('cos_memory.conversation.build.time.monotonic', side_effect=lambda: next(clock)):
+            built = build_tree(self.db, Fake(), line_limit=512, limit=10,
+                               daily_budget=10000, timezone_name='UTC', hermes_db=self.hermes)
+        self.assertEqual(built.built, 1)
+        rows = self.db.execute("select elapsed_ms from audit_metrics where job_kind='ct_summary' order by rowid").fetchall()
+        self.assertEqual([row[0] for row in rows], [125, 250])
+
     def test_long_leaf_and_parents_are_built_by_mock(self):
         fake=Fake()
         result=build_tree(self.db, fake, line_limit=512, limit=10, daily_budget=10000, timezone_name='UTC', hermes_db=self.hermes)

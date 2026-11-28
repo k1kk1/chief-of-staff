@@ -2,6 +2,7 @@
 from dataclasses import dataclass, field
 import json
 from datetime import datetime, timedelta, timezone
+import time
 from .schema import CONV_ID
 from .tree import byte_len, grow_parents, TreeStats, normalize_line
 from ..util import now_iso
@@ -95,6 +96,7 @@ def build_tree(conn, provider, *, line_limit=512, limit=5, daily_budget=200000,
             result.budget_exhausted=True; blocked=True; skipped.add((level,idx)); continue
         if provider is None:
             skipped.add((level,idx)); continue
+        started=time.monotonic()
         try:
             answer=provider.complete(prompt); called+=1; result.calls+=1
             line=str(answer)
@@ -106,10 +108,11 @@ def build_tree(conn, provider, *, line_limit=512, limit=5, daily_budget=200000,
             job_kind='ct_summary' if not getattr(provider,'last_exempt',False) else 'ct_summary_fm'
             usage=getattr(provider,'last_usage',None) or (estimate_tokens(prompt),estimate_tokens(line))
             meta=origin or (getattr(provider,'name',None),getattr(provider,'last_model',None) or getattr(provider,'model',None),getattr(provider,'effort',None))
+            elapsed_ms=int((time.monotonic()-started)*1000)
             with write_transaction(conn):
                 conn.execute('INSERT INTO ct_nodes(conv_id,level,idx,kind,line,line_bytes,reason,provider,model,effort,created_at) VALUES(?,?,?,\'summary\',?,?,NULL,?,?,?,?)',(conv_id,level,idx,line,byte_len(line),*meta,now_iso()))
                 conn.execute('DELETE FROM ct_work WHERE conv_id=? AND level=? AND idx=?',(conv_id,level,idx)); grow_parents(conn,level,idx,line_limit,now_iso(),TreeStats(),conv_id)
-                conn.execute("INSERT INTO audit_metrics(job_kind,job_ref,input_tokens,output_tokens,retries,elapsed_ms,cpu_ms,recorded_at) VALUES(?,?,?,?,0,0,NULL,?)",(job_kind,f'{level}:{idx}',usage[0],usage[1],now_iso()))
+                conn.execute("INSERT INTO audit_metrics(job_kind,job_ref,input_tokens,output_tokens,retries,elapsed_ms,cpu_ms,recorded_at) VALUES(?,?,?,?,0,?,NULL,?)",(job_kind,f'{level}:{idx}',usage[0],usage[1],elapsed_ms,now_iso()))
             result.built+=1; consecutive=0
         except ProviderUsageLimit:
             result.usage_limit=True; blocked=True
@@ -122,7 +125,12 @@ def build_tree(conn, provider, *, line_limit=512, limit=5, daily_budget=200000,
             attempts=current+1; state='failed' if attempts>=max_attempts else 'retry_wait'
             nxt=(datetime.now(timezone.utc)+timedelta(minutes=attempts*retry_wait_minutes)).isoformat()
             failure_kind=exc.reason if isinstance(exc,_InvalidSummary) else type(exc).__name__
-            with write_transaction(conn): conn.execute('UPDATE ct_work SET attempts=?,state=?,next_attempt_at=?,last_error=? WHERE conv_id=? AND level=? AND idx=?',(attempts,state,nxt,failure_kind,conv_id,level,idx))
+            elapsed_ms=int((time.monotonic()-started)*1000)
+            job_kind='ct_summary' if not getattr(provider,'last_exempt',False) else 'ct_summary_fm'
+            with write_transaction(conn):
+                conn.execute('UPDATE ct_work SET attempts=?,state=?,next_attempt_at=?,last_error=? WHERE conv_id=? AND level=? AND idx=?',(attempts,state,nxt,failure_kind,conv_id,level,idx))
+                if not isinstance(exc,_InvalidSummary):
+                    conn.execute("INSERT INTO audit_metrics(job_kind,job_ref,input_tokens,output_tokens,retries,elapsed_ms,cpu_ms,recorded_at) VALUES(?,?,?,?,1,?,NULL,?)",(job_kind,f'{level}:{idx}',estimate_tokens(prompt),0,elapsed_ms,now_iso()))
             result.failures+=1; result.failure_kinds[failure_kind]=result.failure_kinds.get(failure_kind,0)+1; consecutive+=1
             if consecutive>=3: result.stopped_after_errors=True; break
     return result
