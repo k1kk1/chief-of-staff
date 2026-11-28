@@ -44,6 +44,8 @@
 |---|---|---|---|
 | 2026-11-28 | BACKLOG → READY → IN_PROGRESS | Manager | ユーザー指示・既存コードを確認し委任 |
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 対象20件成功 |
+| 2026-11-28 | IN_REVIEW → IN_PROGRESS | Manager | knowledge reject のusage名を修正 |
+| 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 対象15件成功 |
 
 ## 完了判定
 

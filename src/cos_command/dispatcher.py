@@ -60,6 +60,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             rest = ["judge-reject", *rest[1:]]
         from cos_memory import cli as memory
         memory_args = rest if mapped_reject else [verb, *rest]
-        return memory.main(memory_args, prog=f"cos {verb}" if command_help else None) if command_help else memory.main(memory_args)
+        if mapped_reject and command_help:
+            return memory.main(memory_args, prog="cos", command_names={"judge-reject": "knowledge reject"})
+        return memory.main(memory_args, prog=f"cos {verb}") if command_help else memory.main(memory_args)
     print(f"cos: unknown command {verb!r}", file=sys.stderr)
     return 2

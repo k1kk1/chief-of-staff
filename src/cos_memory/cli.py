@@ -1203,7 +1203,7 @@ def cmd_status(args: argparse.Namespace) -> int:
 
 # --- 引数解析 --------------------------------------------------------------------------------------------------
 
-def build_parser(*, prog: str = "cos_memory") -> argparse.ArgumentParser:
+def build_parser(*, prog: str = "cos_memory", command_names: dict[str, str] | None = None) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=prog, description="Codex / Claude Code のログ取込と会話由来の知識管理")
     parser.add_argument("--version", action="version", version=f"Chief of Staff {__version__}")
@@ -1431,6 +1431,8 @@ def build_parser(*, prog: str = "cos_memory") -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_status)
 
     p = sub.add_parser("judge-reject", help="知識の不採用を明示的に判定する（現在は判定器未実装）")
+    if command_names and "judge-reject" in command_names:
+        p.prog = f"{prog} {command_names['judge-reject']}"
     p.add_argument("target_id", metavar="ID", help="対象知識 ID")
     p.set_defaults(func=cmd_judge_reject)
 
@@ -1441,8 +1443,9 @@ def build_parser(*, prog: str = "cos_memory") -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: list[str] | None = None, *, prog: str = "cos_memory") -> int:
-    parser = build_parser(prog=prog)
+def main(argv: list[str] | None = None, *, prog: str = "cos_memory",
+         command_names: dict[str, str] | None = None) -> int:
+    parser = build_parser(prog=prog, command_names=command_names)
     argv = list(sys.argv[1:] if argv is None else argv)
     passthrough: list[str] = []
     if "--" in argv:

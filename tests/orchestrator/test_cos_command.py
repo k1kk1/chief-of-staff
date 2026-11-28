@@ -20,6 +20,25 @@ class DispatcherTests(unittest.TestCase):
             self.assertEqual(dispatcher.main(["knowledge", "reject", "TEST-ID"]), 4)
         run.assert_called_once_with(["judge-reject", "TEST-ID"])
 
+    def test_knowledge_reject_help_uses_public_name_without_changing_action(self):
+        with patch("cos_memory.cli.main", return_value=19) as run:
+            self.assertEqual(dispatcher.main(["knowledge", "reject", "--help"]), 19)
+        run.assert_called_once_with(["judge-reject", "--help"], prog="cos",
+                                    command_names={"judge-reject": "knowledge reject"})
+
+    def test_reject_parser_help_only_changes_usage_name(self):
+        from cos_memory import cli
+        parser = cli.build_parser(prog="cos", command_names={"judge-reject": "knowledge reject"})
+        reject = next(action for action in parser._actions if getattr(action, "choices", None))
+        help_parser = reject.choices["judge-reject"]
+        self.assertEqual(help_parser.prog, "cos knowledge reject")
+        self.assertEqual(help_parser._actions[1].dest, "target_id")
+        self.assertIn("知識の不採用を明示的に判定する", reject.choices["judge-reject"].description or
+                      next(action.help for action in reject._choices_actions if action.dest == "judge-reject"))
+        direct = cli.build_parser()._actions
+        direct_sub = next(action for action in direct if getattr(action, "choices", None))
+        self.assertEqual(direct_sub.choices["judge-reject"].prog, "cos_memory judge-reject")
+
     def test_orchestrator_verbs_forward_complete_argv_and_exit(self):
         for verb in sorted(dispatcher.ORCHESTRATOR_VERBS):
             with self.subTest(verb=verb), patch("cos_orchestrator.__main__.main", return_value=23) as run:
