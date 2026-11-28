@@ -37,10 +37,10 @@ class DistributeTest(unittest.TestCase):
         c.execute("INSERT INTO memory_entries VALUES('revoked',1,'p','do not show','revoked','now')")
         c.execute("INSERT INTO skills(skill_id,name,scope) VALUES('s','Skill','p')")
         c.execute("INSERT INTO skill_versions VALUES('s',1,?,?, 'published','now')",
-                  ("---\nname: Skill\n---\nbody\n", "hash"))
+                  ("---\nname: Skill\ndescription: Reusable steps\n---\nbody\n", "hash"))
         c.execute("INSERT INTO knowledge_tombstones VALUES('s','now','deleted')")
         c.execute("INSERT INTO skills(skill_id,name,scope) VALUES('live','Live skill','p')")
-        skill_content = "---\nname: Live skill\n---\nbody\n"
+        skill_content = "---\nname: Live skill\ndescription: Reusable steps\n---\nbody\n"
         c.execute("INSERT INTO skill_versions VALUES('live',1,?,'hash','published','now')", (skill_content,))
         c.commit()
         first = self.generate(c, "p")
@@ -100,7 +100,7 @@ class DistributeTest(unittest.TestCase):
             self.generate(self.conn, "p")
     def test_rejects_path_traversal_skill_ids(self):
         self.conn.execute("INSERT INTO skills(skill_id,name,scope) VALUES('../escape','Escape','p')")
-        self.conn.execute("INSERT INTO skill_versions VALUES('../escape',1,'---\\nname: Escape\\n---\\nbody\\n','hash','published','now')")
+        self.conn.execute("INSERT INTO skill_versions VALUES('../escape',1,'---\\nname: Escape\\ndescription: Reusable steps\\n---\\nbody\\n','hash','published','now')")
         with self.assertRaisesRegex(ValueError, "skill_id path component"):
             self.generate(self.conn, "p")
 

@@ -20,7 +20,8 @@ from .review.pipeline import process_next_review
 from .review.provider import Provider, ProviderError, ProviderUsageLimit
 from .review.validate import InvalidReviewResponse, validate_response
 from .store.db import connect, write_transaction
-from .store.review_jobs import ReviewJob, requeue_after_usage_limit
+from .store.review_jobs import (ReviewJob, StaleSkillPatch, prepare_skill_patch_context,
+                                requeue_after_usage_limit, save_skill_patch_candidate)
 from .util import local_day_start_utc, now_iso, sha256_hex
 
 
@@ -140,14 +141,19 @@ def revoked_section(conn, project_id: str, base: str, max_input_tokens: int) -> 
 
 
 def published_section(conn, project_id: str, base: str, max_input_tokens: int) -> str:
-    """公開中の project の memory を新しい順に最大20件 入力へ加える節（上限を超える分は後ろから減らす）。"""
-    rows = conn.execute(
-        """SELECT statement FROM memory_entries WHERE scope=? AND status='published'
+    """公開中の project knowledge を新しい順に最大20件入力へ加える。"""
+    memories = conn.execute(
+        """SELECT statement AS text, created_at FROM memory_entries WHERE scope=? AND status='published'
            ORDER BY created_at DESC, memory_id LIMIT ?""", (project_id, PUBLISHED_MAX_ITEMS)).fetchall()
+    skills = conn.execute(
+        """SELECT s.name AS text, v.created_at FROM skills s JOIN skill_versions v USING(skill_id)
+           WHERE s.scope=? AND v.status='published' ORDER BY v.created_at DESC,s.skill_id LIMIT ?""",
+        (project_id, PUBLISHED_MAX_ITEMS)).fetchall()
+    rows = sorted([*memories, *skills], key=lambda row: row["created_at"], reverse=True)[:PUBLISHED_MAX_ITEMS]
     header = "\npublished_knowledge: 公開済み。同じ意味の内容を再び提案しない\n"
     text = base
     for index, row in enumerate(rows):
-        candidate = text + (header if index == 0 else "") + f"- {_flat(row['statement'])}\n"
+        candidate = text + (header if index == 0 else "") + f"- {_flat(row['text'])}\n"
         if estimate_tokens(candidate) > max_input_tokens:
             break
         text = candidate
@@ -180,6 +186,14 @@ def has_completed_duplicate(conn, project_id: str, digest_id: str, key: str) -> 
         """SELECT DISTINCT d.safe_digest FROM digests d JOIN review_jobs j ON j.digest_id=d.digest_id
            WHERE d.project_id=? AND d.digest_id<>? AND j.state='completed'""", (project_id, digest_id)).fetchall()
     return any(content_key(r["safe_digest"]) == key for r in rows)
+
+
+def _validate_skill_candidate(text: str) -> None:
+    from .distribute import validate_skill
+    try:
+        validate_skill(text)
+    except ValueError:
+        raise InvalidReviewResponse("invalid_skill_format") from None
 
 
 def normalize_statement(text: object) -> str:
@@ -228,14 +242,52 @@ def run_learn(db_path: Path | str, cfg: Config, provider: Provider, redactor, *,
                 raise InputTooLarge()
             text = revoked_section(conn, row["project_id"], text, max_input)
             text = published_section(conn, row["project_id"], text, max_input)
-        ctx.update(digest_id=job.digest_id, project_id=row["project_id"], text=text)
+            patch_bases = {}
+            skill_rows = conn.execute(
+                """SELECT s.skill_id, v.version, v.content FROM skills s JOIN skill_versions v USING(skill_id)
+                   WHERE s.scope=? AND v.status='published' ORDER BY v.created_at DESC,s.skill_id LIMIT ?""",
+                (row["project_id"], PUBLISHED_MAX_ITEMS)).fetchall()
+            for skill in skill_rows:
+                try:
+                    candidate = prepare_skill_patch_context(
+                        conn, target_id=skill["skill_id"],
+                        prompt=text + f"\\nExisting skill update target: {skill['skill_id']} v{skill['version']}",
+                        max_input_tokens=max_input)
+                except SkillPatchInputTooLarge:
+                    continue
+                if candidate.base_version != skill["version"] or candidate.base_text != skill["content"]:
+                    continue
+                if estimate_tokens(candidate.prompt) <= max_input:
+                    text = candidate.prompt
+                    patch_bases[skill["skill_id"]] = (skill["version"], skill["content"])
+        ctx.update(digest_id=job.digest_id, project_id=row["project_id"], text=text,
+                   patch_bases=patch_bases if 'patch_bases' in locals() else {})
         return text
 
     def validate(raw: str):
         result = validate_response(strip_code_fence(raw), digest_id=ctx["digest_id"], project_id=ctx["project_id"],
                                    input_text=ctx["text"], max_input_tokens=max_input)
-        for proposal in result.proposals:     # v0 は project の memory だけ
-            if proposal.type != "memory" or proposal.scope != ctx["project_id"] or proposal.target_id is not None:
+        for proposal in result.proposals:
+            if proposal.scope != ctx["project_id"]:
+                raise InvalidReviewResponse("unsupported_proposal")
+            if proposal.type == "memory":
+                if proposal.target_id is not None:
+                    raise InvalidReviewResponse("unsupported_proposal")
+            elif proposal.type == "skill_new":
+                _validate_skill_candidate(proposal.candidate_text)
+            elif proposal.type == "skill_patch":
+                base = ctx.get("patch_bases", {}).get(proposal.target_id)
+                if base is None:
+                    raise InvalidReviewResponse("skill_patch_base_missing")
+                _validate_skill_candidate(proposal.candidate_text)
+                from .review.skill_patch import (SkillPatchContext, SkillPatchInputTooLarge,
+                                                 make_skill_patch_candidate)
+                try:
+                    make_skill_patch_candidate(SkillPatchContext(proposal.target_id, base[0], base[1], ""),
+                                               proposal.candidate_text)
+                except ValueError:
+                    raise InvalidReviewResponse("invalid_skill_patch") from None
+            else:
                 raise InvalidReviewResponse("unsupported_proposal")
         return result
 
@@ -245,20 +297,31 @@ def run_learn(db_path: Path | str, cfg: Config, provider: Provider, redactor, *,
         ctx["dups"] = ctx["new"] = 0
         for p in result.proposals:
             norm = normalize_statement(p.candidate_text)
-            if norm in seen:
+            if p.type == "memory" and norm in seen:
                 ctx["dups"] += 1
                 continue
-            seen.add(norm)
+            if p.type == "memory":
+                seen.add(norm)
             ctx["new"] += 1
-            proposal_id = "proposal:" + sha256_hex(f"{job.idempotency_key}|propose_memory||{p.candidate_text}")[:16]
+            if p.type == "skill_patch":
+                base_version, _ = ctx["patch_bases"][p.target_id]
+                save_skill_patch_candidate(
+                    conn, job_id=job.job_id, target_id=p.target_id, base_version=base_version,
+                    candidate_text=p.candidate_text, scope=p.scope, summary=p.summary,
+                    evidence_refs=(job.digest_id,), redactor=redactor, uncertainties=p.uncertainties)
+                continue
+            proposal_id = "proposal:" + sha256_hex(f"{job.idempotency_key}|{p.type}|{p.target_id or ''}|{p.candidate_text}")[:16]
+            target_id = p.target_id
+            if p.type == "skill_new":
+                target_id = "skill-" + sha256_hex(f"{job.idempotency_key}|{p.candidate_text}")[:16]
             evidence = json.dumps({"digest_id": job.digest_id, "evidence_refs": [job.digest_id]},
                                   ensure_ascii=False, separators=(",", ":"))
             conn.execute(
                 """INSERT INTO knowledge_proposals
-                   (proposal_id, job_id, type, scope, summary, candidate_text, evidence_json, uncertainties, state, created_at)
-                   VALUES (?, ?, 'memory', ?, ?, ?, ?, ?, 'draft', ?)
+                   (proposal_id, job_id, type, target_id, base_version, scope, summary, candidate_text, evidence_json, uncertainties, state, created_at)
+                   VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, 'draft', ?)
                    ON CONFLICT(proposal_id) DO NOTHING""",
-                (proposal_id, job.job_id, p.scope, p.summary, p.candidate_text, evidence,
+                (proposal_id, job.job_id, p.type, target_id, p.scope, p.summary, p.candidate_text, evidence,
                  json.dumps(list(p.uncertainties), ensure_ascii=False), now_iso()))
 
     budget = cfg.review.daily_token_budget

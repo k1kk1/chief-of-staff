@@ -125,7 +125,7 @@ class ProjectProjectionTest(unittest.TestCase):
         old_link = os.readlink(current)
         self.conn.execute("INSERT INTO skills(skill_id,name,scope) VALUES('a','Collision','project-a')")
         self.conn.execute("INSERT INTO skill_versions VALUES('a',1,?,'hash','published','now')",
-                          ("---\nname: Collision\n---\nbody\n",))
+                          ("---\nname: Collision\ndescription: Reusable steps\n---\nbody\n",))
         with self.assertRaisesRegex(ValueError, "knowledge_id collision"):
             publish(self.conn, "project-a", self.root)
         self.assertEqual(os.readlink(current), old_link)
