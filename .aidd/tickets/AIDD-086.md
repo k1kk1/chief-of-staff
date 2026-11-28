@@ -1,6 +1,6 @@
 # AIDD-086：用途に応じたホストを選ぶ
 
-- Status：IN_REVIEW / Type：feature / 重さ：normal
+- Status：DONE / Type：feature / 重さ：normal
 - 依存：AIDD-085
 - 仕様：`docs/orchestrator/cos-command-detailed-design.md` §3・5・8（順2）
 - 所有範囲：`src/cos_command/config.py` と関連テスト
@@ -16,15 +16,15 @@
 - [x] 計画
 - [x] 実装
 - [x] テスト
-- [ ] レビュー
-- [ ] バージョン更新
-- [ ] 統合確認
-- [ ] 届ける
-- [ ] 動作確認
+- [x] レビュー
+- [ ] バージョン更新（対象外：統合後に更新）
+- [x] 統合確認
+- [x] 届ける
+- [x] 動作確認
 
 ## 作業・検証の結果
 
-実装担当 ctx_e9b6d4cf2c86 が返却。対象テスト4件成功（Manager が再確認）。独立レビュー BLOCKER 0・MAJOR 1（既存 [agents] 設定を拒否）。互換修正と回帰テスト追加後、対象6件成功。独立再レビュー待ち。
+実装担当 ctx_e9b6d4cf2c86 が返却。対象テスト4件成功（Manager が再確認）。独立レビュー BLOCKER 0・MAJOR 1（既存 [agents] 設定を拒否）。互換修正と回帰テスト追加後、対象6件成功。独立再レビュー BLOCKER・MAJOR 0件。`./check.sh` 全807件成功。設定例を読み start・delegate とも orca を返すことを確認。host 選択の CLI 接続は後続。
 
 ## 延期した確認
 
@@ -39,7 +39,8 @@
 | 2026-11-28 20:07 +0900 | IN_PROGRESS → IN_REVIEW | Manager | 実装返却・対象4件成功 |
 | 2026-11-28 20:10 +0900 | IN_REVIEW → IN_PROGRESS | Manager | 既存 agents 設定互換の重大指摘を修正 |
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 互換修正返却・対象6件成功 |
+| 2026-11-28 | IN_REVIEW → DONE | Manager | 独立再レビュー重大指摘0件・全807件成功 |
 
 ## 完了判定
 
-未完了。
+対象範囲を確認。CLI 接続・実ホスト起動は後続。
