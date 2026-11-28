@@ -1,7 +1,9 @@
 """Explicit, non-destructive links from a project to managed skill projections."""
 from __future__ import annotations
 
+import json
 import os
+import tempfile
 from pathlib import Path
 
 _CONSUMERS = {"codex": ".agents/skills", "claude_code": ".claude/skills"}
@@ -42,7 +44,11 @@ def setup(project_root: str | Path, current_projection: str | Path, *, consumers
     skills = {name: current / "skills" / name for name in _skill_dirs(current)}
     targets = []
     for consumer in consumers:
-        base = root / _CONSUMERS[consumer]
+        base = root
+        for part in Path(_CONSUMERS[consumer]).parts:
+            base = base / part
+            if base.is_symlink():
+                raise ValueError("symlink in standard skill path")
         if base.exists() or base.is_symlink():
             if base.is_symlink() or not base.is_dir():
                 raise FileExistsError("skill directory is not a managed directory")
@@ -69,10 +75,38 @@ def setup(project_root: str | Path, current_projection: str | Path, *, consumers
             except OSError:
                 pass
         raise
+    registry = current.parent / ".skill_delivery_roots.json"
+    if registry.is_symlink() or (registry.exists() and not registry.is_file()):
+        for path in reversed(created_links):
+            path.unlink(missing_ok=True)
+        raise ValueError("invalid managed setup registry")
+    roots = []
+    managed_links = []
+    if registry.exists():
+        data = json.loads(registry.read_text(encoding="utf-8"))
+        roots = data.get("roots", []) if isinstance(data, dict) else []
+        managed_links = data.get("links", []) if isinstance(data, dict) else []
+        if (not isinstance(roots, list) or any(not isinstance(value, str) for value in roots)
+                or not isinstance(managed_links, list) or any(not isinstance(value, str) for value in managed_links)):
+            raise ValueError("invalid managed setup registry")
+    root_text = str(root)
+    new_root = root_text not in roots
+    if new_root:
+        roots.append(root_text)
+    managed_links = sorted(set(managed_links) | {str(path) for path in created_links})
+    if new_root or created_links:
+        fd, temp_name = tempfile.mkstemp(prefix=".skill-delivery-", dir=registry.parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                json.dump({"roots": roots, "links": managed_links}, stream, ensure_ascii=False, sort_keys=True)
+                stream.write("\n")
+            os.replace(temp_name, registry)
+        finally:
+            Path(temp_name).unlink(missing_ok=True)
     return created_links
 
 
-def synchronize(project_root: str | Path, current_projection: str | Path, *, consumers: tuple[str, ...] = tuple(_CONSUMERS)) -> list[Path]:
+def synchronize(project_root: str | Path, current_projection: str | Path, *, consumers: tuple[str, ...] = tuple(_CONSUMERS), managed_links: set[str] | None = None) -> list[Path]:
     """Update/remove only links whose old target proves they belong to this projection."""
     root = Path(project_root).resolve(strict=True)
     current = Path(os.path.abspath(current_projection))
@@ -82,13 +116,17 @@ def synchronize(project_root: str | Path, current_projection: str | Path, *, con
     for consumer in consumers:
         if consumer not in _CONSUMERS:
             raise ValueError("unsupported consumer")
-        base = root / _CONSUMERS[consumer]
+        base = root
+        for part in Path(_CONSUMERS[consumer]).parts:
+            base = base / part
+            if base.is_symlink():
+                raise ValueError("symlink in standard skill path")
         if not base.exists():
             continue
         if base.is_symlink() or not base.is_dir():
             raise ValueError("skill directory is not a managed directory")
         for entry in base.iterdir():
-            if not entry.is_symlink():
+            if not entry.is_symlink() or managed_links is None or str(entry) not in managed_links:
                 continue
             old_target = Path(os.path.abspath(entry.parent / os.readlink(entry)))
             managed_parent = current / "skills"
@@ -109,3 +147,35 @@ def synchronize(project_root: str | Path, current_projection: str | Path, *, con
                 target.symlink_to(source, target_is_directory=True)
                 changed.append(target)
     return changed
+
+
+def synchronize_registered(managed_project: str | Path, current_projection: str | Path, *, allowed_roots: set[str] | None = None) -> int:
+    """Synchronize all project roots explicitly registered by ``skills setup``."""
+    registry = Path(managed_project) / ".skill_delivery_roots.json"
+    if not registry.exists():
+        return 0
+    if registry.is_symlink() or not registry.is_file():
+        raise ValueError("invalid managed setup registry")
+    data = json.loads(registry.read_text(encoding="utf-8"))
+    roots = data.get("roots") if isinstance(data, dict) else None
+    if not isinstance(roots, list) or any(not isinstance(root, str) for root in roots):
+        raise ValueError("invalid managed setup registry")
+    if allowed_roots is not None:
+        roots = [root for root in roots if str(Path(root).resolve()) in allowed_roots]
+    links = data.get("links", [])
+    if not isinstance(links, list) or any(not isinstance(link, str) for link in links):
+        raise ValueError("invalid managed setup registry")
+    changed_total = 0
+    for root in roots:
+        canonical_root = str(Path(root).resolve())
+        if allowed_roots is not None and canonical_root not in allowed_roots:
+            continue
+        owned = {link for link in links if Path(link).is_relative_to(Path(canonical_root))}
+        changed = synchronize(root, current_projection, managed_links=owned)
+        changed_total += len(changed)
+        links = [link for link in links if link not in {str(path) for path in changed}]
+        links.extend(str(path) for path in changed if path.is_symlink())
+    temp = registry.with_name(f".{registry.name}.{os.getpid()}.tmp")
+    temp.write_text(json.dumps({"roots": roots, "links": sorted(set(links))}, sort_keys=True) + "\n", encoding="utf-8")
+    os.replace(temp, registry)
+    return changed_total

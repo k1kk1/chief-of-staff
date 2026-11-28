@@ -441,6 +441,7 @@ def cmd_triage(args: argparse.Namespace) -> int:
 def _publish_planned_projections(paths: Paths) -> int:
     """Refresh only managed project projections planned by a successful knowledge write."""
     from .project_projection import publish
+    from .skill_delivery import synchronize_registered
     from .store.db import write_transaction
     conn = _open_db(paths)
     failed = 0
@@ -452,7 +453,10 @@ def _publish_planned_projections(paths: Paths) -> int:
                 if paths.projection.is_symlink():
                     raise ValueError("projection root must not be a symlink")
                 managed_root = paths.home.resolve() / paths.projection.name
-                publish(conn, project_id, managed_root)
+                current = publish(conn, project_id, managed_root)
+                project = conn.execute("SELECT paths_json FROM projects WHERE project_id=? AND scope='project'", (project_id,)).fetchone()
+                allowed_roots = {str(Path(value).resolve()) for value in json.loads(project["paths_json"])} if project else set()
+                synchronize_registered(managed_root / project_id, current, allowed_roots=allowed_roots)
             except (OSError, ValueError, sqlite3.Error) as exc:
                 print(f"projection: failed ({type(exc).__name__})")
                 failed += 1
@@ -729,6 +733,37 @@ def cmd_knowledge_session(args: argparse.Namespace) -> int:
     return run_session(args.database, args.project, args.consumer)
 
 
+def cmd_knowledge_history(args: argparse.Namespace) -> int:
+    import difflib
+    paths = resolve_paths()
+    _require_home(paths)
+    conn = _open_db(paths, query_only=True)
+    try:
+        skill = conn.execute("SELECT skill_id,name,scope FROM skills WHERE skill_id=?", (args.knowledge_id,)).fetchone()
+        if skill:
+            versions = conn.execute("SELECT version,content AS body,status,created_at FROM skill_versions WHERE skill_id=? ORDER BY version",
+                                    (args.knowledge_id,)).fetchall()
+        else:
+            versions = conn.execute("SELECT version,statement AS body,status,created_at FROM memory_entries WHERE memory_id=? ORDER BY version",
+                                    (args.knowledge_id,)).fetchall()
+        if not versions:
+            raise ConfigError(f"存在しない知識: {args.knowledge_id}")
+        actions = conn.execute("SELECT action,from_version,to_version,actor,note,decided_at FROM approvals WHERE knowledge_id=? ORDER BY approval_id",
+                               (args.knowledge_id,)).fetchall()
+    finally:
+        conn.close()
+    print(f"knowledge history: id={args.knowledge_id} versions={len(versions)}")
+    for row in versions:
+        print(f"version {row['version']} status={row['status']} created_at={row['created_at']}")
+    for previous, current in zip(versions, versions[1:]):
+        diff = difflib.unified_diff(str(previous["body"]).splitlines(), str(current["body"]).splitlines(),
+                                   fromfile=f"v{previous['version']}", tofile=f"v{current['version']}", lineterm="")
+        print("\\n".join(diff))
+    for action in actions:
+        print(f"action={action['action']} from={action['from_version']} to={action['to_version']} actor={action['actor']} at={action['decided_at']} note={action['note'] or ''}")
+    return EXIT_OK
+
+
 def cmd_knowledge_revoke(args: argparse.Namespace) -> int:
     from .store.knowledge import revoke
     reason = " ".join(args.reason.split())
@@ -789,7 +824,9 @@ def cmd_skill_setup(args: argparse.Namespace) -> int:
     allowed = {Path(os.path.abspath(value)) for value in project.paths}
     if selected_root not in allowed:
         raise ConfigError("--project-root は設定済み project path と一致させる")
-    current = paths.projection.resolve() / args.project / "current"
+    if paths.projection.is_symlink():
+        raise ConfigError("managed projection root must not be a symlink")
+    current = paths.home.resolve() / paths.projection.name / args.project / "current"
     try:
         answer = input(f"{args.project} の Codex/Claude 標準 skill 位置へ管理リンクを設置しますか? [y/N] ")
     except (EOFError, OSError):
@@ -1125,6 +1162,10 @@ def build_parser() -> argparse.ArgumentParser:
     kp.add_argument("--model", metavar="MODEL", help="モデル名を記録する")
     kp.add_argument("--effort", metavar="EFFORT", help="effort を記録する")
     kp.set_defaults(func=cmd_knowledge_add)
+
+    kp = ksub.add_parser("history", help="知識の版・操作履歴と連続版の差分を表示する")
+    kp.add_argument("knowledge_id", metavar="ID")
+    kp.set_defaults(func=cmd_knowledge_history)
 
     kp = ksub.add_parser("revoke", help="公開中の知識を理由付きで取り消す（次の start に含まれず 次の learn で再提案しない）")
     kp.add_argument("knowledge_id", metavar="ID", help="知識 ID（knowledge list で確認）")

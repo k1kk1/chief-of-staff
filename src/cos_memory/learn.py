@@ -20,7 +20,8 @@ from .review.pipeline import process_next_review
 from .review.provider import Provider, ProviderError, ProviderUsageLimit
 from .review.validate import InvalidReviewResponse, validate_response
 from .store.db import connect, write_transaction
-from .store.review_jobs import ReviewJob, requeue_after_usage_limit
+from .store.review_jobs import (ReviewJob, StaleSkillPatch, prepare_skill_patch_context,
+                                requeue_after_usage_limit, save_skill_patch_candidate)
 from .util import local_day_start_utc, now_iso, sha256_hex
 
 
@@ -241,7 +242,26 @@ def run_learn(db_path: Path | str, cfg: Config, provider: Provider, redactor, *,
                 raise InputTooLarge()
             text = revoked_section(conn, row["project_id"], text, max_input)
             text = published_section(conn, row["project_id"], text, max_input)
-        ctx.update(digest_id=job.digest_id, project_id=row["project_id"], text=text)
+            patch_bases = {}
+            skill_rows = conn.execute(
+                """SELECT s.skill_id, v.version, v.content FROM skills s JOIN skill_versions v USING(skill_id)
+                   WHERE s.scope=? AND v.status='published' ORDER BY v.created_at DESC,s.skill_id LIMIT ?""",
+                (row["project_id"], PUBLISHED_MAX_ITEMS)).fetchall()
+            for skill in skill_rows:
+                try:
+                    candidate = prepare_skill_patch_context(
+                        conn, target_id=skill["skill_id"],
+                        prompt=text + f"\\nExisting skill update target: {skill['skill_id']} v{skill['version']}",
+                        max_input_tokens=max_input)
+                except SkillPatchInputTooLarge:
+                    continue
+                if candidate.base_version != skill["version"] or candidate.base_text != skill["content"]:
+                    continue
+                if estimate_tokens(candidate.prompt) <= max_input:
+                    text = candidate.prompt
+                    patch_bases[skill["skill_id"]] = (skill["version"], skill["content"])
+        ctx.update(digest_id=job.digest_id, project_id=row["project_id"], text=text,
+                   patch_bases=patch_bases if 'patch_bases' in locals() else {})
         return text
 
     def validate(raw: str):
@@ -255,9 +275,19 @@ def run_learn(db_path: Path | str, cfg: Config, provider: Provider, redactor, *,
                     raise InvalidReviewResponse("unsupported_proposal")
             elif proposal.type == "skill_new":
                 _validate_skill_candidate(proposal.candidate_text)
+            elif proposal.type == "skill_patch":
+                base = ctx.get("patch_bases", {}).get(proposal.target_id)
+                if base is None:
+                    raise InvalidReviewResponse("skill_patch_base_missing")
+                _validate_skill_candidate(proposal.candidate_text)
+                from .review.skill_patch import (SkillPatchContext, SkillPatchInputTooLarge,
+                                                 make_skill_patch_candidate)
+                try:
+                    make_skill_patch_candidate(SkillPatchContext(proposal.target_id, base[0], base[1], ""),
+                                               proposal.candidate_text)
+                except ValueError:
+                    raise InvalidReviewResponse("invalid_skill_patch") from None
             else:
-                # Existing-skill patches require a base-version-bound prompt; until
-                # that path is available, never publish a patch without its base.
                 raise InvalidReviewResponse("unsupported_proposal")
         return result
 
@@ -273,6 +303,13 @@ def run_learn(db_path: Path | str, cfg: Config, provider: Provider, redactor, *,
             if p.type == "memory":
                 seen.add(norm)
             ctx["new"] += 1
+            if p.type == "skill_patch":
+                base_version, _ = ctx["patch_bases"][p.target_id]
+                save_skill_patch_candidate(
+                    conn, job_id=job.job_id, target_id=p.target_id, base_version=base_version,
+                    candidate_text=p.candidate_text, scope=p.scope, summary=p.summary,
+                    evidence_refs=(job.digest_id,), redactor=redactor, uncertainties=p.uncertainties)
+                continue
             proposal_id = "proposal:" + sha256_hex(f"{job.idempotency_key}|{p.type}|{p.target_id or ''}|{p.candidate_text}")[:16]
             target_id = p.target_id
             if p.type == "skill_new":

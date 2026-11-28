@@ -34,12 +34,18 @@ if mode == "invalid":
     text = "not json"
 elif mode == "none":
     text = json.dumps({"action": "learn_none", "proposals": [], "needs_evidence": []})
-elif mode in ("skill", "skill-invalid"):
+elif mode in ("skill", "skill-invalid", "skill-patch", "skill-patch-invalid"):
     candidate = "---\nname: reusable-steps\ndescription: Reusable steps\n---\n\n# Steps\n\nDo the thing.\n"
     if mode == "skill-invalid":
         candidate = "not a SKILL.md"
-    text = json.dumps({"action": "propose_skill", "proposals": [{"type": "skill_new", "target_id": None, "scope": project,
-        "summary": "s", "candidate_text": candidate, "evidence_refs": [digest], "uncertainties": []}], "needs_evidence": []})
+    if mode.startswith("skill-patch"):
+        target = os.environ.get("FAKE_PI_SKILL_ID", "skill-a")
+        candidate = "not a SKILL.md" if mode == "skill-patch-invalid" else candidate
+        text = json.dumps({"action": "propose_patch", "proposals": [{"type": "skill_patch", "target_id": target, "scope": project,
+            "summary": "updated steps", "candidate_text": candidate, "evidence_refs": [digest], "uncertainties": []}], "needs_evidence": []})
+    else:
+        text = json.dumps({"action": "propose_skill", "proposals": [{"type": "skill_new", "target_id": None, "scope": project,
+            "summary": "s", "candidate_text": candidate, "evidence_refs": [digest], "uncertainties": []}], "needs_evidence": []})
 else:
     text = json.dumps({"action": "propose_memory", "proposals": [{"type": "memory", "target_id": None, "scope": project,
         "summary": "設定変更後の確認", "candidate_text": "設定を変えたら再読込の要否を確認する。" + (digest[-4:] if os.environ.get("FAKE_PI_UNIQUE") else ""),
@@ -168,6 +174,63 @@ class LearnCommandTest(LearnBase):
         projected = self.home / "projection" / "proj-a" / "current"
         self.assertTrue((projected / "skills").is_dir())
         self.assertEqual(self.scalar("SELECT COUNT(*) FROM projections WHERE project_id='proj-a' AND state='installed'"), 1)
+
+    def test_skill_patch_publishes_new_version_and_records_history(self):
+        self.stage_candidate()
+        self.provider_config()
+        conn = self.db()
+        conn.execute("INSERT INTO skills(skill_id,name,scope) VALUES('skill-a','Existing','proj-a')")
+        base = "---\nname: reusable-steps\ndescription: Reusable steps\n---\n\n# Steps\n\nDo this.\n"
+        conn.execute("INSERT INTO skill_versions VALUES('skill-a',1,?,'basehash','published','2026-01-01')", (base,))
+        conn.commit()
+        with mock.patch.dict(os.environ, {"FAKE_PI_MODE": "skill-patch", "FAKE_PI_SKILL_ID": "skill-a"}):
+            code, out, err = self.cli("learn")
+        self.assertEqual(code, 0, err)
+        self.assertIn("published=1", out)
+        versions = self.q("SELECT version,status FROM skill_versions WHERE skill_id='skill-a' ORDER BY version")
+        self.assertEqual([(row["version"], row["status"]) for row in versions], [(1, "superseded"), (2, "published")])
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM approvals WHERE knowledge_id='skill-a' AND action='approve'"), 1)
+        code, history, err = self.cli("knowledge", "history", "skill-a")
+        self.assertEqual(code, 0, err)
+        self.assertIn("v1", history)
+        self.assertIn("v2", history)
+        self.assertIn("-Do this.", history)
+        conn = self.db()
+        digest_id = conn.execute("SELECT digest_id FROM digests WHERE project_id='proj-a' LIMIT 1").fetchone()[0]
+        conn.execute("INSERT INTO provenance VALUES('skill-a',1,?,'candidate')", (digest_id,))
+        conn.commit()
+        code, rollback_out, err = self.cli("knowledge", "rollback", "skill-a", "--to", "1", "--reason", "restore tested base")
+        self.assertEqual(code, 0, err)
+        self.assertIn("to=1", rollback_out)
+        self.assertEqual(self.scalar("SELECT MAX(version) FROM skill_versions WHERE skill_id='skill-a'"), 3)
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM approvals WHERE knowledge_id='skill-a' AND action='rollback'"), 1)
+
+    def test_invalid_skill_patch_is_quarantined_without_publication(self):
+        self.stage_candidate()
+        self.provider_config()
+        conn = self.db()
+        conn.execute("INSERT INTO skills(skill_id,name,scope) VALUES('skill-a','Existing','proj-a')")
+        base = "---\nname: reusable-steps\ndescription: Reusable steps\n---\n\n# Steps\n\nDo this.\n"
+        conn.execute("INSERT INTO skill_versions VALUES('skill-a',1,?,'basehash','published','2026-01-01')", (base,))
+        conn.commit()
+        with mock.patch.dict(os.environ, {"FAKE_PI_MODE": "skill-patch-invalid", "FAKE_PI_SKILL_ID": "skill-a"}):
+            code, out, err = self.cli("learn")
+        self.assertEqual(code, 0, err)
+        self.assertIn("published=0", out)
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM skill_versions WHERE skill_id='skill-a'"), 1)
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM knowledge_proposals WHERE type='skill_patch'"), 0)
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM review_jobs WHERE state='quarantined'"), 1)
+
+    def test_skills_setup_cancel_does_not_touch_project_files(self):
+        project_root = self.root / "setup-project"
+        project_root.mkdir()
+        self.init({"proj-a": [str(project_root)]})
+        with mock.patch("builtins.input", return_value="n"):
+            code, out, err = self.cli("skills", "setup", "--project", "proj-a", "--project-root", str(project_root))
+        self.assertEqual(code, 1)
+        self.assertIn("cancelled", out)
+        self.assertFalse((project_root / ".agents/skills").exists())
+        self.assertFalse((project_root / ".claude/skills").exists())
 
     def test_invalid_skill_candidate_is_never_published(self):
         self.stage_candidate()

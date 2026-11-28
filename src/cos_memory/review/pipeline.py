@@ -22,6 +22,7 @@ from ..store.review_jobs import (
     finish_review_job,
     quarantine_review_job,
     renew_review_lease,
+    StaleSkillPatch,
 )
 from ..util import now_iso
 
@@ -144,6 +145,10 @@ def process_next_review(
         with closing(connect(db_path, create=False)) as conn:
             quarantined = quarantine_review_job(conn, job, error_code=type(exc).__name__)
         return ReviewResult(state="quarantined" if quarantined else "lease_lost", job_id=job.job_id)
+    except StaleSkillPatch:
+        with closing(connect(db_path, create=False)) as conn:
+            state = fail_review_job(conn, job, error_code="StaleSkillPatch", quarantine=False)
+        return ReviewResult(state=state or "lease_lost", job_id=job.job_id)
     except SkillPatchBaseUnavailable as exc:
         with closing(connect(db_path, create=False)) as conn:
             state = fail_review_job(conn, job, error_code=type(exc).__name__)

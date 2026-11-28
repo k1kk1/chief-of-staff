@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from cos_memory.skill_delivery import setup, synchronize
+from cos_memory.skill_delivery import setup, synchronize, synchronize_registered
 
 
 class SkillDeliveryTest(unittest.TestCase):
@@ -40,6 +40,9 @@ class SkillDeliveryTest(unittest.TestCase):
         setup(self.project, self.current)
         codex = self.project / ".agents/skills"
         (codex / "user-skill").mkdir()
+        external = self.root / "external"
+        external.mkdir()
+        (codex / "user-link").symlink_to(external, target_is_directory=True)
         release2 = self.base / "releases" / "r2"
         (release2 / "skills" / "skill-b").mkdir(parents=True)
         (release2 / "skills" / "skill-b" / "SKILL.md").write_text("second")
@@ -47,12 +50,12 @@ class SkillDeliveryTest(unittest.TestCase):
         temporary.symlink_to("releases/r2", target_is_directory=True)
         temporary.replace(self.current)
 
-        changed = synchronize(self.project, self.current)
-        self.assertIn(codex / "skill-a", changed)
-        self.assertIn(codex / "skill-b", changed)
+        changed_count = synchronize_registered(self.base, self.current)
+        self.assertEqual(changed_count, 4)
         self.assertFalse((codex / "skill-a").is_symlink())
         self.assertEqual((codex / "skill-b/SKILL.md").read_text(), "second")
         self.assertTrue((codex / "user-skill").is_dir())
+        self.assertEqual((codex / "user-link").resolve(), external.resolve())
 
     def test_setup_does_not_overwrite_existing_skill_or_skill_directory(self):
         agents = self.project / ".agents/skills"
