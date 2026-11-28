@@ -20,8 +20,8 @@ def load(path: Path) -> dict:
     except (OSError, tomllib.TOMLDecodeError) as exc:
         raise ValueError(f"could not read {path}: {exc}") from None
 
-    if not isinstance(raw, dict) or set(raw) - {"default", "start", "delegate", "projects"}:
-        raise ValueError(f"{path}: expected only default, start, delegate, and projects tables")
+    if not isinstance(raw, dict) or set(raw) - {"default", "start", "delegate", "projects", "agents"}:
+        raise ValueError(f"{path}: expected only default, start, delegate, projects, and agents tables")
     result = {"default": "orca", "start": None, "delegate": None, "projects": {}, "source": str(path)}
     for section in ("default", "start", "delegate"):
         table = raw.get(section, {})
@@ -30,6 +30,13 @@ def load(path: Path) -> dict:
         if "host" in table:
             _host(table["host"], f"{path} [{section}]")
             result[section] = table["host"]
+    agents = raw.get("agents", {})
+    if not isinstance(agents, dict):
+        raise ValueError(f"{path} [agents] must be a table")
+    for agent, settings in agents.items():
+        # model/effort stay owned by cos_orchestrator.config; accept the legacy shape only.
+        if not isinstance(settings, dict) or set(settings) - {"model", "effort"}:
+            raise ValueError(f"{path} [agents.{agent}] takes model and effort only")
     projects = raw.get("projects", {})
     if not isinstance(projects, dict):
         raise ValueError(f"{path} [projects] must be a table")

@@ -43,6 +43,21 @@ class CosHostConfigTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             config.resolve({"projects": {}}, use="restart")
 
+    def test_legacy_agents_model_effort_tables_are_accepted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.toml"
+            path.write_text('[default]\nagent = "pi"\n[agents.pi]\nmodel = "m"\neffort = "high"\n[agents.codex]\nmodel = "x"\n', encoding="utf-8")
+            loaded = config.load(path)
+            self.assertEqual(config.resolve(loaded, use="start"), "orca")
+            for text in ('[agents]\npi = "m"\n', '[agents.pi]\nhost = "orca"\n'):
+                path.write_text(text, encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    config.load(path)
+
+    def test_repo_example_config_loads(self):
+        example = Path(__file__).resolve().parents[2] / ".cos" / "config.example.toml"
+        self.assertEqual(config.load(example)["default"], "orca")
+
     def test_config_unknown_host_and_schema_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "config.toml"

@@ -24,7 +24,7 @@
 
 ## 作業・検証の結果
 
-実装担当 ctx_e9b6d4cf2c86 が返却。対象テスト4件成功（Manager が再確認）。独立レビュー待ち。
+実装担当 ctx_e9b6d4cf2c86 が返却。対象テスト4件成功（Manager が再確認）。独立レビュー BLOCKER 0・MAJOR 1（既存 [agents] 設定を拒否）。互換修正と回帰テスト追加後、対象6件成功。独立再レビュー待ち。
 
 ## 延期した確認
 
@@ -37,6 +37,8 @@
 | 2026-11-28 | BACKLOG → READY | Manager | 設計を受け実装順2として起票 |
 | 2026-11-28 | READY → IN_PROGRESS | Manager | 実装担当へ委任 |
 | 2026-11-28 20:07 +0900 | IN_PROGRESS → IN_REVIEW | Manager | 実装返却・対象4件成功 |
+| 2026-11-28 20:10 +0900 | IN_REVIEW → IN_PROGRESS | Manager | 既存 agents 設定互換の重大指摘を修正 |
+| 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 互換修正返却・対象6件成功 |
 
 ## 完了判定
 
