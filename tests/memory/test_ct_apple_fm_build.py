@@ -14,6 +14,7 @@ from cos_memory.conversation.apple_fm import (
     AppleFmRejected,
     AppleFmTimeout,
     FallbackSummaryProvider,
+    parse_line,
 )
 from cos_memory.conversation.build import build_tree
 from cos_memory.conversation.hdb import source_key
@@ -158,6 +159,13 @@ class AppleFmBuildTest(unittest.TestCase):
         _, result = self.build(fm, LimitLuna())
         self.assertTrue(result.usage_limit)
         self.assertEqual(len(fm.calls), 1)
+
+    def test_symbol_prefixed_plain_summary_is_accepted_but_json_and_empty_are_rejected(self):
+        self.assertEqual(parse_line("[TODO] 対応方針を確認する"), "[TODO] 対応方針を確認する")
+        self.assertEqual(parse_line("{要点} 次の手順を確認する"), "{要点} 次の手順を確認する")
+        for output in ("[1, 2]", "", "  \n", "{bad"):
+            with self.subTest(output=output), self.assertRaises(AppleFmRejected):
+                parse_line(output)
 
     def test_apple_fm_provider_default_timeout_and_subprocess_mock(self):
         done = subprocess.CompletedProcess([], 0, stdout='{"line": "要約"}', stderr="")

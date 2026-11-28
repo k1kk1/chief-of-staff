@@ -42,7 +42,13 @@ class AppleFmRejected(AppleFmError):
 
 
 def _looks_like_json(text: str) -> bool:
-    return text[:1] in ("{", "[")
+    if text[:1] not in ("{", "["):
+        return False
+    try:
+        json.loads(text)
+    except ValueError:
+        return False
+    return True
 
 
 def parse_line(stdout: str) -> str:
@@ -52,11 +58,13 @@ def parse_line(stdout: str) -> str:
         try:
             data = json.loads(text)
         except ValueError:
-            raise AppleFmRejected("JSON 形の出力を解釈できない") from None
-        line = data.get("line") if isinstance(data, dict) else None
-        if not isinstance(line, str):
-            raise AppleFmRejected("line が文字列でない")
-        text = line.strip()
+            if "}" not in text:
+                raise AppleFmRejected("JSON 形の出力を解釈できない") from None
+        else:
+            line = data.get("line") if isinstance(data, dict) else None
+            if not isinstance(line, str):
+                raise AppleFmRejected("line が文字列でない")
+            text = line.strip()
     if not text:
         raise AppleFmRejected("空の出力")
     if "\n" in text or "\r" in text:

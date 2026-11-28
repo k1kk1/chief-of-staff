@@ -33,11 +33,11 @@ AIDD-054 の混入要約再作成後は学習待ち153件・公開中の知識22
 ## IN_PROGRESS
 
 - AIDD-078：projection 復旧済み、明朝の skill 公開確認待ち
-- AIDD-105：記号で始まる会話要約を表示
 
 ## IN_REVIEW
 
 - AIDD-104：Orca読取エラー（独立レビュー待ち）
+- AIDD-105：記号で始まる会話要約（独立レビュー待ち）
 
 ## BLOCKED
 
