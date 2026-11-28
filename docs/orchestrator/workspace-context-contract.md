@@ -3,7 +3,7 @@
 **HermesがタスクごとのWorkspaceを識別し 必要な情報だけをPiへ渡すための設計契約**
 
 > 状態：オーナーとの対話で採用した方針と その方針を具体化した設計案
-> 実装状態：タスクmetadata作成・ID指定の再開・クリーンなGit worktreeからのPi起動・返却の収集・Hermesの照合結果を合成データで検証  自動監視・実Pi起動のE2E・横断検索は未検証または未実装
+> 実装状態：タスクmetadata作成・ID指定の再開・Orca管理worktreeの作成（実Orcaで作成と削除を確認）とそこからのPi起動・返却の収集・Hermesの照合結果を合成データで検証  自動監視・実Pi起動のE2E・横断検索は未検証または未実装
 > 対象：COS オーケストレーター（Hermes）と作業セッションPiの間  COS Memory の知識DB仕様は変更しない
 
 ## 決定済みの境界
@@ -26,10 +26,11 @@
 ```text
 <workspace-root>/
   <task-id>/
-    repo/<repo-alias>/       登録元から分離したGit worktree  複数可
+    repo/                    旧方式のGit worktreeの置き場所  現在は空のまま  旧worktreeが残る別名は起動を拒否
     task/index.yaml          タスクID・Project ID・初回brief・対象repoの参照
     task/overview.md         Hermesが更新する短い発見用の投影
     task/changes/            briefの追加・変更履歴
+    task/worktrees/<alias>.json  Orca管理worktreeのパス・ブランチ・Orcaのworktree ID
     task/launch-pending.json  起動前の排他的予約  結果不明時は残して再起動を止める
     task/launches/           PiセッションIDとの対応  内容は最小限
     task/returns/            Piからの返却とHermesによる照合結果
@@ -40,7 +41,7 @@
 - `overview.md`：作成時はtask ID・created状態・最終確認は未確認のプレースホルダのみ  将来はHermesが確認したGoal  対象Project  担当セッション  次の一手  未解決事項  根拠への参照  最終確認時刻を表示  詳細本文と秘密情報は載せない
 - `returns/`：PiセッションID  Done whenごとの達成・未達・未確認  変更箇所  検証コマンドと結果  残るリスクを記録  Hermesが確認するまで完了扱いにしない
 - `notes/`：対象Projectと出所を明記  他Projectへの自動共有をしない  有効な知識として扱うには知識DB側の公開条件を通す
-- `repo/`：作成直後は空  登録元がクリーンな場合だけ`cos/<task-id>/<repo-alias>`ブランチのGit worktreeを追加  登録元の未コミット変更を暗黙に複写しない  既存worktreeを再利用する場合はブランチとGit共通ディレクトリを照合
+- worktree：登録元がクリーンな場合だけ`orca worktree create --repo path:<登録元> --name cos-<task-id>-<repo-alias> --branch cos/<task-id>/<repo-alias> --base-branch <登録元HEAD> --no-parent --setup skip`でOrca管理のworktreeを作成  Orcaは自分が作ったworktreeでしかエージェントを起動できないため  `git worktree add`やシンボリックリンクは使わない  作成先はOrcaが決め  返されたパスを`task/worktrees/<alias>.json`（0600）へ記録  登録元の未コミット変更を暗黙に複写しない  再利用時は記録したパスのトップレベル・ブランチ・Git共通ディレクトリを照合  Orcaが`ok:false`を返したら停止  応答不明は`orca worktree list`で照合するまで停止  `repo/<repo-alias>`に旧方式のworktreeが残る場合は削除を求めて停止
 
 `src/cos_orchestrator/task_workspace.py`の`create_task`はID省略時に新しいIDを発行し  類似した依頼から既存タスクを自動検索しない  `resume_task`はID・Project・対象repo・briefの4要素すべての一致を確認し  元のindexを変更しない  一致しなければ停止しbrief変更の履歴化または別タスク作成を求める  保存先は親ディレクトリのシンボリックリンクを解決してから検証  ファイル権限は初期metadataが0600  ディレクトリが0700
 
@@ -52,7 +53,7 @@
 4. FreshなPiセッションへ4要素のbrief  許可したファイル・差分  必要な知識の要点と出所だけを渡す  過去会話や原JSONLの全文は渡さない
 5. Piの返却をDone whenと照合  未確認と判断待ちを区別してOverviewを更新
 
-`PYTHONPATH=src python3 -m cos_orchestrator.pi_delegate --workspace <絶対パス> --repo-alias <別名>`は既存タスクのbriefを照合し  該当worktreeでPiを起動  起動直前に`launch-pending.json`を排他的に作成  予約後にも既存セッションを再確認して時間差の並行起動を拒否  成功したセッションIDを`launches/`へ移した後だけ予約を解消  応答不明や起動中断では予約を残しOrcaで照合するまで再起動しない  省略時の従来の現在作業ツリー起動も残す
+`PYTHONPATH=src python3 -m cos_orchestrator.pi_delegate --workspace <絶対パス> --repo-alias <別名>`は既存タスクのbriefを照合し  該当worktreeでPiを起動  起動直前に`launch-pending.json`を排他的に作成  予約後にも既存セッションを再確認して時間差の並行起動を拒否  成功したセッションIDを`launches/`へ移した後だけ予約を解消  Orcaが`ok:false`を返した場合は起動していないことが確実なので予約を消す  応答不明や起動中断では予約を残しOrcaで照合するまで再起動しない  省略時の従来の現在作業ツリー起動も残す
 
 HermesはPiの終了を確認して`src/cos_orchestrator/task_workspace.py`の`collect_pi_return`で該当セッションを読む  Piの本文は`returns/`の私的なファイルに保存し  Overviewは`awaiting_verification`に留める  HermesがDone whenの根拠を照合して`verify_return`を呼ぶまで完了にしない  この経路は合成Orca応答で検証済み  実Piセッションの自動監視・返却取得と本番E2Eは未検証
 
