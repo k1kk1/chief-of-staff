@@ -191,7 +191,11 @@ class AppleFmProviderTest(unittest.TestCase):
         body = json.dumps({"action": "learn_none", "proposals": [], "needs_evidence": []})
         def success(argv, **kwargs):
             schema_path = argv[argv.index("--schema") + 1]
-            self.assertEqual(json.loads(__import__("pathlib").Path(schema_path).read_text()), REVIEW_SCHEMA)
+            from pathlib import Path
+            self.assertEqual(json.loads(Path(schema_path).read_text()), REVIEW_SCHEMA)
+            fixture = Path(__file__).parent / "fixtures" / "apple_fm_learn.schema.json"
+            self.assertEqual(REVIEW_SCHEMA, json.loads(fixture.read_text()))
+            self.assertIn("--instructions", argv)
             self.assertEqual(kwargs["timeout"], 0.25)
             return subprocess.CompletedProcess(argv, 0, body, "")
         with mock.patch("cos_memory.review.apple_fm_provider.subprocess.run", side_effect=success):
@@ -202,6 +206,12 @@ class AppleFmProviderTest(unittest.TestCase):
             with self.assertRaises(ProviderError): provider.complete("prompt")
         with mock.patch("cos_memory.review.apple_fm_provider.subprocess.run", return_value=subprocess.CompletedProcess([], 0, "not-json", "")):
             with self.assertRaises(ProviderError): provider.complete("prompt")
+        proposal_response = {"action": "propose_memory", "proposals": [{"type": "memory", "target_id": "",
+            "scope": "p", "summary": "s", "candidate_text": "c", "evidence_refs": ["d"],
+            "uncertainties": []}], "needs_evidence": []}
+        with mock.patch("cos_memory.review.apple_fm_provider.subprocess.run", return_value=subprocess.CompletedProcess([], 0, json.dumps(proposal_response), "")):
+            normalized = json.loads(provider.complete("prompt"))
+        self.assertIsNone(normalized["proposals"][0]["target_id"])
 
 
 class InitDefaultTest(helpers.CompanionCase):

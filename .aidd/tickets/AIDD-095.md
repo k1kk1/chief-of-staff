@@ -22,7 +22,7 @@
 
 ## 作業・検証の結果
 
-直接 FM 学習と監査分離を実装、対象58件成功（担当報告）。実 FM・複製 DB 試行は未実施。
+直接 FM 学習と監査分離を実装、対象58件成功。独立レビュー重大指摘0件、全979件成功。複製DBで実FM試行は1件 ProviderError、20ms。合成入力の切分けで fm が schema を拒否したため、FM固有形式へ修正。合成1件は実FM成功、対象58件成功（担当報告）。複製DBで再試行待ち。本番DBへの learn は未実行。
 
 ## 延期した確認
 
@@ -36,3 +36,5 @@
 | 2026-11-28 | BACKLOG → READY | Manager | 受入条件・所有範囲を確定 |
 | 2026-11-28 | READY → IN_PROGRESS | Manager | 実装担当へ委任 |
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 実装返却・対象58件成功 |
+| 2026-11-28 | IN_REVIEW → IN_PROGRESS | Manager | 複製DB試行で実FMが schema を拒否 |
+| 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | FM schema 修正・合成実FM成功 |

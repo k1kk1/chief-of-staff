@@ -1,0 +1,30 @@
+{
+  "type": "object",
+  "required": ["action", "proposals", "needs_evidence"],
+  "$defs": {
+    "Proposal": {
+      "type": "object",
+      "title": "Proposal",
+      "properties": {
+        "type": {"type": "string"},
+        "target_id": {"type": "string"},
+        "scope": {"type": "string"},
+        "candidate_text": {"type": "string"},
+        "evidence_refs": {"type": "array", "items": {"type": "string"}},
+        "uncertainties": {"type": "array", "items": {"type": "string"}},
+        "summary": {"type": "string"}
+      },
+      "x-order": ["type", "target_id", "scope", "summary", "candidate_text", "evidence_refs", "uncertainties"],
+      "required": ["type", "target_id", "scope", "summary", "candidate_text", "evidence_refs", "uncertainties"],
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false,
+  "x-order": ["action", "proposals", "needs_evidence"],
+  "properties": {
+    "proposals": {"type": "array", "items": {"$ref": "#/$defs/Proposal"}},
+    "action": {"type": "string"},
+    "needs_evidence": {"type": "array", "items": {"type": "string"}}
+  },
+  "title": "Review"
+}
