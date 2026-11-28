@@ -57,12 +57,18 @@ def _move_related(conn: sqlite3.Connection, old: str, new: str, digest_ids: list
             continue
         if digest not in digest_ids:
             continue
+        proposal_scope = new
         if row["target_id"] is not None:
             target = conn.execute("SELECT scope FROM memory_entries WHERE memory_id = ? UNION SELECT scope FROM skills WHERE skill_id = ?",
                                   (row["target_id"], row["target_id"])).fetchall()
-            if any(t["scope"] != new for t in target):
+            target_scopes = {t["scope"] for t in target}
+            if target_scopes == {"global"}:
+                # Global knowledge stays shared; keep its patch proposal global while
+                # the evidence digest follows the partially merged session.
+                proposal_scope = "global"
+            elif target_scopes and target_scopes != {new}:
                 continue  # 対象の知識が元の scope に残るので proposal も残す（scope 不一致で壊さない）
-        moved += conn.execute("UPDATE knowledge_proposals SET scope = ? WHERE proposal_id = ?", (new, row["proposal_id"])).rowcount
+        moved += conn.execute("UPDATE knowledge_proposals SET scope = ? WHERE proposal_id = ?", (proposal_scope, row["proposal_id"])).rowcount
     if moved:
         _plan_projection(conn, new)
         conn.execute("UPDATE projections SET state = 'planned' WHERE project_id = ?", (old,))

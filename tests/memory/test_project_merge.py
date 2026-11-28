@@ -97,6 +97,44 @@ class MergeAfterRegisterTest(helpers.CompanionCase):
         self.assertEqual(knowledge.publish_proposal(conn, "p1", redactor=Redactor(b"test-key")), "approved")
         self.assertEqual(self.scalar("SELECT scope FROM memory_entries WHERE memory_id='p1'"), "mine")
 
+    def test_partial_merge_keeps_global_skill_patch_scope_and_evidence_aligned(self):
+        self.init({"mine": ["/work/mine"]})
+        self.stage_codex("codex_basic.jsonl", replace={helpers.PROJECT_A: OTHER})
+        self.stage_claude("claude_basic.jsonl", cwd=OTHER, replace={helpers.PROJECT_A: OTHER})
+        project_access.set_access(self.home / "config.toml", "full")
+        with mock.patch("cos_memory.config.subprocess.run", return_value=NO_GIT):
+            self.ok("discover")
+        rows = {r["session_id"]: r["project_id"] for r in self.q("SELECT session_id, project_id FROM sessions")}
+        s1, s2 = sorted(rows)
+        old = rows[s1]
+        conn = self.db()
+        self.addCleanup(conn.close)
+        for did, sid in (("d1", s1), ("d2", s2)):
+            conn.execute("INSERT INTO digests VALUES (?,?,?,'e1','e2',1.0,'[]','{}','p','t')", (did, sid, old))
+        conn.execute("INSERT INTO skills(skill_id,name,scope) VALUES ('shared-skill','Shared','global')")
+        conn.execute("INSERT INTO skill_versions VALUES ('shared-skill',1,'old','hash','published','t')")
+        conn.execute("INSERT INTO knowledge_proposals VALUES ('patch',1,'skill_patch','shared-skill',1,?,'Shared','updated',?,'[]','draft','t')",
+                     (old, json.dumps({"digest_id": "d1", "evidence_refs": ["d1"]})))
+        conn.execute("UPDATE sessions SET project_id = 'mine' WHERE session_id = ?", (s1,))
+        from cos_memory import project_merge
+        from cos_memory.config import load_config
+        project_merge.absorb_moved(conn, load_config(self.home / "config.toml"), {s1: old}, {s1: "mine"})
+        conn.commit()
+        self.assertEqual(self.scalar("SELECT project_id FROM digests WHERE digest_id='d1'"), "mine")
+        self.assertEqual(self.scalar("SELECT project_id FROM digests WHERE digest_id='d2'"), old)
+        self.assertEqual(self.scalar("SELECT scope FROM skills WHERE skill_id='shared-skill'"), "global")
+        self.assertEqual(self.scalar("SELECT scope FROM knowledge_proposals WHERE proposal_id='patch'"), "global")
+        from cos_memory.normalize.redact import Redactor
+        from cos_memory.store.knowledge import publish_proposal
+        eligibility_calls = []
+        def eligible(**kwargs):
+            eligibility_calls.append(kwargs)
+            return True
+        self.assertEqual(publish_proposal(conn, "patch", redactor=Redactor(b"test-key"),
+                                          shared_eligibility=eligible), "approved")
+        self.assertEqual(eligibility_calls[0]["project_id"], "mine")
+        self.assertEqual(self.scalar("SELECT scope FROM skills WHERE skill_id='shared-skill'"), "global")
+
     def test_log_project_merges_explicitly(self):
         self.init({"mine": ["/work/mine"]})
         log = synth.ClaudeLog("nocwd")
