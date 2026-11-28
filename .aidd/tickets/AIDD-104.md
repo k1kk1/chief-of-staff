@@ -1,6 +1,6 @@
 # AIDD-104：Orcaの読取失敗を一貫して知らせる
 
-- Status：IN_REVIEW
+- Status：DONE
 - Type：bugfix / 重さ：light
 - Manager：Pi / Implementer：aidd_dev_mid / Reviewer：aidd_reviewer
 - 依存：AIDD-087
@@ -14,13 +14,13 @@
 
 - [x] 修正
 - [x] 簡易確認
-- [ ] レビュー
-- [ ] 統合確認
-- [ ] 届ける
+- [x] レビュー
+- [x] 統合確認
+- [x] 届ける
 
 ## 作業・検証の結果
 
-OrcaAdapter.read の subprocess OSError を原因例外付き HostError に変換。対象12件成功（担当報告）。
+OrcaAdapter.read の subprocess OSError を原因例外付き HostError に変換。対象12件成功（担当報告）。独立レビュー重大指摘0件、全994件成功。
 
 ## 延期した確認
 
@@ -37,6 +37,7 @@ OrcaAdapter.read の subprocess OSError を原因例外付き HostError に変�
 |---|---|---|---|
 | 2026-11-28 | BACKLOG → READY → IN_PROGRESS | Manager | ユーザー指示に基づき委任 |
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 対象12件成功 |
+| 2026-11-28 | IN_REVIEW → DONE | Manager | 独立レビュー重大指摘0件・全994件成功 |
 
 ## 完了判定
 
