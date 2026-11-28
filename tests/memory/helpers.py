@@ -72,7 +72,7 @@ class CompanionCase(unittest.TestCase):
         self.home = self.root / "home"
         self.codex_root = self.root / "codex"
         self.claude_root = self.root / "claude"
-        patcher = mock.patch.dict(os.environ, {"COS_MEMORY_HOME": str(self.home)})
+        patcher = mock.patch.dict(os.environ, {"COS_MEMORY_HOME": str(self.home), "COS_HOME": str(self.root / "cos")})
         patcher.start()
         self.addCleanup(patcher.stop)
         # herdr は試験で呼ばない（実機に herdr があっても触れない）

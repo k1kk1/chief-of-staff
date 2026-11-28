@@ -19,6 +19,22 @@ class FunctionsConfigTests(unittest.TestCase):
         self.path.write_text(text, encoding="utf-8")
         return self.path
 
+    def test_functions_only_config_without_default_table_uses_pi(self):
+        self.write('[functions.learn]\nagent = "codex"\n[functions.ct_summary]\nagent = "pi"\n')
+        cfg = config.load(self.path)
+        self.assertEqual(cfg["default"], {"agent": "pi"})
+        self.assertEqual(config.resolve(cfg)["agent"], "pi")  # legacy entry point
+        self.assertEqual(config.resolve_function(cfg, "learn").agent, "codex")
+        self.assertEqual(config.resolve_function(cfg, "ct_summary").agent, "pi")
+        self.assertEqual(config.resolve_function(cfg, "delegate").agent, "pi")
+
+    def test_explicit_invalid_default_still_rejected(self):
+        for body in ('[default]\n', '[default]\nagent = ""\n', '[default]\nagent = "bad id"\n'):
+            with self.subTest(body=body):
+                self.write(body + '[functions.learn]\nagent = "codex"\n')
+                with self.assertRaises(ValueError):
+                    config.load(self.path)
+
     def test_legacy_config_loads_with_no_functions_and_default_pi_keeps_summary_on_apple_fm(self):
         self.write('[default]\nagent = "pi"\n[agents.pi]\nmodel = "m"\n')
         cfg = config.load(self.path)

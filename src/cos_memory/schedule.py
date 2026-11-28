@@ -18,6 +18,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .function_select import select_function
 from .config import ENV_HOME, Config, ConfigError, Paths, home_override
 
 LABEL = "dev.chief-of-staff.learn"
@@ -112,13 +113,13 @@ def _path_dirs() -> list[str]:
     return seen
 
 
-def check_ready(cfg: Config, path_dirs: list[str]) -> str:
+def check_ready(cfg: Config, path_dirs: list[str], provider: str | None = None) -> str:
     """登録前の設定検査。足りなければ ConfigError。実行役の名前を返す。"""
     if not cfg.projects:
         raise ConfigError("許可 project が無い（config の [[projects]] を設定する）")
-    provider = cfg.review.provider
+    provider = provider or select_function("learn", cfg).provider
     if provider in ("none", "fake") or provider not in PROVIDER_COMMANDS:
-        raise ConfigError("review.provider が none / fake のままでは自動の learn は動かない（pi / codex / claude / apple-fm を設定する）")
+        raise ConfigError("learn の実行役（~/.cos の [functions.learn] か review.provider）が none / fake のままでは自動の learn は動かない（pi / codex / claude / apple-fm を設定する）")
     command = PROVIDER_COMMANDS[provider]
     if not shutil.which(command, path=os.pathsep.join(path_dirs)):
         raise ConfigError(f"実行役のコマンド {command} が PATH に無い")

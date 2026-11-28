@@ -24,6 +24,7 @@ from .diagnostics import UnknownProject, collect_status, render_status, write_ru
 from .ingest import IngestReport, eligible_sources, run_ingest
 from .store.digests import triage_events
 from .normalize.redact import Redactor, load_key
+from .function_select import select_function
 from .providers import PROVIDER_NAMES as PROVIDER_CHOICES, resolve_selection
 from .replay import SourceNotFound, reingest_stale, replay_source
 from .util import clean_str, now_iso, truncate_chars
@@ -515,13 +516,13 @@ def cmd_learn(args: argparse.Namespace) -> int:
     _require_home(paths)
     cfg = load_config(paths.config)
     redactor = _redactor(paths)
-    chosen = getattr(args, "provider", None)
-    provider_name = chosen or cfg.review.provider
+    selected = select_function("learn", cfg, provider=getattr(args, "provider", None))
+    provider_name = selected.provider
     if provider_name == "fake":
         raise ConfigError("learn は fake に対応しない（fake は試験用）")
-    same = not chosen or chosen == cfg.review.provider      # 設定の model / effort は同じ実行役のときだけ使う
-    model = getattr(args, "model", None) or (cfg.review.model("review") if same else "") or None
-    effort = getattr(args, "effort", None) or (cfg.review.effort if same else "") or None
+    # --model / --effort は CLI 指定が最優先 それ以外は選択結果（~/.cos 明示 > 旧 [review] > 既定）
+    model = getattr(args, "model", None) or selected.model or None
+    effort = getattr(args, "effort", None) or selected.effort or None
     if provider_name != "none":
         try:
             model, effort = resolve_selection(provider_name, model, effort)

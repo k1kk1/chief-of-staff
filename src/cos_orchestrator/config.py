@@ -42,7 +42,7 @@ def load(path: Path | None = None) -> dict:
                 "projects": {}, "functions": {}, "source": None}
     except (OSError, tomllib.TOMLDecodeError) as exc:
         raise ValueError(f"could not read {path}: {exc}") from None
-    default = raw.get("default", {})
+    default = raw.get("default", {"agent": DEFAULT_AGENT})  # 表が無いときだけ既定 pi 明示した不正な表は下で拒否
     agents = raw.get("agents", {})
     projects = raw.get("projects", {})
     functions = raw.get("functions", {})

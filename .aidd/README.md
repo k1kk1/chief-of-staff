@@ -33,12 +33,13 @@ AIDD-054 の混入要約再作成後は学習待ち153件・公開中の知識22
 ## IN_PROGRESS
 
 - AIDD-078：projection 復旧済み、明朝の skill 公開確認待ち
-- AIDD-092：機能別 LLM 設定（独立モジュールを実装中）
+- AIDD-093：会話木 Apple FM の独立 adapter を先行実装中（接続は092後）
 
 ## IN_REVIEW
 
-- AIDD-083：部分統合修正の独立再レビュー待ち
-- AIDD-091：どこからでも cos コマンドを使う（独立レビュー待ち）
+- AIDD-083：再レビュー重大指摘0件、統合確認と本番取込待ち
+- AIDD-091：独立レビュー重大指摘0件、統合確認待ち
+- AIDD-092：機能別 LLM 設定（独立レビュー待ち）
 
 ## BLOCKED
 
@@ -46,9 +47,9 @@ AIDD-054 の混入要約再作成後は学習待ち153件・公開中の知識22
 
 ## BACKLOG
 
+- AIDD-083 再レビュー MINOR：部分統合で共有知識を更新する proposal が scope 不一致で rejected となり得る（未テスト）
 - AIDD-083 レビュー MINOR：partial merge テスト名と実際の全移動経路の不一致
 - AIDD-083 レビュー MINOR：統合後の旧 projection ファイル残存を未確認
-- AIDD-093：会話木を Apple FM で要約する（092後）
 - AIDD-094：Pi などの管理役会話を取り込む
 - AIDD-095：Apple FM を使って学習する
 - AIDD-096：通常起動時の会話木同期を選ぶ（093後に計測）
