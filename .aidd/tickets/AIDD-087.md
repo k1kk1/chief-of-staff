@@ -1,6 +1,6 @@
 # AIDD-087：Orca で管理役と作業役を起動する
 
-- Status：IN_REVIEW / Type：feature / 重さ：normal
+- Status：DONE / Type：feature / 重さ：normal
 - 依存：AIDD-086
 - 仕様：`docs/orchestrator/cos-command-detailed-design.md` §4・8（順3）
 - 所有範囲：`src/cos_command/hosts/`、`src/cos_orchestrator/start.py`、関連テスト
@@ -16,15 +16,15 @@
 - [x] 計画
 - [x] 実装
 - [x] テスト
-- [ ] レビュー
-- [ ] バージョン更新
-- [ ] 統合確認
-- [ ] 届ける
-- [ ] 動作確認
+- [x] レビュー
+- [ ] バージョン更新（対象外：統合後に更新）
+- [x] 統合確認
+- [x] 届ける
+- [x] 動作確認
 
 ## 作業・検証の結果
 
-Orca adapter と旧入口の接続を実装。対象31件成功（担当報告）。独立レビュー待ち。結果不明時の旧警告文は成功と表現する点をレビューへ付託。
+Orca adapter と旧入口の接続を実装。対象31件成功（担当報告）。独立レビュー BLOCKER・MAJOR 0件。`./check.sh` 全819件成功。Mock による旧入口と起動・命名・不明時の動作確認済み。軽微な3指摘は台帳に記録。
 
 ## 延期した確認
 
@@ -37,7 +37,8 @@ Orca adapter と旧入口の接続を実装。対象31件成功（担当報告�
 | 2026-11-28 | BACKLOG → READY | Manager | 設計を受け実装順3として起票 |
 | 2026-11-28 | READY → IN_PROGRESS | Manager | 実装担当へ委任 |
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 実装返却・対象31件成功 |
+| 2026-11-28 | IN_REVIEW → DONE | Manager | 独立レビュー重大指摘0件・全819件成功 |
 
 ## 完了判定
 
-未完了。
+対象範囲を確認。実 Orca 起動は未検証。
