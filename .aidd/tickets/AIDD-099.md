@@ -1,6 +1,6 @@
 # AIDD-099：会話木要約の処理時間を確認する
 
-- Status：IN_REVIEW
+- Status：DONE
 - Type：bugfix / 重さ：normal
 - Manager：Pi / Implementer：aidd_dev_mid / Reviewer：aidd_reviewer
 - 依存：AIDD-093
@@ -19,15 +19,15 @@
 - [x] 再現・原因特定
 - [x] 修正
 - [x] 回帰テスト
-- [ ] レビュー
-- [ ] バージョン更新
-- [ ] 統合確認
-- [ ] 届ける
-- [ ] 動作確認
+- [x] レビュー
+- [x] バージョン更新
+- [x] 統合確認
+- [x] 届ける
+- [x] 動作確認
 
 ## 作業・検証の結果
 
-単調時計で provider 呼出の成功と例外の件別時間を記録。対象18件成功（担当報告）。形式不正の要約は従来どおり監査行を追加しない。
+単調時計で provider 呼出の成功と例外の件別時間を記録。対象19件成功（担当報告）。独立再レビュー重大指摘0件、全985件成功。形式不正の要約は従来どおり監査行を追加しない。
 
 ## 延期した確認
 
@@ -46,6 +46,7 @@
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 対象18件成功 |
 | 2026-11-28 | IN_REVIEW → IN_PROGRESS | Manager | usage limit 時の監査時間欠落を修正 |
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 対象19件成功 |
+| 2026-11-28 | IN_REVIEW → DONE | Manager | 再レビュー重大指摘0件・全985件成功 |
 
 ## 完了判定
 
