@@ -25,6 +25,7 @@ class InitTest(helpers.CompanionCase):
     def test_init_creates_the_home_layout(self):
         out = self.ok("init")
         self.assertIn("home=created", out)
+        self.assertIn("次の手順：config.toml の [[projects]] を確認し cos learn --limit 5", out)
         self.assertEqual(oct(self.home.stat().st_mode & 0o777), "0o700")
         for name in ("config.toml", "companion.sqlite3", "redact.key", "lock"):
             self.assertTrue((self.home / name).is_file(), name)

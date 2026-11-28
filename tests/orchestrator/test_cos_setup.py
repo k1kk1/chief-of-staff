@@ -72,6 +72,31 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(text, self.config.read_bytes())
         self.assertTrue(self.db.is_file())
 
+    def test_end_of_input_in_questions_stops_with_guidance(self):
+        class EmptyTerminal(io.StringIO):
+            def isatty(self):
+                return True
+        out, err = io.StringIO(), io.StringIO()
+        with patch("sys.stdin", EmptyTerminal("")), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = dispatcher.main(["setup", "--agent", "pi"])
+        self.assertEqual(code, 1)
+        self.assertIn("入力が終わったため中断した", err.getvalue())
+        self.assertNotIn("Traceback", err.getvalue())
+        self.assertTrue(self.config.is_file())  # finished stages are kept
+
+    def test_stage_failure_is_the_last_line_when_output_is_piped(self):
+        import subprocess
+        import sys
+        (self.root / "memfile").write_text("", encoding="utf-8")  # COS_MEMORY_HOME must be a directory
+        env = {"PATH": "/usr/bin:/bin", "HOME": str(self.root), "COS_HOME": str(self.root / "cos"),
+               "COS_MEMORY_HOME": str(self.root / "memfile"), "PYTHONPATH": str(Path(__file__).resolve().parents[2] / "src")}
+        proc = subprocess.run([sys.executable, "-m", "cos_command", "setup", "--yes", "--agent", "pi"], env=env,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 2)
+        lines = proc.stdout.strip().splitlines()
+        self.assertIn("stage 'memory-init' failed", lines[-1])
+        self.assertLess(next(i for i, line in enumerate(lines) if line.startswith("wrote ")), len(lines) - 1)
+
     def test_config_failure_stops_before_memory_init(self):
         with patch("cos_orchestrator.setup.main", return_value=3), patch("cos_memory.cli.main") as init:
             code, _, err = self.run_setup()

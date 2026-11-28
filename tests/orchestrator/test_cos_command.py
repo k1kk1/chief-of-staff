@@ -93,7 +93,7 @@ class DispatcherTests(unittest.TestCase):
         overview.assert_called_once_with(["--help"])
         with patch("cos_memory.cli.main", return_value=12) as memory:
             self.assertEqual(dispatcher.main(["status", "--ingest", "--help"]), 12)
-        memory.assert_called_once_with(["status", "--help"], prog="cos status")
+        memory.assert_called_once_with(["status", "--help"], prog="cos")
         with patch("cos_memory.cli.main", return_value=13) as memory:
             self.assertEqual(dispatcher.main(["launch", "--help"]), 13)
         memory.assert_called_once_with(["start", "codex", "--help"], prog="cos launch",
@@ -116,6 +116,22 @@ class DispatcherTests(unittest.TestCase):
             cli.build_parser().parse_args(["start", "codex", "--help"])
         self.assertEqual(raised.exception.code, 0)
         self.assertIn("usage: cos_memory start codex ", direct_out.getvalue())
+
+    def test_memory_command_help_names_the_command_once(self):
+        for words, usage in ((["init"], "usage: cos init "), (["knowledge", "revoke"], "usage: cos knowledge revoke "),
+                             (["hook"], "usage: cos hook "), (["schedule", "install"], "usage: cos schedule install ")):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+                dispatcher.main([*words, "--help"])
+            self.assertTrue(out.getvalue().startswith(usage), out.getvalue().splitlines()[0])
+
+    def test_top_level_help_lists_status_once_and_explains_launch(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(dispatcher.main(["--help"]), 0)
+        commands = out.getvalue().split("commands:")[1].split("Run `cos")[0]
+        self.assertEqual(commands.count("status"), 1)
+        self.assertIn("launch [-- codex args]   start Codex", commands)
 
     def test_help_only_special_cases_at_top_level(self):
         with patch("builtins.print") as output:

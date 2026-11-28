@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .function_select import select_function
-from .config import ENV_HOME, Config, ConfigError, Paths, home_override
+from .config import DEFAULT_HOME, ENV_HOME, Config, ConfigError, Paths, home_override
 from .util import installed_script
 
 LABEL = "dev.chief-of-staff.learn"
@@ -34,6 +34,16 @@ DEFAULT_HOUR, DEFAULT_MINUTE, DEFAULT_LIMIT = 7, 0, 10
 
 def plist_path() -> Path:
     return Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
+
+
+def _default_home() -> Path:
+    return Path(os.path.abspath(os.path.expanduser(DEFAULT_HOME)))
+
+
+def plist_home(data: dict) -> Path:
+    """plist が動かす COS Memory の home（ENV_HOME が無ければ既定の home）。"""
+    raw = (data.get("EnvironmentVariables") or {}).get(ENV_HOME)
+    return Path(os.path.abspath(os.path.expanduser(raw))) if raw else _default_home()
 
 
 def log_path(paths: Paths) -> Path:
@@ -223,7 +233,12 @@ def install(cfg: Config, paths: Paths, hour: int, minute: int, limit: int) -> Pa
     check_ready(cfg, dirs)
     target = plist_path()
     previous = None
-    if read_own_plist(target) is not None:
+    own = read_own_plist(target)
+    if own is not None:
+        other = plist_home(own)
+        if paths.home != _default_home() and other != paths.home:  # plist は1つだけ 別の home の登録は置き換えない
+            raise ConfigError(f"別の home（{other}）の定期実行が登録済みのため置き換えない: {target}"
+                              "（置き換えるならその home で cos schedule uninstall を先に実行する）")
         previous = target.read_bytes()
     if not paths.logs.exists():
         paths.logs.mkdir(parents=True, mode=0o700)
@@ -343,18 +358,24 @@ def status_lines(cfg: Config, paths: Paths) -> list[str]:
     except ConfigError as exc:
         own = None
         lines.append(f"schedule: plist={exc}")
-    if own is None:
+    other = plist_home(own) if own is not None else None
+    if other is not None and other != paths.home:  # 別の home の登録は この home の結果にしない
+        lines.append(f"schedule: plist=なし（{plist_path()} は別の home {other} の登録）")
+    elif own is None:
         lines.append(f"schedule: plist=なし path={plist_path()}")
     else:
         cal = own.get("StartCalendarInterval") or {}
         args = own.get("ProgramArguments") or []
         limit = args[args.index("--limit") + 1] if "--limit" in args and args.index("--limit") + 1 < len(args) else "-"
         lines.append(f"schedule: plist=あり time={int(cal.get('Hour', 0)):02d}:{int(cal.get('Minute', 0)):02d} limit={limit}")
-    try:
-        reg = _launchctl("print", f"{_domain()}/{LABEL}").returncode == 0
-        lines.append(f"schedule: launchd={'登録あり' if reg else '登録なし'}")
-    except (OSError, subprocess.SubprocessError):
-        lines.append("schedule: launchd=確認できない")
+    if other is not None and other != paths.home:
+        lines.append("schedule: launchd=-（別の home の登録）")
+    else:
+        try:
+            reg = _launchctl("print", f"{_domain()}/{LABEL}").returncode == 0
+            lines.append(f"schedule: launchd={'登録あり' if reg else '登録なし'}")
+        except (OSError, subprocess.SubprocessError):
+            lines.append("schedule: launchd=確認できない")
     lines.append(last_learn(paths.db, cfg.timezone) if paths.db.exists() else "前回の learn: DB なし")
     lines.append(last_run(paths, cfg.timezone))
     return lines

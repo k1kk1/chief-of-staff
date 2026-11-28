@@ -54,6 +54,13 @@ def _require_home(paths: Paths) -> None:
     validate_home(paths.home)
 
 
+class UnknownKnowledge(Exception):
+    """存在しない知識 id（設定ではなく指定の誤り 終了コード 2）。"""
+
+    def __str__(self) -> str:
+        return f"知識 id {self.args[0]} は無い（cos knowledge list で確認）"
+
+
 class BackupError(Exception):
     """移行前の控えを作れない（移行しない 終了コード 1）。"""
 
@@ -201,7 +208,7 @@ def cmd_init(args: argparse.Namespace) -> int:
     print("許可 project: " + (", ".join(f"{p.id}={list(p.paths)}" for p in cfg.projects) if cfg.projects else
                            "なし（config.toml の [[projects]] を編集するまで discover・ingest は拒否される）"))
     print("ログ root: " + ", ".join(f"{s.agent_kind}={s.root}" for s in cfg.sources if s.enabled))
-    print("次の手順：config.toml の [[projects]] を確認し discover → ingest（または run）を実行する")
+    print("次の手順：config.toml の [[projects]] を確認し cos learn --limit 5 で会話を取り込み 知識を作る（取り込みだけなら cos run）")
     write_run_log(paths, cfg.timezone, "init", state, EXIT_OK)
     return EXIT_OK
 
@@ -846,7 +853,7 @@ def cmd_knowledge_history(args: argparse.Namespace) -> int:
             versions = conn.execute("SELECT version,statement AS body,status,created_at FROM memory_entries WHERE memory_id=? ORDER BY version",
                                     (args.knowledge_id,)).fetchall()
         if not versions:
-            raise ConfigError(f"存在しない知識: {args.knowledge_id}")
+            raise UnknownKnowledge(args.knowledge_id)
         actions = conn.execute("SELECT action,from_version,to_version,actor,note,decided_at FROM approvals WHERE knowledge_id=? ORDER BY approval_id",
                                (args.knowledge_id,)).fetchall()
     finally:
@@ -878,7 +885,7 @@ def cmd_knowledge_revoke(args: argparse.Namespace) -> int:
             exists = conn.execute("SELECT 1 FROM memory_entries WHERE memory_id=? UNION ALL SELECT 1 FROM skill_versions WHERE skill_id=?",
                                   (args.knowledge_id, args.knowledge_id)).fetchone()
             if exists is None:
-                raise ConfigError(f"存在しない id: {args.knowledge_id}")
+                raise UnknownKnowledge(args.knowledge_id)
             live = conn.execute("SELECT 1 FROM memory_entries WHERE memory_id=? AND status='published' UNION ALL SELECT 1 FROM skill_versions WHERE skill_id=? AND status='published'",
                                 (args.knowledge_id, args.knowledge_id)).fetchone()
             if live is None:
@@ -903,7 +910,7 @@ def cmd_knowledge_rollback(args: argparse.Namespace) -> int:
         try:
             rollback(conn, args.knowledge_id, args.to_version, actor="owner", reason=reason)
         except KeyError:
-            raise ConfigError(f"存在しない知識または版: {args.knowledge_id} v{args.to_version}") from None
+            raise UnknownKnowledge(f"{args.knowledge_id} v{args.to_version}") from None
         finally:
             conn.close()
         refreshed = _publish_planned_projections(paths)
@@ -1311,10 +1318,10 @@ def build_parser(*, prog: str = "cos_memory", command_names: dict[str, str] | No
             "pasting into a new Codex or Claude Code development session."
         ),
         epilog=(
-            "Examples (run from the repository root):\n"
-            "  PYTHONPATH=src python3 -m cos_memory knowledge session "
+            "Examples:\n"
+            "  cos-memory knowledge session "
             "--database /explicit/path/knowledge.sqlite --project my-project --consumer codex\n"
-            "  PYTHONPATH=src python3 -m cos_memory knowledge session "
+            "  cos-memory knowledge session "
             "--database /explicit/path/knowledge.sqlite --project my-project --consumer claude_code\n"
             "Copy the output into that session's initial prompt. To compose a prompt in a shell, "
             "capture this command's output explicitly; the command itself never invokes an agent. "
@@ -1468,7 +1475,7 @@ def main(argv: list[str] | None = None, *, prog: str = "cos_memory",
     except ConfigError as exc:
         print(f"設定の誤り: {exc}", file=sys.stderr)
         code = EXIT_CONFIG
-    except (SourceNotFound, UnknownProject) as exc:
+    except (SourceNotFound, UnknownProject, UnknownKnowledge) as exc:
         print(f"指定が見つからない: {exc}", file=sys.stderr)
         code = EXIT_CONFIG
     except LockBusy:
