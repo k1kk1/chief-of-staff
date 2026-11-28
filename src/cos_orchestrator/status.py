@@ -1,0 +1,271 @@
+"""`cos status`: one screen of what each COS function runs on, projects and sessions, the morning run and gaps.
+
+Read only: no config or DB is written, no model is called and no agent is started. Every probe of the
+machine (Orca, launchd, PATH, the fm serve port) is a parameter so tests replace it. Missing facts read
+確認不能, never a guess.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import sys
+from typing import Callable, Mapping
+from urllib.parse import urlparse
+
+from cos_command import functions as function_choice
+
+from . import config, projects
+from .setup import installed_agents
+from .start import GLOBAL_TITLE, UNKNOWN, project_title, sessions
+
+LABELS = {"orchestrator": "オーケストレーター", "delegate": "委任", "learn": "学習（learn）",
+          "ct_summary": "会話木の要約"}
+ORDER = ("orchestrator", "delegate", "learn", "ct_summary")  # cos setup asks in the same order
+FLAGS = {name: f"--{name.replace('_', '-')}-agent" for name in ORDER}
+MEMORY_FUNCTIONS = ("learn", "ct_summary")
+FM_PATH = "/usr/bin/fm"
+FM_DEFAULT_URL = "http://127.0.0.1:1976/v1"
+CLI_COMMANDS = {"pi": "pi", "codex": "codex", "claude": "claude"}  # learn/ct_summary run these from PATH
+
+
+@dataclass(frozen=True)
+class Row:
+    function: str
+    agent: str | None
+    model: str | None
+    effort: str | None
+    source: str  # where it was set, in the owner's words
+    unset: bool = False
+    fix: str | None = None
+
+
+@dataclass
+class Probes:
+    sessions: Callable[[], dict | None] = sessions
+    installed: Callable[[], list[str] | None] = installed_agents
+    memory: Callable[[Path, Mapping[str, str]], dict] | None = None  # function -> Selection or error text
+    schedule: Callable[[Mapping[str, str]], list[str] | None] | None = None
+    which: Callable[[str], str | None] = shutil.which
+    exists: Callable[[str], bool] = os.path.exists
+    port_open: Callable[[str, int], bool] | None = None
+    fm_url: Callable[[Mapping[str, str]], str] | None = None
+    cwd: Path | None = None
+
+
+def _memory_choices(cos_config: Path, env: Mapping[str, str]) -> dict:
+    """learn / ct_summary as COS Memory itself picks them (cos_memory.function_select), read only."""
+    from cos_memory.config import ConfigError, load_config, resolve_paths
+    from cos_memory.function_select import select_function
+    paths = resolve_paths(dict(env))
+    if not paths.config.is_file():
+        return {name: f"{UNKNOWN}（COS Memory の設定 {paths.config} が無い）" for name in MEMORY_FUNCTIONS}
+    try:
+        cfg = load_config(paths.config, require_projects=False)
+    except (ConfigError, OSError) as exc:
+        return {name: f"{UNKNOWN}（{paths.config}: {exc}）" for name in MEMORY_FUNCTIONS}
+    found = {}
+    for name in MEMORY_FUNCTIONS:
+        try:
+            found[name] = select_function(name, cfg, cos_config_path=cos_config)
+        except (ConfigError, ValueError) as exc:
+            found[name] = f"{UNKNOWN}（{exc}）"
+    found["_memory_config"] = str(paths.config)
+    return found
+
+
+def _schedule_lines(env: Mapping[str, str]) -> list[str] | None:
+    from cos_memory import schedule
+    from cos_memory.config import ConfigError, load_config, resolve_paths
+    paths = resolve_paths(dict(env))
+    try:
+        cfg = load_config(paths.config, require_projects=False)
+        return schedule.status_lines(cfg, paths)
+    except (ConfigError, OSError):
+        return None
+
+
+def _port_open(host: str, port: int) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=0.5):
+            return True
+    except OSError:
+        return False
+
+
+def _fm_url(env: Mapping[str, str]) -> str:
+    """Where Pi reaches `fm serve` (~/.pi/agent/models.json providers.fm.baseUrl)."""
+    path = Path(env.get("HOME", str(Path.home()))) / ".pi" / "agent" / "models.json"
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))["providers"]["fm"]["baseUrl"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return FM_DEFAULT_URL
+
+
+def orchestrator_row(cfg: dict, function: str) -> Row:
+    try:
+        choice = config.resolve_function(cfg, function)
+    except ValueError:
+        return Row(function, None, None, None, "", unset=True,
+                   fix=f"cos setup {FLAGS[function]} <ID>（orca agent installed の ID）  無いと起動・委任が止まる")
+    entry = (cfg.get("functions") or {}).get(function) or {}
+    common = (cfg.get("functions") or {}).get(function_choice.COMMON, {}).get("agent")
+    if choice.source == "functions":
+        source = f"[functions.{function}]"
+    elif common == choice.agent:
+        source = "[functions.default]"
+    else:
+        source = "[default] agent"
+    if not entry.get("model") and (cfg["agents"].get(choice.agent) or {}).get("model"):
+        source += f" + [agents.{choice.agent}]"
+    elif not choice.model:
+        source += "（モデルはエージェントの既定）"
+    return Row(function, choice.agent, choice.model, choice.effort, source)
+
+
+def memory_row(function: str, picked, memory_config: str | None) -> Row:
+    if isinstance(picked, str):
+        return Row(function, None, None, None, picked, fix="cos setup（COS Memory の初期化）")
+    allowed = "|".join(sorted(function_choice.AGENTS_BY_FUNCTION[function]))
+    if picked.source == "builtin":
+        return Row(function, picked.provider, picked.model, picked.effort, "", unset=True,
+                   fix=f"cos setup {FLAGS[function]} <{allowed}>")
+    source = {"override": "--provider", "functions": f"[functions.{function}]",
+              "default": "[functions.default]",
+              "review": f"COS Memory の互換設定 [review]（{memory_config or '~/.cos-memory/config.toml'}）"
+              }.get(picked.source, picked.source)
+    return Row(function, picked.provider, picked.model, picked.effort, source)
+
+
+def collect(home: Path, env: Mapping[str, str], probes: Probes | None = None) -> dict:
+    probes = probes or Probes()
+    path = home / "config.toml"
+    try:
+        cfg = config.load(path)
+        cfg_error = None
+    except ValueError as exc:
+        cfg, cfg_error = {"default": {}, "agents": {}, "projects": {}, "functions": {}, "source": None}, str(exc)
+    memory = (probes.memory or _memory_choices)(path, env)
+    rows = [orchestrator_row(cfg, name) for name in ORDER[:2]]
+    rows += [memory_row(name, memory.get(name, UNKNOWN), memory.get("_memory_config")) for name in MEMORY_FUNCTIONS]
+
+    open_sessions = probes.sessions()
+    here = probes.cwd
+    current = projects.find_for_path(home, here) if here else (None, None)
+    listed = []
+    for project in projects.registered(home):
+        listed.append((project, _session(open_sessions, project_title(project.slug)),
+                       current[0] == "project" and current[1].slug == project.slug))
+    schedule = (probes.schedule or _schedule_lines)(env)
+
+    missing = []  # (what, how to fix)
+    if cfg_error:
+        missing.append((f"~/.cos/config.toml を読めない（{cfg_error}）", "ファイルを直す"))
+    elif cfg["source"] is None:
+        missing.append((f"{path} が無い", "cos setup"))
+    installed = probes.installed()
+    for row in rows[:2]:
+        if row.agent is None:
+            continue
+        if installed is None:
+            missing.append((f"{LABELS[row.function]}の {row.agent}: orca agent installed が{UNKNOWN}", "Orca を起動"))
+        elif row.agent not in installed:
+            missing.append((f"{LABELS[row.function]}の {row.agent} が orca agent installed に無い",
+                            f"Orca にエージェントを入れるか cos setup {FLAGS[row.function]} <ID>"))
+    for row in rows[2:]:
+        command = CLI_COMMANDS.get(row.agent or "")
+        if command and not probes.which(command):
+            missing.append((f"{LABELS[row.function]}の {command} が PATH に無い", f"{command} を入れる"))
+    direct = [LABELS[row.function] for row in rows if row.agent == "apple-fm"]  # fm respond, no server
+    if direct and not probes.exists(FM_PATH):
+        missing.append((f"{'・'.join(direct)}が Apple FM を使う設定だが {FM_PATH} が無い",
+                        "Apple Intelligence に対応した macOS で有効にする"))
+    served = [LABELS[row.function] for row in rows if row.agent != "apple-fm" and (row.model or "").startswith("fm/")]
+    if served:  # Pi reaches fm/* models through `fm serve`
+        url = urlparse((probes.fm_url or _fm_url)(env))
+        if not (probes.port_open or _port_open)(url.hostname or "127.0.0.1", url.port or 1976):
+            missing.append((f"{'・'.join(served)}が fm/* のモデルを使う設定だが fm serve が起動していない（{url.geturl()}）",
+                            "fm serve を起動"))
+    if not (home / "local").is_dir():
+        missing.append((f"{home / 'local'} が無い（委任は4要素と Git 状態だけになる）",
+                        "任意: スタイル・task-brief を置く（docs/orchestrator/cos-orchestrator-setup.md）"))
+    if schedule is None:
+        missing.append(("毎朝の定期実行: COS Memory の設定を読めない", "cos setup"))
+    elif any("plist=なし" in line or "launchd=登録なし" in line for line in schedule):
+        missing.append(("毎朝の定期実行が登録されていない", "cos schedule install"))
+    return {"rows": rows, "config": str(path), "global": _session(open_sessions, GLOBAL_TITLE),
+            "global_here": current[0] == "global", "projects": listed, "registry": str(projects.registry(home)),
+            "unregistered_here": str(here) if current[0] == "unregistered" else None,
+            "schedule": schedule, "missing": missing}
+
+
+def _session(open_sessions: dict | None, title: str) -> str:
+    if open_sessions is None:
+        return f"{UNKNOWN}（orca agent list を読めない）"
+    if title in open_sessions:
+        found = open_sessions[title]
+        return f"起動中（{found.get('state') or '状態不明'} orca_session_id:{found.get('orcaSessionId')}）"
+    return "未起動"
+
+
+def _pad(text: str, width: int) -> str:
+    """Pad to a terminal width where full-width characters count as two columns."""
+    import unicodedata
+    used = sum(2 if unicodedata.east_asian_width(ch) in "FW" else 1 for ch in text)
+    return text + " " * max(0, width - used)
+
+
+def _llm(row: Row) -> str:
+    parts = [row.agent or "-", row.model or "モデル既定"] + ([f"effort {row.effort}"] if row.effort else [])
+    return " ".join(parts)
+
+
+def render(data: dict) -> str:
+    lines = [f"機能ごとの LLM（設定 {data['config']}）"]
+    width = 20
+    for row in data["rows"]:
+        label = _pad(LABELS[row.function], width)
+        if row.unset:
+            lines.append(f"  {label} 未設定（既定 {_llm(row) if row.agent else 'なし'}）")
+        elif row.agent:
+            lines.append(f"  {label} {_llm(row)} ← {row.source}")
+        else:
+            lines.append(f"  {label} {row.source}")
+        if row.fix and (row.unset or row.agent is None):
+            lines.append(f"  {' ' * width} 直し方: {row.fix}")
+    lines += ["", f"プロジェクトとオーケストレーター（登録 {data['registry']}）",
+              f"  全体  {data['global']}" + ("  ← 今のフォルダ" if data["global_here"] else "")]
+    if not data["projects"]:
+        lines.append("  登録済みプロジェクト: なし（cos start --register で今のフォルダを登録）")
+    for project, session, here in data["projects"]:
+        lines.append(f"  {project.slug}  {project.root}  {session}" + ("  ← 今のフォルダ" if here else ""))
+    if data["unregistered_here"]:
+        lines.append(f"  今のフォルダ {data['unregistered_here']} は未登録（cos start --register か cos start --global）")
+    lines += ["", "毎朝の定期実行（launchd）"]
+    lines += [f"  {line}" for line in data["schedule"]] if data["schedule"] is not None else [f"  {UNKNOWN}"]
+    lines += ["", "足りないもの"]
+    lines += [f"  - {what} → {fix}" for what, fix in data["missing"]] or ["  なし"]
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
+         probes: Probes | None = None) -> int:
+    import argparse
+    parser = argparse.ArgumentParser(prog="cos status", description=(
+        "Show which LLM each COS function uses and where it is set, registered projects and their orchestrator "
+        "sessions, the morning run and what is missing. Read only. `cos status --ingest` is COS Memory's ingest "
+        "status"))
+    parser.parse_args(argv)
+    environ = os.environ if env is None else env
+    probes = probes or Probes()
+    if probes.cwd is None:
+        probes.cwd = Path.cwd()
+    print(render(collect(config.cos_home(environ), environ, probes)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -189,7 +189,8 @@ class CosCommandTest(ProjectStartTest):
     """The same launches through the unified `bin/cos` entry (cos start / cos start --project)."""
 
     def run_cli(self, *args):
-        return subprocess.run([sys.executable, str(ROOT / "bin" / "cos"), "start", *args], cwd=self.tmp,
+        # run in ~/.cos, which opens 全体 when no --project is given (COS-008)
+        return subprocess.run([sys.executable, str(ROOT / "bin" / "cos"), "start", *args], cwd=self.cos,
                               env={k: v for k, v in self.env.items() if k != "PYTHONPATH"},
                               text=True, capture_output=True)
 

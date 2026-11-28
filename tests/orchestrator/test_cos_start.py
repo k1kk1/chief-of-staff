@@ -54,6 +54,7 @@ class Base(unittest.TestCase):
         adapter = adapter or FakeAdapter()
         kw.setdefault("sessions", lambda: {})
         kw.setdefault("orca_folder", lambda path: None)
+        kw.setdefault("cwd", self.home)  # COS-008: the directory picks the orchestrator; ~/.cos is 全体
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = start.main(list(argv), restart=restart, sync=sync, env=self.env, clock=clock,

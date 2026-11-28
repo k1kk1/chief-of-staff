@@ -1,12 +1,15 @@
-"""`cos setup`: orchestrator config, then Memory init, resumable after a partial failure.
+"""`cos setup`: orchestrator config, then Memory init, then (interactive) each function's LLM and projects.
 
 Each stage is idempotent: an existing COS config is kept (never replaced; --force is not offered here) and
-Memory init keeps its config, key and DB. A failed stage stops the run and names itself, so running
+Memory init keeps its config, key and DB. On an existing config, --<function>-agent/-model/-effort rewrite
+only that [functions.<name>] table (the fix lines of `cos status`). The questions follow `cos status`:
+each function's LLM, then project registration. A failed stage stops the run and names itself, so running
 `cos setup` again continues from there. PATH placement is not done (location undecided, design §12).
 """
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
 import sys
 
@@ -36,8 +39,20 @@ def main(argv: list[str] | None = None, *, prog: str = "cos setup") -> int:
     args = parser.parse_args(argv)
 
     path = args.config or agent_config.config_path()
+    interactive = not args.yes and sys.stdin.isatty()
+    changes = {name: {key: getattr(args, f"{name}_{key}") for key in ("agent", "model", "effort")
+                      if getattr(args, f"{name}_{key}")} for name in function_choice.FUNCTIONS}
+    changes = {name: entry for name, entry in changes.items() if entry}
     if path.exists():
         print(f"setup: config kept {path}")
+        if changes:
+            from cos_orchestrator import setup as orchestrator_setup
+            try:
+                orchestrator_setup.update_functions(path, changes)
+            except (OSError, ValueError) as exc:
+                print(f"setup: {path} was not changed: {exc}", file=sys.stderr)
+                return _stage_failed("functions", 2)
+            print(f"setup: updated {', '.join(f'[functions.{name}]' for name in changes)} in {path}")
     else:
         from cos_orchestrator import setup as orchestrator_setup
         forwarded = ["--config", str(path)]
@@ -63,5 +78,62 @@ def main(argv: list[str] | None = None, *, prog: str = "cos setup") -> int:
     code = memory.main(["init"])
     if code:
         return _stage_failed("memory-init", code)
-    print("setup: done")
+    if interactive:
+        code = ask_functions(path, input) or ask_project(agent_config.cos_home(), Path.cwd(), input)
+        if code:
+            return code
+    print("setup: done（確認は cos status）")
+    return 0
+
+
+def ask_functions(path: Path, ask) -> int:
+    """Same order as `cos status`: show each function's LLM and where it is set; Enter keeps it."""
+    from cos_orchestrator import setup as orchestrator_setup
+    from cos_orchestrator import status
+    data = status.collect(agent_config.cos_home(), os.environ, status.Probes(
+        sessions=lambda: None, installed=lambda: None, schedule=lambda env: []))
+    print("\n1. 機能ごとの LLM（Enter で変更なし）")
+    changes = {}
+    for row in data["rows"]:
+        now = "未設定" if row.unset or not row.agent else f"{status._llm(row)} ← {row.source}"
+        allowed = "|".join(sorted(function_choice.AGENTS_BY_FUNCTION[row.function]))
+        agent = ask(f"  {status.LABELS[row.function]}: {now}\n    agent <{allowed}>: ").strip()
+        if not agent:
+            continue
+        entry = {"agent": agent}
+        model = ask("    model（Enter でエージェントの既定）: ").strip()
+        if model:
+            entry["model"] = model
+        changes[row.function] = entry
+    if changes:
+        try:
+            orchestrator_setup.update_functions(path, changes)
+        except (OSError, ValueError) as exc:
+            print(f"setup: {path} was not changed: {exc}", file=sys.stderr)
+            return _stage_failed("functions", 2)
+        print(f"setup: updated {', '.join(f'[functions.{name}]' for name in changes)}")
+    return 0
+
+
+def ask_project(home: Path, cwd: Path, ask) -> int:
+    """Then projects: list them and offer to register the current folder when it is not registered."""
+    from cos_orchestrator import projects
+    print("\n2. プロジェクト登録")
+    for project in projects.registered(home):
+        print(f"  {project.slug}  {project.root}")
+    kind, _ = projects.find_for_path(home, cwd)
+    if kind != "unregistered":
+        print("  今のフォルダは登録済みか ~/.cos の中")
+        return 0
+    root = projects.registration_root(cwd)
+    slug = projects.suggest_slug(root)
+    answer = ask(f"  今のフォルダ（ルート {root}）を登録する？ slug を入力（Enter で {slug}、n でしない）: ").strip()
+    if answer.lower() == "n":
+        return 0
+    try:
+        project = projects.register(home, root, answer or slug, note="cos setup で登録")
+    except (OSError, ValueError) as exc:
+        print(f"setup: {exc}", file=sys.stderr)
+        return _stage_failed("project", 2)
+    print(f"setup: registered {project.registration}")
     return 0

@@ -24,6 +24,51 @@ def installed_agents(orca: str = "orca") -> list[str] | None:
         return None
 
 
+def update_functions(path: Path, changes: dict[str, dict]) -> dict[str, dict]:
+    """Rewrite only the given [functions.<name>] tables of an existing config; the rest of the file is kept.
+
+    A new agent drops the old table's model and effort (they belonged to the old agent). The result is read
+    back before it replaces the file, so an invalid table leaves the config as it was.
+    """
+    current = config.load(path)["functions"]
+    merged = {}
+    for name, entry in changes.items():
+        old = current.get(name, {})
+        merged[name] = dict(entry) if entry.get("agent", old.get("agent")) != old.get("agent") else {**old, **entry}
+    function_choice.validate(merged)
+    lines, kept, skip = path.read_text(encoding="utf-8").splitlines(), [], False
+    headers = {f"[functions.{name}]" for name in merged}
+    placeholders = {f"# [functions.{name}]" for name in merged}
+    for line in lines:
+        stripped = line.strip()
+        if stripped in headers:
+            skip = True
+            continue
+        if skip and (stripped.startswith("[") or stripped.startswith("# [")):
+            skip = False
+        if skip:
+            continue
+        if kept and kept[-1].strip() in placeholders and stripped == '# agent = "<agent ID>"':
+            kept.pop()
+            continue
+        kept.append(line)
+    while kept and not kept[-1].strip():
+        kept.pop()
+    for name in merged:
+        kept += ["", f"[functions.{name}]"]
+        kept += [f"{key} = {json.dumps(merged[name][key], ensure_ascii=False)}"
+                 for key in ("agent", "model", "effort") if merged[name].get(key)]
+    staged = path.with_name(f".{path.name}.{os.getpid()}")
+    staged.write_text("\n".join(kept) + "\n", encoding="utf-8")
+    try:
+        config.load(staged)
+    except ValueError:
+        staged.unlink()
+        raise
+    os.replace(staged, path)
+    return merged
+
+
 def main(argv: list[str] | None = None, *, prog: str = "cos_orchestrator setup") -> int:
     parser = argparse.ArgumentParser(prog=prog,
                                      description="Write ~/.cos/config.toml (default agent, model, effort)")
