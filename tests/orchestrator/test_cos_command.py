@@ -87,8 +87,12 @@ class DispatcherTests(unittest.TestCase):
         run.assert_called_once_with(["--yes"])
 
     def test_command_help_dispatches_with_public_prog(self):
+        # COS-008: bare `cos status` is the overview; Memory's ingest status is `cos status --ingest`
+        with patch("cos_orchestrator.status.main", return_value=11) as overview:
+            self.assertEqual(dispatcher.main(["status", "--help"]), 11)
+        overview.assert_called_once_with(["--help"])
         with patch("cos_memory.cli.main", return_value=12) as memory:
-            self.assertEqual(dispatcher.main(["status", "--help"]), 12)
+            self.assertEqual(dispatcher.main(["status", "--ingest", "--help"]), 12)
         memory.assert_called_once_with(["status", "--help"], prog="cos status")
         with patch("cos_memory.cli.main", return_value=13) as memory:
             self.assertEqual(dispatcher.main(["launch", "--help"]), 13)

@@ -136,6 +136,48 @@ def already_open(title: str, open_sessions: dict[str, dict] | None, prog: str = 
     return None
 
 
+def route(home: Path, cwd: Path, *, ask=None, register: bool = False, slug: str | None = None,
+          prog: str = "start") -> str | None | int:
+    """Pick the orchestrator for the directory `cos start` runs in: a slug, None for 全体, or an exit code.
+
+    A registered root or its worktree opens that project's orchestrator; ~/.cos opens 全体. An unregistered
+    folder is registered or sent to 全体 only on an answer from `ask` (or --register); without a way to ask,
+    the guidance is printed and nothing starts.
+    """
+    kind, project = projects.find_for_path(home, cwd)
+    if kind == "project":
+        print(f"{prog}: {cwd} は登録済みプロジェクト {project.slug} の中 → {project_title(project.slug)} を開く",
+              file=sys.stderr)
+        return project.slug
+    if kind == "global":
+        return None
+    root = projects.registration_root(cwd)
+    slug = slug or projects.suggest_slug(root)
+    if not register:
+        if ask is None:
+            print(f"{prog}: {cwd} は未登録のフォルダ。何も起動していない\n"
+                  f"  登録してプロジェクト用を開く: cos start --register（slug は {slug}。変えるなら --project <slug>）\n"
+                  "  全体用を開く: cos start --global", file=sys.stderr)
+            return 2
+        answer = ask(f"{cwd} は未登録のフォルダ（ルート {root}）。\n"
+                     f"  1) {slug} として登録し プロジェクト用を開く\n  2) 全体用を開く\n"
+                     "  それ以外) やめる\n選択 [1/2]: ").strip()
+        if answer == "2":
+            return None
+        if answer != "1":
+            print(f"{prog}: 何も起動していない", file=sys.stderr)
+            return 1
+        slug = ask(f"slug [{slug}]: ").strip() or slug
+    try:
+        project = projects.register(home, root, slug, note=f"{datetime.now().date()} cos start で登録")
+    except (OSError, ValueError) as exc:
+        print(f"{prog}: {exc}; nothing was started", file=sys.stderr)
+        return 1
+    print(f"{prog}: {project.registration} に登録した（ルート {root}）。委任先などは登録ファイルに追記する",
+          file=sys.stderr)
+    return project.slug
+
+
 def main(argv: list[str] | None = None, *, prog: str = "cos_orchestrator start") -> int:
     parser = argparse.ArgumentParser(prog=prog,
                                      description="Start the global orchestrator in ~/.cos, or a project one in "

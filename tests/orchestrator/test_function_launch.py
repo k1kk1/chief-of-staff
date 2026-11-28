@@ -68,7 +68,7 @@ class SetupAndStartTests(unittest.TestCase):
                          "orchestrator": {"agent": "codex", "model": "gx", "effort": "high"},
                          "delegate": {"agent": "hermes"}})
         self.assertEqual(loaded["default"], {"agent": "pi"})  # legacy table untouched
-        code, out, err = self.run_cos("start", "--host", "orca", "--print")
+        code, out, err = self.run_cos("start", "--global", "--host", "orca", "--print")
         self.assertEqual(code, 0, err)
         shown = json.loads(out)
         self.assertEqual(shown["title"], "COS Orchestrator | 全体")
@@ -77,7 +77,7 @@ class SetupAndStartTests(unittest.TestCase):
 
     def test_start_flag_beats_function_setting(self):
         self.run_cos("setup", "--yes", "--orchestrator-agent", "codex")
-        code, out, _ = self.run_cos("start", "--host", "orca", "--agent", "claude", "--print")
+        code, out, _ = self.run_cos("start", "--global", "--host", "orca", "--agent", "claude", "--print")
         self.assertEqual(code, 0)
         argv = json.loads(out)["argv"]
         self.assertEqual(argv[argv.index("--agent") + 1], "claude")

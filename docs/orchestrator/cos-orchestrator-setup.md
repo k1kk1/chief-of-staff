@@ -17,6 +17,8 @@
 - 既存のファイル・ディレクトリ・壊れたリンクがある場合：上書きせず内容と参照先を確認
 - 非対話：`setup --yes`（Orca の既定のエージェント・モデルは指定なし）  別のエージェント：`setup --agent <ID> --model <モデルID> --effort high`
 - 既存の設定ファイルは上書きしない  作り直す場合だけ `--force`
+- `cos setup` の対話（端末から実行し `--yes` なしの場合）：`cos status` と同じ順に 機能ごとの LLM（オーケストレーター・委任・学習・会話木の要約 Enter で変更なし）→ プロジェクト登録（今のフォルダが未登録なら slug を入力して登録）
+- 既存の設定への機能ごとの変更：`cos setup --<機能>-agent <ID>`（`--orchestrator-`・`--delegate-`・`--learn-`・`--ct-summary-` と `-model`・`-effort`）  その `[functions.<機能>]` だけを書き換え 他の行は残す  agent を変えると旧 agent の model・effort は外れる  不正な値では書き換えない
 - Orca の一覧が取れない場合：「確認不能」と表示し `--agent` の指定が必要
 - 設定がない・`[default] agent` がない場合：起動・委任は止まり `cos setup` か `--agent` を求める（組み込みの既定のエージェント・モデルはない）
 - 設定ファイルは端末ごと（`.cos/.gitignore` で追跡外）  雛形は `.cos/config.example.toml`
@@ -45,9 +47,41 @@
 - 現行の正本：汎用 brief は `~/src/agent-skills/work-brief` COS固有の委任条件・作業スタイルは `config/orchestrator/` 既存の `.pi/skills/` と `pi_skill` frontmatter は互換用の非正本として保持する
 - `.hermes/styles/*.md` は参照移行・追跡整理まで残る旧置き場で この移行期間は新旧の重複がある
 
+## 振り分け：cos と cos start
+
+`cos`（引数なし）と `cos start` は実行した場所から開くオーケストレーターを決める（COS-008）
+
+| 実行した場所 | 開くもの |
+| --- | --- |
+| 登録済みプロジェクトのルートの中・そのリポジトリの worktree | そのプロジェクト用（`COS Orchestrator | <slug>`） |
+| `~/.cos/projects/<slug>/` | そのプロジェクト用 |
+| `~/.cos` の中（それ以外） | 全体用 |
+| 未登録のフォルダ | 登録するか全体用かをたずねる（1 で登録して開く 2 で全体用 それ以外は何もしない） |
+
+- 同じタブ名のセッションが開いている場合：新しく起動せず そのセッション ID を表示
+- 未登録のフォルダで非対話（パイプ・`--print`）：案内を出して終了コード 2 で止まる  何も起動・登録しない
+- 登録して開く：`cos start --register`（slug は既定でフォルダ名 変えるなら `--project <slug>`）  登録先は `~/.cos/projects/<slug>.md`（ルートは Git の本体リポジトリ Git の外ならそのフォルダ）  既存の登録は上書きしない
+- 全体用：`cos start --global`  `--project <slug>` は従来どおりそのプロジェクト用
+- 対象：`cos`・`cos start`・`cos restart`  `python3 -m cos_orchestrator start` は従来どおり（`--project` なしは全体用）
+
+## 全体像：cos status
+
+`cos status` は設定と状態を1画面に出す  読み取りだけ（設定・DB を書き換えない モデルを呼ばない エージェントを起動しない）
+
+| 区分 | 内容 |
+| --- | --- |
+| 機能ごとの LLM | オーケストレーター・委任・学習（learn）・会話木の要約の agent・モデル・effort と設定元（`[functions.<機能>]`・`[functions.default]`・`[default] agent`＋`[agents.<ID>]`・COS Memory の互換設定 `[review]`）  未設定は「未設定（既定 ○○）」と直し方の1行 |
+| プロジェクトとオーケストレーター | 全体用と登録済みプロジェクトごとのセッションの有無（`orca agent list` 読めなければ「確認不能」）  今のフォルダの印 |
+| 毎朝の定期実行（launchd） | `cos schedule status` と同じ行（plist・launchd の登録・前回の learn・前回の自動実行） |
+| 足りないもの | 設定ファイルが無い・オーケストレーターと委任の agent が `orca agent installed` に無い・学習と要約のコマンドが PATH に無い・Apple FM の設定で `/usr/bin/fm` が無い・`fm/*` のモデルの設定で `fm serve` が起動していない・`~/.cos/local` が無い・定期実行が未登録 |
+
+- 学習と要約の選択：COS Memory の選択（`cos_memory.function_select`）をそのまま表示
+- Apple FM：agent `apple-fm` は `fm respond` を直接呼ぶため `fm serve` は不要  Pi 経由の `fm/*` のモデルだけ `fm serve`（`~/.pi/agent/models.json` の `providers.fm.baseUrl` 既定 `127.0.0.1:1976`）が必要
+- 従来の取込の状況：`cos status --ingest`（`--project <ID>` などの引数付きも COS Memory の status へ渡る）
+
 ## 起動：start と会話木の入口
 
-1. 原本リポジトリのルートで `PYTHONPATH=src python3 -m cos_orchestrator start` を実行（`cos start` も同じ）
+1. `cos start --global`（または `~/.cos` で `cos`）を実行  `PYTHONPATH=src python3 -m cos_orchestrator start` も全体用
 2. 設定のエージェントが `~/.cos` を作業場所として全体用で起動し タブ名が `COS Orchestrator | 全体` になる
 3. 起動後に Orca で表示名を確認
 4. オーケストレーターは `~/.cos/AGENTS.md` と対象プロジェクトの登録を読み 依頼を整理

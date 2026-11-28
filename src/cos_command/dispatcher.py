@@ -16,11 +16,12 @@ ORCHESTRATOR_VERBS = frozenset({"delegate", "collect", "verify"})
 USAGE = """usage: cos [command] [args...]
 
 commands:
-  start | restart | setup | launch [-- codex args]
+  start | restart | setup | status | launch [-- codex args]
   delegate | collect | verify
   """ + " | ".join(sorted(MEMORY_VERBS)) + """
 
-Run `cos <command> --help` for command options. With no command, cos starts."""
+Run `cos <command> --help` for command options. With no command, cos starts the orchestrator of the
+current directory's project. `cos status` shows the overview; `cos status --ingest` is Memory's ingest status."""
 
 
 def _split_passthrough(rest: list[str]) -> tuple[list[str], str, list[str]]:
@@ -51,6 +52,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if verb in ("start", "restart"):
         from . import start
         return start.main(rest, restart=verb == "restart")
+    if verb == "status" and (not rest or rest[0] in ("-h", "--help")):
+        from cos_orchestrator import status
+        return status.main(rest)
+    if verb == "status" and rest[0] == "--ingest":  # Memory's ingest status; other options also reach it
+        rest = rest[1:]
     if verb in ORCHESTRATOR_VERBS:
         from cos_orchestrator import __main__ as orchestrator
         return orchestrator.main(args, public=True) if command_help else orchestrator.main(args)

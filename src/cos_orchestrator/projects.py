@@ -71,6 +71,79 @@ def _parse(slug: str, path: Path, text: str) -> Project:
                    registration=path, tree=tree.group(1).strip() if tree else None)
 
 
+def _git_top(path: Path) -> tuple[Path, Path] | None:
+    """(worktree top, main repository root) of a Git checkout; None outside Git."""
+    try:
+        out = subprocess.run(["git", "-C", str(path), "rev-parse", "--path-format=absolute", "--show-toplevel",
+                              "--git-common-dir"], text=True, capture_output=True, check=True).stdout.split("\n")
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    common = Path(out[1])
+    return Path(out[0]).resolve(), (common.parent if common.name == ".git" else common).resolve()
+
+
+def _within(path: Path, root: Path) -> bool:
+    return path == root or path.is_relative_to(root)
+
+
+def find_for_path(home: Path, cwd: Path) -> tuple[str, Project | None]:
+    """Which orchestrator a directory belongs to: ("project", p), ("global", None) or ("unregistered", None).
+
+    The COS home itself is global, ~/.cos/projects/<slug>/ is that project, and a registered root or any
+    worktree of its repository is the project. Checked before resolving symlinks, so a ~/.cos that links
+    into a registered repository still reads as the COS home.
+    """
+    cwd = Path(cwd).absolute()
+    for base in dict.fromkeys((Path(home).absolute(), Path(home).resolve())):
+        if _within(cwd, base):
+            inner = cwd.relative_to(base).parts
+            if len(inner) >= 2 and inner[0] == "projects" and SLUG.fullmatch(inner[1]):
+                try:
+                    return "project", load(home, inner[1])
+                except ValueError:
+                    pass
+            return "global", None
+    here = cwd.resolve()
+    found = registered(home)
+    for project in found:
+        if _within(here, project.root.resolve()):
+            return "project", project
+    git = _git_top(here)
+    if git:
+        for project in found:
+            if git[1] == project.root.resolve():
+                return "project", project
+    return "unregistered", None
+
+
+def registration_root(cwd: Path) -> Path:
+    """The root to register for a directory: its main repository, or the directory outside Git."""
+    git = _git_top(Path(cwd).resolve())
+    return git[1] if git else Path(cwd).resolve()
+
+
+def suggest_slug(root: Path) -> str:
+    slug = re.sub(r"[^a-z0-9._-]+", "-", root.name.lower()).strip("-._")[:64]
+    return slug if SLUG.fullmatch(slug or "") else "project"
+
+
+def register(home: Path, root: Path, slug: str | None = None, *, note: str = "") -> Project:
+    """Write ~/.cos/projects/<slug>.md for a root; an existing registration is never replaced."""
+    slug = slug or suggest_slug(root)
+    if not SLUG.fullmatch(slug):
+        raise ValueError(f"invalid project slug {slug!r}")
+    if not Path(root).is_absolute():
+        raise ValueError(f"project root must be absolute: {root}")
+    path = registry(home) / f"{slug}.md"
+    if path.exists():
+        raise ValueError(f"project {slug!r} is already registered ({path}); pass another slug")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = [f"# {Path(root).name}", f"- ルート: {root}"] + ([f"- 登録: {note}"] if note else [])
+    with open(path, "x", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
+    return load(home, slug)
+
+
 def tree_index(project: Project, env: Mapping[str, str] | None = None) -> Path:
     """The project's conversation-tree entry; the layout is owned by COS Memory, so it may not exist yet."""
     if project.tree:

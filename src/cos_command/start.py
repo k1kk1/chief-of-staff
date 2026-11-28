@@ -81,13 +81,18 @@ def main(argv: list[str] | None = None, *, restart: bool = False,
          clock: Callable[[], datetime] | None = None, monotonic: Callable[[], float] = time.monotonic,
          adapter_for: Callable[[str], object] = get_adapter,
          sessions: Callable[[], dict | None] = legacy.sessions,
-         orca_folder: Callable[[Path], None] = legacy.ensure_orca_folder) -> int:
+         orca_folder: Callable[[Path], None] = legacy.ensure_orca_folder,
+         cwd: Path | None = None, ask: Callable[[str], str] | None = None) -> int:
     environ = os.environ if env is None else env
     clock = clock or (lambda: datetime.now(timezone.utc))
     parser = argparse.ArgumentParser(prog="cos restart" if restart else "cos start",
                                      description="Start the orchestrator with the previous launch and open delegations")
     parser.add_argument("--host", help="orca, herdr or here")
-    parser.add_argument("--project", help="registered project slug (~/.cos/projects/<slug>.md); omit for 全体")
+    parser.add_argument("--project", help="registered project slug (~/.cos/projects/<slug>.md); "
+                                           "omitted: chosen from the current directory")
+    parser.add_argument("--global", dest="global_", action="store_true", help="start the 全体 orchestrator")
+    parser.add_argument("--register", action="store_true",
+                        help="register the current folder (slug: --project or the folder name) and start it")
     parser.add_argument("--agent", help="agent ID (default: config [default])")
     parser.add_argument("--model")
     parser.add_argument("--effort")
@@ -97,6 +102,19 @@ def main(argv: list[str] | None = None, *, restart: bool = False,
     args = parser.parse_args(argv)
 
     home = agent_config.cos_home(environ)
+    if args.global_ and (args.project or args.register):
+        parser.error("--global cannot be combined with --project or --register")
+    if args.register and args.print:
+        parser.error("--register writes a registration; run it without --print")
+    if args.register or not (args.project or args.global_):  # the directory decides (COS-008)
+        if ask is None and not args.print and sys.stdin.isatty():
+            ask = input
+        picked = legacy.route(home, Path.cwd() if cwd is None else cwd, ask=None if args.print else ask,
+                              register=args.register,
+                              slug=args.project, prog=parser.prog)
+        if isinstance(picked, int):
+            return picked
+        args.project = picked
     try:  # configuration errors stop before any side effect
         host = host_config.resolve(host_config.load(home / "config.toml"), use="start", host=args.host)
         project = projects.load(home, args.project) if args.project else None
