@@ -34,6 +34,7 @@
 
 | 指摘ID | 重要度 | 根拠・再現 | 対応 | 再レビューの結果 | 同じ原因の修正回数 |
 |---|---|---|---|---|---|
+| R1 | MAJOR | rollback 後の published skill が過去の取消理由で誤って撤回済みと伝わる | 修正 | 再レビュー待ち | 1 |
 
 ## 状態の履歴
 
@@ -42,6 +43,8 @@
 | 2026-11-28 | BACKLOG → READY | Manager | オーナー依頼、078と所有範囲重複のため待機 |
 | 2026-11-28 | READY → IN_PROGRESS | Manager | 078 の実装統合・判断待ちで着手 |
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 対象73件成功 |
+| 2026-11-28 | IN_REVIEW → IN_PROGRESS | Manager | R1 修正依頼 |
+| 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | R1 修正・対象73件成功 |
 
 ## 完了判定
 

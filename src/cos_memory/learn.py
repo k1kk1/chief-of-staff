@@ -128,7 +128,8 @@ def revoked_section(conn, project_id: str, base: str, max_input_tokens: int) -> 
            UNION ALL
            SELECT s.name AS text, a.note, a.approval_id FROM approvals a JOIN skills s ON s.skill_id=a.knowledge_id
            WHERE a.action='revoke' AND s.scope=?
-             AND EXISTS (SELECT 1 FROM skill_versions v WHERE v.skill_id=s.skill_id AND v.status='revoked')
+             AND EXISTS (SELECT 1 FROM skill_versions v WHERE v.skill_id=s.skill_id AND v.status='revoked'
+                         AND v.version=(SELECT MAX(version) FROM skill_versions WHERE skill_id=s.skill_id))
              AND a.approval_id=(SELECT MAX(approval_id) FROM approvals WHERE knowledge_id=s.skill_id AND action='revoke')
            ORDER BY approval_id DESC LIMIT ?""", (project_id, project_id, REVOKED_MAX_ITEMS)).fetchall()
     header = "\nrevoked_knowledge: 利用者が誤りとして取り消した知識 同じ内容を再び提案しない\n"

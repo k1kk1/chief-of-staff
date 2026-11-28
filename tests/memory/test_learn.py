@@ -172,8 +172,8 @@ class LearnCommandTest(LearnBase):
         self.assertEqual(self.scalar("SELECT COUNT(*) FROM review_jobs WHERE state='completed'"), 1)
         self.assertEqual(len(self.pi_log.read_text().splitlines()), 3)
 
-    def test_revoked_skill_reason_is_included_in_later_learn_input(self):
-        self.stage_candidate(2)
+    def test_revoked_skill_reason_only_included_while_latest_version_is_revoked(self):
+        self.stage_candidate(3)
         self.provider_config()
         with mock.patch.dict(os.environ, {"FAKE_PI_MODE": "skill"}):
             self.assertEqual(self.cli("learn", "--limit", "1")[0], 0)
@@ -183,9 +183,16 @@ class LearnCommandTest(LearnBase):
         with mock.patch.dict(os.environ, {"FAKE_PI_MODE": "ok"}):
             code, _, err = self.cli("learn", "--limit", "1")
         self.assertEqual(code, 0, err)
-        prompt = open(str(self.pi_log) + ".prompt").read()
+        prompt = (self.root / "pi.log.prompt").read_text().split("\n=====\n")[-2]
         self.assertIn("knowledge: s", prompt)
         self.assertIn("Avoid this unsafe procedure", prompt)
+        code, _, err = self.cli("knowledge", "rollback", skill_id, "--to", "1", "--reason", "restore valid version")
+        self.assertEqual(code, 0, err)
+        with mock.patch.dict(os.environ, {"FAKE_PI_MODE": "ok"}):
+            code, _, err = self.cli("learn", "--limit", "1")
+        self.assertEqual(code, 0, err)
+        prompt = (self.root / "pi.log.prompt").read_text().split("\n=====\n")[-2]
+        self.assertNotIn("Avoid this unsafe procedure", prompt)
 
     def test_skill_candidate_is_validated_published_and_versioned(self):
         self.stage_candidate()
