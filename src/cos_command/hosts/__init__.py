@@ -16,6 +16,10 @@ class HostError(Exception):
     """A host operation failed; the message says what to check."""
 
 
+class UnsupportedHost(HostError):
+    """The host or agent combination is not supported (or not yet verified); nothing was started."""
+
+
 class LaunchFailed(HostError):
     """The host reported a failed launch (or never started); a user-initiated retry is safe."""
 
@@ -34,6 +38,10 @@ class LaunchRequest:
     options: tuple[str, ...] = ()
     worktree: str | None = None
     cwd: Path | None = None
+    model: str | None = None  # used by hosts that build native agent arguments (herdr/here/background)
+    effort: str | None = None
+    name: str | None = None  # herdr agent name
+    output: Path | None = None  # background output file
 
 
 @dataclass(frozen=True)
@@ -61,4 +69,13 @@ def get_adapter(host: str) -> HostAdapter:
     if host == "orca":
         from .orca import OrcaAdapter
         return OrcaAdapter()
+    if host == "herdr":
+        from .herdr import HerdrAdapter
+        return HerdrAdapter()
+    if host == "here":
+        from .here import HereAdapter
+        return HereAdapter()
+    if host == "background":
+        from .background import BackgroundAdapter
+        return BackgroundAdapter()
     raise HostError(f"host {host!r} has no adapter yet")

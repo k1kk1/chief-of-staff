@@ -31,7 +31,7 @@ class OrcaAdapterTest(unittest.TestCase):
     def test_registry_returns_orca_and_rejects_unimplemented_hosts(self):
         self.assertIsInstance(get_adapter("orca"), OrcaAdapter)
         with self.assertRaises(HostError):
-            get_adapter("herdr")
+            get_adapter("nowhere")
 
     def test_start_returns_receipt_with_session(self):
         with mock.patch("subprocess.run", return_value=done(reply())) as run:

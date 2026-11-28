@@ -1,6 +1,6 @@
 # AIDD-088：端末・herdr・バックグラウンドでエージェントを起動する
 
-- Status：READY / Type：feature / 重さ：normal
+- Status：IN_REVIEW / Type：feature / 重さ：normal
 - 依存：AIDD-087
 - 仕様：`docs/orchestrator/cos-command-detailed-design.md` §3・4・8（順4）
 - 所有範囲：`src/cos_command/hosts/`、`src/cos_command/agents.py`、関連テスト
@@ -13,9 +13,9 @@
 
 ## 段階
 
-- [ ] 計画
-- [ ] 実装
-- [ ] テスト
+- [x] 計画
+- [x] 実装
+- [x] テスト
 - [ ] レビュー
 - [ ] バージョン更新
 - [ ] 統合確認
@@ -24,7 +24,7 @@
 
 ## 作業・検証の結果
 
-未着手。
+herdr・here・background adapter と agent registry を実装、対象25件成功（担当報告）。herdr の codex 以外の kind と rename は未確認のため拒否。独立レビュー待ち。
 
 ## 延期した確認
 
@@ -35,6 +35,8 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-28 | BACKLOG → READY | Manager | 設計を受け実装順4として起票 |
+| 2026-11-28 | READY → IN_PROGRESS | Manager | 実装担当へ委任 |
+| 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 実装返却・対象25件成功 |
 
 ## 完了判定
 
