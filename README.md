@@ -18,14 +18,18 @@
 
 ## 導入
 
-次のいずれか1つ
-
-- `pip install -e .`：`cos` と `cos-memory` コマンドが入る
-- `bin/cos` を PATH に置く（symlink 可）
+1コマンドで `cos` と `cos-memory` が入り `PYTHONPATH` なしでどこからでも動く（uv がなければ `brew install uv`）
 
 ```sh
+uv tool install /path/to/chief-of-staff              # 通常の導入
+uv tool install --editable /path/to/chief-of-staff   # 開発中 リポジトリの変更がそのまま反映
 cos --help
 ```
+
+- uv がない場合：`pipx install [--editable] <パス>` または `python3 -m pip install --user [-e] <パス>`
+- 更新：`uv tool install --reinstall <同じパス>`（`--editable` なら不要）
+- 以前の登録の切り替え：導入後に `cos hook install claude` と `cos schedule install` を実行し直すと 導入済みのコマンド（`PYTHONPATH` なし）で登録
+- 導入しない場合：`bin/cos` を PATH に置く（symlink 可）
 
 ## はじめての設定
 

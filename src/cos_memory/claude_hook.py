@@ -19,8 +19,10 @@ from pathlib import Path
 from . import session_start as ss
 from .config import ENV_HOME, ConfigError, home_override, load_config, resolve_paths
 from .store.migrate import SCHEMA_VERSION, current_version
+from .util import installed_script
 
 MARKER = "cos_memory hook context claude"
+INSTALLED_MARKER = "cos-memory hook context claude"  # 導入済みのコマンドで登録した場合（COS-009）
 MATCHER = "startup|clear|compact"
 HOOK_TIMEOUT = 10
 MAX_CONTEXT_CHARS = 9000
@@ -148,12 +150,13 @@ def run_context() -> int:
 # --- hook install / uninstall -----------------------------------------------------------------------
 
 def hook_command() -> str:
-    pkg_parent = Path(__file__).resolve().parent.parent
-    parts = [f"PYTHONPATH={shlex.quote(str(pkg_parent))}"]
+    script = installed_script()
+    parts = [] if script else [f"PYTHONPATH={shlex.quote(str(Path(__file__).resolve().parent.parent))}"]
     home = home_override(os.environ)
     if home:
         parts.append(f"{ENV_HOME}={shlex.quote(home)}")
-    parts += [shlex.quote(sys.executable), "-m", "cos_memory", "hook", "context", "claude"]
+    parts += [shlex.quote(script)] if script else [shlex.quote(sys.executable), "-m", "cos_memory"]
+    parts += ["hook", "context", "claude"]
     return " ".join(parts)
 
 
@@ -181,7 +184,8 @@ def _load_settings(path: Path, *, must_exist: bool) -> dict | None:
 
 
 def _is_own(hook: object) -> bool:
-    return isinstance(hook, dict) and isinstance(hook.get("command"), str) and MARKER in hook["command"]
+    command = hook.get("command") if isinstance(hook, dict) else None
+    return isinstance(command, str) and (MARKER in command or INSTALLED_MARKER in command)
 
 
 def _session_list(data: dict, path: Path) -> list | None:

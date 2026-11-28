@@ -178,3 +178,28 @@ def normalize_cwd(value: object) -> str | None:
     if norm.startswith("//"):
         norm = "/" + norm.lstrip("/")
     return norm
+
+
+# --- 起動コマンド（COS-009）------------------------------------------------------
+
+def installed_script(name: str = "cos-memory") -> str | None:
+    """導入済み（uv tool / pipx / pip）のコマンドの絶対パス。PYTHONPATH で src から動いている開発時は None。
+
+    launchd・hook へ登録する起動コマンドを PYTHONPATH なしにするために使う。
+    """
+    import sys
+    import sysconfig
+    pkg_parent = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    pythonpath = [os.path.abspath(p) for p in os.environ.get("PYTHONPATH", "").split(os.pathsep) if p]
+    if pkg_parent in pythonpath:
+        return None
+    dirs = [os.path.dirname(sys.executable), sysconfig.get_path("scripts")]
+    try:
+        dirs.append(sysconfig.get_path("scripts", f"{os.name}_user"))
+    except KeyError:
+        pass
+    for d in dirs:
+        path = os.path.join(d, name)
+        if d and os.path.isfile(path) and os.access(path, os.X_OK):
+            return path
+    return None
