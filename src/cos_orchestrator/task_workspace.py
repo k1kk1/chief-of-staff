@@ -140,8 +140,17 @@ def _common_dir(repo: Path) -> Path:
     return (path if path.is_absolute() else repo / path).resolve()
 
 
-def attach_worktree(workspace: Path, alias: str) -> Path:
-    """Attach a clean source at HEAD to a task branch; never copy dirty state."""
+def _check_worktree(target: Path, source: Path, branch: str) -> None:
+    if not target.is_absolute() or target.is_symlink() or not target.is_dir():
+        raise ValueError("task worktree must be an absolute, non-symlink directory")
+    if (Path(_git(target, "rev-parse", "--show-toplevel")).resolve() != target.resolve()
+            or _git(target, "rev-parse", "--abbrev-ref", "HEAD") != branch
+            or _common_dir(target) != _common_dir(source)):
+        raise ValueError("task worktree belongs to another repository or branch")
+
+
+def attach_worktree(workspace: Path, alias: str, *, orca: str = "orca") -> Path:
+    """Attach a clean source at HEAD to an Orca-managed task branch; never copy dirty state."""
     workspace = Path(workspace)
     alias = _name(alias)
     task_id = _name(workspace.name)
@@ -165,18 +174,50 @@ def attach_worktree(workspace: Path, alias: str) -> Path:
         raise ValueError("registered source is not a Git worktree root")
     branch = f"cos/{task_id}/{alias}"
     _git(source, "check-ref-format", "--branch", branch)
-    target = workspace / "repo" / alias
-    if target.exists() or target.is_symlink():
-        if target.is_symlink() or not target.is_dir():
-            raise ValueError("target worktree is not a directory")
-        if (Path(_git(target, "rev-parse", "--show-toplevel")).resolve() != target.resolve()
-                or _git(target, "rev-parse", "--abbrev-ref", "HEAD") != branch
-                or _common_dir(target) != _common_dir(source)):
-            raise ValueError("existing worktree belongs to another repository or branch")
+    legacy = workspace / "repo" / alias
+    if legacy.exists() or legacy.is_symlink():
+        # Orca cannot launch agents in worktrees it did not create.
+        raise ValueError(f"{legacy} is not Orca-managed; remove it and branch {branch} before retry")
+    receipts = workspace / "task" / "worktrees"
+    if receipts.is_symlink():
+        raise ValueError("workspace metadata cannot be a symlink")
+    receipts.mkdir(mode=0o700, exist_ok=True)
+    receipt = receipts / f"{alias}.json"
+    if receipt.exists() or receipt.is_symlink():
+        if receipt.is_symlink():
+            raise ValueError("workspace metadata cannot be a symlink")
+        try:
+            target = Path(json.loads(receipt.read_text(encoding="utf-8"))["path"])
+        except (json.JSONDecodeError, KeyError, TypeError):
+            raise ValueError("invalid task worktree metadata") from None
+        _check_worktree(target, source, branch)
         return target
     if _git(source, "status", "--porcelain=v1", "--untracked-files=all"):
         raise ValueError("source repository is dirty; refusing to omit owner changes")
-    _git(source, "worktree", "add", "-b", branch, str(target), "HEAD")
+    proc = subprocess.run([orca, "worktree", "create", "--repo", f"path:{source}",
+                           "--name", f"cos-{task_id}-{alias}", "--branch", branch,
+                           "--base-branch", _git(source, "rev-parse", "HEAD"),
+                           "--no-parent", "--setup", "skip", "--json"],
+                          text=True, capture_output=True)
+    try:
+        reply = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        reply = None
+    if isinstance(reply, dict) and reply.get("ok") is False:
+        error = reply.get("error")
+        raise ValueError(f"orca refused the task worktree: {error.get('code') if isinstance(error, dict) else error}")
+    try:
+        if proc.returncode or reply.get("ok") is not True:
+            raise TypeError
+        worktree = reply["result"]["worktree"]
+        target = Path(worktree["path"])
+    except (AttributeError, KeyError, TypeError):
+        raise ValueError("orca worktree reply is unknown; inspect `orca worktree list` before retry") from None
+    _check_worktree(target, source, branch)
+    with open(receipt, "x", encoding="utf-8", opener=lambda p, f: os.open(p, f, 0o600)) as out:
+        json.dump({"alias": alias, "path": str(target), "branch": branch,
+                   "orca_worktree_id": worktree.get("id")}, out, ensure_ascii=False)
+        out.write("\n")
     return target
 
 

@@ -101,11 +101,19 @@ def main() -> int:
         parser.error(f"could not start orca: {exc}")
     sys.stdout.write(result.stdout)
     sys.stderr.write(result.stderr)
+    try:
+        reply = json.loads(result.stdout)
+    except ValueError:
+        reply = None
+    if isinstance(reply, dict) and reply.get("ok") is False:
+        pending.unlink()  # Orca answered that nothing started
+        print("Orca refused the launch; the reservation was released", file=sys.stderr)
+        return result.returncode or 1
     if result.returncode:
         return result.returncode
     try:
         from .task_workspace import record_launch
-        session_id = json.loads(result.stdout)["result"]["outcome"]["sessionId"]
+        session_id = reply["result"]["outcome"]["sessionId"]
         record_launch(args.workspace, session_id)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         print(f"Pi may have started, but its session was not recorded; inspect Orca before retry: {exc}", file=sys.stderr)

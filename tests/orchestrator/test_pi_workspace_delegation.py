@@ -12,6 +12,7 @@ import unittest
 from unittest import mock
 
 from cos_orchestrator.task_workspace import attach_worktree, collect_pi_return, create_task, record_return, verify_return
+from . import fake_orca
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -30,27 +31,7 @@ class PiWorkspaceDelegationTest(unittest.TestCase):
         self.bin.mkdir()
         self.capture = self.tmp / "launch.json"
         self.counter = self.tmp / "launch-count.txt"
-        orca = self.bin / "orca"
-        orca.write_text(
-            f"#!{sys.executable}\n"
-            "import json, os, sys\n"
-            "from pathlib import Path\n"
-            "Path(os.environ['ORCA_CAPTURE']).write_text(json.dumps({'argv': sys.argv[1:], 'cwd': os.getcwd()}))\n"
-            "if sys.argv[1:3] == ['agent', 'read']:\n"
-            "    print(json.dumps({'result': {'orcaSessionId': 'synthetic-pi', 'state': 'done', "
-            "'entries': [{'kind': 'message', 'role': 'assistant', 'text': 'Pi verified output'}]}}))\n"
-            "else:\n"
-            "    count = Path(os.environ['ORCA_LAUNCH_COUNT'])\n"
-            "    count.write_text(str(int(count.read_text()) + 1 if count.exists() else 1))\n"
-            "    if os.environ.get('ORCA_SLEEP') == '1':\n"
-            "        import time; time.sleep(0.5)\n"
-            "    if os.environ.get('ORCA_BAD_REPLY') == '1':\n"
-            "        print('not-json')\n"
-            "    else:\n"
-            "        print(json.dumps({'result': {'outcome': {'sessionId': 'synthetic-pi'}}}))\n",
-            encoding="utf-8",
-        )
-        orca.chmod(0o755)
+        self.orca = fake_orca.install(self.bin)
         self.env = {**os.environ, "PYTHONPATH": str(ROOT / "src"), "PATH": f"{self.bin}:{os.environ['PATH']}",
                     "ORCA_CAPTURE": str(self.capture), "ORCA_LAUNCH_COUNT": str(self.counter),
                     "GIT_AUTHOR_NAME": "Synthetic",
@@ -84,10 +65,16 @@ class PiWorkspaceDelegationTest(unittest.TestCase):
     def test_launch_uses_isolated_worktree_and_original_task_identity(self):
         result = self.launch()
         self.assertEqual(result.returncode, 0, result.stderr)
+        create, launch = fake_orca.calls(self.orca)
+        self.assertEqual(create["argv"][:2], ["worktree", "create"])
+        self.assertEqual(create["argv"][create["argv"].index("--branch") + 1], "cos/research-1/main")
+        repo = Path(json.loads((self.workspace / "task" / "worktrees" / "main.json").read_text())["path"])
+        self.assertEqual(repo, self.tmp.resolve() / "orca-worktrees" / "cos-research-1-main")
+        self.assertEqual(launch["argv"][:2], ["agent", "launch"])
+        self.assertEqual(Path(launch["cwd"]), repo)
+        self.assertEqual(launch["argv"][launch["argv"].index("--worktree") + 1], f"path:{repo}")
+        self.assertFalse((self.workspace / "repo" / "main").exists())
         record = json.loads(self.capture.read_text())
-        repo = (self.workspace / "repo" / "main").resolve()
-        self.assertEqual(Path(record["cwd"]), repo)
-        self.assertEqual(record["argv"][record["argv"].index("--worktree") + 1], f"path:{repo}")
         prompt = record["argv"][record["argv"].index("--prompt") + 1]
         self.assertIn("/skill:pi-research", prompt)
         self.assertIn("research-1", prompt)
@@ -102,13 +89,13 @@ class PiWorkspaceDelegationTest(unittest.TestCase):
         result = self.launch("--done-when", "別の成果物")
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(self.capture.exists())
-        self.assertFalse((self.workspace / "repo" / "main").exists())
+        self.assertFalse((self.workspace / "task" / "worktrees" / "main.json").exists())
 
     def test_changed_constraints_without_recorded_amendment_does_not_launch(self):
         result = self.launch("--constraints", "制限なし")
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(self.capture.exists())
-        self.assertFalse((self.workspace / "repo" / "main").exists())
+        self.assertFalse((self.workspace / "task" / "worktrees" / "main.json").exists())
 
     def test_same_task_does_not_duplicate_an_unreturned_pi_session(self):
         self.assertEqual(self.launch().returncode, 0)
@@ -122,7 +109,36 @@ class PiWorkspaceDelegationTest(unittest.TestCase):
         self.assertEqual(self.counter.read_text(), "1")
         self.assertTrue((self.workspace / "task" / "launch-pending.json").exists())
 
+    def test_orca_refusal_releases_the_reservation(self):
+        self.env["ORCA_LAUNCH_REFUSE"] = "1"
+        result = self.launch()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("reservation was released", result.stderr)
+        self.assertFalse((self.workspace / "task" / "launch-pending.json").exists())
+        self.assertEqual(list((self.workspace / "task" / "launches").iterdir()), [])
+        del self.env["ORCA_LAUNCH_REFUSE"]
+        self.assertEqual(self.launch().returncode, 0)
+        self.assertEqual(self.counter.read_text(), "2")
+
+    def test_orca_worktree_refusal_does_not_reserve_or_launch(self):
+        self.env["ORCA_CREATE_REFUSE"] = "1"
+        result = self.launch()
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("repo_not_found", result.stderr)
+        self.assertFalse(self.counter.exists())
+        self.assertFalse((self.workspace / "task" / "launch-pending.json").exists())
+
+    def test_legacy_git_worktree_outside_orca_is_refused(self):
+        self.git("worktree", "add", "-q", "-b", "cos/research-1/main",
+                 str(self.workspace / "repo" / "main"), "HEAD")
+        result = self.launch()
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("not Orca-managed", result.stderr)
+        self.assertEqual(fake_orca.calls(self.orca), [])
+
     def test_missing_orca_releases_the_reservation(self):
+        with mock.patch.dict(os.environ, self.env):
+            attach_worktree(self.workspace, "main", orca=str(self.orca))
         (self.bin / "git").symlink_to(shutil.which("git"))
         orca = (self.bin / "orca").rename(self.bin / "orca.off")
         path, self.env["PATH"] = self.env["PATH"], str(self.bin)
@@ -135,7 +151,8 @@ class PiWorkspaceDelegationTest(unittest.TestCase):
         self.assertEqual(self.launch().returncode, 0)
 
     def test_parallel_launches_cannot_start_two_pi_sessions(self):
-        attach_worktree(self.workspace, "main")
+        with mock.patch.dict(os.environ, self.env):
+            attach_worktree(self.workspace, "main", orca=str(self.orca))
         self.env["ORCA_SLEEP"] = "1"
         args = [sys.executable, *LAUNCHER, "--style", "research",
                 "--goal", BRIEF["Goal"], "--context", BRIEF["Context"],

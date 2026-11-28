@@ -12,6 +12,7 @@ from unittest import mock
 from cos_orchestrator import task_workspace
 from cos_orchestrator.task_workspace import (attach_worktree, create_task, default_root, record_launch,
                                     record_return, reserve_launch, resume_task, verify_return)
+from . import fake_orca
 
 
 BRIEF = {
@@ -29,6 +30,7 @@ class TaskWorkspaceTest(unittest.TestCase):
         self.root = Path(temp.name) / "workspaces"
         self.repo = Path(temp.name) / "project"
         self.repo.mkdir()
+        self.orca = fake_orca.install(Path(temp.name) / "bin")
 
     def create(self, **kwargs):
         return create_task(self.root, BRIEF, ["chief-of-staff"], {"main": self.repo}, **kwargs)
@@ -181,10 +183,10 @@ class TaskWorkspaceTest(unittest.TestCase):
         self.init_repo()
         first = self.create(task_id="first-task")
         second = self.create(task_id="second-task")
-        first_repo = attach_worktree(first, "main")
-        second_repo = attach_worktree(second, "main")
+        first_repo = attach_worktree(first, "main", orca=str(self.orca))
+        second_repo = attach_worktree(second, "main", orca=str(self.orca))
         self.assertNotEqual(first_repo, second_repo)
-        self.assertEqual(first_repo, attach_worktree(first, "main"))
+        self.assertEqual(first_repo, attach_worktree(first, "main", orca=str(self.orca)))
         self.assertEqual(self.git(first_repo, "rev-parse", "--abbrev-ref", "HEAD"), "cos/first-task/main")
         self.assertEqual(self.git(second_repo, "rev-parse", "--abbrev-ref", "HEAD"), "cos/second-task/main")
         (first_repo / "README.md").write_text("first task\n")
@@ -196,8 +198,8 @@ class TaskWorkspaceTest(unittest.TestCase):
         first = self.create(task_id="dirty-task")
         (self.repo / "untracked.txt").write_text("owner work\n")
         with self.assertRaisesRegex(ValueError, "dirty"):
-            attach_worktree(first, "main")
-        self.assertFalse((first / "repo" / "main").exists())
+            attach_worktree(first, "main", orca=str(self.orca))
+        self.assertEqual(fake_orca.calls(self.orca), [])
 
     def test_verification_receipt_cannot_masquerade_as_another_session_return(self):
         workspace = self.create(task_id="receipt-collision")
