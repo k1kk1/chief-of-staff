@@ -1,6 +1,6 @@
 # AIDD-103：部分統合後も共有知識の更新を続ける
 
-- Status：IN_REVIEW
+- Status：DONE
 - Type：bugfix / 重さ：normal
 - Manager：Pi / Implementer：aidd_dev_mid / Reviewer：aidd_reviewer
 - 依存：AIDD-083
@@ -19,15 +19,15 @@
 - [x] 再現・原因特定
 - [x] 修正
 - [x] 回帰テスト
-- [ ] レビュー
-- [ ] バージョン更新
-- [ ] 統合確認
-- [ ] 届ける
-- [ ] 動作確認
+- [x] レビュー
+- [x] バージョン更新
+- [x] 統合確認
+- [x] 届ける
+- [x] 動作確認
 
 ## 作業・検証の結果
 
-移動digestに結び付く共有scope targetのproposalをglobalに保ち、既存の共有適格性判定を通した公開を合成DBで確認。対象5件成功（担当報告）。
+移動digestに結び付く共有scope targetのproposalをglobalに保ち、既存の共有適格性判定を通した公開を合成DBで確認。対象5件成功（担当報告）。独立レビュー重大指摘0件、全990件成功。
 
 ## 延期した確認
 
@@ -44,6 +44,7 @@
 |---|---|---|---|
 | 2026-11-28 | BACKLOG → READY → IN_PROGRESS | Manager | ユーザー指示、既存コードに基づき委任 |
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 対象5件成功 |
+| 2026-11-28 | IN_REVIEW → DONE | Manager | 独立レビュー重大指摘0件・全990件成功 |
 
 ## 完了判定
 
