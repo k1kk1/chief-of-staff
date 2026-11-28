@@ -12,6 +12,7 @@ import json
 import math
 import os
 import secrets
+import sqlite3
 import sys
 import traceback
 from pathlib import Path
@@ -25,7 +26,7 @@ from .store.digests import triage_events
 from .normalize.redact import Redactor, load_key
 from .providers import PROVIDER_NAMES as PROVIDER_CHOICES, resolve_selection
 from .replay import SourceNotFound, reingest_stale, replay_source
-from .util import clean_str, truncate_chars
+from .util import clean_str, now_iso, truncate_chars
 from .store.db import LockBusy, WriterLock, append_hint, connect
 from .store.migrate import SCHEMA_VERSION, SchemaError, current_version, ensure_schema
 from .trigger.reconcile import discover
@@ -437,6 +438,36 @@ def cmd_triage(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _publish_planned_projections(paths: Paths) -> int:
+    """Refresh only managed project projections planned by a successful knowledge write."""
+    from .project_projection import publish
+    from .store.db import write_transaction
+    conn = _open_db(paths)
+    failed = 0
+    try:
+        scopes = [row[0] for row in conn.execute(
+            "SELECT DISTINCT project_id FROM projections WHERE state='planned' AND agent_kind='all' AND project_id<>'global'")]
+        for project_id in scopes:
+            try:
+                if paths.projection.is_symlink():
+                    raise ValueError("projection root must not be a symlink")
+                managed_root = paths.home.resolve() / paths.projection.name
+                publish(conn, project_id, managed_root)
+            except (OSError, ValueError, sqlite3.Error) as exc:
+                print(f"projection: failed ({type(exc).__name__})")
+                failed += 1
+                with write_transaction(conn):
+                    conn.execute("UPDATE projections SET state='failed' WHERE project_id=? AND agent_kind='all' AND state='planned'",
+                                 (project_id,))
+                continue
+            with write_transaction(conn):
+                conn.execute("UPDATE projections SET state='installed',applied_at=? WHERE project_id=? AND agent_kind='all' AND state='planned'",
+                             (now_iso(), project_id))
+    finally:
+        conn.close()
+    return failed
+
+
 def cmd_learn(args: argparse.Namespace) -> int:
     """discover → ingest → triage → Provider（Pi）→ 検証 → 公開。provider が none なら Provider は作らない。"""
     from .learn import run_learn
@@ -478,10 +509,12 @@ def cmd_learn(args: argparse.Namespace) -> int:
             except ValueError as exc:
                 raise ConfigError(str(exc)) from None
             report = run_learn(paths.db, cfg, provider, redactor, limit=args.limit)
+            projection_errors = _publish_planned_projections(paths)
             fields = {"published": report.published, "no_learn": report.no_learn, "failed": report.failed,
                       "duplicate": report.duplicate, "processed": report.processed, "tokens": report.input_tokens + report.output_tokens,
                       "elapsed_ms": report.elapsed_ms, "stopped": report.stopped,
-                      "provider": provider.name, "model": provider.model, "effort": provider.effort or "-"}
+                      "provider": provider.name, "model": provider.model, "effort": provider.effort or "-",
+                      "projections_failed": projection_errors}
             if report.failures:
                 print("learn: 失敗の種別 " + " ".join(f"{k}={v}" for k, v in sorted(report.failures.items())))
             if report.stopped == "usage_limit":
@@ -719,7 +752,56 @@ def cmd_knowledge_revoke(args: argparse.Namespace) -> int:
             revoke(conn, args.knowledge_id, actor="owner", reason=reason)
         finally:
             conn.close()
-    print(f"knowledge revoke: id={args.knowledge_id}")
+        refreshed = _publish_planned_projections(paths)
+    print(f"knowledge revoke: id={args.knowledge_id} projections_failed={refreshed}")
+    return EXIT_ERROR if refreshed else EXIT_OK
+
+
+def cmd_knowledge_rollback(args: argparse.Namespace) -> int:
+    from .store.knowledge import rollback
+    reason = " ".join(args.reason.split())
+    if not reason:
+        raise ConfigError("--reason は空にできない")
+    paths = resolve_paths()
+    _require_home(paths)
+    with WriterLock(paths.lock):
+        conn = _open_db(paths)
+        try:
+            rollback(conn, args.knowledge_id, args.to_version, actor="owner", reason=reason)
+        except KeyError:
+            raise ConfigError(f"存在しない知識または版: {args.knowledge_id} v{args.to_version}") from None
+        finally:
+            conn.close()
+        refreshed = _publish_planned_projections(paths)
+    print(f"knowledge rollback: id={args.knowledge_id} to={args.to_version} projections_failed={refreshed}")
+    return EXIT_ERROR if refreshed else EXIT_OK
+
+
+def cmd_skill_setup(args: argparse.Namespace) -> int:
+    from .skill_delivery import setup
+    paths = resolve_paths()
+    _require_home(paths)
+    cfg = load_config(paths.config)
+    project = next((item for item in cfg.projects if item.id == args.project), None)
+    if project is None:
+        raise ConfigError(f"許可 project ではない: {args.project}")
+    selected_root = Path(os.path.abspath(args.project_root))
+    allowed = {Path(os.path.abspath(value)) for value in project.paths}
+    if selected_root not in allowed:
+        raise ConfigError("--project-root は設定済み project path と一致させる")
+    current = paths.projection.resolve() / args.project / "current"
+    try:
+        answer = input(f"{args.project} の Codex/Claude 標準 skill 位置へ管理リンクを設置しますか? [y/N] ")
+    except (EOFError, OSError):
+        answer = ""
+    if answer.strip().casefold() not in {"y", "yes"}:
+        print("skills setup: cancelled; no changes")
+        return EXIT_ERROR
+    try:
+        links = setup(selected_root, current)
+    except (OSError, ValueError) as exc:
+        raise ConfigError(f"skills setup failed: {type(exc).__name__}") from None
+    print(f"skills setup: project={args.project} links={len(links)}")
     return EXIT_OK
 
 
@@ -1015,6 +1097,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--effort", metavar="EFFORT", help="この 1 回だけ使う effort（省略時は設定または実行役の既定）")
     p.set_defaults(func=cmd_learn)
 
+    skill_parser = sub.add_parser("skills", help="公開スキルの標準読込先への明示セットアップ")
+    skill_actions = skill_parser.add_subparsers(dest="skills_command", required=True, metavar="<action>")
+    setup_parser = skill_actions.add_parser("setup", help="管理 projection へのリンクを Codex/Claude 標準位置へ確認後に設置する")
+    setup_parser.add_argument("--project", required=True, help="project ID")
+    setup_parser.add_argument("--project-root", required=True, type=Path, help="設定済み project path の1つ")
+    setup_parser.set_defaults(func=cmd_skill_setup)
+
     p = sub.add_parser("knowledge", help="公開中の知識を扱う")
     ksub = p.add_subparsers(dest="knowledge_command", required=True, metavar="<action>")
     kp = ksub.add_parser("search", help="公開中の知識を語で検索する")
@@ -1041,6 +1130,12 @@ def build_parser() -> argparse.ArgumentParser:
     kp.add_argument("knowledge_id", metavar="ID", help="知識 ID（knowledge list で確認）")
     kp.add_argument("--reason", required=True, metavar="理由", help="取り消す理由")
     kp.set_defaults(func=cmd_knowledge_revoke)
+
+    kp = ksub.add_parser("rollback", help="指定版の内容を新しい復元版として公開する")
+    kp.add_argument("knowledge_id", metavar="ID")
+    kp.add_argument("--to", required=True, type=_positive_int, dest="to_version", metavar="VERSION")
+    kp.add_argument("--reason", required=True, metavar="理由")
+    kp.set_defaults(func=cmd_knowledge_rollback)
 
     kp = ksub.add_parser(
         "context", help="指定した DB から project の公開中の知識を表示する（読み取りのみ）",

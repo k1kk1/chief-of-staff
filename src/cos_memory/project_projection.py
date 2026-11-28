@@ -63,8 +63,6 @@ def publish(conn: sqlite3.Connection, project_id: str, management_root: str | Pa
     revision = manifest["knowledge_revision"]
     version = f"r{revision}-{manifest['content_hash'][:16]}"
     target = releases / version
-    if target.exists() or target.is_symlink():
-        raise FileExistsError("projection release already exists")
     current = base / "current"
     if current.exists() and not current.is_symlink():
         raise FileExistsError("current is an unmanaged path")
@@ -75,6 +73,10 @@ def publish(conn: sqlite3.Connection, project_id: str, management_root: str | Pa
         current_target = base / old
         if current_target.is_symlink() or not current_target.is_dir():
             raise ValueError("current symlink target is invalid")
+        if old == f"releases/{version}":
+            return current
+    if target.exists() or target.is_symlink():
+        raise FileExistsError("projection release already exists")
 
     stage = Path(tempfile.mkdtemp(prefix=".stage-", dir=releases))
     installed = False

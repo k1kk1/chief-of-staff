@@ -34,9 +34,12 @@ if mode == "invalid":
     text = "not json"
 elif mode == "none":
     text = json.dumps({"action": "learn_none", "proposals": [], "needs_evidence": []})
-elif mode == "skill":
+elif mode in ("skill", "skill-invalid"):
+    candidate = "---\nname: reusable-steps\ndescription: Reusable steps\n---\n\n# Steps\n\nDo the thing.\n"
+    if mode == "skill-invalid":
+        candidate = "not a SKILL.md"
     text = json.dumps({"action": "propose_skill", "proposals": [{"type": "skill_new", "target_id": None, "scope": project,
-        "summary": "s", "candidate_text": "x", "evidence_refs": [digest], "uncertainties": []}], "needs_evidence": []})
+        "summary": "s", "candidate_text": candidate, "evidence_refs": [digest], "uncertainties": []}], "needs_evidence": []})
 else:
     text = json.dumps({"action": "propose_memory", "proposals": [{"type": "memory", "target_id": None, "scope": project,
         "summary": "設定変更後の確認", "candidate_text": "設定を変えたら再読込の要否を確認する。" + (digest[-4:] if os.environ.get("FAKE_PI_UNIQUE") else ""),
@@ -137,7 +140,7 @@ class LearnCommandTest(LearnBase):
     def test_pi_failure_invalid_response_and_skill_create_no_knowledge(self):
         self.stage_candidate()
         self.provider_config()
-        for mode in ("exit1", "invalid", "skill"):
+        for mode in ("exit1", "invalid"):
             with self.subTest(mode=mode), mock.patch.dict(os.environ, {"FAKE_PI_MODE": mode}):
                 code, out, err = self.cli("learn")
                 self.assertEqual(code, 0, err)
@@ -148,6 +151,33 @@ class LearnCommandTest(LearnBase):
                 conn = self.db()
                 conn.execute("UPDATE review_jobs SET state='queued', next_attempt_at=NULL, attempt=0")
                 conn.commit()
+
+    def test_skill_candidate_is_validated_published_and_versioned(self):
+        self.stage_candidate()
+        self.provider_config()
+        with mock.patch.dict(os.environ, {"FAKE_PI_MODE": "skill"}):
+            code, out, err = self.cli("learn")
+        self.assertEqual(code, 0, err)
+        self.assertIn("published=1", out)
+        skill = self.q("SELECT s.name,v.content,v.status FROM skills s JOIN skill_versions v USING(skill_id)")
+        self.assertEqual(len(skill), 1)
+        self.assertEqual(skill[0]["name"], "s")
+        self.assertEqual(skill[0]["status"], "published")
+        self.assertIn("description: Reusable steps", skill[0]["content"])
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM knowledge_origins WHERE origin='auto'"), 1)
+        projected = self.home / "projection" / "proj-a" / "current"
+        self.assertTrue((projected / "skills").is_dir())
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM projections WHERE project_id='proj-a' AND state='installed'"), 1)
+
+    def test_invalid_skill_candidate_is_never_published(self):
+        self.stage_candidate()
+        self.provider_config()
+        with mock.patch.dict(os.environ, {"FAKE_PI_MODE": "skill-invalid"}):
+            code, out, err = self.cli("learn")
+        self.assertEqual(code, 0, err)
+        self.assertIn("published=0", out)
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM knowledge_proposals"), 0)
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM skill_versions"), 0)
 
     def test_failure_kinds_are_counted_without_tokens_or_message(self):
         self.stage_candidate()
