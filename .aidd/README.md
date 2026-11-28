@@ -7,7 +7,7 @@
 
 ## 次の一手
 
-**AIDD-104・105 を並列対応中。078 は明朝7時の公開確認待ち**
+**AIDD-104・105 完了。残るBACKLOGを整理。078 は明朝7時の公開確認待ち**
 
 2026-11-27 本番会話木を再作成し351件を取込 修正済み build は5件成功・失敗0件 未要約141件 朝7時・limit 30 の定期実行を再登録。事前のDB全体控えは `/Users/kikki/.cos-memory/backups/companion-pre-ct-rebuild-20261126T152315Z.sqlite3`。詳細は `AIDD-072.md`。
 
@@ -36,8 +36,7 @@ AIDD-054 の混入要約再作成後は学習待ち153件・公開中の知識22
 
 ## IN_REVIEW
 
-- AIDD-104：Orca読取エラー（独立レビュー重大指摘0件）
-- AIDD-105：JSON構造の修正（独立再レビュー待ち）
+- なし
 
 ## BLOCKED
 
@@ -47,7 +46,6 @@ AIDD-054 の混入要約再作成後は学習待ち153件・公開中の知識22
 
 - AIDD-094：Pi 管理役 session の自動発見と同期は未対応（現在は明示 path のみ）
 - AIDD-095：複製DBの実FM学習1件は validation 拒否、実学習成功は未確認
-- AIDD-093 レビュー MINOR：`[`・`{` で始まる非JSON要約も拒否し fallback する
 - AIDD-091 レビュー MINOR：help 横取り・サブコマンド prog 名・全 verb Mock 網羅・src 不在時の挙動
 - AIDD-083 レビュー MINOR：partial merge テスト名と実際の全移動経路の不一致
 - AIDD-083 レビュー MINOR：統合後の旧 projection ファイル残存を未確認
@@ -58,10 +56,11 @@ AIDD-054 の混入要約再作成後は学習待ち153件・公開中の知識22
 - AIDD-088 レビュー MINOR：herdr agent start 直後の prompt 送信と準備完了待ちを確認
 - AIDD-087 レビュー MINOR：起動結果不明時の警告を成功と区別し、手動再実行を避ける案内にする
 - AIDD-087 レビュー MINOR：旧 rename_tab の terminal 応答で sessionId がない場合の互換性
-- AIDD-087 レビュー MINOR：Orca adapter の read で OSError を HostError に統一
 
 ## 完了
 
+- AIDD-105：記号付き会話要約を受入、独立再レビュー重大指摘0件、全994件成功
+- AIDD-104：Orca読取OSErrorをHostErrorへ統一、独立レビュー重大指摘0件、全994件成功
 - AIDD-103：部分統合後の共有知識更新、独立レビュー重大指摘0件、全990件成功
 - AIDD-102：共通agent設定の検証一致、独立再レビュー重大指摘0件、全990件成功
 - AIDD-101：既定 sync で登録済み全会話を更新、独立再レビュー重大指摘0件、全987件成功

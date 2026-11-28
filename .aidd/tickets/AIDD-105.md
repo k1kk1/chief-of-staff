@@ -1,6 +1,6 @@
 # AIDD-105：記号で始まる会話要約を表示する
 
-- Status：IN_REVIEW
+- Status：DONE
 - Type：bugfix / 重さ：light
 - Manager：Pi / Implementer：aidd_dev_mid / Reviewer：aidd_reviewer
 - 依存：AIDD-093
@@ -14,13 +14,13 @@
 
 - [x] 修正
 - [x] 簡易確認
-- [ ] レビュー
-- [ ] 統合確認
-- [ ] 届ける
+- [x] レビュー
+- [x] 統合確認
+- [x] 届ける
 
 ## 作業・検証の結果
 
-合成の `[TODO]`・`{要点}` 始まりを受け入れ、有効JSON配列・空応答・不完全な `{bad` を拒否。対象10件成功（担当報告）。
+合成の `[TODO]`・`{要点}` 始まりを受け入れ、有効JSON配列・空応答・不完全な `{bad` を拒否。対象23件成功（担当報告）。独立再レビュー重大指摘0件、全994件成功。
 
 ## 延期した確認
 
@@ -39,6 +39,7 @@
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 対象10件成功 |
 | 2026-11-28 | IN_REVIEW → IN_PROGRESS | Manager | 全件確認でJSON objectの誤受入を修正 |
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 対象23件成功 |
+| 2026-11-28 | IN_REVIEW → DONE | Manager | 独立再レビュー重大指摘0件・全994件成功 |
 
 ## 完了判定
 
