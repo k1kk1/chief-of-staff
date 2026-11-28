@@ -1,0 +1,48 @@
+# AIDD-078：学習した手順をスキルとして公開・配布する
+
+- Status：IN_PROGRESS
+- Type：feature / 重さ：normal
+- Manager：Pi / Implementer：aidd_dev_mid / Reviewer：aidd_reviewer
+- 仕様：`docs/memory/requirements-v1.3.md` FR-23〜26・FR-30、既存の知識・スキル設計と実装
+- 目的：反復可能な手順を SKILL.md 候補として生成・検証・自動公開し、新しいセッションに配布する。差分・訂正・無効化・履歴と巻戻しを仕様に従い扱う
+- 制約：既存 AGENTS.md / CLAUDE.md を無断変更しない。従量課金・データ消去禁止。本番DB変更は事前バックアップ。判断が必要なら1問を Manager へ返す
+- 所有範囲：Memory の skill・learn・配布関連の src/tests/docs。ただし他担当の `src/cos_memory/conversation/` と `tests/memory/test_ct_*.py`、`src/cos_memory/project_knowledge.py` と `tests/memory/test_project_knowledge_cli.py` は変更しない。台帳・チケットは Manager のみ
+- 受け入れ条件：
+  1. Mock learn で手順候補を SKILL.md として生成・検証・公開し、不正候補を隔離できる
+  2. 標準位置への配布・差分確認・訂正/無効化・履歴と巻戻しを関連テストで確認
+  3. 本番DBバックアップ後に本番 skills 公開1件以上、`./check.sh` 成功、commit・push・git status クリーン
+- 承認：2026-11-28 オーナーが起票・実装・本番公開と push を指示
+
+## 段階
+
+- [x] 計画
+- [ ] 実装
+- [ ] テスト
+- [ ] レビュー
+- [ ] バージョン更新
+- [ ] 統合確認
+- [ ] 届ける
+- [ ] 動作確認
+
+## 作業・検証の結果
+
+未着手。
+
+## 延期した確認
+
+なし
+
+## 独立レビューと修正の履歴
+
+| 指摘ID | 重要度 | 根拠・再現 | 対応 | 再レビューの結果 | 同じ原因の修正回数 |
+|---|---|---|---|---|---|
+
+## 状態の履歴
+
+| 日時 | 遷移 | 担当 | 根拠 |
+|---|---|---|---|
+| 2026-11-28 | READY → IN_PROGRESS | Manager | オーナー依頼で着手 |
+
+## 完了判定
+
+未完了
