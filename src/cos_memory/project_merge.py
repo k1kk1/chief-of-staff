@@ -1,10 +1,12 @@
 """フルアクセスで分かれた project の会話と知識を 後から登録した project へまとめ直す。
 
 消すデータは無い。付け替えるのは sessions・digests の project_id と 知識の scope だけで 元の project 行は残す。
-知識の scope は 元の project にセッションが残っていないときだけ動かす（別の project の会話が混ざるのを防ぐ）。
+知識の scope は 元の project にセッションが残っていないときは丸ごと動かす（別の project の会話が混ざるのを防ぐ）。
+残っているときは 移した digest だけを根拠にする知識と proposal だけを動かし 他のセッションの知識は元の scope に残す。
 """
 from __future__ import annotations
 
+import json
 import sqlite3
 
 from .config import Config
@@ -27,12 +29,56 @@ def _move_scope(conn: sqlite3.Connection, old: str, new: str) -> int:
     return moved
 
 
+def _plan_projection(conn: sqlite3.Connection, project_id: str) -> None:
+    revision = conn.execute("SELECT COALESCE(MAX(approval_id),0) FROM approvals").fetchone()[0]
+    conn.execute(
+        "INSERT OR REPLACE INTO projections(target_id,project_id,agent_kind,knowledge_revision,content_hash,state,applied_at)"
+        " VALUES(?,?,?,?,?,'planned',NULL)", (project_id + "|all", project_id, "all", revision, ""))
+
+
+def _move_related(conn: sqlite3.Connection, old: str, new: str, digest_ids: list[str]) -> int:
+    """元の project に他のセッションが残るとき 移した digest だけが根拠の知識と proposal の scope を付け替える。
+
+    根拠が1つでも移していない digest にある知識・provenance が無い知識（手動など）は動かさない。
+    """
+    if not digest_ids:
+        return 0
+    marks = ",".join("?" * len(digest_ids))
+    moved = 0
+    for table, key in (("memory_entries", "memory_id"), ("skills", "skill_id")):
+        moved += conn.execute(
+            f"UPDATE {table} SET scope = ? WHERE scope = ? AND {key} IN (SELECT knowledge_id FROM provenance WHERE digest_id IN ({marks}))"
+            f" AND {key} NOT IN (SELECT p.knowledge_id FROM provenance p JOIN digests d ON d.digest_id = p.digest_id WHERE d.project_id != ?)",
+            (new, old, *digest_ids, new)).rowcount
+    for row in conn.execute("SELECT proposal_id, target_id, evidence_json FROM knowledge_proposals WHERE scope = ?", (old,)).fetchall():
+        try:
+            digest = json.loads(row["evidence_json"]).get("digest_id")
+        except (ValueError, AttributeError):
+            continue
+        if digest not in digest_ids:
+            continue
+        if row["target_id"] is not None:
+            target = conn.execute("SELECT scope FROM memory_entries WHERE memory_id = ? UNION SELECT scope FROM skills WHERE skill_id = ?",
+                                  (row["target_id"], row["target_id"])).fetchall()
+            if any(t["scope"] != new for t in target):
+                continue  # 対象の知識が元の scope に残るので proposal も残す（scope 不一致で壊さない）
+        moved += conn.execute("UPDATE knowledge_proposals SET scope = ? WHERE proposal_id = ?", (new, row["proposal_id"])).rowcount
+    if moved:
+        _plan_projection(conn, new)
+        conn.execute("UPDATE projections SET state = 'planned' WHERE project_id = ?", (old,))
+    return moved
+
+
 def _absorb(conn: sqlite3.Connection, old: str, new: str, session_ids: list[str]) -> None:
+    digest_ids = [r["digest_id"] for sid in session_ids for r in
+                  conn.execute("SELECT digest_id FROM digests WHERE session_id = ? AND project_id = ?", (sid, old))]
     conn.executemany("UPDATE digests SET project_id = ? WHERE session_id = ? AND project_id = ?",
                      [(new, sid, old) for sid in session_ids])
     if conn.execute("SELECT 1 FROM sessions WHERE project_id = ? LIMIT 1", (old,)).fetchone() is None:
         conn.execute("UPDATE digests SET project_id = ? WHERE project_id = ?", (new, old))
         _move_scope(conn, old, new)
+    else:
+        _move_related(conn, old, new, digest_ids)
 
 
 def absorb_moved(conn: sqlite3.Connection, cfg: Config, before: dict[str, str], after: dict[str, str]) -> int:

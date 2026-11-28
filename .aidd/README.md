@@ -33,11 +33,11 @@ AIDD-054 の混入要約再作成後は学習待ち153件・公開中の知識22
 ## IN_PROGRESS
 
 - AIDD-078：projection 復旧済み、明朝の skill 公開確認待ち
-- AIDD-083：部分統合の scope 不一致を修正中
 - AIDD-092：機能別 LLM 設定（独立モジュールを実装中）
 
 ## IN_REVIEW
 
+- AIDD-083：部分統合修正の独立再レビュー待ち
 - AIDD-091：どこからでも cos コマンドを使う（独立レビュー待ち）
 
 ## BLOCKED

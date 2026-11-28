@@ -26,7 +26,7 @@
 
 ## 作業・検証の結果
 
-project add/list/remove・access切替・フルアクセス時の安定IDと再発見を実装。対象94件成功。オーナー回答に従う識別と登録後の統合を実装。担当報告では全868件成功（全件確認は Manager 担当のため以後は依頼しない）。部分統合時に知識が残り proposal の scope が不一致となるリスクを独立レビューへ付託。
+project add/list/remove・access切替・フルアクセス時の安定IDと再発見を実装。対象94件成功。オーナー回答に従う識別と登録後の統合を実装。担当報告では全868件成功（全件確認は Manager 担当のため以後は依頼しない）。独立レビュー MAJOR 1：部分統合で digest と知識・proposal の scope が不一致となる。移動 digest に対応する知識と proposal の scope を修正、対象4件成功（担当報告）。残る共有知識向け proposal の scope 不一致を独立再レビューへ付託。
 
 ## 延期した確認
 
@@ -56,6 +56,8 @@ project add/list/remove・access切替・フルアクセス時の安定IDと再�
 | 2026-11-28 | WAITING_DIRECTOR → READY | Manager | オーナーが識別と後からの統合を決定 |
 | 2026-11-28 | READY → IN_PROGRESS | Manager | オーナー回答を受け実装を再委任 |
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 実装返却・独立レビュー待ち |
+| 2026-11-28 | IN_REVIEW → IN_PROGRESS | Manager | 部分統合時の scope 不一致を修正 |
+| 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 部分統合修正返却・対象4件成功 |
 
 ## 完了判定
 

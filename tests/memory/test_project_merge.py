@@ -57,6 +57,46 @@ class MergeAfterRegisterTest(helpers.CompanionCase):
             self.ok("discover")
         self.assertEqual(self.scalar("SELECT scope FROM memory_entries"), "mine")
 
+    def test_partial_merge_moves_only_related_knowledge(self):
+        self.init({"mine": ["/work/mine"]})
+        self.stage_codex("codex_basic.jsonl", replace={helpers.PROJECT_A: OTHER})
+        self.stage_claude("claude_basic.jsonl", cwd=OTHER, replace={helpers.PROJECT_A: OTHER})
+        project_access.set_access(self.home / "config.toml", "full")
+        with mock.patch("cos_memory.config.subprocess.run", return_value=NO_GIT):
+            self.ok("discover")
+        rows = {r["session_id"]: r["project_id"] for r in self.q("SELECT session_id, project_id FROM sessions")}
+        self.assertEqual(len(rows), 2)
+        old = next(iter(rows.values()))
+        self.assertEqual(set(rows.values()), {old})
+        s1, s2 = sorted(rows)
+        conn = self.db()
+        self.addCleanup(conn.close)
+        for did, sid in (("d1", s1), ("d2", s2)):
+            conn.execute("INSERT INTO digests VALUES (?,?,?,'e1','e2',1.0,'[]','{}','p','t')", (did, sid, old))
+        conn.execute("INSERT INTO review_jobs(job_id,idempotency_key,digest_id,tier,priority,state,created_at,updated_at)"
+                     " VALUES (1,'k1','d1','review',0,'completed','t','t'),(2,'k2','d2','review',0,'completed','t','t')")
+        for pid, did in (("p1", "d1"), ("p2", "d2")):
+            conn.execute("INSERT INTO knowledge_proposals VALUES (?,?,'memory',NULL,NULL,?,'s','文',?,'[]','pending_approval','t')",
+                         (pid, int(did[1]), old, json.dumps({"digest_id": did, "evidence_refs": [did]})))
+        for mid, did in (("m1", "d1"), ("m2", "d2"), ("m3", None)):
+            conn.execute("INSERT INTO memory_entries VALUES (?,1,?,'文','published','t')", (mid, old))
+            if did:
+                conn.execute("INSERT INTO provenance VALUES (?,1,?,'candidate')", (mid, did))
+        conn.execute("UPDATE sessions SET project_id = 'mine' WHERE session_id = ?", (s1,))
+        from cos_memory import project_merge
+        from cos_memory.config import load_config
+        project_merge.absorb_moved(conn, load_config(self.home / "config.toml"), {s1: old}, {s1: "mine"})
+        conn.commit()
+        scopes = lambda sql: dict(self.q(sql))
+        self.assertEqual(scopes("SELECT memory_id, scope FROM memory_entries"), {"m1": "mine", "m2": old, "m3": old})
+        self.assertEqual(scopes("SELECT proposal_id, scope FROM knowledge_proposals"), {"p1": "mine", "p2": old})
+        self.assertEqual(scopes("SELECT digest_id, project_id FROM digests"), {"d1": "mine", "d2": old})
+        # 移した proposal は digest の project と一致するので scope 不一致で rejected にならない
+        from cos_memory.normalize.redact import Redactor
+        from cos_memory.store import knowledge
+        self.assertEqual(knowledge.publish_proposal(conn, "p1", redactor=Redactor(b"test-key")), "approved")
+        self.assertEqual(self.scalar("SELECT scope FROM memory_entries WHERE memory_id='p1'"), "mine")
+
     def test_log_project_merges_explicitly(self):
         self.init({"mine": ["/work/mine"]})
         log = synth.ClaudeLog("nocwd")
