@@ -80,6 +80,33 @@ class TreeBuildTests(unittest.TestCase):
         self.assertEqual(self.db.execute("select line from ct_nodes where level=0 and idx=1").fetchone()[0], '通常の会話要約')
         self.assertFalse(self.db.execute("select 1 from ct_nodes where line like '%learn_none%'").fetchone())
 
+    def test_invalid_summary_reasons_are_classified_without_persisting_responses(self):
+        cases = (
+            ('invalid_summary_empty', '   '),
+            ('invalid_summary_multiline', 'first line\nSECRET_MULTILINE'),
+            ('invalid_summary_too_long', 'x' * 512 + 'SECRET_TOO_LONG'),
+            ('invalid_summary_learning_decision_json', '{"action":"learn_none","private":"SECRET_DECISION"}'),
+        )
+        for expected, response in cases:
+            with self.subTest(reason=expected):
+                class Response(Fake):
+                    def complete(self, prompt):
+                        self.calls.append(prompt)
+                        return response
+
+                result = build_tree(self.db, Response(), line_limit=512, limit=10,
+                                    daily_budget=10000, timezone_name='UTC', hermes_db=self.hermes)
+                self.assertEqual(result.failure_kinds, {expected: 1})
+                self.assertEqual(self.db.execute(
+                    'select last_error from ct_work where level=0 and idx=1').fetchone()[0], expected)
+                stored = repr((result.failure_kinds, self.db.execute(
+                    'select last_error,state,attempts from ct_work where level=0 and idx=1').fetchone()))
+                self.assertNotIn('SECRET_', stored)
+                saved_lines = [row[0] for row in self.db.execute('select line from ct_nodes')]
+                self.assertFalse(any('SECRET_' in line for line in saved_lines))
+                self.db.execute("update ct_work set state='ready', attempts=0, next_attempt_at=NULL, last_error=NULL where level=0 and idx=1")
+                self.db.commit()
+
     def test_summary_metadata_and_token_truncation(self):
         fake=Fake()
         result=build_tree(self.db, fake, line_limit=512, limit=10, daily_budget=10000, timezone_name='UTC', hermes_db=self.hermes, max_input_tokens=10)
