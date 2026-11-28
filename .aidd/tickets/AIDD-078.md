@@ -26,11 +26,11 @@
 
 ## 作業・検証の結果
 
-project scope の skill_new・skill_patch と検証・自動公開、履歴・rollback、明示 setup 後の managed 配布同期を実装。独立再レビュー重大指摘0件、全764件成功。控え `~/.cos-memory/backups/companion-20261128T073430Z.sqlite3`。本番 learn 30件で知識7件公開・20件学習なし・検証失敗3件・skill 0件。projection 更新に ValueError が発生し修正中。global は既存方針どおり対象外。
+project scope の skill_new・skill_patch と検証・自動公開、履歴・rollback、明示 setup 後の managed 配布同期を実装。独立再レビュー重大指摘0件、全794件成功。控え `~/.cos-memory/backups/companion-20261128T073430Z.sqlite3`。本番 learn 30件で知識7件公開・20件学習なし・検証失敗3件・skill 0件。上限16,000字と根拠参照重複の修正後、managed projection を復旧（CONTEXT.md 6,312字）。global は既存方針どおり対象外。
 
 ## 延期した確認
 
-なし
+明朝7時の定期実行後に本番 skill 公開1件以上を確認。今日の learn 再試行はしない（オーナー判断）。
 
 ## 独立レビューと修正の履歴
 
