@@ -12,7 +12,7 @@ def generate(
     project_id: str,
     *,
     include_evidence: bool = False,
-    max_context_chars: int | None = 2000,
+    max_context_chars: int | None = 16000,
 ) -> dict[str, bytes]:
     """Return projection files without writing anywhere; only project-scoped knowledge is eligible.
 

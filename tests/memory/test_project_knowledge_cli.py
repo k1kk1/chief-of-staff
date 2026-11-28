@@ -57,8 +57,9 @@ class ProjectKnowledgeScriptsTest(unittest.TestCase):
         self.assertIn("fact-24", result.stdout)
 
     def test_default_limit_and_small_input_and_errors_are_preserved(self):
-        self.add_long_knowledge()
-        with self.assertRaisesRegex(ValueError, "2,000 characters"):
+        self.conn.execute("INSERT INTO memory_entries VALUES('too-long',1,'p',?,'published','now')", ("x" * 16000,))
+        self.conn.commit()
+        with self.assertRaisesRegex(ValueError, "16,000 characters"):
             generate(self.conn, "p")
         self.conn.execute("DELETE FROM memory_entries")
         self.conn.execute("DELETE FROM knowledge_origins")
