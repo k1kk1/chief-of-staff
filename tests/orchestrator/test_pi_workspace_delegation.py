@@ -146,6 +146,31 @@ class PiWorkspaceDelegationTest(unittest.TestCase):
         self.assertEqual(self.counter.read_text(), "1")
         self.assertTrue((self.workspace / "task" / "launch-pending.json").exists())
 
+    def test_nonzero_without_explicit_refusal_preserves_output_and_blocks_retry(self):
+        script = self.orca.read_text(encoding="utf-8")
+        marker = '    if os.environ.get("ORCA_BAD_REPLY") == "1":\n'
+        self.assertIn(marker, script)
+        script = script.replace(marker, '''    if os.environ.get("ORCA_LAUNCH_NONZERO") == "1":
+        print("synthetic stdout")
+        print("synthetic stderr", file=sys.stderr)
+        sys.exit(7)
+''' + marker)
+        self.orca.write_text(script, encoding="utf-8")
+        self.env["ORCA_LAUNCH_NONZERO"] = "1"
+
+        first = self.launch()
+        self.assertEqual(first.returncode, 7)
+        self.assertIn("synthetic stdout", first.stdout)
+        self.assertIn("synthetic stderr", first.stderr)
+        self.assertIn("result is unknown", first.stderr)
+        self.assertIn("before retrying", first.stderr)
+        self.assertTrue((self.workspace / "task" / "launch-pending.json").exists())
+
+        second = self.launch()
+        self.assertNotEqual(second.returncode, 0)
+        self.assertEqual(self.counter.read_text(), "1")
+        self.assertTrue((self.workspace / "task" / "launch-pending.json").exists())
+
     def test_orca_refusal_releases_the_reservation(self):
         self.env["ORCA_LAUNCH_REFUSE"] = "1"
         result = self.launch()

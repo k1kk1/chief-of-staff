@@ -183,6 +183,8 @@ def main(argv: list[str] | None = None, *, prog: str | None = None, agent: str |
         print("Orca refused the launch; the reservation was released", file=sys.stderr)
         return result.returncode or 1
     if result.returncode:
+        print("Orca launch result is unknown; inspect Orca before retrying. The pending reservation was kept.",
+              file=sys.stderr)
         return result.returncode
     try:
         from .task_workspace import record_launch
