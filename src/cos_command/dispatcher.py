@@ -1,0 +1,39 @@
+"""Route ``cos`` commands to their existing CLI implementations."""
+from __future__ import annotations
+
+import sys
+from collections.abc import Sequence
+
+
+MEMORY_VERBS = frozenset({
+    "init", "project", "discover", "ingest", "run", "triage", "learn",
+    "skills", "knowledge", "ct", "hook", "backup", "schedule",
+    "hint", "status", "judge-reject", "replay",
+})
+ORCHESTRATOR_VERBS = frozenset({"delegate", "collect", "verify"})
+UNIMPLEMENTED = {
+    "restart": "restart synchronization is scheduled for AIDD-089",
+    "launch": "launch extension is scheduled for AIDD-090",
+    "setup": "combined setup is scheduled for AIDD-090",
+}
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if not args:
+        args = ["start"]
+    verb, rest = args[0], args[1:]
+    if verb in UNIMPLEMENTED:
+        print(f"cos {verb}: not implemented ({UNIMPLEMENTED[verb]})", file=sys.stderr)
+        return 2
+    if verb in ORCHESTRATOR_VERBS or verb == "start":
+        from cos_orchestrator import __main__ as orchestrator
+        return orchestrator.main(args)
+    if verb in MEMORY_VERBS:
+        mapped_reject = verb == "knowledge" and bool(rest) and rest[0] == "reject"
+        if mapped_reject:
+            rest = ["judge-reject", *rest[1:]]
+        from cos_memory import cli as memory
+        return memory.main(rest if mapped_reject else [verb, *rest])
+    print(f"cos: unknown command {verb!r}", file=sys.stderr)
+    return 2
