@@ -144,9 +144,7 @@ class Config:
         if best is None:
             if self.access != "full":
                 return None
-            root = _full_project_root(norm)
-            if root is None:
-                return None
+            root = _full_project_root(norm) or norm   # root 不明は正規化 cwd ごとに別 project
             pid = "project-" + sha256_hex(root)[:16]
             conflict = next((p for p in self.projects if p.id == pid and root not in p.paths), None)
             if conflict:
@@ -156,6 +154,16 @@ class Config:
                 return registered, norm
             return ProjectDef(pid, (root,), "project"), norm
         return best[1], norm
+
+    def log_project(self, agent_kind: str, native_id: str) -> ProjectDef | None:
+        """cwd が無いログの project。フルアクセス時だけ ログの安定 ID ごとに別 project にする（paths は空）。"""
+        if self.access != "full":
+            return None
+        return ProjectDef(log_project_id(agent_kind, native_id), (), "project")
+
+
+def log_project_id(agent_kind: str, native_id: str) -> str:
+    return "log-" + sha256_hex(f"{agent_kind}|{native_id}")[:16]
 
 
 @dataclass(frozen=True)
@@ -248,7 +256,7 @@ def _str(table: dict, key: str, default: str, where: str) -> str:
 
 
 def _full_project_root(cwd: str) -> str | None:
-    """Find a non-Git project root only when an unambiguous root marker exists."""
+    """Git root か project marker のある最上位フォルダ。見つからなければ None。"""
     resolved = str(Path(cwd).resolve())
     try:
         result = subprocess.run(["git", "-C", resolved, "rev-parse", "--show-toplevel"],

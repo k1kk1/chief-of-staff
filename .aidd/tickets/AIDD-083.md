@@ -1,6 +1,6 @@
 # AIDD-083：フォルダを登録し全会話の取込を選ぶ
 
-- Status：READY
+- Status：IN_REVIEW
 - Type：feature / 重さ：normal
 - Manager：Pi / Implementer：aidd_dev_mid / Reviewer：aidd_reviewer
 - 目的：コマンドで project のフォルダを追加・一覧・削除し、明示的なフルアクセスで未登録の会話も取り込む
@@ -8,7 +8,7 @@
 - 制約：秘匿化・project 分離・取消を維持。従量課金禁止・日次上限維持・既存データ消去禁止。本番DB変更前に控え。既存の AGENTS.md / CLAUDE.md の無断変更禁止
 - 所有範囲：`src/cos_memory/` と関連 `tests/memory/`・必要資料。ただし同時作業の `src/cos_memory/distribute.py` と `tests/memory/test_distribute.py`・078資料は除く。AGENTS.md・台帳・チケット・本番は Manager のみ
 - 受け入れ条件：
-  1. project add/list/remove とアクセス切替が設定に反映され、既定登録制・フルアクセスで未登録 project を分離し取込する単体/Mockテストが成功、`./check.sh` 成功
+  1. project add/list/remove とアクセス切替、root 不明時の cwd・ログID 別取込、登録後の会話・知識の統合を単体/Mock テストで確認し、`./check.sh` 成功
   2. 本番でフルアクセス有効化後に隔離ログを取り込み直し、log_sources の quarantined（unresolved_project）が0件（件数記録）
   3. AGENTS.md の許可範囲を更新、commit・push・git status クリーン
 - 承認：2026-11-28 オーナーが全 project の会話 digest をサブスクリプション内で学習へ渡すこと・本番切替・取込と push を指示
@@ -26,7 +26,7 @@
 
 ## 作業・検証の結果
 
-project add/list/remove・access切替・フルアクセス時の安定IDと再発見を実装。対象94件成功。cwd欠落ログは隔離継続。オーナー回答に従う識別と登録後の統合が未実装。統合を別チケットにする場合は理由を記録。
+project add/list/remove・access切替・フルアクセス時の安定IDと再発見を実装。対象94件成功。オーナー回答に従う識別と登録後の統合を実装。担当報告では全868件成功（全件確認は Manager 担当のため以後は依頼しない）。部分統合時に知識が残り proposal の scope が不一致となるリスクを独立レビューへ付託。
 
 ## 延期した確認
 
@@ -54,6 +54,8 @@ project add/list/remove・access切替・フルアクセス時の安定IDと再�
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 非Git root 修正・対象99件成功 |
 | 2026-11-28 | IN_REVIEW → WAITING_DIRECTOR | Manager | root 不明ログの取込と project 分離の両立について判断待ち |
 | 2026-11-28 | WAITING_DIRECTOR → READY | Manager | オーナーが識別と後からの統合を決定 |
+| 2026-11-28 | READY → IN_PROGRESS | Manager | オーナー回答を受け実装を再委任 |
+| 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 実装返却・独立レビュー待ち |
 
 ## 完了判定
 

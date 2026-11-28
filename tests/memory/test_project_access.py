@@ -94,7 +94,7 @@ class FullAccessIdentityTest(unittest.TestCase):
             self.assertNotEqual(parent.id, other.id)
             self.assertEqual(parent.paths, (str(root_a.resolve()),))
 
-    def test_non_git_without_project_marker_fails_closed(self):
+    def test_non_git_without_marker_uses_normalized_cwd_per_directory(self):
         import tomllib
         from cos_memory.config import parse_config
         cfg = parse_config(tomllib.loads('[access]\nmode="full"\n'), require_projects=False)
@@ -102,7 +102,22 @@ class FullAccessIdentityTest(unittest.TestCase):
                 "cos_memory.config.subprocess.run", return_value=mock.Mock(returncode=1, stdout="")):
             parent = Path(tmp) / "parent"
             (parent / "child").mkdir(parents=True)
-            self.assertIsNone(cfg.resolve_project(str(parent / "child")))
+            a = cfg.resolve_project(str(parent / "child"))[0]
+            b = cfg.resolve_project(str(parent / "child") + "/")[0]
+            c = cfg.resolve_project(str(parent))[0]
+        self.assertEqual(a.id, b.id)
+        self.assertNotEqual(a.id, c.id)
+        from cos_memory.util import normalize_cwd
+        self.assertEqual(a.paths, (normalize_cwd(str(parent / "child")),))
+
+    def test_log_project_only_in_full_access(self):
+        import tomllib
+        from cos_memory.config import parse_config
+        full = parse_config(tomllib.loads('[access]\nmode="full"\n'), require_projects=False)
+        reg = parse_config(tomllib.loads(''), require_projects=False)
+        self.assertEqual(full.log_project("codex", "n1").id, full.log_project("codex", "n1").id)
+        self.assertNotEqual(full.log_project("codex", "n1").id, full.log_project("codex", "n2").id)
+        self.assertIsNone(reg.log_project("codex", "n1"))
 
     def test_registered_path_takes_precedence_without_git_detection(self):
         import tomllib

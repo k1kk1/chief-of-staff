@@ -113,16 +113,17 @@ class UnresolvedProjectTest(helpers.CompanionCase):
     def stage_other_codex(self):
         return self.stage_codex("codex_basic.jsonl", replace={PROJECT_A: OTHER})
 
-    def test_ambiguous_non_git_full_project_is_quarantined_and_reported(self):
+    def test_non_git_root_unknown_full_project_uses_normalized_cwd(self):
         self.init()
         self.stage_other_codex()
         project_access.set_access(self.home / "config.toml", "full")
         with mock.patch("cos_memory.config.subprocess.run", return_value=mock.Mock(returncode=1, stdout="")):
             out = self.ok("discover")
-        self.assertIn("ambiguous_project=1", out)
-        self.assertIn("unresolved=1", out)
-        self.assertEqual(self.scalar("SELECT COUNT(*) FROM sessions"), 0)
-        self.assertEqual(self.q("SELECT availability FROM log_sources")[0][0], "quarantined")
+        self.assertIn("resolved=1", out)
+        row = self.q("SELECT s.project_id, p.paths_json FROM sessions s JOIN projects p USING(project_id)")[0]
+        self.assertTrue(row["project_id"].startswith("project-"))
+        self.assertEqual(json.loads(row["paths_json"]), [OTHER])
+        self.assertEqual(self.q("SELECT availability FROM log_sources")[0][0], "active")
 
     def test_full_access_rescans_quarantine_and_imports_with_stable_project(self):
         self.init()
@@ -193,18 +194,34 @@ class UnresolvedProjectTest(helpers.CompanionCase):
         by_kind = {r["agent_kind"]: r["availability"] for r in self.q("SELECT agent_kind, availability FROM log_sources")}
         self.assertEqual(by_kind, {"codex": "quarantined", "claude_code": "active"})
 
-    def test_record_without_cwd_is_unresolved(self):
-        self.init()
+    def _nocwd_log(self):
         log = synth.ClaudeLog("nocwd")
         log.human("cwd がありません")
         for row in log.rows:
             row.pop("cwd")
-        self.stage_claude(log.bytes())
+        return log.bytes()
+
+    def test_record_without_cwd_is_unresolved_when_registered_only(self):
+        self.init()
+        self.stage_claude(self._nocwd_log())
         out = self.ok("discover")
         self.assertIn("cwd_missing=1", out)
         self.assertEqual(self.q("SELECT reason FROM quarantine")[0]["reason"], "unresolved_project")
         meta = json.loads(self.q("SELECT safe_meta FROM quarantine")[0]["safe_meta"])
         self.assertEqual(meta["cwd_kinds"], 0)
+
+    def test_record_without_cwd_gets_stable_log_project_in_full_access(self):
+        self.init()
+        self.stage_claude(self._nocwd_log())
+        project_access.set_access(self.home / "config.toml", "full")
+        out = self.ok("discover")
+        self.assertIn("resolved=1", out)
+        row = self.q("SELECT project_id, cwd FROM sessions")[0]
+        self.assertTrue(row["project_id"].startswith("log-"))
+        self.assertIsNone(row["cwd"])
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM quarantine WHERE resolved_at IS NULL"), 0)
+        self.ok("discover")
+        self.assertEqual(self.q("SELECT project_id FROM sessions")[0][0], row["project_id"])
 
     def test_file_uri_cwd_is_matched_after_percent_decoding(self):
         self.init({"p": ["/work/my dir"]})

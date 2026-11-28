@@ -27,7 +27,7 @@ from .normalize.redact import Redactor, load_key
 from .providers import PROVIDER_NAMES as PROVIDER_CHOICES, resolve_selection
 from .replay import SourceNotFound, reingest_stale, replay_source
 from .util import clean_str, now_iso, truncate_chars
-from .store.db import LockBusy, WriterLock, append_hint, connect
+from .store.db import LockBusy, WriterLock, append_hint, connect, write_transaction
 from .store.migrate import SCHEMA_VERSION, SchemaError, current_version, ensure_schema
 from .trigger.reconcile import discover
 
@@ -135,7 +135,7 @@ def _print_kv(label: str, fields: dict) -> None:
     print(f"{label}: " + " ".join(f"{k}={v}" for k, v in fields.items()))
 
 
-DISCOVER_FIELDS = ("found", "new", "resolved", "unresolved", "cwd_missing", "ambiguous_project", "no_id", "reverted", "missing", "restored", "herdr")
+DISCOVER_FIELDS = ("found", "new", "resolved", "unresolved", "cwd_missing", "merged", "no_id", "reverted", "missing", "restored", "herdr")
 
 
 def _ingest_fields(report: IngestReport) -> dict:
@@ -234,6 +234,19 @@ def cmd_project(args: argparse.Namespace) -> int:
     elif args.project_command == "remove":
         project_access.remove(paths.config, args.id)
         print(f"project remove: id={args.id}")
+    elif args.project_command == "merge":
+        from . import project_merge
+        cfg = load_config(paths.config, require_projects=False)
+        with WriterLock(paths.lock):
+            conn = _open_db(paths)
+            try:
+                with write_transaction(conn):
+                    count = project_merge.merge_log_project(conn, cfg, args.source, args.target)
+            except project_merge.MergeError as exc:
+                raise ConfigError(str(exc)) from None
+            finally:
+                conn.close()
+        print(f"project merge: {args.source} -> {args.target} sessions={count}")
     elif args.project_command == "access":
         project_access.set_access(paths.config, args.mode)
         print(f"project access: mode={args.mode}")
@@ -465,7 +478,6 @@ def _publish_planned_projections(paths: Paths) -> int:
     """Refresh only managed project projections planned by a successful knowledge write."""
     from .project_projection import publish
     from .skill_delivery import synchronize_registered
-    from .store.db import write_transaction
     conn = _open_db(paths)
     failed = 0
     try:
@@ -1147,6 +1159,10 @@ def build_parser() -> argparse.ArgumentParser:
     project_remove = project_actions.add_parser("remove")
     project_remove.add_argument("id")
     project_remove.set_defaults(func=cmd_project)
+    project_merge_parser = project_actions.add_parser("merge", help="cwd が無いログの project（log-…）を登録 project へまとめる")
+    project_merge_parser.add_argument("source")
+    project_merge_parser.add_argument("target")
+    project_merge_parser.set_defaults(func=cmd_project)
     project_access_parser = project_actions.add_parser("access")
     project_access_parser.add_argument("mode", choices=("full", "registered"))
     project_access_parser.set_defaults(func=cmd_project)

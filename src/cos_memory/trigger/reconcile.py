@@ -19,6 +19,7 @@ from ..adapters.base import Adapter
 from ..config import Config
 from ..ingest import read_window
 from ..store.db import write_transaction
+from .. import project_merge
 from ..util import make_item_key, make_session_id, make_source_id, normalize_cwd, now_iso
 from . import herdr
 
@@ -67,7 +68,6 @@ class ScanResult:
     session_id: str | None = None
     project_id: str | None = None
     cwd: str | None = None
-    project_ambiguous: bool = False
     session_exists: bool = False
     format_version: str | None = None
     records: int = 0                # 走査したレコード数（累計）
@@ -95,7 +95,10 @@ def current_project_id(cfg: Config, session: "sqlite3.Row | dict") -> str | None
     if cwd:
         resolved = cfg.resolve_project(cwd)
         return resolved[0].id if resolved else None
-    return session["project_id"] if session["project_id"] in cfg.project_ids() else None
+    stored = session["project_id"]
+    if stored in cfg.project_ids() or (cfg.access == "full" and stored.startswith("log-")):
+        return stored
+    return None
 
 
 def _reject_constant(name: str):
@@ -121,7 +124,6 @@ def scan_source(cfg: Config, adapter: Adapter, task: ScanTask, lookup: LookupSes
         existing = lookup(task.kind, native_id) if native_id else None
         project = None
         project_cwd: str | None = None
-        project_ambiguous = False
         records = 0
         cwds: set[str] = set()
         version: str | None = None
@@ -158,8 +160,6 @@ def scan_source(cfg: Config, adapter: Adapter, task: ScanTask, lookup: LookupSes
                         resolved = cfg.resolve_project(info.cwd)
                         if resolved:
                             project, project_cwd = resolved
-                        elif cfg.access == "full":
-                            project_ambiguous = True
                 if native_id is not None and (project is not None or existing is not None):
                     done = True
                     break
@@ -172,8 +172,9 @@ def scan_source(cfg: Config, adapter: Adapter, task: ScanTask, lookup: LookupSes
     result = ScanResult(
         source_id=task.source_id, outcome="unresolved", native_id=native_id, format_version=version,
         records=prior_records + records, cwd_kinds=prior_kinds + len(cwds), end=pos,
-        project_ambiguous=project_ambiguous,
     )
+    if project is None and not cwds and prior_kinds == 0 and native_id is not None and existing is None:
+        project = cfg.log_project(task.kind, native_id)   # cwd が無い → ログの安定 ID ごとの project（full のみ）
     if existing is not None:
         current = current_project_id(cfg, existing)   # 既存セッションの cwd を現設定で再解決する（m-2）
         if current is not None:  # 同じネイティブ ID のセッションが既にある → 現設定で属する project
@@ -200,7 +201,7 @@ class DiscoverReport:
     resolved: int = 0
     unresolved: int = 0       # この回に解決できなかった（隔離中）ソース
     cwd_missing: int = 0      # cwd が無く project を推測できなかったソース
-    ambiguous_project: int = 0 # 非 Git で project root を特定できず隔離したソース
+    merged: int = 0           # 後から登録した project へまとめ直した会話
     no_id: int = 0
     reverted: int = 0         # 設定から project を外したため unresolved_project へ戻したソース
     missing: int = 0
@@ -294,9 +295,10 @@ def discover(
             dynamic = {r.project_id: r.cwd for r in results if r.outcome == "resolved" and r.project_id
                        and not any(p.id == r.project_id for p in cfg.projects)}
             for project_id, cwd in dynamic.items():
-                root = cfg.resolve_project(cwd)[0].paths[0]
+                root = cfg.resolve_project(cwd)[0].paths[0] if cwd else None
+                paths_json = json.dumps([root] if root else [])
                 prior = conn.execute("SELECT paths_json FROM projects WHERE project_id=?", (project_id,)).fetchone()
-                if prior is not None and json.loads(prior["paths_json"]) != [root]:
+                if prior is not None and prior["paths_json"] != paths_json:
                     report.errors += 1
                     for result in results:
                         if result.project_id == project_id:
@@ -307,9 +309,11 @@ def discover(
                 conn.execute(
                     "INSERT INTO projects (project_id, paths_json, scope, created_at) VALUES (?, ?, 'project', ?)"
                     " ON CONFLICT(project_id) DO UPDATE SET paths_json=excluded.paths_json",
-                    (project_id, json.dumps([root]), now))
+                    (project_id, paths_json, now))
+        moved = {r["session_id"]: r["project_id"] for r in session_rows if r["session_id"] in reassign}
         for session_id, project_id in reassign.items():   # 同じ cwd を許可する別 id へ付け替え（m-2）
             conn.execute("UPDATE sessions SET project_id = ? WHERE session_id = ?", (project_id, session_id))
+        report.merged += project_merge.absorb_moved(conn, cfg, moved, reassign)
         for source_id, kind, path in new_sources:
             conn.execute(
                 "INSERT OR IGNORE INTO log_sources (source_id, agent_kind, path, availability)"
@@ -391,8 +395,6 @@ def apply_results(
                     report.unresolved += 1
                     if r.cwd_kinds == 0 and report:
                         report.cwd_missing += 1
-                    if r.project_ambiguous and report:
-                        report.ambiguous_project += 1
                     if r.source_id in reverted_ids:
                         report.reverted += 1
 
