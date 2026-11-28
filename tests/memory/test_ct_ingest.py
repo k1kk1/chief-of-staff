@@ -164,6 +164,37 @@ class IngestClaudeJsonl(CtCase):
         self.assertIn("new=0", self.ok("ct", "ingest"))
         self.assertEqual(self.scalar("SELECT COUNT(*) FROM ct_items"), 3)
 
+    def test_explicit_and_registry_same_real_transcript_is_deduplicated_and_reingest_is_safe(self):
+        from cos_memory.conversation import claude_sessions
+        log = self.root / "manager.jsonl"
+        alias = self.root / "manager-alias.jsonl"
+        alias.symlink_to(log)
+        session = "manager-session"
+
+        def row(uid, text, second):
+            return json.dumps({"type": "user", "uuid": uid, "sessionId": session,
+                               "timestamp": f"2026-01-01T00:00:0{second}Z", "isSidechain": False,
+                               "origin": {"kind": "human"},
+                               "message": {"content": [{"type": "text", "text": text}]}}) + "\n"
+
+        log.write_text(row("u1", "first", 0), encoding="utf-8")
+        self.init(extra=f'\n[conversation]\nclaude_jsonl = {json.dumps(str(alias))}\n')
+        self.assertIn("new=1", self.ok("ct", "ingest", "--conversation", "main"))
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM ct_items WHERE conv_id='main'"), 1)
+        claude_sessions.register(self.home, {"session_id": session, "transcript_path": str(log)}, "orca_session_id:manager")
+        with mock.patch.object(claude_sessions, "_title", return_value="COS Orchestrator | 全体"):
+            with log.open("a", encoding="utf-8") as stream:
+                stream.write(row("u2", "explicit target", 1))
+            self.assertIn("new=1", self.ok("ct", "ingest", "--conversation", "cos-orchestrator:project:alpha"))
+            with log.open("a", encoding="utf-8") as stream:
+                stream.write(row("u3", "automatic target", 2))
+            self.assertIn("new=1", self.ok("ct", "ingest"))
+            self.assertIn("new=0", self.ok("ct", "ingest", "--full"))
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM ct_items WHERE conv_id='main'"), 1)
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM ct_items WHERE conv_id='cos-orchestrator:global'"), 1)
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM ct_items WHERE conv_id='cos-orchestrator:project:alpha'"), 1)
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM ct_items"), 3)
+
     def test_certified_manager_transcripts_merge_chronologically_and_incrementally(self):
         from cos_memory.conversation import claude_sessions
         older, newer = self.root / "older.jsonl", self.root / "newer.jsonl"

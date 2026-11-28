@@ -118,14 +118,13 @@ def certified_files(home: Path) -> list[str]:
 
 def certified_conversations(home: Path) -> list[tuple[str, str]]:
     """Certified transcript paths paired with a strict tab-derived conversation ID."""
-    paths = certified_files(home)
-    path = home / "conversation" / "claude-sessions.json"
-    obj = _load(path)
-    by_path = {}
+    certified_files(home)  # Re-evaluate pending records and persist their title classification.
+    obj = _load(home / "conversation" / "claude-sessions.json")
+    result = []
     for record in obj["sessions"].values():
         if not isinstance(record, dict) or not record.get("certified"):
             continue
         transcript = record.get("transcript_path")
         if isinstance(transcript, str):
-            by_path[transcript] = conversation_id(record.get("title"))
-    return [(p, by_path.get(p, "main")) for p in paths]
+            result.append((transcript, conversation_id(record.get("title"))))
+    return result

@@ -88,12 +88,13 @@ def _candidates(msg: hdb.Message, redactor: Redactor, report: CtIngestReport) ->
     return out
 
 
-def run_ct_ingest(conn, cfg: Config, redactor: Redactor, *, full: bool = False, conv_id: str = CONV_ID) -> CtIngestReport:
-    """hermes_db を取り込む。開けないときは SourceUnavailable（今回は何も変えない）。"""
+def run_ct_ingest(conn, cfg: Config, redactor: Redactor, *, full: bool = False, conv_id: str | None = None) -> CtIngestReport:
+    """hermes_db を取り込む。Orcaタイトルの自動割当はClaude registry入力だけで行う。"""
+    target_conv_id = conv_id if conv_id is not None else CONV_ID
     conv = cfg.conversation
     if not conv.hermes_db or not Path(conv.hermes_db).is_file():
         report = CtIngestReport(mode="full" if full else "incremental")
-        _ingest_claude_jsonls(conn, cfg, redactor, [(p, conv_id if p == cfg.conversation.claude_jsonl else cid) for p, cid in _claude_conversation_paths(cfg) if Path(p).is_file()], full, report)
+        _ingest_claude_jsonls(conn, cfg, redactor, _dedupe_claude_conversation_paths(_claude_conversation_paths(cfg), conv_id), full, report)
         return report
     key = hdb.source_key(conv.hermes_db)
     limit = conv.line_max_bytes
@@ -102,7 +103,7 @@ def run_ct_ingest(conn, cfg: Config, redactor: Redactor, *, full: bool = False, 
     try:
         with write_transaction(conn):
             now = now_iso()
-            conn.execute("INSERT OR IGNORE INTO ct_conversations (conv_id,created_at) VALUES (?,?)", (conv_id, now))
+            conn.execute("INSERT OR IGNORE INTO ct_conversations (conv_id,created_at) VALUES (?,?)", (target_conv_id, now))
             conn.execute("INSERT OR IGNORE INTO ct_sources (source_key,kind,created_at) VALUES (?,'hermes',?)", (key, now))
             conn.execute("INSERT OR IGNORE INTO ct_source_metadata(source_key,adapter_kind) VALUES (?,'hermes')", (key,))
             wm = conn.execute("SELECT last_rowid,fingerprint FROM ct_watermarks WHERE source_key=?", (key,)).fetchone()
@@ -124,12 +125,12 @@ def run_ct_ingest(conn, cfg: Config, redactor: Redactor, *, full: bool = False, 
                 else:
                     fresh.append(c)
             fresh.sort(key=lambda c: c.sort_key)
-            top = conn.execute("SELECT MAX(seq) AS s, MAX(occurred_at) AS t FROM ct_items WHERE conv_id=?", (conv_id,)).fetchone()
+            top = conn.execute("SELECT MAX(seq) AS s, MAX(occurred_at) AS t FROM ct_items WHERE conv_id=?", (target_conv_id,)).fetchone()
             seq = 0 if top["s"] is None else top["s"] + 1
             newest = top["t"]
             for c in fresh:
                 _store(conn, cfg, key, seq, c, late=newest is not None and c.occurred_at < newest, limit=limit, now=now,
-                       stats=report.tree, conv_id=conv_id)
+                       stats=report.tree, conv_id=target_conv_id)
                 report.late += newest is not None and c.occurred_at < newest
                 report.delegate += c.role == "delegate"
                 report.returns += c.role == "return"
@@ -141,7 +142,7 @@ def run_ct_ingest(conn, cfg: Config, redactor: Redactor, *, full: bool = False, 
                          "fingerprint=excluded.fingerprint, updated_at=excluded.updated_at", (key, max_id, fingerprint, now))
     finally:
         src.close()
-    _ingest_claude_jsonls(conn, cfg, redactor, [(p, conv_id if p == cfg.conversation.claude_jsonl else cid) for p, cid in _claude_conversation_paths(cfg) if Path(p).is_file()], full, report)
+    _ingest_claude_jsonls(conn, cfg, redactor, _dedupe_claude_conversation_paths(_claude_conversation_paths(cfg), conv_id), full, report)
     return report
 
 
@@ -160,6 +161,24 @@ def _claude_conversation_paths(cfg: Config) -> list[tuple[str, str]]:
     paths.extend(certified_conversations(resolve_paths().home))
     return list(dict.fromkeys(paths))
 
+
+def _dedupe_claude_conversation_paths(paths: list[tuple[str, str]], explicit_conv_id: str | None = None) -> list[tuple[str, str]]:
+    """Collapse real paths; explicit CLI target wins, else one identified title wins."""
+    grouped: dict[str, tuple[str, set[str]]] = {}
+    for path, cid in paths:
+        real = str(Path(path).expanduser().resolve(strict=False))
+        if real not in grouped:
+            grouped[real] = (path, set())
+        grouped[real][1].add(cid)
+    result = []
+    for real, (path, ids) in grouped.items():
+        if explicit_conv_id is not None:
+            selected = explicit_conv_id
+        else:
+            identified = ids - {CONV_ID}
+            selected = next(iter(identified)) if len(identified) == 1 else CONV_ID
+        result.append((path, selected))
+    return result
 
 def _ingest_claude_jsonls(conn, cfg, redactor: Redactor, paths: list[tuple[str, str]], full: bool, report: CtIngestReport) -> None:
     from . import claude_jsonl

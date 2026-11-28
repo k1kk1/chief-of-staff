@@ -320,7 +320,7 @@ def cmd_ct_ingest(args: argparse.Namespace) -> int:
                     print("ct ingest: 設定した入力元が無いため何も取り込まない")
                 return EXIT_OK
             try:
-                report = run_ct_ingest(conn, cfg, redactor, full=args.full, conv_id=getattr(args, "conversation", "main"))
+                report = run_ct_ingest(conn, cfg, redactor, full=args.full, conv_id=getattr(args, "conversation", None))
             except hdb.SourceUnavailable as exc:
                 print(f"ct ingest: 入力 DB を開けないため今回は取り込まない（次回に再試行）: {exc}")
                 return EXIT_OK
@@ -1306,7 +1306,7 @@ def build_parser() -> argparse.ArgumentParser:
     cp.set_defaults(func=cmd_ct_sync)
     cp = csub.add_parser("ingest", help="管理役の入力 DB を読み取り専用で取り込む（本文は表示しない モデルは呼ばない）")
     cp.add_argument("--full", action="store_true", help="位置の最適化を使わず全件を読み直す（重複はしない）")
-    cp.add_argument("--conversation", default="main")
+    cp.add_argument("--conversation")
     cp.set_defaults(func=cmd_ct_ingest)
     cp = csub.add_parser("build", help="未生成の葉と親を上限内で生成する")
     cp.add_argument('--dry-run', action='store_true', help='見積もりのみ（書込み・実行役呼出なし）')

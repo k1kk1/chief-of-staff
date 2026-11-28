@@ -37,3 +37,5 @@
 | 2026-11-28 | BACKLOG → READY | Manager | main 保存と独立木の方針・範囲を確定 |
 | 2026-11-28 | READY → IN_PROGRESS | Manager | 実装担当へ委任 |
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 実装返却・対象52件成功 |
+| 2026-11-28 | IN_REVIEW → IN_PROGRESS | Manager | 同一 transcript 重複取込の重大指摘を修正 |
+| 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 重複修正・対象18件成功 |
