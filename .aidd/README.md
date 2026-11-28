@@ -7,7 +7,7 @@
 
 ## 次の一手
 
-**AIDD-083 本番取込完了、094〜096 を進める。078 は明朝確認待ち**
+**AIDD-094・095 完了、096 の通常同期採否へ。078 は明朝確認待ち**
 
 2026-11-27 本番会話木を再作成し351件を取込 修正済み build は5件成功・失敗0件 未要約141件 朝7時・limit 30 の定期実行を再登録。事前のDB全体控えは `/Users/kikki/.cos-memory/backups/companion-pre-ct-rebuild-20261126T152315Z.sqlite3`。詳細は `AIDD-072.md`。
 
@@ -36,8 +36,7 @@ AIDD-054 の混入要約再作成後は学習待ち153件・公開中の知識22
 
 ## IN_REVIEW
 
-- AIDD-094：独立再レビュー重大指摘0件、統合確認待ち
-- AIDD-095：fixture 配置修正、統合確認待ち
+- なし
 
 ## BLOCKED
 
@@ -45,6 +44,8 @@ AIDD-054 の混入要約再作成後は学習待ち153件・公開中の知識22
 
 ## BACKLOG
 
+- AIDD-094：Pi 管理役 session の自動発見と同期は未対応（現在は明示 path のみ）
+- AIDD-095：複製DBの実FM学習1件は validation 拒否、実学習成功は未確認
 - AIDD-097：既定 sync は main だけを build/view/index、別会話の自動更新は未対応
 - AIDD-093：ct build の audit elapsed_ms が成功3件すべて0、各件の時間を正しく記録する
 - AIDD-093 レビュー MINOR：`[`・`{` で始まる非JSON要約も拒否し fallback する
@@ -65,6 +66,8 @@ AIDD-054 の混入要約再作成後は学習待ち153件・公開中の知識22
 
 ## 完了
 
+- AIDD-095：Apple FM 単独学習、独立再レビュー重大指摘0件、全982件成功。複製DBの実FMは validation 拒否
+- AIDD-094：Pi session の明示取込、独立再レビュー重大指摘0件、全982件成功。自動発見未対応
 - AIDD-083：full 有効化、本番1290 events取込・unresolved 0件、全966件成功
 - AIDD-097：会話別の木と入口、本番 ingest main 668・global 4、独立再レビュー重大指摘0件、全966件成功
 - AIDD-098：Pi Manager 起動・命名・片付け手順、独立レビュー重大指摘0件、承認済み3 worktree と branch を削除
