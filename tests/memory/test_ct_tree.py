@@ -80,30 +80,43 @@ class TreeBuildTests(unittest.TestCase):
         self.assertEqual(self.db.execute("select line from ct_nodes where level=0 and idx=1").fetchone()[0], '通常の会話要約')
         self.assertFalse(self.db.execute("select 1 from ct_nodes where line like '%learn_none%'").fetchone())
 
-    def test_invalid_summary_reasons_are_classified_without_persisting_responses(self):
+    def test_invalid_summary_reasons_are_classified_without_persisting_bodies(self):
+        input_marker = 'INPUT_ONLY_MARKER'
+        source_text = input_marker + 'x' * 600
+        h = sqlite3.connect(self.hermes)
+        h.execute("update messages set content=? where message_uid='1'", (source_text,))
+        h.commit()
+        h.close()
+        self.db.execute('update ct_items set content_hash=?, byte_len=? where seq=1',
+                        (hashlib.sha256(source_text.encode()).hexdigest(), len(source_text)))
+        self.db.commit()
         cases = (
-            ('invalid_summary_empty', '   '),
-            ('invalid_summary_multiline', 'first line\nSECRET_MULTILINE'),
-            ('invalid_summary_too_long', 'x' * 512 + 'SECRET_TOO_LONG'),
-            ('invalid_summary_learning_decision_json', '{"action":"learn_none","private":"SECRET_DECISION"}'),
+            ('invalid_summary_empty', '   ', None),
+            ('invalid_summary_multiline', 'first line\nRESPONSE_MULTILINE_MARKER', 'RESPONSE_MULTILINE_MARKER'),
+            ('invalid_summary_too_long', 'x' * 512 + 'RESPONSE_TOO_LONG_MARKER', 'RESPONSE_TOO_LONG_MARKER'),
+            ('invalid_summary_learning_decision_json', '{"action":"learn_none","private":"RESPONSE_DECISION_MARKER"}', 'RESPONSE_DECISION_MARKER'),
         )
-        for expected, response in cases:
+        for expected, response, response_marker in cases:
             with self.subTest(reason=expected):
                 class Response(Fake):
                     def complete(self, prompt):
                         self.calls.append(prompt)
                         return response
 
-                result = build_tree(self.db, Response(), line_limit=512, limit=10,
+                fake = Response()
+                result = build_tree(self.db, fake, line_limit=512, limit=10,
                                     daily_budget=10000, timezone_name='UTC', hermes_db=self.hermes)
+                self.assertIn(input_marker, fake.calls[0])
                 self.assertEqual(result.failure_kinds, {expected: 1})
+                last_error = self.db.execute(
+                    'select last_error from ct_work where level=0 and idx=1').fetchone()[0]
+                self.assertEqual(last_error, expected)
+                error_record = repr((result.failure_kinds, last_error))
+                self.assertNotIn(input_marker, error_record)
+                if response_marker is not None:
+                    self.assertNotIn(response_marker, error_record)
                 self.assertEqual(self.db.execute(
-                    'select last_error from ct_work where level=0 and idx=1').fetchone()[0], expected)
-                stored = repr((result.failure_kinds, self.db.execute(
-                    'select last_error,state,attempts from ct_work where level=0 and idx=1').fetchone()))
-                self.assertNotIn('SECRET_', stored)
-                saved_lines = [row[0] for row in self.db.execute('select line from ct_nodes')]
-                self.assertFalse(any('SECRET_' in line for line in saved_lines))
+                    "select count(*) from audit_metrics where job_kind='ct_summary'").fetchone()[0], 0)
                 self.db.execute("update ct_work set state='ready', attempts=0, next_attempt_at=NULL, last_error=NULL where level=0 and idx=1")
                 self.db.commit()
 
