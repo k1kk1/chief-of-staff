@@ -285,29 +285,18 @@ td pre { margin-top: 8px; }
 }
 /* === embedded shared CSS: end === */
 /* === usage guide styles === */
-.roles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; border-top: 2px solid var(--ink); }
-.roles article { padding: 16px 18px; border-bottom: 1px solid var(--line); border-left: 1px solid var(--line); min-width: 0; }
-.roles article:first-child { border-left: none; }
-.roles h3 { font-size: 16px; }
-.roles .tab { font: 12px/1.8 ui-monospace, monospace; color: var(--accent); }
-.roles ul { font-size: 14px; margin-top: 8px; }
-.roles .not { color: var(--muted); }
-.say { display: grid; gap: 10px; }
-.say > div { display: grid; grid-template-columns: minmax(180px, .9fr) 1.6fr; gap: 18px; padding: 12px 14px; border-bottom: 1px solid var(--line); align-items: start; }
+.say > div { display: grid; grid-template-columns: minmax(180px, .8fr) 1.6fr; gap: 18px; padding: 12px 14px; border-bottom: 1px solid var(--line); align-items: start; }
 .say q { quotes: "「" "」"; font-weight: 700; }
 .say p { font-size: 14px; color: var(--muted); }
-.timeline { list-style: none; padding: 0; border-left: 2px solid var(--blue); margin-left: 8px; }
-.timeline li { position: relative; padding: 0 0 14px 22px; margin: 0; }
-.timeline li::before { content: ""; position: absolute; left: -7px; top: 8px; width: 12px; height: 12px; background: var(--paper); border: 2px solid var(--blue); border-radius: 50%; }
-.timeline b { font-family: ui-monospace, monospace; color: var(--accent); margin-right: 8px; }
-.timeline p { font-size: 14px; color: var(--muted); }
-.cmd-group h3 { margin: 18px 0 8px; }
-.cmd-group .note { margin: 4px 0 8px; }
+.report { border-top: 2px solid var(--ink); }
+.report > div { display: grid; grid-template-columns: 180px 1fr; gap: 18px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+.report b { font-size: 15px; }
+.report p { font-size: 14px; color: var(--muted); }
+.report .key { background: var(--accent-soft); }
+.report .key p { color: var(--ink); }
 @media (prefers-color-scheme: dark) { .fork-roles li { background: var(--paper); } }
 @media (max-width: 900px) {
-  .roles { grid-template-columns: 1fr; }
-  .roles article { border-left: none; }
-  .say > div { grid-template-columns: 1fr; gap: 4px; }
+  .say > div, .report > div { grid-template-columns: 1fr; gap: 4px; }
 }
 
   </style>
@@ -321,167 +310,73 @@ td pre { margin-top: 8px; }
     <p class="sidebar-title">使い方ガイド</p>
     <nav aria-label="ページ内目次 / 狭い画面では横スクロール可能">
       <a href="#architecture.overview"><span>01</span>全体像</a>
-      <a href="#concept.roles"><span>02</span>役割と担当</a>
-      <a href="#flow.request"><span>03</span>依頼の流れ</a>
-      <a href="#feature.phrases"><span>04</span>話しかけ方</a>
-      <a href="#flow.daily"><span>05</span>毎朝の自動処理</a>
-      <a href="#feature.check"><span>06</span>結果の確認</a>
-      <a href="#feature.commands"><span>07</span>コマンド</a>
-      <a href="#concept.rules"><span>08</span>承認とルール</a>
-      <a href="#concept.limits"><span>09</span>制約と未確認</a>
+      <a href="#feature.phrases"><span>02</span>頼み方</a>
+      <a href="#feature.report"><span>03</span>報告の読み方</a>
+      <a href="#feature.check"><span>04</span>結果を見る</a>
+      <a href="#concept.approval"><span>05</span>承認すること</a>
     </nav>
-    <div class="sidebar-footer"><a href="#concept.purpose">冒頭へ戻る</a><span>2026-11-28 時点</span></div>
+    <div class="sidebar-footer"><a href="#concept.purpose">冒頭へ戻る</a></div>
   </aside>
   <main class="page" id="main">
     <header class="masthead" id="concept.purpose">
-      <p class="document-id"><b>Chief of Staff</b>使い方ガイド / 2026-11-28 時点</p>
-      <h1>オーケストレーターに話しかけて開発と記憶を回す</h1>
-      <p class="lead">オーナーは Orca の COS Orchestrator に依頼と判断だけを伝える<br>実装は Manager と作業セッション 記憶は毎朝の自動処理が担当</p>
-      <ul class="doc-meta"><li>対象：オーナー</li><li>範囲：COS オーケストレーターと COS Memory の日常の操作</li><li><a href="#concept.limits">制約と未確認</a></li></ul>
+      <p class="document-id"><b>Chief of Staff</b>使い方ガイド</p>
+      <h1>オーケストレーターに頼んで判断だけ返す</h1>
+      <p class="lead">Orca のタブ「COS Orchestrator | Claude Code」に話しかけるだけで開発と記憶の更新が進む</p>
     </header>
 
     <section class="section" id="architecture.overview" aria-labelledby="ui.overview-title">
-      <div class="section-heading"><span class="section-number">01</span><h2 id="ui.overview-title">2つの仕組みを1つの窓口で使う</h2></div>
-      <div class="fork" aria-label="オーナーの依頼をオーケストレーターが担当へ振り分ける構成">
-        <div class="fork-input"><strong>オーナー</strong><p>依頼・判断・承認</p></div>
-        <ul class="fork-roles" aria-label="オーケストレーターが選ぶ委任先">
-          <li><b>Pi Manager</b>：COS Memory の開発（AIDD）</li>
-          <li><b>作業セッション</b>：オーケストレーターの開発・単発の作業</li>
-          <li><b>オーケストレーター自身</b>：状況確認・照合・報告</li>
+      <div class="section-heading"><span class="section-number">01</span><h2 id="ui.overview-title">窓口はオーケストレーター1つ</h2></div>
+      <div class="fork" aria-label="オーナーの依頼をオーケストレーターが担当へ振り分けて報告する流れ">
+        <div class="fork-input"><strong>オーナー</strong><p>依頼と判断</p></div>
+        <ul class="fork-roles" aria-label="オーケストレーターが選ぶ担当">
+          <li>Pi Manager：記憶の仕組みの開発</li>
+          <li>作業セッション：そのほかの作業</li>
         </ul>
-        <div class="fork-output"><strong>報告</strong><p>完了条件ごとの達成・未達・未確認</p></div>
+        <div class="fork-output"><strong>報告</strong><p>結果を確認してから返す</p></div>
       </div>
-      <p class="diagram-caption">窓口は Orca のタブ「COS Orchestrator | Claude Code」</p>
-      <div class="split" style="margin-top:22px">
-        <div class="sample-page"><strong>COS オーケストレーター</strong><p>依頼を整理して適切な担当へ渡し 返却を完了条件と照合する窓口<br>利用時のルール：<code>~/.cos/AGENTS.md</code></p></div>
-        <div class="sample-page"><strong>COS Memory</strong><p>Claude Code・Codex・管理役の会話を取り込み 知識DBと会話木を作る記憶の仕組み<br>データ：<code>~/.cos-memory/</code></p></div>
-      </div>
-    </section>
-
-    <section class="section" id="concept.roles" aria-labelledby="ui.roles-title">
-      <div class="section-heading"><span class="section-number">02</span><h2 id="ui.roles-title">役割ごとに担当とタブ名を分ける</h2><p>タブ名の先頭に役割を付けるルール</p></div>
-      <div class="roles">
-        <article>
-          <p class="tab">COS Orchestrator | Claude Code</p>
-          <h3>オーケストレーター</h3>
-          <ul><li>依頼の整理と4要素の指示</li><li>委任先の選択と起動</li><li>返却の照合と報告</li><li>統合と push（承認済みの範囲）</li></ul>
-          <ul class="not"><li>AIDD の台帳・チケットの管理はしない</li></ul>
-        </article>
-        <article>
-          <p class="tab">Pi Manager N | …</p>
-          <h3>Pi Manager</h3>
-          <ul><li>COS Memory の開発（AIDD）</li><li>台帳 <code>.aidd/README.md</code> の管理</li><li>作業担当への委任とレビュー</li></ul>
-          <ul class="not"><li>同時に1セッションだけ</li></ul>
-        </article>
-        <article>
-          <p class="tab">Worker | …</p>
-          <h3>作業セッション</h3>
-          <ul><li>指定された範囲の実装・文書作成</li><li>自分の worktree のブランチにコミット</li><li>結果をオーケストレーターへ返却</li></ul>
-          <ul class="not"><li>main への統合と push はしない</li></ul>
-        </article>
-      </div>
-    </section>
-
-    <section class="section" id="flow.request" aria-labelledby="ui.request-title">
-      <div class="section-heading"><span class="section-number">03</span><h2 id="ui.request-title">依頼は返却の照合まで終えて完了</h2></div>
-      <ol class="route four" aria-label="依頼から報告までの順序">
-        <li><strong>依頼を整理</strong><p>Goal・Context・Constraints・Done when の4要素</p></li>
-        <li><strong>担当へ委任</strong><p>Pi Manager か作業セッションを起動</p></li>
-        <li><strong>返却を照合</strong><p>完了条件をオーケストレーターが自分で確認</p></li>
-        <li><strong>報告</strong><p>届けたもの・やったこと・求めること・次の一手</p></li>
-      </ol>
-      <p class="note-box"><strong>返却を受け取っただけでは完了扱いにしない</strong><span>作業担当の自己申告とは別に Git・テスト・DB で確認</span></p>
-      <details style="margin-top:14px">
-        <summary>作業セッションへの委任の中身</summary>
-        <ol class="note">
-          <li>Task Workspace を作り 4要素を記録（<code>~/.local/share/chief-of-staff/workspaces/&lt;タスク&gt;</code>）</li>
-          <li><code>orca worktree create</code> で Orca 管理の worktree を作成</li>
-          <li><code>pi_delegate</code> で Pi を起動し 起動の記録を保存</li>
-          <li><code>pi_task_return collect</code> で返却を取り込み（状態：照合待ち）</li>
-          <li>完了条件を確認して <code>pi_task_return verify</code> で記録（状態：完了）</li>
-        </ol>
-        <p class="note">main に未コミットの変更があっても委任可能 変更ファイルの一覧を記録して Pi に伝える</p>
-      </details>
+      <p class="diagram-caption">担当の選択・起動・結果の確認はオーケストレーターが実施</p>
     </section>
 
     <section class="section" id="feature.phrases" aria-labelledby="ui.phrases-title">
-      <div class="section-heading"><span class="section-number">04</span><h2 id="ui.phrases-title">短い言葉で依頼して判断だけ返す</h2><p>2026-11-26〜28 に実際に使った依頼</p></div>
+      <div class="section-heading"><span class="section-number">02</span><h2 id="ui.phrases-title">短い言葉で頼める</h2></div>
       <div class="say">
-        <div><q>残り作業はあとどれくらい？</q><p>台帳・チケット・溜まった処理・未検証の一覧を整理して報告</p></div>
-        <div><q>続けて / 進めて</q><p>前回の報告の「次の一手」を実行</p></div>
-        <div><q>おまかせで</q><p>おすすめの案で進行 判断の記録に「オーナー承認」として残す</p></div>
-        <div><q>Pi Manager に〜させて</q><p>COS Memory の開発をチケットとして依頼</p></div>
-        <div><q>今起動してテストしてみて</q><p>毎朝の自動処理を手動で1回実行して結果を報告</p></div>
-        <div><q>〜を分析して</q><p>DB・ログから件数・トークン・時間を集計して報告</p></div>
+        <div><q>残り作業はどれくらい？</q><p>進行中の作業と次の候補を整理</p></div>
+        <div><q>進めて</q><p>前回の報告の「次の一手」を実行</p></div>
+        <div><q>おまかせで</q><p>おすすめの案で進行</p></div>
+        <div><q>〜を直して / 〜を作って</q><p>担当を選んで依頼し 結果を確認して報告</p></div>
+        <div><q>〜を分析して</q><p>件数・使用量などを集計して報告</p></div>
       </div>
-      <p class="note" style="margin-top:12px">報告の「あなたに求めること」に判断が並ぶ場合だけ回答が必要 「なし」なら返答は不要</p>
     </section>
 
-    <section class="section" id="flow.daily" aria-labelledby="ui.daily-title">
-      <div class="section-heading"><span class="section-number">05</span><h2 id="ui.daily-title">毎朝7時に記憶を自動で更新</h2><p>launchd：<code>dev.chief-of-staff.learn</code></p></div>
-      <ol class="timeline">
-        <li><b>1</b>DB のバックアップ<p><code>~/.cos-memory/backups/auto-*.sqlite3</code></p></li>
-        <li><b>2</b>ログの取込<p>Claude Code・Codex のログを秘匿化して保存</p></li>
-        <li><b>3</b>区間の要約（triage）<p>依頼・訂正・最終報告を含む区間を抽出</p></li>
-        <li><b>4</b>学習（learn）<p>1回30件 Pi（openai/gpt-6-luna）が知識の候補を判定して公開</p></li>
-        <li><b>5</b>会話木の更新（ct sync）<p>オーケストレーターの会話を取込 要約は1日30件</p></li>
-      </ol>
-      <div class="split" style="margin-top:10px">
-        <div><h3>上限</h3><ul><li>1日のトークン：200,000（学習と要約の合計 日本時間0時で区切り）</li><li>上限に達すると終了コード4で停止 翌日に続きを処理</li><li>従量課金は使わない</li></ul></div>
-        <div><h3>知識の使われ方</h3><ul><li>新しい Claude Code セッションの開始時に hook で配布</li><li>公開した知識は既定で残す</li><li>取り消しはオーナーの指示があったときだけ</li></ul></div>
+    <section class="section" id="feature.report" aria-labelledby="ui.report-title">
+      <div class="section-heading"><span class="section-number">03</span><h2 id="ui.report-title">報告は「あなたに求めること」だけ読めばよい</h2></div>
+      <div class="report">
+        <div><b>届けたもの</b><p>できあがったものと置き場所</p></div>
+        <div><b>やったこと</b><p>確認した結果と未確認の事項</p></div>
+        <div class="key"><b>あなたに求めること</b><p>判断が必要な場合だけ記載 「なし」なら返答は不要</p></div>
+        <div><b>次の一手</b><p>次に行う予定 「進めて」で実行</p></div>
       </div>
     </section>
 
     <section class="section" id="feature.check" aria-labelledby="ui.check-title">
-      <div class="section-heading"><span class="section-number">06</span><h2 id="ui.check-title">結果はダッシュボードで元データと並べて確認</h2></div>
-      <div class="result-strip">
-        <article><h3>ダッシュボード</h3><p>tailnet：<code>https://mac-mini.tail5255ae.ts.net/cos-memory/</code><br>ローカル：<code>~/.cos-memory/dashboard/index.html</code></p></article>
-        <article><h3>実行ログ</h3><p><code>~/.cos-memory/logs/schedule.log</code></p></article>
-        <article><h3>開発の状況</h3><p>台帳：<code>.aidd/README.md</code><br>チケット：<code>.aidd/tickets/</code></p></article>
-      </div>
-      <ul class="note" style="margin-top:12px"><li>ダッシュボードの内容は生成時点のもの 最新を見る前に再生成</li><li>個人の会話を含むため tailnet の外へ公開しない</li></ul>
+      <div class="section-heading"><span class="section-number">04</span><h2 id="ui.check-title">記憶の更新結果はダッシュボードで見る</h2></div>
+      <ul>
+        <li>毎朝7時に会話から知識と会話の索引を自動で更新</li>
+        <li>ダッシュボード：<a href="https://mac-mini.tail5255ae.ts.net/cos-memory/">https://mac-mini.tail5255ae.ts.net/cos-memory/</a>（tailnet 内だけ）</li>
+        <li>最新の内容を見たいときは「ダッシュボードを更新して」と依頼</li>
+      </ul>
     </section>
 
-    <section class="section" id="feature.commands" aria-labelledby="ui.commands-title">
-      <div class="section-heading"><span class="section-number">07</span><h2 id="ui.commands-title">よく使うコマンド</h2><p>通常はオーケストレーターが実行</p></div>
-      <p class="note">リポジトリ <code>~/src/chief-of-staff</code> で実行</p>
-      <div class="cmd-group">
-        <h3>状況の確認</h3>
-        <pre class="code-block"><code>PYTHONPATH=src python3 -m cos_memory status
-PYTHONPATH=src python3 -m cos_memory schedule status</code></pre>
-        <h3>毎朝の自動処理を今すぐ1回実行</h3>
-        <pre class="code-block"><code>launchctl kickstart gui/$(id -u)/dev.chief-of-staff.learn</code></pre>
-        <h3>ダッシュボードの再生成</h3>
-        <pre class="code-block"><code>PYTHONPATH=~/src/chief-of-staff/src python3 ~/.cos-memory/dashboard/gen_dashboard.py</code></pre>
-        <h3>知識の検索と取り消し</h3>
-        <pre class="code-block"><code>PYTHONPATH=src python3 -m cos_memory knowledge search &lt;語&gt;
-PYTHONPATH=src python3 -m cos_memory knowledge revoke &lt;知識ID&gt; --reason &lt;理由&gt;</code></pre>
-        <p class="note">知識IDは <code>knowledge list</code> かダッシュボードで確認</p>
-        <h3>会話木をたどる</h3>
-        <pre class="code-block"><code>PYTHONPATH=src python3 -m cos_memory ct search &lt;語&gt;
-PYTHONPATH=src python3 -m cos_memory ct expand --id &lt;連番&gt; --size &lt;2の冪&gt;</code></pre>
-        <h3>Pi Manager の起動</h3>
-        <pre class="code-block"><code>./.aidd/scripts/pi-manager.sh "再開"</code></pre>
-        <p class="note">タブ名「Pi Manager N | …」を自動で付与</p>
-      </div>
+    <section class="section" id="concept.approval" aria-labelledby="ui.approval-title">
+      <div class="section-heading"><span class="section-number">05</span><h2 id="ui.approval-title">取り消せない操作だけ承認する</h2></div>
+      <p class="note">次の操作はオーケストレーターが事前に確認</p>
+      <ul>
+        <li>GitHub への push・外部への公開</li>
+        <li>本番の記憶データの変更・削除</li>
+        <li>課金が発生する操作</li>
+      </ul>
     </section>
-
-    <section class="section" id="concept.rules" aria-labelledby="ui.rules-title">
-      <div class="section-heading"><span class="section-number">08</span><h2 id="ui.rules-title">取り消せない操作はオーナーが承認</h2></div>
-      <div class="split">
-        <div><h3>承認が必要</h3><ul><li>push・外部公開</li><li>本番 DB の変更</li><li>データの削除</li><li>課金</li><li>秘密情報の外部送信</li></ul></div>
-        <div><h3>運用のルール</h3><ul><li>タブ名の先頭に役割</li><li>AIDD の Manager は同時に1セッション</li><li>担当ファイルが重ならなければチケットを並列で進行</li><li>検証は単体テスト・Mock・件数などの計測 品質は実運用のフィードバックで評価</li></ul></div>
-      </div>
-    </section>
-
-    <section class="section" id="concept.limits" aria-labelledby="ui.limits-title">
-      <div class="section-heading"><span class="section-number">09</span><h2 id="ui.limits-title">制約と未確認</h2></div>
-      <div class="split">
-        <div><h3>既知の制約</h3><ul><li>ダッシュボードは自動で再生成されない</li><li>会話木の要約で原因不明の失敗が1件（BACKLOG）</li><li>Orca のチャットのタブは CLI から閉じられない</li></ul></div>
-        <div><h3>未確認</h3><ul><li>オーケストレーターを新しいセッションで起動し直したときの会話木の自動取込</li><li>main に未コミットの変更がある状態からの実機での委任</li><li>Pi・Codex を <code>~/.cos</code> で起動したときのルールの読込</li><li>tailnet のほかの端末からのダッシュボードの表示</li></ul></div>
-      </div>
-    </section>
-    <footer class="page-footer"><div class="links"><a href="#concept.purpose">冒頭へ戻る</a><a href="#feature.commands">コマンド</a></div><p>Chief of Staff 使い方ガイド / 2026-11-28 時点 / セットアップの詳細は docs/orchestrator/cos-orchestrator-setup.md</p></footer>
+    <footer class="page-footer"><div class="links"><a href="#concept.purpose">冒頭へ戻る</a></div><p>Chief of Staff 使い方ガイド / 仕組みの詳細は docs/orchestrator/cos-orchestrator-setup.md</p></footer>
   </main>
 
   <script>
