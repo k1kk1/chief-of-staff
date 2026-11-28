@@ -1,6 +1,6 @@
 # AIDD-108：開発ルールを原本と設定に分けて使う
 
-- Status：IN_REVIEW
+- Status：DONE
 - Type：feature / 重さ：normal
 - Manager：Pi / Implementer：aidd_dev_mid / Reviewer：aidd_reviewer
 - 依存：`~/src/agent-skills` の aidd-dev・aidd-setup、COS開発の委任入口
@@ -19,11 +19,11 @@
 - [x] 計画
 - [x] 実装
 - [x] テスト
-- [ ] レビュー
-- [ ] バージョン更新
-- [ ] 統合確認
-- [ ] 届ける
-- [ ] 動作確認
+- [x] レビュー
+- [ ] バージョン更新（対象外：Memory製品コードと版表記付き設計の変更なし）
+- [x] 統合確認
+- [x] 届ける
+- [x] 動作確認
 
 ## 作業・検証の結果
 
@@ -44,7 +44,8 @@ agent-skills原本を汎用化し `bd4a0aa` にコミット（未push）。プ�
 |---|---|---|---|
 | 2026-11-28 | BACKLOG → READY → IN_PROGRESS | Manager | ユーザー指示で最優先に着手 |
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 各差分レビュー・修正確認と分離環境1013件成功 |
+| 2026-11-28 | IN_REVIEW → DONE | Manager | 差分レビュー重大指摘0件・分離環境1013件・原本コミット |
 
 ## 完了判定
 
-未完了。
+実装・独立レビュー・分離環境での合成確認を完了。実エージェント起動・設定適用は未検証。
