@@ -1,9 +1,9 @@
 # AIDD-091：どこからでも cos コマンドを使う
 
-- Status：READY / Type：feature / 重さ：normal
+- Status：IN_REVIEW / Type：feature / 重さ：normal
 - 依存：AIDD-085〜090
 - 仕様：`docs/orchestrator/cos-command-detailed-design.md` §1・8（順7）
-- 所有範囲：`bin/cos`、`pyproject.toml`、関連テスト・README
+- 所有範囲：`bin/cos`、`pyproject.toml`、`src/cos_command/dispatcher.py`、関連テスト・README
 - 目的：実体パスから正しいリポジトリを見つける `bin/cos` と Python script entry を届ける
 - 制約：旧 Python module・hook・launchd を変更しない。新規登録の入口は cos を使う
 - 受け入れ条件：
@@ -13,9 +13,9 @@
 
 ## 段階
 
-- [ ] 計画
-- [ ] 実装
-- [ ] テスト
+- [x] 計画
+- [x] 実装
+- [x] テスト
 - [ ] レビュー
 - [ ] バージョン更新
 - [ ] 統合確認
@@ -24,7 +24,7 @@
 
 ## 作業・検証の結果
 
-未着手。
+入口と `cos --help` を実装、対象16件成功（担当報告）。一時 cwd から help 成功。独立レビュー待ち。
 
 ## 延期した確認
 
@@ -35,6 +35,8 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-28 | BACKLOG → READY | Manager | 設計を受け実装順7として起票 |
+| 2026-11-28 | READY → IN_PROGRESS | Manager | 依存完了後に実装担当へ委任 |
+| 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | help 対応返却・対象16件成功 |
 
 ## 完了判定
 

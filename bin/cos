@@ -1,0 +1,14 @@
+#!/usr/bin/env python3
+"""cos コマンドの入口: 実体パス（symlink 解決後）からリポジトリの src を見つけて dispatcher を呼ぶ"""
+import os
+import sys
+
+_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+_SRC = os.path.join(_ROOT, "src")
+if os.path.isdir(os.path.join(_SRC, "cos_command")) and _SRC not in sys.path:
+    sys.path.insert(0, _SRC)
+
+from cos_command.dispatcher import main  # noqa: E402
+
+if __name__ == "__main__":
+    raise SystemExit(main())

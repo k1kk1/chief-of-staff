@@ -13,6 +13,16 @@ MEMORY_VERBS = frozenset({
 ORCHESTRATOR_VERBS = frozenset({"delegate", "collect", "verify"})
 
 
+USAGE = """usage: cos [command] [args...]
+
+commands:
+  start | restart | setup | launch [-- codex args]
+  delegate | collect | verify
+  """ + " | ".join(sorted(MEMORY_VERBS)) + """
+
+Run `cos <command> --help` for command options. With no command, cos starts."""
+
+
 def _split_passthrough(rest: list[str]) -> tuple[list[str], str, list[str]]:
     if "--" not in rest:
         return rest, "", []
@@ -25,6 +35,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not args:
         args = ["start"]
     verb, rest = args[0], args[1:]
+    if verb in ("-h", "--help", "help"):
+        print(USAGE)
+        return 0
     if verb == "setup":
         from . import setup
         return setup.main(rest)

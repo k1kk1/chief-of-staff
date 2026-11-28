@@ -17,6 +17,12 @@ PYTHONPATH=src python3 -m cos_memory --help
 PYTHONPATH=src python3 -m cos_memory init
 ```
 
+どの場所からでも使える統合コマンド `cos` もあります。`bin/cos` を PATH に置く（symlink 可）か、`pip install -e .` で script `cos` を入れます。`PYTHONPATH` は不要です。
+
+```sh
+/path/to/chief-of-staff/bin/cos --help
+```
+
 `init` は既定で `~/.cos-memory/` に DB・設定ファイル・秘匿化キーを作成します。生成された `config.toml` を開き、取り込みを許可するプロジェクトの `[[projects]]` のコメントを外して、`id` と `paths` を実際のプロジェクトに合わせます。許可する project が未設定の間は `discover` と `ingest` は実行できません。
 
 ```toml
