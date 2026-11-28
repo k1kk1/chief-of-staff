@@ -1,6 +1,6 @@
 # AIDD-078：学習した手順をスキルとして公開・配布する
 
-- Status：IN_REVIEW
+- Status：WAITING_DIRECTOR
 - Type：feature / 重さ：normal
 - Manager：Pi / Implementer：aidd_dev_mid / Reviewer：aidd_reviewer
 - 仕様：`docs/memory/requirements-v1.3.md` FR-23〜26・FR-30、既存の知識・スキル設計と実装
@@ -26,7 +26,7 @@
 
 ## 作業・検証の結果
 
-project scope の skill_new・skill_patch と検証・自動公開、履歴・rollback、明示 setup 後の managed 配布同期を実装。対象101件成功。global は既存方針どおり対象外。
+project scope の skill_new・skill_patch と検証・自動公開、履歴・rollback、明示 setup 後の managed 配布同期を実装。独立再レビュー重大指摘0件、全764件成功。控え `~/.cos-memory/backups/companion-20261128T073430Z.sqlite3`。本番 learn 30件で知識7件公開・20件学習なし・検証失敗3件・skill 0件。projection 更新に ValueError が発生し修正中。global は既存方針どおり対象外。
 
 ## 延期した確認
 
@@ -36,6 +36,13 @@ project scope の skill_new・skill_patch と検証・自動公開、履歴・ro
 
 | 指摘ID | 重要度 | 根拠・再現 | 対応 | 再レビューの結果 | 同じ原因の修正回数 |
 |---|---|---|---|---|---|
+| R1 | MAJOR | patch 入力超過時に未 import 例外名で NameError | 修正 | 再レビュー重大指摘0件 | 1 |
+
+## 質問
+
+- 質問：既存の `CONTEXT.md` 2,000字上限を16,000字に引き上げ、既存の公開知識とスキルを配布してよいか。
+- 背景：本番には project の公開知識69件・本文計6,063字があり、既存2,000字上限では初回 projection 生成が失敗する。設定変更前から超過しており現在配布済み projection はない。全件保持方針と上限維持は両立しない。
+- 提案：上限を16,000字へ引き上げる。将来も超過した場合の別形式化は実運用のフィードバックで検討する。
 
 ## 状態の履歴
 
@@ -43,6 +50,8 @@ project scope の skill_new・skill_patch と検証・自動公開、履歴・ro
 |---|---|---|---|
 | 2026-11-28 | READY → IN_PROGRESS | Manager | オーナー依頼で着手 |
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 対象101件成功 |
+| 2026-11-28 | IN_REVIEW → IN_PROGRESS | Manager | R1 の修正を依頼 |
+| 2026-11-28 | IN_PROGRESS → WAITING_DIRECTOR | Manager | 実本番の公開知識が既存配布上限を超過 |
 
 ## 完了判定
 
