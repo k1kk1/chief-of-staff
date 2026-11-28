@@ -338,9 +338,22 @@ def cmd_ct_build(args: argparse.Namespace) -> int:
     from .review.provider import make_provider
     paths=resolve_paths(); _require_home(paths)
     cfg=load_config(paths.config, require_projects=False)
-    provider_name=getattr(args, 'provider', None) or cfg.review.provider
-    provider=make_provider(provider_name, model=getattr(args,'model',None), effort=getattr(args,'effort',None),
-                           purpose='conversation_summary') if not args.dry_run and provider_name != 'none' else None
+    override=getattr(args, 'provider', None)
+    if override in ('none', 'fake'):  # 試験用・停止の明示指定は従来どおり
+        provider_name, model, effort = override, getattr(args,'model',None), getattr(args,'effort',None)
+    else:
+        selected=select_function('ct_summary', cfg, provider=override)
+        provider_name=selected.provider
+        model=getattr(args,'model',None) or selected.model
+        effort=getattr(args,'effort',None) or selected.effort
+    provider=None
+    if not args.dry_run and provider_name != 'none':
+        if provider_name == 'apple-fm' and not getattr(args,'model',None):
+            # 既定は fm respond の直接呼出（件別 timeout 60 秒）。失敗・timeout の該当1件だけ luna へ回す
+            from .conversation.apple_fm import AppleFmProvider, FallbackSummaryProvider
+            provider=FallbackSummaryProvider(AppleFmProvider(), make_provider('pi', purpose='conversation_summary'))
+        else:
+            provider=make_provider(provider_name, model=model, effort=effort, purpose='conversation_summary')
     lock = WriterLock(paths.lock)
     if args.dry_run:
         # Never invoke _open_db here: its schema migration path may back up/write the DB.
@@ -354,7 +367,7 @@ def cmd_ct_build(args: argparse.Namespace) -> int:
                           hermes_db=cfg.conversation.hermes_db, claude_jsonl=cfg.conversation.claude_jsonl,
                           redactor=_redactor(paths),
                           max_input_tokens=cfg.review.review_max_input_tokens, retry_failed=args.retry_failed,
-                          origin=(provider_name, getattr(provider, 'last_model', None) or getattr(provider, 'model', None), getattr(provider, 'effort', None)) if provider else None)
+                          origin=None if hasattr(provider, 'fallback_gate') or not provider else (provider_name, getattr(provider, 'last_model', None) or getattr(provider, 'model', None), getattr(provider, 'effort', None)))
     finally:
         conn.close()
         if not args.dry_run:

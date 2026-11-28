@@ -1,6 +1,6 @@
 # AIDD-093：会話木を Apple FM で要約する
 
-- Status：IN_PROGRESS / Type：feature / 重さ：normal
+- Status：IN_REVIEW / Type：feature / 重さ：normal
 - 依存：AIDD-092 の機能別設定
 - 目的：会話木要約を既定 Apple FM とし、1件の失敗が後続を妨げないようにする
 - 方針：schema で1行文字列、件別 timeout、失敗・timeout の該当1件のみ既定 luna に fallback。JSON 形の1行を拒否し Apple FM は日次上限対象外。`fm respond` 直接か `fm serve` は Manager が決める
@@ -11,7 +11,22 @@
   1. schema 1行・timeout・JSON形拒否と該当1件だけの fallback を Mock で確認
   2. 機能別設定・日次上限との接続と対象テストが成功
   3. 独立レビュー・全件確認と本番 ct build 数件の実行役・時間・合否を記録
-- 初段：`fm respond` の単発呼出 adapter と Mock 対象10件成功（担当報告）。実 FM は未検証。build・fallback は未接続
+- 初段：`fm respond` の単発呼出 adapter と Mock 対象10件成功（担当報告）。実 FM は未検証。build・件別 fallback・予算集計に接続。対象42件成功（担当報告）。独立レビュー待ち
+
+## 段階
+
+- [x] 計画
+- [x] 実装
+- [x] テスト
+- [ ] レビュー
+- [ ] バージョン更新
+- [ ] 統合確認
+- [ ] 届ける
+- [ ] 動作確認
+
+## 延期した確認
+
+実 FM・本番 ct build は未検証。本番DB変更前 backup と日次上限を守る。
 
 ## 状態の履歴
 
@@ -20,3 +35,4 @@
 | 2026-11-28 | 起票 → BACKLOG | Manager | オーナー決定の会話木要約 |
 | 2026-11-28 | BACKLOG → READY | Manager | 機能別設定と分離し初段範囲・受入条件を確定 |
 | 2026-11-28 | READY → IN_PROGRESS | Manager | 純粋な FM adapter 初段を先行委任 |
+| 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | build 接続返却・対象42件成功 |

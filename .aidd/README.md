@@ -33,11 +33,11 @@ AIDD-054 の混入要約再作成後は学習待ち153件・公開中の知識22
 ## IN_PROGRESS
 
 - AIDD-078：projection 復旧済み、明朝の skill 公開確認待ち
-- AIDD-093：会話木 Apple FM の独立 adapter を先行実装中（接続は092後）
 
 ## IN_REVIEW
 
 - AIDD-083：再レビュー重大指摘0件、統合確認と本番取込待ち
+- AIDD-093：Apple FM 会話木要約（独立レビュー待ち）
 - なし
 
 ## BLOCKED

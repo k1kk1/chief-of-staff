@@ -13,6 +13,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from ..review.provider import ProviderError
+
 FM_PATH = "/usr/bin/fm"
 DEFAULT_TIMEOUT = 60.0
 
@@ -89,3 +91,61 @@ def summarize_line(
     if proc.returncode != 0:
         raise AppleFmError(f"fm respond が終了コード {proc.returncode}")
     return parse_line(proc.stdout)
+
+
+class FallbackBudgetExhausted(ProviderError):
+    """Apple FM が失敗し fallback の実行役を使いたいが 日次上限に達している。"""
+
+
+class AppleFmProvider:
+    """build_tree 用の Provider。Apple FM は日次トークン上限の対象外。"""
+
+    name = "apple-fm"
+    model = "fm/system"
+    effort = "off"
+    last_model = None
+    last_usage = None
+
+    def __init__(self, *, timeout: float = DEFAULT_TIMEOUT, fm_path: str = FM_PATH):
+        self.timeout, self.fm_path = timeout, fm_path
+
+    def complete(self, prompt: str) -> str:
+        return summarize_line(prompt, timeout=self.timeout, fm_path=self.fm_path)
+
+
+class FallbackSummaryProvider:
+    """Apple FM を先に呼び 失敗・timeout の該当1件だけ fallback の実行役（既定 luna）へ回す。
+
+    name / model / effort / last_usage は直前の呼出で実際に使った実行役のもの。
+    budget_exempt は Apple FM 側の呼出に日次上限を掛けないことを build に伝える。
+    fallback は fallback_gate()（build が日次上限で束縛する）が真のときだけ呼ぶ。
+    """
+
+    budget_exempt = True
+
+    def __init__(self, primary, fallback):
+        self.primary, self.fallback = primary, fallback
+        self.fallback_gate = None
+        self.last_exempt = True
+        self._adopt(primary)
+
+    def _adopt(self, provider) -> None:
+        self.name, self.model, self.effort = provider.name, provider.model, provider.effort
+        self.last_model = getattr(provider, "last_model", None)
+        self.last_usage = getattr(provider, "last_usage", None)
+
+    def complete(self, prompt: str) -> str:
+        self.last_exempt = True
+        self._adopt(self.primary)
+        try:
+            return self.primary.complete(prompt)
+        except AppleFmError:
+            pass
+        if self.fallback_gate is not None and not self.fallback_gate():
+            raise FallbackBudgetExhausted("fallback_budget_exhausted")
+        self.last_exempt = False
+        self._adopt(self.fallback)
+        try:
+            return self.fallback.complete(prompt)
+        finally:
+            self._adopt(self.fallback)

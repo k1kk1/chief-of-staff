@@ -28,6 +28,7 @@ def build_tree(conn, provider, *, line_limit=512, limit=5, daily_budget=200000,
                origin=None):
     from ..learn import tokens_used_today, estimate_tokens
     from ..review.provider import ProviderError, ProviderUsageLimit
+    from .apple_fm import FallbackBudgetExhausted
     from ..normalize.redact import Redactor
     from . import tree
     from .expand import original
@@ -56,6 +57,8 @@ def build_tree(conn, provider, *, line_limit=512, limit=5, daily_budget=200000,
         return result
     redactor=redactor or Redactor(b'0'*32)
     called=0; consecutive=0; blocked=False; skipped=set()
+    exempt=bool(getattr(provider,'budget_exempt',False))
+    if exempt: provider.fallback_gate=lambda: tokens_used_today(conn,timezone_name)<daily_budget
     while True:
         pending=conn.execute("SELECT level,idx FROM ct_work WHERE state='ready' OR (state='retry_wait' AND next_attempt_at<=?) ORDER BY level,idx",(now_iso(),)).fetchall()
         row=next((r for r in pending if (r['level'],r['idx']) not in skipped),None)
@@ -88,7 +91,7 @@ def build_tree(conn, provider, *, line_limit=512, limit=5, daily_budget=200000,
             prompt='Summarize this source as one plain-text line:\n'+_truncate_tokens(text,max_input_tokens,estimate_tokens)
         if blocked or called>=limit:
             skipped.add((level,idx)); continue
-        if tokens_used_today(conn,timezone_name)>=daily_budget:
+        if not exempt and tokens_used_today(conn,timezone_name)>=daily_budget:
             result.budget_exhausted=True; blocked=True; skipped.add((level,idx)); continue
         if provider is None:
             skipped.add((level,idx)); continue
@@ -100,15 +103,18 @@ def build_tree(conn, provider, *, line_limit=512, limit=5, daily_budget=200000,
             if not line: raise _InvalidSummary('invalid_summary_empty')
             if byte_len(line)>line_limit: raise _InvalidSummary('invalid_summary_too_long')
             if _is_learning_decision_json(line): raise _InvalidSummary('invalid_summary_learning_decision_json')
+            job_kind='ct_summary' if not getattr(provider,'last_exempt',False) else 'ct_summary_fm'
             usage=getattr(provider,'last_usage',None) or (estimate_tokens(prompt),estimate_tokens(line))
             meta=origin or (getattr(provider,'name',None),getattr(provider,'last_model',None) or getattr(provider,'model',None),getattr(provider,'effort',None))
             with write_transaction(conn):
                 conn.execute('INSERT INTO ct_nodes(conv_id,level,idx,kind,line,line_bytes,reason,provider,model,effort,created_at) VALUES(?,?,?,\'summary\',?,?,NULL,?,?,?,?)',(CONV_ID,level,idx,line,byte_len(line),*meta,now_iso()))
                 conn.execute('DELETE FROM ct_work WHERE conv_id=? AND level=? AND idx=?',(CONV_ID,level,idx)); grow_parents(conn,level,idx,line_limit,now_iso(),TreeStats())
-                conn.execute("INSERT INTO audit_metrics(job_kind,job_ref,input_tokens,output_tokens,retries,elapsed_ms,cpu_ms,recorded_at) VALUES('ct_summary',?,?,?,0,0,NULL,?)",(f'{level}:{idx}',usage[0],usage[1],now_iso()))
+                conn.execute("INSERT INTO audit_metrics(job_kind,job_ref,input_tokens,output_tokens,retries,elapsed_ms,cpu_ms,recorded_at) VALUES(?,?,?,?,0,0,NULL,?)",(job_kind,f'{level}:{idx}',usage[0],usage[1],now_iso()))
             result.built+=1; consecutive=0
         except ProviderUsageLimit:
             result.usage_limit=True; blocked=True
+        except FallbackBudgetExhausted:
+            result.budget_exhausted=True; skipped.add((level,idx))
         except (ProviderError,ValueError,TypeError) as exc:
             current_row=conn.execute('SELECT attempts FROM ct_work WHERE conv_id=? AND level=? AND idx=?',(CONV_ID,level,idx)).fetchone()
             if current_row is None: continue
