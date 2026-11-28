@@ -66,7 +66,7 @@ class ProviderBase(LearnBase):
 
 
 class SelectionTest(ProviderBase):
-    def test_pi_defaults_and_apple_fm_uses_pi_with_fm_model(self):      # 受け入れ 1
+    def test_pi_defaults_and_apple_fm_uses_direct_fm_for_learn(self):      # 受け入れ 1
         self.stage_candidate(2)
         self.provider_config()
         self.ok("learn", "--limit", "1")
@@ -74,11 +74,56 @@ class SelectionTest(ProviderBase):
         self.assertEqual(argv[argv.index("--model") + 1], "openai/gpt-6-luna")
         self.assertEqual(argv[argv.index("--thinking") + 1], "medium")
         self.assertEqual(self.origin_of_published(), ("pi", "openai/gpt-6-luna", "medium"))
-        self.ok("learn", "--provider", "apple-fm")
-        argv = self.last_call()["argv"]
-        self.assertEqual((argv[argv.index("--model") + 1], argv[argv.index("--thinking") + 1]), ("fm/system", "off"))
+        import subprocess
+        def fm_run(argv, **kwargs):
+            self.assertEqual(argv[1:3], ["respond", "--no-stream"])
+            self.assertIn("--schema", argv)
+            prompt = kwargs["input"]
+            digest = __import__("re").search(r"digest_id: (\S+)", prompt).group(1)
+            project = __import__("re").search(r"project_id: (\S+)", prompt).group(1)
+            result = {"action": "propose_memory", "proposals": [{"type": "memory", "target_id": None,
+                "scope": project, "summary": "s", "candidate_text": "確認してから操作する" + digest[-4:],
+                "evidence_refs": [digest], "uncertainties": []}], "needs_evidence": []}
+            return subprocess.CompletedProcess(argv, 0, json.dumps(result), "")
+        with mock.patch("cos_memory.review.apple_fm_provider.subprocess.run", side_effect=fm_run):
+            self.ok("learn", "--provider", "apple-fm")
+        self.assertEqual(len(self.pi_log.read_text().splitlines()), 1)  # 2件目を Pi に送らない
         self.assertEqual(self.q("SELECT provider, model, effort FROM knowledge_origins ORDER BY created_at DESC")[0][:3],
                          ("apple-fm", "fm/system", "off"))
+        from cos_memory.review.provider import make_provider
+        legacy = make_provider("apple-fm", purpose="conversation_summary")
+        self.assertEqual(legacy.name, "apple-fm")
+        self.assertEqual(legacy.model, "fm/system")
+
+    def test_apple_fm_semantic_response_still_uses_existing_validator(self):
+        self.stage_candidate()
+        self.provider_config()
+        import subprocess
+        malformed_for_validator = json.dumps({"action": "unexpected", "proposals": [], "needs_evidence": []})
+        with mock.patch("cos_memory.review.apple_fm_provider.subprocess.run", return_value=subprocess.CompletedProcess([], 0, malformed_for_validator, "")):
+            out = self.ok("learn", "--provider", "apple-fm")
+        self.assertIn("failed=1", out)
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM knowledge_proposals"), 0)
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM review_jobs WHERE state='quarantined'"), 1)
+
+    def test_apple_fm_is_budget_exempt_and_audit_is_not_counted(self):
+        self.stage_candidate()
+        self.provider_config(extra="daily_token_budget = 1\n")
+        conn = self.db()
+        from cos_memory.util import now_iso
+        conn.execute("INSERT INTO audit_metrics(job_kind,job_ref,input_tokens,output_tokens,retries,elapsed_ms,cpu_ms,recorded_at) VALUES('learn','preexisting',5,0,0,0,NULL,?)", (now_iso(),))
+        conn.commit()
+        import subprocess
+        response = json.dumps({"action": "learn_none", "proposals": [], "needs_evidence": []})
+        with mock.patch("cos_memory.review.apple_fm_provider.subprocess.run", return_value=subprocess.CompletedProcess([], 0, response, "")):
+            out = self.ok("learn", "--provider", "apple-fm")
+        self.assertIn("provider=apple-fm", out)
+        kinds = {r[0] for r in self.q("SELECT DISTINCT job_kind FROM audit_metrics")}
+        self.assertIn("apple_fm_learn", kinds)
+        self.assertIn("apple_fm_learn_run", kinds)
+        from cos_memory.learn import tokens_used_today
+        from cos_memory.config import load_config
+        self.assertEqual(tokens_used_today(self.db(), load_config(self.home / "config.toml").timezone), 5)
 
     def test_claude_argv_env_and_origin(self):
         self.stage_candidate(2)
@@ -135,6 +180,28 @@ class SelectionTest(ProviderBase):
         with self.assertRaises(ValueError):
             resolve_selection("unknown", "m", None)
         self.assertIsNone(make_provider("none"))
+
+
+class AppleFmProviderTest(unittest.TestCase):
+    def test_schema_success_timeout_exit_and_bad_json_are_mapped(self):
+        import subprocess
+        from cos_memory.review.apple_fm_provider import AppleFmLearnProvider, REVIEW_SCHEMA
+        from cos_memory.review.provider import ProviderError, ProviderTimeout
+        provider = AppleFmLearnProvider(timeout=0.25)
+        body = json.dumps({"action": "learn_none", "proposals": [], "needs_evidence": []})
+        def success(argv, **kwargs):
+            schema_path = argv[argv.index("--schema") + 1]
+            self.assertEqual(json.loads(__import__("pathlib").Path(schema_path).read_text()), REVIEW_SCHEMA)
+            self.assertEqual(kwargs["timeout"], 0.25)
+            return subprocess.CompletedProcess(argv, 0, body, "")
+        with mock.patch("cos_memory.review.apple_fm_provider.subprocess.run", side_effect=success):
+            self.assertEqual(json.loads(provider.complete("prompt"))["action"], "learn_none")
+        with mock.patch("cos_memory.review.apple_fm_provider.subprocess.run", side_effect=subprocess.TimeoutExpired("fm", 0.25)):
+            with self.assertRaises(ProviderTimeout): provider.complete("prompt")
+        with mock.patch("cos_memory.review.apple_fm_provider.subprocess.run", return_value=subprocess.CompletedProcess([], 2, "", "secret")):
+            with self.assertRaises(ProviderError): provider.complete("prompt")
+        with mock.patch("cos_memory.review.apple_fm_provider.subprocess.run", return_value=subprocess.CompletedProcess([], 0, "not-json", "")):
+            with self.assertRaises(ProviderError): provider.complete("prompt")
 
 
 class InitDefaultTest(helpers.CompanionCase):

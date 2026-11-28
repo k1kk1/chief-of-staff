@@ -1,12 +1,38 @@
 # AIDD-095：Apple FM を使って学習する
 
-- Status：BACKLOG / Type：feature / 重さ：normal
+- Status：IN_REVIEW / Type：feature / 重さ：normal
 - 目的：Apple FM 単独の学習経路を追加し、既定の luna を維持する
 - 制約：学習試行は本番 DB の複製のみ。Apple FM は日次トークン集計対象外。今日の本番 learn 再試行と従量課金は禁止
-- 次：依存・所有範囲と実行方法を確認し、受入条件を確定して READY 化
+- 所有範囲：`src/cos_memory/review/`、`src/cos_memory/learn.py`・`cli.py`・`providers.py`、関連 tests/memory。ただし 094 所有の Pi reader・テストは除く
+- 受け入れ条件：
+  1. Apple FM 直接呼出の JSON schema・timeout・応答検証とエラーを Mock で確認し、luna 既定と既存互換を維持
+  2. Apple FM 単独学習の上限対象外と監査を一時 DB の Mock で確認
+  3. 独立レビュー・`./check.sh` と本番DB複製だけを使う試行、コミットし届ける
+
+## 段階
+
+- [x] 計画
+- [x] 実装
+- [x] テスト
+- [ ] レビュー
+- [ ] バージョン更新
+- [ ] 統合確認
+- [ ] 届ける
+- [ ] 動作確認
+
+## 作業・検証の結果
+
+直接 FM 学習と監査分離を実装、対象58件成功（担当報告）。実 FM・複製 DB 試行は未実施。
+
+## 延期した確認
+
+なし
 
 ## 状態の履歴
 
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-28 | 起票 → BACKLOG | Manager | オーナー依頼 |
+| 2026-11-28 | BACKLOG → READY | Manager | 受入条件・所有範囲を確定 |
+| 2026-11-28 | READY → IN_PROGRESS | Manager | 実装担当へ委任 |
+| 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 実装返却・対象58件成功 |

@@ -83,6 +83,9 @@ def make_provider(name: str, *, fake_response: str | None = None, model: str | N
     if purpose == "conversation_summary":
         from pathlib import Path
         rules_path = Path(__file__).resolve().parent / "rules" / "conversation" / "SKILL.md"
+    if name == "apple-fm" and purpose == "learn":
+        from .apple_fm_provider import AppleFmLearnProvider
+        return AppleFmLearnProvider(model=model, effort=effort)
     if name in ("pi", "apple-fm"):
         from .pi_provider import PiProvider
         return PiProvider(model, effort=effort, name=name, **({"rules_path": rules_path} if rules_path else {}))

@@ -33,10 +33,11 @@ AIDD-054 の混入要約再作成後は学習待ち153件・公開中の知識22
 ## IN_PROGRESS
 
 - AIDD-078：projection 復旧済み、明朝の skill 公開確認待ち
+- AIDD-094：Pi 管理役会話の reader を実装中
 
 ## IN_REVIEW
 
-- なし
+- AIDD-095：Apple FM 単独学習（独立レビュー待ち）
 - なし
 
 ## BLOCKED
@@ -53,8 +54,6 @@ AIDD-054 の混入要約再作成後は学習待ち153件・公開中の知識22
 - AIDD-083 再レビュー MINOR：部分統合で共有知識を更新する proposal が scope 不一致で rejected となり得る（未テスト）
 - AIDD-083 レビュー MINOR：partial merge テスト名と実際の全移動経路の不一致
 - AIDD-083 レビュー MINOR：統合後の旧 projection ファイル残存を未確認
-- AIDD-094：Pi などの管理役会話を取り込む
-- AIDD-095：Apple FM を使って学習する
 - AIDD-096：通常起動時の会話木同期を選ぶ（093後に計測）
 - AIDD-090 レビュー MINOR：既存の空または不正な config は setup が kept とし、後続の load で検出する
 - AIDD-090 レビュー MINOR：cos log は既存 Memory CLI に対応 verb がなく未実装、PATH 配置は設計上未決

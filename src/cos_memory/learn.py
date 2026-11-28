@@ -328,11 +328,13 @@ def run_learn(db_path: Path | str, cfg: Config, provider: Provider, redactor, *,
                  json.dumps(list(p.uncertainties), ensure_ascii=False), now_iso()))
 
     budget = cfg.review.daily_token_budget
+    budget_exempt = getattr(provider, "name", None) == "apple-fm"
+    audit_kind = "apple_fm_learn" if budget_exempt else "learn"
     model_calls = provider_errors = 0
     failed_job_ids: set[int] = set()
     while model_calls < limit and report.processed < limit + EXTRA_DUPLICATE_JOBS:
         with closing(connect(db_path, create=False)) as conn:
-            if tokens_used_today(conn, cfg.timezone) >= budget:
+            if not budget_exempt and tokens_used_today(conn, cfg.timezone) >= budget:
                 report.stopped = "budget"
                 break
         measured.reset()
@@ -348,7 +350,7 @@ def run_learn(db_path: Path | str, cfg: Config, provider: Provider, redactor, *,
                 requeue_after_usage_limit(conn, result.job_id, error_code=measured.error_kind)
             report.input_tokens += measured.input_tokens
             report.output_tokens += measured.output_tokens
-            _record(db_path, "learn", f"job:{result.job_id}:usage_limit", measured.input_tokens,
+            _record(db_path, audit_kind, f"job:{result.job_id}:usage_limit", measured.input_tokens,
                     measured.output_tokens, 0, measured.elapsed_ms)
             report.stopped = "usage_limit"
             break
@@ -381,7 +383,7 @@ def run_learn(db_path: Path | str, cfg: Config, provider: Provider, redactor, *,
             report.failures[kind] = report.failures.get(kind, 0) + 1
         report.input_tokens += measured.input_tokens
         report.output_tokens += measured.output_tokens
-        _record(db_path, "learn", f"job:{result.job_id}:{outcome}", measured.input_tokens,
+        _record(db_path, audit_kind, f"job:{result.job_id}:{outcome}", measured.input_tokens,
                 measured.output_tokens, 0 if outcome != "failed" else 1, measured.elapsed_ms)
         if measured.called:
             provider_errors = provider_errors + 1 if measured.error_kind else 0
@@ -389,7 +391,7 @@ def run_learn(db_path: Path | str, cfg: Config, provider: Provider, redactor, *,
             report.stopped = "provider_error"
             break
     report.elapsed_ms = int((time.monotonic() - started) * 1000)
-    _record(db_path, "learn_run",
+    _record(db_path, "apple_fm_learn_run" if budget_exempt else "learn_run",
             f"published={report.published} no_learn={report.no_learn} failed={report.failed}"
             f" duplicate={report.duplicate}",
             report.input_tokens, report.output_tokens, 0, report.elapsed_ms)
