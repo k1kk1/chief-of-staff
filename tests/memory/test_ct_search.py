@@ -24,6 +24,27 @@ class SearchTests(unittest.TestCase):
         self.assertEqual(results[0][2],['設定','方法'])
         self.assertEqual(search_knowledge(db,'設定',project='other'),[])
 
+    def test_knowledge_search_rank_and_limit_across_candidates(self):
+        db=sqlite3.connect(':memory:'); db.row_factory=sqlite3.Row
+        db.executescript("""
+        CREATE TABLE memory_entries(memory_id,version,scope,statement,status);
+        CREATE TABLE knowledge_origins(knowledge_id,version,origin);
+        CREATE TABLE skills(skill_id,scope,name);
+        CREATE TABLE skill_versions(skill_id,version,content,status);
+        INSERT INTO memory_entries VALUES('one',1,'p','設定','published');
+        INSERT INTO memory_entries VALUES('two',1,'p','設定 方法','published');
+        INSERT INTO memory_entries VALUES('three',1,'p','設定 方法 手順','published');
+        INSERT INTO memory_entries VALUES('four',1,'p','設定 方法','published');
+        """)
+
+        results=search_knowledge(db,'設定 方法 手順',project='p',limit=3)
+        self.assertEqual([(item[1]['id'],item[0],item[2]) for item in results],[
+            ('three',3,['設定','方法','手順']),
+            ('four',2,['設定','方法']),
+            ('two',2,['設定','方法']),
+        ])
+        self.assertEqual(len(search_knowledge(db,'設定 方法 手順',project='p',limit=2)),2)
+
 
 class SearchCliTests(CompanionCase):
     def setUp(self):
