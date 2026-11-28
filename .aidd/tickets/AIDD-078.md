@@ -1,6 +1,6 @@
 # AIDD-078：学習した手順をスキルとして公開・配布する
 
-- Status：IN_PROGRESS
+- Status：IN_REVIEW
 - Type：feature / 重さ：normal
 - Manager：Pi / Implementer：aidd_dev_mid / Reviewer：aidd_reviewer
 - 仕様：`docs/memory/requirements-v1.3.md` FR-23〜26・FR-30、既存の知識・スキル設計と実装
@@ -16,8 +16,8 @@
 ## 段階
 
 - [x] 計画
-- [ ] 実装
-- [ ] テスト
+- [x] 実装
+- [x] テスト
 - [ ] レビュー
 - [ ] バージョン更新
 - [ ] 統合確認
@@ -26,7 +26,7 @@
 
 ## 作業・検証の結果
 
-未着手。
+project scope の skill_new・skill_patch と検証・自動公開、履歴・rollback、明示 setup 後の managed 配布同期を実装。対象101件成功。global は既存方針どおり対象外。
 
 ## 延期した確認
 
@@ -42,6 +42,7 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-28 | READY → IN_PROGRESS | Manager | オーナー依頼で着手 |
+| 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 対象101件成功 |
 
 ## 完了判定
 
