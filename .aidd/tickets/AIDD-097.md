@@ -1,6 +1,6 @@
 # AIDD-097：管理役のセッションごとに会話木を使う
 
-- Status：IN_REVIEW / Type：feature / 重さ：normal
+- Status：DONE / Type：feature / 重さ：normal
 - 目的：全体用とプロジェクト用の管理役会話を別の会話木・入口から利用する
 - 依存：AIDD-093 完了後。起動側の `--project` は別作業 COS-006 が担当し、同時編集しない
 - オーナー決定：タブ名 `COS Orchestrator | 全体` と `COS Orchestrator | <project slug>` で会話を分ける。旧エージェント名タブと既存 main の扱いは設計で決め理由を記録
@@ -19,15 +19,19 @@
 - [x] 計画
 - [x] 実装
 - [x] テスト
-- [ ] レビュー
-- [ ] バージョン更新
-- [ ] 統合確認
-- [ ] 届ける
-- [ ] 動作確認
+- [x] レビュー
+- [x] バージョン更新
+- [x] 統合確認
+- [x] 届ける
+- [x] 動作確認
 
 ## 延期した確認
 
-本番 ingest は backup 後に1回。実モデルは使用しない。自動振分けは Orca title が取得できる Claude registry 経路のみ。Hermes 等は main 既定または明示指定、source watermark 共有時の複数会話運用は未検証。
+自動振分けは Orca title が取得できる Claude registry 経路のみ。Hermes 等は main 既定または明示指定、source watermark 共有時の複数会話運用は未検証。既定 sync は main の build/view/index のみ更新し、別会話の要約・view は別途指定が必要。
+
+## 作業・検証の結果
+
+独立レビュー2周で重大指摘0件。通常 sync の追加修正後 `./check.sh` 全966件成功。backup `/Users/kikki/.cos-memory/backups/companion-20261128T122308Z.sqlite3` 後にモデルなし ingest 1回（新規177件・失敗なし）。本番件数 main 668・global 4、project の新規木は未確認。入口は `~/.cos-memory/conversation/index.md` と `~/.cos-memory/conversation/cos-orchestrator-global/index.md`。
 
 ## 状態の履歴
 
@@ -41,3 +45,4 @@
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 重複修正・対象18件成功 |
 | 2026-11-28 | IN_REVIEW → IN_PROGRESS | Manager | 既定 ct sync の自動振分け抑止を修正 |
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | sync 修正・対象21件成功 |
+| 2026-11-28 | IN_REVIEW → DONE | Manager | レビュー重大指摘0件・全966件・本番 ingest と入口確認 |
