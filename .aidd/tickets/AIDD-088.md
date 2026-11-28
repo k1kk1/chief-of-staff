@@ -1,6 +1,6 @@
 # AIDD-088：端末・herdr・バックグラウンドでエージェントを起動する
 
-- Status：IN_REVIEW / Type：feature / 重さ：normal
+- Status：DONE / Type：feature / 重さ：normal
 - 依存：AIDD-087
 - 仕様：`docs/orchestrator/cos-command-detailed-design.md` §3・4・8（順4）
 - 所有範囲：`src/cos_command/hosts/`、`src/cos_command/agents.py`、関連テスト
@@ -16,15 +16,15 @@
 - [x] 計画
 - [x] 実装
 - [x] テスト
-- [ ] レビュー
-- [ ] バージョン更新
-- [ ] 統合確認
-- [ ] 届ける
-- [ ] 動作確認
+- [x] レビュー
+- [ ] バージョン更新（対象外：統合後に更新）
+- [x] 統合確認
+- [x] 届ける
+- [x] 動作確認
 
 ## 作業・検証の結果
 
-herdr・here・background adapter と agent registry を実装、対象25件成功（担当報告）。herdr の codex 以外の kind と rename は未確認のため拒否。独立レビュー BLOCKER 0・MAJOR 2（起動後の非0終了の扱い、Hermes 対話引数の確認根拠）。非0終了を UNKNOWN に変更し、Hermes 対話引数を `hermes chat --help` で確認。対象25件成功（担当報告）、独立再レビュー待ち。
+herdr・here・background adapter と agent registry を実装、対象25件成功（担当報告）。herdr の codex 以外の kind と rename は未確認のため拒否。独立レビュー BLOCKER 0・MAJOR 2（起動後の非0終了の扱い、Hermes 対話引数の確認根拠）。非0終了を UNKNOWN に変更し、Hermes 対話引数を `hermes chat --help` で確認。対象25件成功（担当報告）。独立再レビュー重大指摘0件、`./check.sh` 全832件成功。動作は Mock で確認。
 
 ## 延期した確認
 
@@ -39,7 +39,8 @@ herdr・here・background adapter と agent registry を実装、対象25件成�
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 実装返却・対象25件成功 |
 | 2026-11-28 | IN_REVIEW → IN_PROGRESS | Manager | 重大指摘2件を修正 |
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 修正返却・対象25件成功 |
+| 2026-11-28 | IN_REVIEW → DONE | Manager | 独立再レビュー重大指摘0件・全832件成功 |
 
 ## 完了判定
 
-未完了。
+Mock の対象範囲を確認。実ホスト・実 agent は未検証、未確認操作は拒否。
