@@ -1,6 +1,6 @@
 # AIDD-100：Apple FM の学習結果の検証失敗を把握する
 
-- Status：IN_REVIEW
+- Status：DONE
 - Type：bugfix / 重さ：normal
 - Manager：Pi / Implementer：aidd_dev_mid / Reviewer：aidd_reviewer
 - 依存：AIDD-095
@@ -19,15 +19,15 @@
 - [x] 再現・原因特定（合成データでは再現せず、実際の拒否原因は未解明）
 - [ ] 修正（対象外：合成テストで不整合なし）
 - [x] 回帰テスト
-- [ ] レビュー
-- [ ] バージョン更新
-- [ ] 統合確認
-- [ ] 届ける
-- [ ] 動作確認
+- [x] レビュー
+- [ ] バージョン更新（対象外：製品コードの変更なし）
+- [x] 統合確認
+- [x] 届ける
+- [x] 動作確認
 
 ## 作業・検証の結果
 
-合成 learn_none・memory・skill 応答はいずれも provider Mock 経由で既存 validator を通過。対象2件成功（担当報告）。複製DBでの実応答の拒否原因は未解明。
+合成 learn_none・memory・skill 応答はいずれも provider Mock 経由で既存 validator を通過。対象2件成功（担当報告）。独立レビュー重大指摘0件、全985件成功。複製DBでの実応答の拒否原因は未解明。
 
 ## 延期した確認
 
@@ -44,6 +44,7 @@
 |---|---|---|---|
 | 2026-11-28 | BACKLOG → READY → IN_PROGRESS | Manager | ユーザー指示・作業担当へ委任 |
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 合成3種が validator を通過、原因未解明 |
+| 2026-11-28 | IN_REVIEW → DONE | Manager | 独立レビュー重大指摘0件・全985件成功 |
 
 ## 完了判定
 
