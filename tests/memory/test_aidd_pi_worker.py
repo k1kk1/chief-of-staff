@@ -33,9 +33,11 @@ class AiddPiWorkerTests(unittest.TestCase):
                 source.write_text(f'---\nname: {role}\n---\nBODY {role}\n')
                 prompt = worker.build_prompt(role, 'Do the scoped task', kit)
                 spec_file = Path(tmp) / f'{role}.spec'
-                command = worker.build_launch(role, 'manager-session', spec_file)
+                command = worker.build_launch(role, 'manager-session', spec_file,
+                                              'id:repo::/ticket-worktree', 'AIDD-123')
                 self.assertEqual(command[:5], ['orca', 'orchestration', 'worker-start', '--from', 'manager-session'])
-                self.assertIn('--worktree', command)
+                self.assertEqual(command[command.index('--worktree') + 1], 'id:repo::/ticket-worktree')
+                self.assertEqual(command[command.index('--task-title') + 1], f'Worker | AIDD-123 {role}')
                 self.assertEqual(command[command.index('--agent') + 1], config['orca_agent_id'])
                 self.assertEqual(command[command.index('--model') + 1], config['model'])
                 self.assertEqual(command[command.index('--effort') + 1], config['reasoning_effort'])
@@ -63,7 +65,7 @@ class AiddPiWorkerTests(unittest.TestCase):
 
             with patch.object(worker, 'load_kit_resolver', return_value=lambda _root: kit), \
                  patch.object(worker.subprocess, 'run', side_effect=mocked_orca) as run:
-                code = worker.main(['--role', 'aidd_dev_mid', '--from', 'mgr', '--task-file', str(task_file), '--orca', 'mock-orca'])
+                code = worker.main(['--role', 'aidd_dev_mid', '--from', 'mgr', '--ticket', 'AIDD-123', '--worktree', 'id:repo::/ticket', '--task-file', str(task_file), '--orca', 'mock-orca'])
             self.assertEqual(code, 0)
             argv = captured['argv']
             self.assertEqual(argv[0], 'mock-orca')
@@ -90,9 +92,15 @@ class AiddPiWorkerTests(unittest.TestCase):
             with patch.object(worker, 'load_kit_resolver', return_value=lambda _root: kit), \
                  patch.object(worker.subprocess, 'run', side_effect=failing_orca), \
                  self.assertRaises(SystemExit):
-                worker.main(['--role', 'aidd_dev_mid', '--from', 'mgr', '--task-file', str(task_file)])
+                worker.main(['--role', 'aidd_dev_mid', '--from', 'mgr', '--ticket', 'AIDD-123', '--worktree', 'id:repo::/ticket', '--task-file', str(task_file)])
             self.assertEqual(len(paths), 1)
             self.assertFalse(paths[0].exists())
+
+    def test_ambiguous_or_new_worktree_is_rejected(self) -> None:
+        for selector in ('', 'current', 'active', 'new-child', 'new-top-level'):
+            with self.subTest(selector=selector), self.assertRaises(ValueError):
+                worker.build_launch('aidd_dev_mid', 'manager-session', Path('/tmp/spec'),
+                                    selector, 'AIDD-123')
 
     def test_missing_role_source_fails_before_launch(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

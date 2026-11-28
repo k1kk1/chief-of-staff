@@ -41,11 +41,16 @@ def build_prompt(role: str, task: str, kit_root: Path) -> str:
             'changes, commands/results, unverified items, and risks.')
 
 
-def build_launch(role: str, from_handle: str, spec_file: Path, orca: str = 'orca') -> list[str]:
+def build_launch(role: str, from_handle: str, spec_file: Path, worktree: str,
+                 ticket: str, orca: str = 'orca') -> list[str]:
     if role not in ROLES:
         raise ValueError(f'unknown AIDD role: {role}')
     if not from_handle.strip():
         raise ValueError('--from must be non-empty')
+    if not worktree.strip() or worktree in {'current', 'active', 'new-child', 'new-top-level'}:
+        raise ValueError('--worktree must explicitly identify an existing ticket worktree')
+    if not ticket.strip():
+        raise ValueError('--ticket must be non-empty')
     config_path = CONFIG_DIR / f'{role}.json'
     config = json.loads(config_path.read_text())
     required = ('orca_agent_id', 'model', 'reasoning_effort', 'read_only', 'return_to')
@@ -59,8 +64,9 @@ def build_launch(role: str, from_handle: str, spec_file: Path, orca: str = 'orca
             or not isinstance(config['return_to'], str) or not config['return_to'].strip()):
         raise ValueError(f'{config_path} contains invalid Orca launch settings')
     return [orca, 'orchestration', 'worker-start', '--from', from_handle,
-            '--spec-file', str(spec_file), '--worktree', 'current', '--agent', config['orca_agent_id'],
-            '--model', config['model'], '--effort', config['reasoning_effort']]
+            '--spec-file', str(spec_file), '--worktree', worktree, '--agent', config['orca_agent_id'],
+            '--model', config['model'], '--effort', config['reasoning_effort'],
+            '--task-title', f'Worker | {ticket} {role}']
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -68,6 +74,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--role', required=True, choices=ROLES)
     parser.add_argument('--from', dest='from_handle', required=True, help='Manager Orca session/handle')
     parser.add_argument('--task-file', type=Path, required=True, help='file containing worker task brief')
+    parser.add_argument('--ticket', required=True, help='ticket ID used in the Orca worker title')
+    parser.add_argument('--worktree', required=True, help='exact selector for the existing ticket child worktree')
     parser.add_argument('--kit-root', type=Path, help='aidd-setup kit; also AIDD_SETUP_KIT_ROOT')
     parser.add_argument('--orca', default='orca', help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
@@ -81,7 +89,8 @@ def main(argv: list[str] | None = None) -> int:
         os.chmod(temporary_spec, 0o600)
         with os.fdopen(fd, 'w', encoding='utf-8') as stream:
             stream.write(prompt)
-        command = build_launch(args.role, args.from_handle, temporary_spec, args.orca)
+        command = build_launch(args.role, args.from_handle, temporary_spec,
+                               args.worktree, args.ticket, args.orca)
         result = subprocess.run(command, check=False)
         return result.returncode
     except (OSError, ValueError, json.JSONDecodeError, RuntimeError) as exc:
