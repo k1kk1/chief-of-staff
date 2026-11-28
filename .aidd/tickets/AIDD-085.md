@@ -1,0 +1,46 @@
+# AIDD-085：cos から既存コマンドを呼ぶ
+
+- Status：READY / Type：feature / 重さ：normal
+- Manager：Pi / Implementer：aidd_dev_mid / Reviewer：aidd_reviewer
+- 仕様：`docs/orchestrator/cos-command-detailed-design.md` §2・8（順1）
+- 目的：新しい振分け入口で既存 Memory・Orchestrator の CLI を呼び出す
+- 所有範囲：`src/cos_command/` の dispatcher・入口、対象テスト。`pyproject.toml` は AIDD-091 で扱う
+- 制約：旧 CLI・hook・launchd を壊さず再登録しない。本番DB・モデル・外部ホストをテストで呼ばない
+- 受け入れ条件：
+  1. 各verb・引数・終了値の委譲と `cos knowledge reject` の旧トップレベル `judge-reject` への変換を Mock で確認
+  2. 旧 Python module CLI の互換テストと対象テストが成功
+  3. 独立レビュー・`./check.sh` 成功、コミットと成果物を届ける
+
+## 段階
+
+- [ ] 計画
+- [ ] 実装
+- [ ] テスト
+- [ ] レビュー
+- [ ] バージョン更新
+- [ ] 統合確認
+- [ ] 届ける
+- [ ] 動作確認
+
+## 作業・検証の結果
+
+未着手。
+
+## 延期した確認
+
+なし
+
+## 独立レビューと修正の履歴
+
+| 指摘ID | 重要度 | 根拠・再現 | 対応 | 再レビューの結果 | 同じ原因の修正回数 |
+|---|---|---|---|---|---|
+
+## 状態の履歴
+
+| 日時 | 遷移 | 担当 | 根拠 |
+|---|---|---|---|
+| 2026-11-28 | BACKLOG → READY | Manager | 設計を受け実装順1として起票 |
+
+## 完了判定
+
+未完了。

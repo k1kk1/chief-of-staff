@@ -1,6 +1,6 @@
 # AIDD-084：cos コマンドで起動・委任する操作を設計する
 
-- Status：IN_REVIEW
+- Status：DONE
 - Type：docs / 重さ：normal
 - Manager：Pi / Implementer：aidd_dev_mid / Reviewer：aidd_reviewer
 - 目的：`cos` コマンドの統合・起動・再作成・4種類のホストを、要件定義→基本設計→詳細設計の順に設計し、実装可能な単位へ分割する
@@ -17,8 +17,8 @@
 ## 段階
 
 - [x] 執筆
-- [ ] 内容レビュー
-- [ ] 同期確認
+- [x] 内容レビュー
+- [x] 同期確認
 
 ## 作業・検証の結果
 
@@ -32,7 +32,7 @@
 
 | 指摘ID | 重要度 | 根拠・再現 | 対応 | 再レビューの結果 | 同じ原因の修正回数 |
 |---|---|---|---|---|---|
-| R1 | MAJOR | 承認済み `cos knowledge reject` が詳細設計で未決扱い | トップレベル旧verbへの振分・互換を修正 | 最終確認待ち | 2 |
+| R1 | MAJOR | 承認済み `cos knowledge reject` が詳細設計で未決扱い | トップレベル旧verbへの振分・互換を修正 | 重大指摘0件 | 2 |
 
 ## 状態の履歴
 
@@ -44,7 +44,8 @@
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | R1修正と文書同期 |
 | 2026-11-28 | IN_REVIEW → IN_PROGRESS | Manager | 旧verbの実際の位置の不一致を修正 |
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 実CLI helpと3文書を同期 |
+| 2026-11-28 | IN_REVIEW → DONE | Manager | 独立最終レビュー重大指摘0件、実装チケットを分割 |
 
 ## 完了判定
 
-未完了
+3文書・関連同期・独立レビューと実装チケット分割を確認。外部CLI接続や実装後Mockは未検証。
