@@ -1,6 +1,6 @@
 # AIDD-077：毎朝の会話木の要約件数を設定する
 
-- Status：IN_REVIEW
+- Status：DONE
 - Type：feature
 - 重さ：normal
 - Manager：Pi
@@ -20,15 +20,15 @@
 - [x] 計画
 - [x] 実装
 - [x] テスト
-- [ ] レビュー
+- [x] レビュー
 - [x] バージョン更新
-- [ ] 統合確認
-- [ ] 届ける
-- [ ] 動作確認
+- [x] 統合確認
+- [x] 届ける
+- [x] 動作確認
 
 ## 作業・検証の結果
 
-`[conversation].schedule_sync_limit` を追加、既定5・明示30の対象テスト43件成功。ValueError の原因は未特定。
+`[conversation].schedule_sync_limit` を追加、既定5・明示30の対象テスト43件、全749件成功。独立レビュー重大指摘0件。本番 `~/.cos-memory/config.toml` の設定を30とし設定読込で確認。ValueError 1件の原因は未特定、既知の問題として台帳に記録。
 
 ## 延期した確認
 
@@ -45,7 +45,8 @@
 |---|---|---|---|
 | 2026-11-28 | READY → IN_PROGRESS | Manager | オーナー依頼で着手 |
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 実装と対象43件成功 |
+| 2026-11-28 | IN_REVIEW → DONE | Manager | レビュー重大指摘0件・全749件成功・本番設定30 |
 
 ## 完了判定
 
-未完了
+受け入れ条件1・2を確認。push と git status は完了報告に記録。翌朝7時の定期実行は未検証。
