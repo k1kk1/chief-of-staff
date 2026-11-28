@@ -33,10 +33,12 @@ AIDD-054 の混入要約再作成後は学習待ち153件・公開中の知識22
 ## IN_PROGRESS
 
 - AIDD-078：projection 復旧済み、明朝の skill 公開確認待ち
+- AIDD-097：管理役セッション別会話木（実装中、COS-006 と所有分離）
 
 ## IN_REVIEW
 
 - AIDD-083：再レビュー重大指摘0件、統合確認と本番取込待ち
+- AIDD-098：Pi Manager・Worker の起動手順（独立レビュー待ち）
 - なし
 
 ## BLOCKED
@@ -55,7 +57,6 @@ AIDD-054 の混入要約再作成後は学習待ち153件・公開中の知識22
 - AIDD-094：Pi などの管理役会話を取り込む
 - AIDD-095：Apple FM を使って学習する
 - AIDD-096：通常起動時の会話木同期を選ぶ（093後に計測）
-- AIDD-097：管理役のセッションごとに会話木を使う（093後、COS-006 と所有分離）
 - AIDD-090 レビュー MINOR：既存の空または不正な config は setup が kept とし、後続の load で検出する
 - AIDD-090 レビュー MINOR：cos log は既存 Memory CLI に対応 verb がなく未実装、PATH 配置は設計上未決
 - AIDD-088 レビュー MINOR：background 出力先再利用時の古い終了コードを除去する

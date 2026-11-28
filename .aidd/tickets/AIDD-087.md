@@ -39,6 +39,10 @@ Orca adapter と旧入口の接続を実装。対象31件成功（担当報告�
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 実装返却・対象31件成功 |
 | 2026-11-28 | IN_REVIEW → DONE | Manager | 独立レビュー重大指摘0件・全819件成功 |
 
+## Pi Manager の起動条件（AIDD-098）
+
+- Pi の AIDD 親 Manager を起動するときは `.aidd/scripts/pi-manager.sh` を使い、`/skill:aidd-dev-pi` を必ず指定する。汎用 Orca 起動だけではスキル読込を保証しない。
+
 ## 完了判定
 
 対象範囲を確認。実 Orca 起動は未検証。

@@ -1,6 +1,6 @@
 # AIDD-097：管理役のセッションごとに会話木を使う
 
-- Status：BACKLOG / Type：feature / 重さ：normal
+- Status：IN_PROGRESS / Type：feature / 重さ：normal
 - 目的：全体用とプロジェクト用の管理役会話を別の会話木・入口から利用する
 - 依存：AIDD-093 完了後。起動側の `--project` は別作業 COS-006 が担当し、同時編集しない
 - オーナー決定：タブ名 `COS Orchestrator | 全体` と `COS Orchestrator | <project slug>` で会話を分ける。旧エージェント名タブと既存 main の扱いは設計で決め理由を記録
@@ -10,10 +10,29 @@
   1. 異なる2タブが別 conv_id と入口に分かれ、既存 main・旧形式の扱いを Mock で確認。`./check.sh` 成功
   2. backup 後に本番 ct ingest を1回実行し、会話別件数と入口パスを記録
   3. 独立レビュー・コミット・push・git status クリーン
-- 次：AIDD-093 後に既存設計と本番データを保護する移行方針・所有範囲・対象テストを確定し READY 化
+- 設計：既存 main・入口は追記専用で維持し、旧エージェント名・識別不能の旧タブも main。今後の全体用・project slug は安定した別 conv_id に分ける。既存 main の履歴を移送・複製しない理由は追記専用・既存入口互換・重複防止
+- 所有範囲：`src/cos_memory/conversation/`、必要な `src/cos_memory/cli.py`、対象 tests/memory。`src/cos_orchestrator/` は COS-006 所有のため変更禁止
+- 対象確認：新旧 conv_id の独立・再取込・旧 main 保持・CLI 各操作を対象 unittest で確認
+
+## 段階
+
+- [x] 計画
+- [ ] 実装
+- [ ] テスト
+- [ ] レビュー
+- [ ] バージョン更新
+- [ ] 統合確認
+- [ ] 届ける
+- [ ] 動作確認
+
+## 延期した確認
+
+本番 ingest は backup 後に1回。実モデルは使用しない。
 
 ## 状態の履歴
 
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-28 | 起票 → BACKLOG | Manager | オーナーが会話木のセッション別分離を承認 |
+| 2026-11-28 | BACKLOG → READY | Manager | main 保存と独立木の方針・範囲を確定 |
+| 2026-11-28 | READY → IN_PROGRESS | Manager | 実装担当へ委任 |

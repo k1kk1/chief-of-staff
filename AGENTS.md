@@ -91,7 +91,7 @@
 - 4役の effort（2026-11-19 オーナー決定）：dev_mid・dev_junior・reviewer は medium（トークン節約）
 - 委任の範囲（2026-11-19）：レビューは差分と受け入れ条件だけ 再計測・ファジング・実ログの読み取りは指示時のみ 1周目の修正は MAJOR 以上だけ 返却は30行以内
 - 4役の起動（暫定 2026-11-19）：名前付きの起動が not found の場合は general-purpose に役割ファイル（`.claude/agents/aidd_*.md`）の本文に従うよう指示し frontmatter の model・effort を明示して代替起動 結果に「代替起動」と記録
-- Pi で COS Memory を開発する場合（2026-11-21 の経路）：従来の AIDD 再開用に `.aidd/scripts/pi-manager.sh` と `.pi/skills/aidd-dev-pi` が残る。親 Manager は下記の現行ルールに従う
+- Pi で COS Memory を開発する場合：親 Manager は起動方法にかかわらず `.pi/skills/aidd-dev-pi/SKILL.md` を必ず読み、再開時はその手順に従う。オーナー指定の入口は `.aidd/scripts/pi-manager.sh`（`/skill:aidd-dev-pi` を起動 prompt に含める）。4役 Worker の起動・役割指示・統合は同スキルに従い、AIDD の現行ルールを適用する。
 - 安全境界はスコープ外（2026-11-24 オーナー決定 資料の該当記述より優先 資料の同期は AIDD-044）
   - 前提：AI のセッションログを再利用する個人用ツール 再利用側の安全リスクは考慮しない
   - 対象：実会話のモデル入力・通信境界・実行の隔離・プロンプト注入・global の共有安全判定

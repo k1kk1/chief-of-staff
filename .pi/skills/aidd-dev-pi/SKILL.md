@@ -27,6 +27,8 @@ phases.md の読み替え
 
 **Orca のガイドを1回読んでから起動する**
 
+Manager は起動経路にかかわらず、この `SKILL.md` を必ず読み込んでから再開する。推奨入口 `.aidd/scripts/pi-manager.sh` は `orca agent launch --agent pi` の prompt に `/skill:aidd-dev-pi` を付ける。別の起動経路でも `/skill:aidd-dev-pi` を明示するか、起動後にこのファイルを読む。
+
 1. `orca skills get orchestration` を実行して手順を読む（1セッション1回）
 2. [worker-spec.md](worker-spec.md) の雛形で spec を作り `--spec-file` で渡す（雛形の「返却」の2行は書き換えずにそのまま入れる）
 3. worker を起動する
@@ -34,7 +36,8 @@ phases.md の読み替え
 ```sh
 orca orchestration worker-start --agent pi \
   --model <roles.md のモデル> --effort <roles.md の effort> \
-  --worktree <下記> --task-title "AIDD-0xx <役割>" --spec-file <spec のパス> --json
+  --worktree <下記> --task-title "AIDD-0xx <役割>" \
+  --display-name "Worker | AIDD-0xx <役割>" --spec-file <spec のパス> --json
 ```
 
 4. 起動したらターンを終える（Orca が返却で起こす ポーリングは禁止）
@@ -56,6 +59,9 @@ orca orchestration worker-start --agent pi \
 ## Manager の作業
 
 **Manager はファイルの所有範囲を持たず 統合・台帳・確認だけを行う**
+
+- Orca 上の表示名は親を `Pi Manager N | <内容>`（連番 N）とし、Worker を `Worker | AIDD-0xx <役割>` とする。`worker-start` は `--display-name` と `--task-title` の両方を指定する
+- 統合・独立レビュー・対象確認・文書同期を終え、指定 worktree の統合済み状態と未コミット変更なしを確認したものだけを削除する。承認された対象に対し `orca worktree rm --worktree <selector> --delete-branch` を使う（`--force`・archive hooks は使わず、条件を確認できなければ残す）。CLI は `--worktree` selector を要求し、`current` は拒否される。
 
 - 台帳とチケットの更新・区切りコミット：Manager
 - 確認コマンド（`./check.sh`）：バッチ末尾に Manager が1回実行
