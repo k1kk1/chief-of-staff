@@ -15,7 +15,7 @@ class FunctionSelectTest(helpers.CompanionCase):
 
     def cos(self, body: str | None):
         path = self.root / "cos.toml"
-        if body is not None:  # cos_orchestrator.config.load は [default] agent を必須とする
+        if body is not None:  # cos 設定の読み込みは [default] 表を要しない
             prefix = "" if "[default]" in body else '[default]\nagent = "pi"\n'
             path.write_text(prefix + body, encoding="utf-8")
         return path

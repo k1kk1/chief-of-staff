@@ -97,9 +97,8 @@ class OrcaAdapterTest(unittest.TestCase):
 class LegacyStartTest(unittest.TestCase):
     def run_start(self, side_effect):
         with mock.patch("subprocess.run", side_effect=side_effect) as run, \
-                mock.patch("cos_orchestrator.config.load", return_value={}), \
-                mock.patch("cos_orchestrator.config.resolve",
-                           return_value={"agent": "pi", "model": None, "effort": None}):
+                mock.patch("cos_orchestrator.config.load", return_value={
+                    "default": {"agent": "pi"}, "agents": {}, "projects": {}, "functions": {}, "source": None}):
             code = start.main([])
         return code, run
 

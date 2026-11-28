@@ -9,7 +9,7 @@
   1. 共通・機能別の優先順と既定、旧設定との互換を単体テストで確認
   2. setup の機能別指定と設定再読込を一時環境で確認
   3. 独立レビュー・`./check.sh` 成功、コミットし届ける
-- 結果：`[functions.default]` を全機能の共通指定とし、既存 `[default]` は旧起動設定として維持。機能別設定・旧 setup 読込の対象47件成功（担当報告）。cos setup・起動・委任・learn へ接続。機能別設定だけの config も許容し、対象テスト成功（担当報告）。ct_summary の build 接続は AIDD-093。独立レビュー待ち
+- 結果：`[functions.default]` を全機能の共通指定とし、既存 `[default]` は旧起動設定として維持。機能別設定・旧 setup 読込の対象47件成功（担当報告）。cos setup・起動・委任・learn へ接続。機能別設定だけの config も許容し、対象テスト成功（担当報告）。ct_summary の build 接続は AIDD-093。独立レビュー MAJOR 1（旧任意 agent ID 互換）。全927件中失敗1・エラー2（Memory 依存境界、旧起動テスト）。旧 agent 互換と Memory 依存境界を修正。対象54件・52件成功（担当報告）。独立再レビュー待ち
 
 ## 状態の履歴
 
@@ -19,3 +19,5 @@
 | 2026-11-28 | BACKLOG → READY | Manager | 分割案・受入条件・初段所有範囲を確定 |
 | 2026-11-28 | READY → IN_PROGRESS | Manager | 初段を実装担当へ委任 |
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 各実行側の設定接続返却 |
+| 2026-11-28 | IN_REVIEW → IN_PROGRESS | Manager | 旧 agent 互換と全件確認失敗を修正 |
+| 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 修正返却・対象テスト成功 |

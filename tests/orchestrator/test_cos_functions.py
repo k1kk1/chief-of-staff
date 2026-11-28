@@ -103,3 +103,25 @@ class CommonFunctionsDefaultTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LegacyOpenAgentIdTests(unittest.TestCase):
+    """Orchestrator/delegate keep accepting any valid Orca agent ID from CLI, project and [default]."""
+
+    def test_override_default_accept_any_id_for_orchestration(self):
+        for function in ("orchestrator", "delegate"):
+            c = fn.resolve(function, override={"agent": "gemini"})
+            self.assertEqual((c.agent, c.source), ("gemini", "override"))
+            c = fn.resolve(function, common_agent="gemini")
+            self.assertEqual((c.agent, c.source), ("gemini", "default"))
+
+    def test_functions_table_still_validated(self):
+        with self.assertRaises(ValueError):
+            fn.resolve("orchestrator", functions={"orchestrator": {"agent": "gemini"}})
+        with self.assertRaises(ValueError):
+            fn.validate({"default": {"agent": "gemini"}})
+
+    def test_learn_and_summary_do_not_accept_arbitrary_ids(self):
+        with self.assertRaises(ValueError):
+            fn.resolve("learn", override={"agent": "gemini"})
+        self.assertEqual(fn.resolve("learn", common_agent="gemini").agent, "pi")

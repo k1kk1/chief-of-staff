@@ -92,3 +92,17 @@ class SetupAndStartTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LegacyOpenAgentIdLaunchTests(unittest.TestCase):
+    def cfg(self, **over):
+        base = {"default": {"agent": "pi"}, "agents": {}, "projects": {}, "functions": {}, "source": None}
+        base.update(over)
+        return base
+
+    def test_cli_project_and_default_keep_arbitrary_agent_ids(self):
+        for function in ("orchestrator", "delegate"):
+            self.assertEqual(launch_choice(self.cfg(), function, agent="gemini")["agent"], "gemini")
+            projects = {"p1": {"agent": "gemini"}}
+            self.assertEqual(launch_choice(self.cfg(projects=projects), function, project_ids=["p1"])["agent"], "gemini")
+            self.assertEqual(launch_choice(self.cfg(default={"agent": "gemini"}), function)["agent"], "gemini")

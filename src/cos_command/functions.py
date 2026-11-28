@@ -74,15 +74,19 @@ def resolve(function: str, *, functions: dict | None = None, common_agent: str |
     if function not in FUNCTIONS:
         raise ValueError(f"unsupported function {function!r}")
     allowed = AGENTS_BY_FUNCTION[function]
+    # orchestrator/delegate keep accepting any valid Orca agent ID from --agent, [projects.<ID>] and legacy [default].
+    open_ids = function in ("orchestrator", "delegate")
     entries = []  # (source, entry) highest first
     if override:
         entries.append(("override", dict(override)))
     functions = validate(functions)
     if functions.get(function):
         entries.append(("functions", functions[function]))
-    for common in (functions.get(COMMON, {}).get("agent"), common_agent):
-        if common is not None and common in allowed:
-            entries.append(("default", {"agent": common}))
+    explicit = functions.get(COMMON, {}).get("agent")
+    if explicit is not None and explicit in allowed:
+        entries.append(("default", {"agent": explicit}))
+    if common_agent is not None and (open_ids or common_agent in allowed):
+        entries.append(("default", {"agent": common_agent}))
     if function == "learn" and review:
         legacy = {k: review[k] for k in ("provider", "model", "effort") if review.get(k)}
         if "provider" in legacy:
@@ -92,7 +96,7 @@ def resolve(function: str, *, functions: dict | None = None, common_agent: str |
     agent, source = DEFAULT_AGENT[function], "builtin"
     for src, item in entries:
         if "agent" in item:
-            if item["agent"] not in allowed:
+            if item["agent"] not in allowed and not (open_ids and src in ("override", "default")):
                 raise ValueError(f"agent {item['agent']!r} is not supported for {function} ({src})")
             agent, source = item["agent"], src
             break
