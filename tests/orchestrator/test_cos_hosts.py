@@ -96,7 +96,12 @@ class OrcaAdapterTest(unittest.TestCase):
 
 class LegacyStartTest(unittest.TestCase):
     def run_start(self, side_effect):
-        with mock.patch("subprocess.run", side_effect=side_effect) as run, \
+        def listed(command, **kw):  # the open-session check and project status answer first
+            if command[1:3] in (["agent", "list"], ["automations", "runs"]):
+                return done(json.dumps({"ok": True, "result": {"agents": [], "runs": []}}))
+            return side_effect(command, **kw)
+        with mock.patch("subprocess.run", side_effect=listed) as run, \
+                mock.patch.dict("os.environ", {"COS_HOME": "/nonexistent-cos-home"}), \
                 mock.patch("cos_orchestrator.config.load", return_value={
                     "default": {"agent": "pi"}, "agents": {}, "projects": {}, "functions": {}, "source": None}):
             code = start.main([])
@@ -113,7 +118,8 @@ class LegacyStartTest(unittest.TestCase):
 
     def test_unknown_launch_result_is_not_retried(self):
         code, run = self.run_start(lambda command, **kw: done("garbage"))
-        self.assertEqual((code, run.call_count), (1, 1))
+        launches = [c for c in run.call_args_list if c.args[0][1:3] == ["agent", "launch"]]
+        self.assertEqual((code, len(launches)), (1, 1))
 
     def test_legacy_rename_tab_helper_still_works(self):
         with mock.patch("subprocess.run", return_value=done()) as run:

@@ -1,0 +1,257 @@
+"""Registered projects (~/.cos/projects/<slug>.md): scope, status and the per-project workspace.
+
+A project orchestrator runs in ~/.cos/projects/<slug>/, not in the project root, so the project's own
+development rules are not mixed into the orchestrator's. Missing facts read 確認不能, never a guess.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+from typing import Mapping
+
+from . import task_workspace
+
+UNKNOWN = "確認不能"
+SLUG = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}\Z")
+MAX_ITEMS = 15
+QUEUE_SECTIONS = ("キュー", "READY", "WAITING_DIRECTOR", "承認待ち", "REPLAN", "IN_PROGRESS", "IN_REVIEW",
+                  "BLOCKED")
+GENERATED = "（`start --project` が起動のたびに生成する。編集は共通ルールと登録ファイルで行う）"
+
+
+@dataclass(frozen=True)
+class Project:
+    slug: str
+    name: str
+    root: Path
+    registration: Path
+    tree: str | None = None  # 「- 会話木: <path>」で入口を上書きできる
+
+
+def registry(home: Path) -> Path:
+    return home / "projects"
+
+
+def load(home: Path, slug: str) -> Project:
+    if not SLUG.fullmatch(slug):
+        raise ValueError(f"invalid project slug {slug!r}")
+    path = registry(home) / f"{slug}.md"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        known = ", ".join(p.slug for p in registered(home)) or "なし"
+        raise ValueError(f"project {slug!r} is not registered ({path}); registered: {known}") from None
+    return _parse(slug, path, text)
+
+
+def registered(home: Path) -> list[Project]:
+    """Every readable registration; an unreadable one is skipped, not fatal."""
+    found = []
+    for path in sorted(registry(home).glob("*.md")):
+        if not SLUG.fullmatch(path.stem):
+            continue
+        try:
+            found.append(_parse(path.stem, path, path.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            continue
+    return found
+
+
+def _parse(slug: str, path: Path, text: str) -> Project:
+    title = re.search(r"^# (.+)$", text, re.M)
+    root = re.search(r"^- ルート: (.+)$", text, re.M)
+    tree = re.search(r"^- 会話木: (.+)$", text, re.M)
+    if not root or not Path(root.group(1).strip()).is_absolute():
+        raise ValueError(f"{path}: needs a line '- ルート: <absolute path>'")
+    return Project(slug=slug, name=title.group(1).strip() if title else slug, root=Path(root.group(1).strip()),
+                   registration=path, tree=tree.group(1).strip() if tree else None)
+
+
+def tree_index(project: Project, env: Mapping[str, str] | None = None) -> Path:
+    """The project's conversation-tree entry; the layout is owned by COS Memory, so it may not exist yet."""
+    if project.tree:
+        return Path(project.tree).expanduser()
+    environ = os.environ if env is None else env
+    home = environ.get("COS_MEMORY_HOME") or str(Path(environ.get("HOME", str(Path.home()))) / ".cos-memory")
+    return Path(home) / "conversation" / "projects" / project.slug / "index.md"
+
+
+def worktrees(root: Path) -> list[str] | None:
+    try:
+        out = subprocess.run(["git", "-C", str(root), "worktree", "list", "--porcelain"],
+                             text=True, capture_output=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return [line.removeprefix("worktree ") for line in out.splitlines() if line.startswith("worktree ")]
+
+
+def task_workspaces(project: Project, env: Mapping[str, str] | None = None) -> list[Path] | None:
+    """Task Workspaces whose project_ids name the slug or whose repos live under the root."""
+    try:
+        root = task_workspace.default_root(env)
+    except ValueError:
+        return None
+    if not root.is_dir():
+        return []
+    found = []
+    for workspace in sorted(root.iterdir()):
+        try:
+            record = json.loads((workspace / "task" / "index.yaml").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        repos = [Path(p) for p in (record.get("repos") or {}).values() if isinstance(p, str)]
+        if project.slug in (record.get("project_ids") or []) or any(
+                repo == project.root or repo.is_relative_to(project.root) for repo in repos):
+            found.append(workspace)
+    return found
+
+
+def unverified(workspaces: list[Path]) -> int:
+    count = 0
+    for workspace in workspaces:
+        task = workspace / "task"
+        count += (task / "launch-pending.json").exists()
+        count += sum(not (task / "returns" / f"{launch.stem}-verification.json").exists()
+                     for launch in (task / "launches").glob("*.json"))
+    return count
+
+
+def ledger_queue(root: Path) -> list[str] | None:
+    """Open items of the queue sections of .aidd/README.md, the first next step and the BACKLOG count."""
+    try:
+        text = (root / ".aidd" / "README.md").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    items, section, backlog = [], None, 0
+    for line in text.splitlines():
+        if line.startswith("## "):
+            section = line[3:].strip()
+            continue
+        item = line.strip()
+        if not item.startswith("- ") or item == "- なし":
+            continue
+        if section == "BACKLOG":
+            backlog += 1
+        elif section in QUEUE_SECTIONS:
+            items.append(f"{section}: {item[2:]}")
+        elif section == "次の一手" and not any(i.startswith("次の一手:") for i in items):
+            items.insert(0, f"次の一手: {item[2:]}")
+    return items + ([f"BACKLOG: {backlog} 件"] if backlog else [])
+
+
+def latest_run(root: Path, runs: list[dict] | None) -> str:
+    if runs is None:
+        return UNKNOWN + "（orca automations runs を読めない）"
+    for run in runs:  # newest first
+        if str(root) in json.dumps(run, ensure_ascii=False):
+            keys = ("name", "automationName", "status", "state", "startedAt", "finishedAt", "createdAt")
+            return " ".join(f"{key}={run[key]}" for key in keys if run.get(key) not in (None, "")) or "記録あり"
+    return "記録なし（Orca の自動実行に該当なし）"
+
+
+def automation_runs(orca: str = "orca") -> list[dict] | None:
+    try:
+        reply = json.loads(subprocess.run([orca, "automations", "runs", "--limit", "100", "--json"],
+                                          text=True, capture_output=True, check=True).stdout)
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        return None
+    runs = (reply.get("result") or {}).get("runs") if isinstance(reply, dict) else None
+    return runs if isinstance(runs, list) else None
+
+
+def workspace_dir(home: Path, slug: str) -> Path:
+    return registry(home) / slug
+
+
+def prepare_workspace(home: Path, project: Project) -> Path:
+    """Create ~/.cos/projects/<slug>/ whose rule files point at the shared rules and the registration."""
+    directory = workspace_dir(home, project.slug)
+    directory.mkdir(parents=True, exist_ok=True)
+    agents = (
+        f"# COS オーケストレーター — {project.name} 用の作業場所\n\n{GENERATED}\n\n"
+        f"- 利用時の共通ルール：`{home / 'AGENTS.md'}`（最初に読み それに従う）\n"
+        f"- プロジェクトの登録：`{project.registration}`\n"
+        f"- 担当範囲：ルート `{project.root}`・その worktree・このプロジェクトの Task Workspace\n"
+        "- 担当範囲の外の書き込み・委任・コマンド実行は 実行の前にオーナーに確認する（読むだけは確認不要）\n"
+        "- このディレクトリは対象プロジェクトのルートではない。対象の開発ルールは委任先が対象側で読む\n"
+    )
+    _write(directory / "AGENTS.md", agents)
+    _write(directory / "CLAUDE.md", "@AGENTS.md\n")
+    hermes = directory / ".hermes.md"
+    if not hermes.is_symlink() and not hermes.exists():
+        hermes.symlink_to("AGENTS.md")
+    return directory
+
+
+def _write(path: Path, text: str) -> None:
+    try:
+        if path.read_text(encoding="utf-8") == text:
+            return
+    except OSError:
+        pass
+    path.write_text(text, encoding="utf-8")
+
+
+def _listing(label: str, values: list[str] | None, empty: str) -> list[str]:
+    if values is None:
+        return [f"- {label}: {UNKNOWN}"]
+    if not values:
+        return [f"- {label}: {empty}"]
+    shown = [f"  - {value}" for value in values[:MAX_ITEMS]]
+    if len(values) > MAX_ITEMS:
+        shown.append(f"  - …ほか {len(values) - MAX_ITEMS} 件")
+    return [f"- {label}:"] + shown
+
+
+def scope_prompt(home: Path, project: Project, env: Mapping[str, str] | None = None) -> str:
+    workspaces = task_workspaces(project, env)
+    lines = [
+        f"このセッションは {project.name}（{project.slug}）用の COS Orchestrator。",
+        f"最初に共通ルール {home / 'AGENTS.md'} と登録 {project.registration} を読む。",
+        "",
+        "担当範囲:",
+        f"- ルート: {project.root}",
+        *_listing("worktree", worktrees(project.root), "なし"),
+        *_listing("Task Workspace", None if workspaces is None else [str(w) for w in workspaces], "なし"),
+        "",
+        "範囲外の確認ルール:",
+        "- 基本は担当範囲の中で作業する。範囲外のファイルを読むだけ（参照・調査）は確認しない",
+        "- 範囲外への書き込み・委任・コマンド実行の指示は、実行の前に次の形で確認する",
+        "  ⚠ 担当範囲の外の作業です",
+        f"  - このセッション：{project.slug}（{project.root}）",
+        "  - 依頼の対象：<対象のパスやプロジェクト>",
+        "  このまま進めますか？ 全体用か <対象> 用のセッションに任せることもできます",
+        "- オーナーが「進めて」と返したら実行し、範囲外で作業したことを報告に1行残す",
+    ]
+    return "\n".join(lines)
+
+
+def overview(home: Path, sessions: dict[str, dict] | None, title_for, *,
+             env: Mapping[str, str] | None = None, orca: str = "orca") -> str:
+    """The global orchestrator's view of every registered project; each unknown reads 確認不能."""
+    projects = registered(home)
+    if not projects:
+        return f"登録済みプロジェクト: なし（{registry(home)} に登録が無い）"
+    runs = automation_runs(orca)
+    lines = [f"登録済みプロジェクト（{len(projects)} 件。状況は起動時点の取得結果）:"]
+    for project in projects:
+        title = title_for(project.slug)
+        if sessions is None:
+            session = UNKNOWN
+        elif title in sessions:
+            session = f"{title} 起動中（{sessions[title].get('state') or '状態不明'}）"
+        else:
+            session = "未起動"
+        workspaces = task_workspaces(project, env)
+        pending = UNKNOWN if workspaces is None else f"{unverified(workspaces)} 件"
+        queue = ledger_queue(project.root)
+        lines += [f"## {project.name}（{project.slug}）", f"- ルート: {project.root}",
+                  f"- 登録: {project.registration}", f"- プロジェクト用セッション: {session}",
+                  f"- 未照合の委任: {pending}", f"- 最新の定期実行: {latest_run(project.root, runs)}"]
+        lines += _listing("台帳のキュー", queue, "空") if queue is not None else [
+            f"- 台帳のキュー: {UNKNOWN}（{project.root / '.aidd' / 'README.md'} を読めない）"]
+    return "\n".join(lines)

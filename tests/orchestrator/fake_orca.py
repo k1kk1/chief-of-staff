@@ -41,6 +41,18 @@ elif argv[:2] in (["chat", "rename"], ["terminal", "rename"]):
     if os.environ.get("ORCA_RENAME_FAIL") == "1":
         refuse("rename_failed")
     print(json.dumps({"ok": True, "result": {}}))
+elif argv[:2] == ["agent", "list"]:
+    if os.environ.get("ORCA_LIST_FAIL") == "1":
+        sys.exit(1)
+    print(json.dumps({"ok": True, "result": {"agents": json.loads(os.environ.get("ORCA_AGENTS", "[]"))}}))
+elif argv[:2] == ["worktree", "list"]:
+    print(json.dumps({"ok": True, "result": {"worktrees": json.loads(os.environ.get("ORCA_WORKTREES", "[]"))}}))
+elif argv[:2] == ["repo", "add"]:
+    print(json.dumps({"ok": True, "result": {"repo": {"path": option("--path")}}}))
+elif argv[:2] == ["automations", "runs"]:
+    if os.environ.get("ORCA_RUNS_FAIL") == "1":
+        sys.exit(1)
+    print(json.dumps({"ok": True, "result": {"runs": json.loads(os.environ.get("ORCA_RUNS", "[]"))}}))
 elif argv[:2] == ["agent", "read"]:
     print(json.dumps({"result": {"orcaSessionId": "synthetic-pi", "state": "done",
                                  "entries": [{"kind": "message", "role": "assistant", "text": "Pi verified output"}]}}))

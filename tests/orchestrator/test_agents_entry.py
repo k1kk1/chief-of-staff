@@ -153,7 +153,7 @@ class AgentsEntryTest(unittest.TestCase):
         self.assertIn("- 会話木の状態: 会話 main・件数 12・最新 view 3 (900 bytes)・未要約 4", prompt)
         renames = [call["argv"] for call in fake_orca.calls(self.orca) if call["argv"][1:2] == ["rename"]]
         self.assertEqual(renames, [["chat", "rename", "--session", "synthetic-pi",
-                                    "--name", "COS Orchestrator | codex", "--json"]])
+                                    "--name", "COS Orchestrator | 全体", "--json"]])
 
     def test_start_terminal_surface_and_agent_flag(self):
         self.write_index()
@@ -161,7 +161,7 @@ class AgentsEntryTest(unittest.TestCase):
         self.assertEqual(self.run_cli("start", "--agent", "hermes").returncode, 0)
         renames = [call["argv"] for call in fake_orca.calls(self.orca) if call["argv"][1:2] == ["rename"]]
         self.assertEqual(renames, [["terminal", "rename", "--terminal", "term_synthetic",
-                                    "--title", "COS Orchestrator | hermes", "--json"]])
+                                    "--title", "COS Orchestrator | 全体", "--json"]])
 
     def test_start_without_index_says_unknown(self):
         result = self.run_cli("start")
@@ -183,13 +183,13 @@ class AgentsEntryTest(unittest.TestCase):
         self.env["ORCA_RENAME_FAIL"] = "1"
         result = self.run_cli("start")
         self.assertEqual(result.returncode, 1)
-        self.assertIn("COS Orchestrator | pi", result.stderr)
+        self.assertIn("COS Orchestrator | 全体", result.stderr)
         self.assertEqual(len(self.launches()), 1)
 
     def test_print_shows_the_command_without_launching(self):
         result = self.run_cli("start", "--print")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)["title"], "COS Orchestrator | pi")
+        self.assertEqual(json.loads(result.stdout)["title"], "COS Orchestrator | 全体")
         self.assertEqual(self.launches(), [])
 
 

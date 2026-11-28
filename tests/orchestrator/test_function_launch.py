@@ -71,14 +71,16 @@ class SetupAndStartTests(unittest.TestCase):
         code, out, err = self.run_cos("start", "--host", "orca", "--print")
         self.assertEqual(code, 0, err)
         shown = json.loads(out)
-        self.assertIn("codex", shown["title"])
+        self.assertEqual(shown["title"], "COS Orchestrator | 全体")
+        self.assertEqual(shown["argv"][shown["argv"].index("--agent") + 1], "codex")
         self.assertIn("gx", shown["argv"])
 
     def test_start_flag_beats_function_setting(self):
         self.run_cos("setup", "--yes", "--orchestrator-agent", "codex")
         code, out, _ = self.run_cos("start", "--host", "orca", "--agent", "claude", "--print")
         self.assertEqual(code, 0)
-        self.assertIn("claude", json.loads(out)["title"])
+        argv = json.loads(out)["argv"]
+        self.assertEqual(argv[argv.index("--agent") + 1], "claude")
 
     def test_setup_without_function_options_writes_legacy_only(self):
         self.assertEqual(self.run_cos("setup", "--yes")[0], 0)
