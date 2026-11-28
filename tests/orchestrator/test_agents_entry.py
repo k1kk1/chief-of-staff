@@ -84,11 +84,16 @@ class AgentsEntryTest(unittest.TestCase):
     # delegate
     def make_workspace(self, project="synthetic"):
         source = self.tmp / "source"
-        (source / ".pi" / "skills" / "pi-research").mkdir(parents=True)
-        (source / ".pi" / "skills" / "pi-research" / "SKILL.md").write_text("# skill\n", encoding="utf-8")
-        (self.cos / "local" / "styles").mkdir(parents=True)
+        for skill in ("pi-research", "pi-review", "pi-management-dev"):
+            skill_path = source / ".pi" / "skills" / skill / "SKILL.md"
+            skill_path.parent.mkdir(parents=True, exist_ok=True)
+            skill_path.write_text(f"# {skill}\n", encoding="utf-8")
+        (self.cos / "local" / "styles").mkdir(parents=True, exist_ok=True)
         (self.cos / "local" / "styles" / "research.md").write_text("---\npi_skill: pi-research\n---\n",
                                                                    encoding="utf-8")
+        local_skill = self.cos / "local" / "skills" / "pi-research" / "SKILL.md"
+        local_skill.parent.mkdir(parents=True, exist_ok=True)
+        local_skill.write_text("# local pi-research\n", encoding="utf-8")
         for args in (("init", "-q"), ("add", "."), ("commit", "-qm", "base")):
             subprocess.run(["git", "-C", str(source), *args], env=self.env, check=True, capture_output=True)
         return create_task(self.tmp / "workspaces", BRIEF, [project], {"main": source}, task_id="task-1")
@@ -109,13 +114,27 @@ class AgentsEntryTest(unittest.TestCase):
         self.assertEqual(argv[2:8], ["--agent", "codex", "--model", "gpt-6-astra", "--effort", "high"])
         prompt = self.option(argv, "--prompt")
         self.assertFalse(prompt.startswith("/skill:"))
-        self.assertIn(".pi/skills/pi-research/SKILL.md", prompt)
+        self.assertIn(str(self.cos / "local" / "skills" / "pi-research" / "SKILL.md"), prompt)
         receipt = json.loads((workspace / "task" / "launches" / "synthetic-pi.json").read_text())
         self.assertEqual(receipt["agent"], "codex")
         self.assertIn("state: delegated", (workspace / "task" / "overview.md").read_text())
         collected = self.run_cli("collect", "--workspace", str(workspace), "--session", "synthetic-pi")
         self.assertEqual(collected.returncode, 0, collected.stderr)
         self.assertIn("state: awaiting_verification", (workspace / "task" / "overview.md").read_text())
+
+    def test_delegate_accepts_agent_independent_style_without_front_matter(self):
+        style = ROOT / "config" / "orchestrator" / "styles" / "research.md"
+        local_style = self.cos / "local" / "styles" / "research.md"
+        local_style.parent.mkdir(parents=True, exist_ok=True)
+        workspace = self.make_workspace()
+        local_style.write_text(style.read_text(encoding="utf-8"), encoding="utf-8")
+        result = self.delegate(workspace)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        [argv] = self.launches()
+        prompt = self.option(argv, "--prompt")
+        self.assertIn(str(local_style), prompt)
+        self.assertNotIn("/skill:", prompt)
+        self.assertNotIn("作業の手順", prompt)
 
     def test_delegate_flag_overrides_config_and_no_agent_is_an_error(self):
         workspace = self.make_workspace()

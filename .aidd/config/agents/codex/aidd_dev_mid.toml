@@ -1,0 +1,6 @@
+name = "aidd_dev_mid"
+description = "通常の実装と既存コードへの統合"
+model = "gpt-6-luna"
+model_reasoning_effort = "medium"
+role_source = "../../../../.codex/agents/aidd_dev_mid.toml"
+role_body = "../../../../AGENTS.md (AIDD rules)"

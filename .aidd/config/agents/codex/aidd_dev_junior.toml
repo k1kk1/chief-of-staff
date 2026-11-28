@@ -1,0 +1,6 @@
+name = "aidd_dev_junior"
+description = "局所的な実装・テスト・小規模修正"
+model = "gpt-6-luna"
+model_reasoning_effort = "medium"
+role_source = "../../../../.codex/agents/aidd_dev_junior.toml"
+role_body = "../../../../AGENTS.md (AIDD rules)"

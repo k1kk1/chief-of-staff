@@ -14,7 +14,7 @@
 - 技術スタック・ビルド手順・仕様：既存の文書とコードで確認（推測での穴埋めは禁止）
 - ユーザー：プロダクトオーナー（大きな方針と不可逆な操作を承認）
 - Manager（親セッション）：切り出し・委任・統合・最終確認 手元は方針・台帳・直近の返却・確認結果だけ（タスク本文は読まない）
-- 4役（`aidd_dev_mid`・`aidd_dev_junior`・`aidd_designer`・`aidd_reviewer`）：指定範囲だけを担当し Manager へ報告（ユーザーへの直接の承認要求は禁止） 担当とモデルは `.codex/`・`.claude/agents/` の設定
+- 4役（`aidd_dev_mid`・`aidd_dev_junior`・`aidd_designer`・`aidd_reviewer`）：指定範囲だけを担当し Manager へ報告（ユーザーへの直接の承認要求は禁止） 担当とモデルは `.aidd/config/agents/` の設定
 
 ## 防護柵（守るルールはこの5つ）
 
@@ -90,8 +90,8 @@
 
 - 4役の effort（2026-11-19 オーナー決定）：dev_mid・dev_junior・reviewer は medium（トークン節約）
 - 委任の範囲（2026-11-19）：レビューは差分と受け入れ条件だけ 再計測・ファジング・実ログの読み取りは指示時のみ 1周目の修正は MAJOR 以上だけ 返却は30行以内
-- 4役の起動（暫定 2026-11-19）：名前付きの起動が not found の場合は general-purpose に役割ファイル（`.claude/agents/aidd_*.md`）の本文に従うよう指示し frontmatter の model・effort を明示して代替起動 結果に「代替起動」と記録
-- Pi で COS Memory を開発する場合：親 Manager は起動方法にかかわらず `.pi/skills/aidd-dev-pi/SKILL.md` を必ず読み、再開時はその手順に従う。オーナー指定の入口は `.aidd/scripts/pi-manager.sh`（`/skill:aidd-dev-pi` を起動 prompt に含める）。4役 Worker の起動・役割指示・統合は同スキルに従い、AIDD の現行ルールを適用する。
+- 4役の起動：`.aidd/config/agents/` の役割・モデル設定と汎用 AIDD 原本の実行環境アダプターに従う。名前付き役割が使えず代替した場合は、役割・モデル・effort と「代替起動」を記録する
+- Pi で COS Memory を開発する場合：親 Manager は起動方法にかかわらず汎用 `aidd-dev` 原本と `aidd-setup/references/adapters.md` の Pi＋Orca を読み、この `AGENTS.md` と `.aidd/config/agents/` に従う。入口 `.aidd/scripts/pi-manager.sh` は原本と設定の読込を指示する。旧 `.pi/skills/aidd-dev-pi/` がローカルに残っていても正本として使わない
 - 安全境界はスコープ外（2026-11-24 オーナー決定 資料の該当記述より優先 資料の同期は AIDD-044）
   - 前提：AI のセッションログを再利用する個人用ツール 再利用側の安全リスクは考慮しない
   - 対象：実会話のモデル入力・通信境界・実行の隔離・プロンプト注入・global の共有安全判定

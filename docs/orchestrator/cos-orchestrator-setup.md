@@ -41,7 +41,9 @@
 | `~/.cos/local/skills/task-brief/SKILL.md` | あれば委任のたびに「最初に読む」手順として渡す |
 
 - 無くても cos は動く  共通の動作（4要素と Git 状態の受け渡し）だけになる
-- オーナーの端末の中身：原本リポジトリの `.hermes/styles/*.md` と `.pi/skills/{task-brief,pi-*}/` の写し（COS-007）  原本はこのリポジトリの開発用で 移動しない
+- 既存端末に残る過去の配布状態：`~/.cos/local/styles/*.md` と `.pi/skills/{task-brief,pi-*}/` の写し（COS-007）  これらは互換用の既存状態であり 新規セットアップが複製・依存する原本ではない
+- 現行の正本：汎用 brief は `~/src/agent-skills/work-brief` COS固有の委任条件・作業スタイルは `config/orchestrator/` 既存の `.pi/skills/` と `pi_skill` frontmatter は互換用の非正本として保持する
+- `.hermes/styles/*.md` は参照移行・追跡整理まで残る旧置き場で この移行期間は新旧の重複がある
 
 ## 起動：start と会話木の入口
 
@@ -127,14 +129,15 @@
 
 **オーケストレーター開発・単発作業：delegate**
 
+- このリポジトリ固有の委任・返却条件：`config/orchestrator/delegation.md`（AIDD Managerとの適用範囲の区別を含む）
 - 対象リポジトリのルートで `PYTHONPATH=src python3 -m cos_orchestrator delegate --help` を実行し 必須引数を確認
-- `--style <名前>`（省略可）：`~/.cos/local/styles/<名前>.md` を使う  無い名前は起動しない
+- `--style <名前>`（省略可）：`~/.cos/local/styles/<名前>.md` を使う  無い名前は起動しない  リポジトリの原本は `config/orchestrator/styles/<名前>.md`  原本は受け手への指示を含む汎用文書で 配布時に既存形式の frontmatter を付ける場合も製品の互換性は維持する
 - `--goal`・`--context`・`--constraints`・`--done-when` に各要素を指定
 - 委任先：設定の決定順で選ぶ  `--agent <ID>`（`orca agent installed` の `id`）で上書き
 - 既存の Task Workspace を使う場合：`--workspace` に既存タスクの絶対パス `--repo-alias` に登録済みリポジトリの別名を指定  起動したエージェント ID は `task/launches/<セッションID>.json` の `agent` に記録
 - Task Workspace がない場合：`--project <ID>` で設定の `[projects.<ID>]` を適用
 - プロンプトの中身：既定は4要素と着手時の Git 状態だけ  `~/.cos/local/` にスタイル・task-brief があればそのパスも入る
-- 作業手順の渡し方：スタイルの `pi_skill` が指すスキルを `~/.cos/local/skills/<スキル>/SKILL.md`・対象の `.pi/skills/<スキル>/SKILL.md` の順に探してパスを示す  対象に `.pi/skills` があり Pi で起動する場合だけ先頭に `/skill:<スキル>` を付ける
+- 作業手順の渡し方：利用者端末のスタイルに既存の `pi_skill` があれば対応するスキルを `~/.cos/local/skills/<スキル>/SKILL.md`・対象の `.pi/skills/<スキル>/SKILL.md` の順に探す  対象に `.pi/skills` があり Pi で起動する場合だけ先頭に `/skill:<スキル>` を付ける  スタイル原本は `config/orchestrator/styles/` で このプロジェクト固有の委任条件は `config/orchestrator/delegation.md` に記録
 - 互換の入口：`python3 -m cos_orchestrator.pi_delegate`（既定のエージェントは `pi`  `--agent` で変更可）
 - 登録元に未コミットの変更がある場合：委任は止まらない  worktree は登録元の最後のコミットから作られ 未コミットの変更は含まれない  変更の一覧は Task Workspace の `task/source-changes/<別名>.json` とプロンプトに入る  必要な変更は委任前にコミット
 - Workspace の作成と起動時の条件：`docs/orchestrator/workspace-context-contract.md` を参照

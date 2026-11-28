@@ -5,4 +5,8 @@ __pycache__/
 *.sqlite3
 *.sqlite3-wal
 *.sqlite3-shm
-.claude/settings.local.json
+# 実行環境ごとのローカル設定。原本は .aidd/config/agents と config/orchestrator。
+.pi/
+.hermes/
+.codex/
+.claude/

@@ -1,0 +1,10 @@
+{
+  "name": "aidd_designer",
+  "orca_agent_id": "pi",
+  "return_to": "Manager via Orca worker_done",
+  "model": "openai/gpt-6-astra",
+  "reasoning_effort": "high",
+  "role_source": ".claude/agents/aidd_designer.md",
+  "read_only": false,
+  "instructions": "AIDD の共通役割本文は upstream kit の同名 Codex developer_instructions を使用する。追加規則は AGENTS.md に従う。"
+}
