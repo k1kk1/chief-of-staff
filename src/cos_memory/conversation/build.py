@@ -97,8 +97,10 @@ def build_tree(conn, provider, *, line_limit=512, limit=5, daily_budget=200000,
         if provider is None:
             skipped.add((level,idx)); continue
         started=time.monotonic()
+        # Count attempts, not only successful responses: sync shares this cap across conversations.
+        called+=1; result.calls+=1
         try:
-            answer=provider.complete(prompt); called+=1; result.calls+=1
+            answer=provider.complete(prompt)
             line=str(answer)
             if '\n' in line or '\r' in line: raise _InvalidSummary('invalid_summary_multiline')
             line=line.strip()

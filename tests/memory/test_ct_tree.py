@@ -63,10 +63,13 @@ class TreeBuildTests(unittest.TestCase):
                     raise outcome
                 return outcome
 
+        provider = Outcomes()
         clock = iter((10.0, 10.125, 20.0, 20.375))
         with mock.patch('cos_memory.conversation.build.time.monotonic', side_effect=lambda: next(clock)):
-            failed = build_tree(self.db, Outcomes(), line_limit=512, limit=10,
+            failed = build_tree(self.db, provider, line_limit=512, limit=10,
                                 daily_budget=10000, timezone_name='UTC', hermes_db=self.hermes)
+        self.assertEqual(failed.calls, 1)
+        self.assertEqual(len(provider.calls), 1)
         self.assertEqual(failed.failures, 1)
         row = self.db.execute("select job_ref,elapsed_ms,retries from audit_metrics where job_kind='ct_summary'").fetchone()
         self.assertEqual(tuple(row), ('0:1', 125, 1))
@@ -93,6 +96,7 @@ class TreeBuildTests(unittest.TestCase):
             result = build_tree(self.db, Limited(), line_limit=512, limit=10,
                                 daily_budget=10000, timezone_name='UTC', hermes_db=self.hermes)
         self.assertTrue(result.usage_limit)
+        self.assertEqual(result.calls, 1)
         self.assertEqual(result.failures, 0)
         work = self.db.execute('select attempts,state from ct_work where level=0 and idx=1').fetchone()
         self.assertEqual(tuple(work), (0, 'ready'))

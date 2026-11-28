@@ -139,6 +139,45 @@ class ConversationSyncE2E(CtCase):
         self.assertEqual([a.conversation for a in view_args], ["main", "cos-orchestrator:global"])
         self.assertEqual([a.conversation for a in index_args], ["main", "cos-orchestrator:global"])
 
+    def test_sync_failed_provider_call_consumes_shared_limit_before_other_conversation(self):
+        from cos_memory.conversation import claude_sessions
+        from cos_memory.review.provider import ProviderError
+
+        add_msg(self.h, "main-long", "user", "main message " * 100, ts=1)
+        log = self.root / "global-long.jsonl"
+        session = "sync-global-long"
+        record = {"type": "user", "uuid": "global-long", "sessionId": session,
+                  "timestamp": "2026-01-01T00:00:02Z", "isSidechain": False,
+                  "origin": {"kind": "human"},
+                  "message": {"content": [{"type": "text", "text": "global message " * 100}]}}
+        log.write_text(json.dumps(record, ensure_ascii=False) + "\n", encoding="utf-8")
+        self.ready_ct(f'claude_jsonl = {json.dumps(str(log))}\n[review]\nprovider = "pi"\n')
+        self.use_pi_summary()
+        claude_sessions.register(self.home, {"session_id": session, "transcript_path": str(log)}, "orca_session_id:sync")
+
+        class FailingProvider:
+            name = "fake"
+            model = "fake-model"
+            effort = ""
+            last_usage = None
+
+            def __init__(self):
+                self.calls = []
+
+            def complete(self, prompt):
+                self.calls.append(prompt)
+                raise ProviderError("temporary")
+
+        provider = FailingProvider()
+        with mock.patch.object(claude_sessions, "_title", return_value="COS Orchestrator | 全体"), \
+             mock.patch("cos_memory.review.provider.make_provider", return_value=provider):
+            output = self.ok("ct", "sync", "--limit", "1")
+
+        self.assertEqual(len(provider.calls), 1)
+        self.assertIn("ct sync: build", output)
+        self.assertTrue((self.home / "conversation" / "index.md").is_file())
+        self.assertTrue((self.home / "conversation" / "cos-orchestrator-global" / "index.md").is_file())
+
     def test_sync_stops_on_ingest_error_without_running_later_stages(self):
         add_msg(self.h, "u1", "user", "短い発言", ts=1)
         self.ready_ct()

@@ -6,7 +6,7 @@
 - 依存：AIDD-097
 - 目的：既定 `ct sync` が登録済みの全会話の build・view・index を更新する。既存 main の互換性を維持する。
 - 非対象：PiやHermesの新しい自動発見、実ログ・本番DB・実モデルへのアクセス。
-- 変更可：`src/cos_memory/cli.py`、`tests/memory/test_ct_e2e.py`、`docs/memory/conversation-tree-detailed-design.md`。台帳・チケットはManagerのみ。
+- 変更可：`src/cos_memory/cli.py`、`src/cos_memory/conversation/build.py`、`tests/memory/test_ct_e2e.py`、`tests/memory/test_ct_tree.py`、`docs/memory/conversation-tree-detailed-design.md`。台帳・チケットはManagerのみ。
 - 受け入れ条件：
   1. 合成CLIで既定 sync は ingest 1回の後、main と登録済みの別会話を対象に build/view/index し、main の既存出力先と明示 `--conversation` の挙動を維持する。
   2. `--limit` は sync 全体のモデル呼出数上限。日次budget・usage-limitでも全会話の view/index を更新し、従来の終了コードとエラー中断を守る。
@@ -44,6 +44,8 @@
 |---|---|---|---|
 | 2026-11-28 | BACKLOG → READY → IN_PROGRESS | Manager | ユーザー指示・計画後委任 |
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 対象5件成功 |
+| 2026-11-28 | IN_REVIEW → IN_PROGRESS | Manager | 失敗した provider 呼出が上限から漏れる指摘を修正 |
+| 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 対象16件成功 |
 
 ## 完了判定
 
