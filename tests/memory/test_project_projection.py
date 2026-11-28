@@ -134,7 +134,7 @@ class ProjectProjectionTest(unittest.TestCase):
     def test_failed_generation_preserves_old_current(self):
         current = publish(self.conn, "project-a", self.root)
         old_link = os.readlink(current)
-        self.conn.execute("INSERT INTO memory_entries VALUES('huge',1,'project-a',?,'published','now')", ("x" * 2500,))
+        self.conn.execute("INSERT INTO memory_entries VALUES('huge',1,'project-a',?,'published','now')", ("x" * 17000,))
         with self.assertRaises(ValueError):
             publish(self.conn, "project-a", self.root)
         self.assertEqual(os.readlink(current), old_link)

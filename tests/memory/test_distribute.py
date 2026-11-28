@@ -91,6 +91,25 @@ class DistributeTest(unittest.TestCase):
         c.execute("UPDATE memory_entries SET status='revoked' WHERE memory_id='m' AND status='published'")
         self.assertNotIn("corrected fact", self.generate(c, "p")["CONTEXT.md"].decode())
 
+    def test_context_limit_is_16000_inclusive_and_supports_long_memory_sets(self):
+        for index in range(69):
+            self.conn.execute("INSERT INTO memory_entries VALUES(?,?,?,'x' || ?, 'published',?)",
+                              (f"memory-{index:02d}", 1, "p", "y" * 90, "now"))
+        context = self.generate(self.conn, "p")["CONTEXT.md"].decode("utf-8")
+        self.assertGreater(len(context), 2000)
+        self.assertLessEqual(len(context), 16000)
+
+        self.conn.execute("DELETE FROM memory_entries WHERE scope='p'")
+        self.conn.execute("INSERT INTO memory_entries VALUES('boundary',1,'p','x','published','now')")
+        baseline = self.generate(self.conn, "p")["CONTEXT.md"].decode("utf-8")
+        statement_size = 16000 - len(baseline) + 1
+        self.conn.execute("UPDATE memory_entries SET statement=? WHERE memory_id='boundary'", ("x" * statement_size,))
+        exact_boundary = self.generate(self.conn, "p")["CONTEXT.md"].decode("utf-8")
+        self.assertEqual(len(exact_boundary), 16000)
+        self.conn.execute("UPDATE memory_entries SET statement=statement || 'x' WHERE memory_id='boundary'")
+        with self.assertRaisesRegex(ValueError, "16,000 characters"):
+            self.generate(self.conn, "p")
+
     def test_rejects_global_as_project_target_and_invalid_skill(self):
         with self.assertRaises(ValueError):
             self.generate(self.conn, "global")
