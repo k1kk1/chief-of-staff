@@ -1,0 +1,30 @@
+# COS オーケストレーターの端末ごとの設定（python3 -m cos_orchestrator setup が作成）
+# 委任・起動のエージェントは --agent > [projects.<ID>] > [default] の順に決まる
+# setup は `orca agent installed` の既定（default: true）を [default] にする model 未指定はエージェント自身の既定
+
+[default]
+agent = "<agent ID>"  # orca agent installed の id
+
+# エージェントごとのモデルと effort（effort には model が必要）
+# [agents.<agent ID>]
+# model = "<provider model id>"
+# effort = "<effort>"
+
+# プロジェクトごとの委任先（ID は Task Workspace の project_ids）
+# [projects.<ID>]
+# agent = "<agent ID>"
+
+# 機能ごとの実行役（learn・ct_summary は pi/codex/claude/apple-fm、orchestrator・delegate は pi/codex/claude/hermes）
+# 優先順: 機能別指定 > [functions.default]（全機能の共通 agent） > [default]（orchestrator・delegate のみ）
+# 未指定: orchestrator・delegate は [default] の agent learn・ct_summary は COS Memory 側の設定 model 未指定はエージェント自身の既定
+# [functions.default]
+# agent = "<agent ID>"  # その機能が実行できない agent は無視される（例: hermes は learn に使えない）
+# [functions.learn]
+# agent = "<agent ID>"
+# model = "<provider model id>"
+# [functions.ct_summary]
+# agent = "<agent ID>"
+# [functions.orchestrator]
+# agent = "<agent ID>"
+# [functions.delegate]
+# agent = "<agent ID>"

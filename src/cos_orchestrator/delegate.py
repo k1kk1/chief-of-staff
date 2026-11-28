@@ -15,9 +15,6 @@ import sys
 from . import config
 from .function_launch import launch_choice
 
-# Checkout run (src on sys.path): the repository; installed run (site-packages): the current folder.
-_CHECKOUT = Path(__file__).resolve().parents[2]
-ROOT = _CHECKOUT if (_CHECKOUT / "src" / "cos_orchestrator").is_dir() else Path.cwd()
 _NAME = re.compile(r"[a-z][a-z0-9-]*\Z")
 # Agents that load a repository skill by command; others are told to read the SKILL.md file.
 SKILL_COMMANDS = {"pi": "/skill:{skill}\n"}
@@ -46,6 +43,17 @@ def style_lines(style: str, agent: str, repo_root: Path) -> tuple[str, str]:
         if candidate.is_file():
             return "", lines + f"作業の手順：{candidate}\n"
     raise ValueError(f"skill is missing: {skill} (looked in {local.parent.parent} and .pi/skills)")
+
+
+def current_root(cwd: Path | None = None) -> Path:
+    """The Git worktree the command runs in (the folder itself outside Git), never this package's checkout."""
+    here = Path.cwd() if cwd is None else Path(cwd)
+    try:
+        top = subprocess.run(["git", "-C", str(here), "rev-parse", "--show-toplevel"],
+                             text=True, capture_output=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return here.resolve()
+    return Path(top).resolve() if top else here.resolve()
 
 
 def launch_outcome(reply) -> dict:
@@ -94,7 +102,7 @@ def main(argv: list[str] | None = None, *, prog: str | None = None, agent: str |
     if bool(args.workspace) != bool(args.repo_alias):
         parser.error("--workspace and --repo-alias must be specified together")
 
-    repo_root = ROOT
+    repo_root = current_root()
     source_note = ""
     project_ids = args.project
     if args.workspace:

@@ -53,6 +53,7 @@ class Probes:
     exists: Callable[[str], bool] = os.path.exists
     port_open: Callable[[str, int], bool] | None = None
     fm_url: Callable[[Mapping[str, str]], str] | None = None
+    memory_projects: Callable[[Mapping[str, str]], list | None] = projects.memory_projects
     cwd: Path | None = None
 
 
@@ -189,13 +190,20 @@ def collect(home: Path, env: Mapping[str, str], probes: Probes | None = None) ->
         if not (probes.port_open or _port_open)(url.hostname or "127.0.0.1", url.port or 1976):
             missing.append((f"{'・'.join(served)}が fm/* のモデルを使う設定だが fm serve が起動していない（{url.geturl()}）",
                             "fm serve を起動"))
-    if not (home / "local").is_dir():
-        missing.append((f"{home / 'local'} が無い（委任は4要素と Git 状態だけになる）",
-                        "任意: スタイル・task-brief を置く（docs/orchestrator/cos-orchestrator-setup.md）"))
-    if schedule is None:
-        missing.append(("毎朝の定期実行: COS Memory の設定を読めない", "cos setup"))
-    elif any("plist=なし" in line or "launchd=登録なし" in line for line in schedule):
-        missing.append(("毎朝の定期実行が登録されていない", "cos schedule install"))
+    # Optional items (~/.cos/local, the morning schedule) are not missing: cos works without them.
+    rules = projects.missing_rules(home)
+    if rules:
+        missing.append((f"共通ルール {'・'.join(str(home / name) for name in rules)} が無い", "cos setup"))
+    allowed = probes.memory_projects(env)
+    if allowed is None:
+        missing.append(("COS Memory の設定を読めない", "cos setup"))
+    else:
+        if not allowed:
+            missing.append(("COS Memory の [[projects]] が無い（取り込みと学習が動かない）",
+                            "対象のフォルダで cos setup --register"))
+        for project in projects.registered(home):
+            if not projects.in_memory(project, allowed):
+                missing.append((f"{project.slug} が COS Memory の [[projects]] に無い", "cos setup"))
     return {"rows": rows, "config": str(path), "global": _session(open_sessions, GLOBAL_TITLE),
             "global_here": current[0] == "global", "projects": listed, "registry": str(projects.registry(home)),
             "unregistered_here": str(here) if current[0] == "unregistered" else None,
@@ -246,6 +254,8 @@ def render(data: dict) -> str:
         lines.append(f"  今のフォルダ {data['unregistered_here']} は未登録（cos start --register か cos start --global）")
     lines += ["", "毎朝の定期実行（launchd）"]
     lines += [f"  {line}" for line in data["schedule"]] if data["schedule"] is not None else [f"  {UNKNOWN}"]
+    if data["schedule"] and any("plist=なし" in line or "launchd=登録なし" in line for line in data["schedule"]):
+        lines.append("  未登録（任意: cos schedule install で毎朝の自動学習）")
     lines += ["", "足りないもの"]
     lines += [f"  - {what} → {fix}" for what, fix in data["missing"]] or ["  なし"]
     return "\n".join(lines)

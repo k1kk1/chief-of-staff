@@ -1,7 +1,8 @@
 """`cos setup`: orchestrator config, then Memory init, then (interactive) each function's LLM and projects.
 
-Each stage is idempotent: an existing COS config is kept (never replaced; --force is not offered here) and
-Memory init keeps its config, key and DB. On an existing config, --<function>-agent/-model/-effort rewrite
+Each stage is idempotent: an existing COS config is kept (never replaced; --force is not offered here), the
+shared rules (~/.cos/AGENTS.md, skills) are placed only where missing, Memory init keeps its config, key and DB,
+and every registered project is allowed once in Memory's [[projects]]. On an existing config, --<function>-agent/-model/-effort rewrite
 only that [functions.<name>] table (the fix lines of `cos status`). The questions follow `cos status`:
 each function's LLM, then project registration. A failed stage stops the run and names itself, so running
 `cos setup` again continues from there. PATH placement is not done (location undecided, design §12).
@@ -15,6 +16,7 @@ import sys
 
 from cos_command import functions as function_choice
 from cos_orchestrator import config as agent_config
+from cos_orchestrator import projects
 
 
 def _stage_failed(name: str, code: int) -> int:
@@ -35,6 +37,9 @@ def main(argv: list[str] | None = None, *, prog: str = "cos setup") -> int:
         for key in ("agent", "model", "effort"):
             parser.add_argument(f"--{flag}-{key}", dest=f"{name}_{key}", help=f"{key} for the {name} function")
     parser.add_argument("--config", type=Path, help="config path (default: $COS_HOME/config.toml)")
+    parser.add_argument("--register", action="store_true",
+                        help="register the current folder as a project (COS and Memory) without asking")
+    parser.add_argument("--slug", help="project slug for --register (default: the folder name)")
     parser.add_argument("--yes", action="store_true", help="do not ask; use flags and defaults")
     args = parser.parse_args(argv)
 
@@ -74,12 +79,27 @@ def main(argv: list[str] | None = None, *, prog: str = "cos setup") -> int:
         if code:
             return _stage_failed("config", code)
 
+    home = agent_config.cos_home()
+    try:
+        placed = projects.place_rules(home)
+    except OSError as exc:
+        print(f"setup: could not place the shared rules in {home}: {exc}", file=sys.stderr)
+        return _stage_failed("rules", 1)
+    if placed:
+        print(f"setup: placed {', '.join(placed)} in {home}")
+
     from cos_memory import cli as memory
     code = memory.main(["init"])
     if code:
         return _stage_failed("memory-init", code)
+    if args.register:
+        code = register_here(home, Path.cwd(), args.slug)
+        if code:
+            return code
+    for project in projects.registered(home):
+        print(f"setup: {project.slug}: {projects.sync_memory(project)}")
     if interactive:
-        code = ask_functions(path, input) or ask_project(agent_config.cos_home(), Path.cwd(), input)
+        code = ask_functions(path, input) or (0 if args.register else ask_project(home, Path.cwd(), input))
         if code:
             return code
     print("setup: done（確認は cos status）")
@@ -115,9 +135,26 @@ def ask_functions(path: Path, ask) -> int:
     return 0
 
 
+def register_here(home: Path, cwd: Path, slug: str | None) -> int:
+    """`--register`: the current folder's root, unless it already belongs to a project or the COS home."""
+    kind, project = projects.find_for_path(home, cwd)
+    if kind == "project":
+        print(f"setup: {cwd} is already registered as {project.slug}")
+        return 0
+    if kind == "global":
+        print(f"setup: {cwd} is inside {home}; run --register in the project folder", file=sys.stderr)
+        return _stage_failed("project", 2)
+    try:
+        project = projects.register(home, projects.registration_root(cwd), slug, note="cos setup で登録")
+    except (OSError, ValueError) as exc:
+        print(f"setup: {exc}", file=sys.stderr)
+        return _stage_failed("project", 2)
+    print(f"setup: registered {project.registration}")
+    return 0
+
+
 def ask_project(home: Path, cwd: Path, ask) -> int:
     """Then projects: list them and offer to register the current folder when it is not registered."""
-    from cos_orchestrator import projects
     print("\n2. プロジェクト登録")
     for project in projects.registered(home):
         print(f"  {project.slug}  {project.root}")
@@ -136,4 +173,5 @@ def ask_project(home: Path, cwd: Path, ask) -> int:
         print(f"setup: {exc}", file=sys.stderr)
         return _stage_failed("project", 2)
     print(f"setup: registered {project.registration}")
+    print(f"setup: {project.slug}: {projects.sync_memory(project)}")
     return 0
