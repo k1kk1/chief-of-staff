@@ -7,7 +7,7 @@
 | 入力 | 行先 | 条件 |
 |---|---|---|
 | `cos` / `cos start` | orchestrator start | start host resolverを適用 |
-| `cos restart` | 同期→未照合一覧作成→start |同期方式は計測結果で確定 |
+| `cos restart` | 同期→未照合一覧作成→start | 同期必須。失敗時は起動しない |
 | `cos launch [-- args]` | Memory start | `--`以後の引数はcodexへ保持 |
 | `cos delegate/collect/verify` | orchestrator既存main | 引数列を保持 |
 | `cos ct ...` / `knowledge ...` / `learn` / `log ...` / `status` / 管理verb | Memory CLI | 対応する既存subparser契約に従う |
@@ -41,7 +41,7 @@ orcaの現行`start.py`は `orca agent launch`とタブrenameを直接実行す�
 ## 6. 起動・再作成フロー
 1. Parse後、verbと用途を決定。設定エラーは副作用前に停止。
 2. stateから直近起動を1行表示（記録なしなら省略）。
-3. start時は会話木同期方針に従い、同期後indexと未照合委任一覧をpromptへ追加。restartでは同期を必須とする。
+3. 通常 start は同期せず、既存indexと未照合委任一覧をpromptへ追加する。restart は同期を必須とし、同期失敗時は起動しない。2026-11-28の実測は本番 `ct build` 3件・計11秒と dry-run の未要約202件。これは全件同期の代表値ではなく、全件同期時間・トークン消費は未検証のため、通常 start での同期は採用しない。
 4. adapter.startを一度呼び、receiptを保存。起動成否不明時はreceipt/hostを調査するよう案内し、二重起動しない。
 5. delegateは既存Task Workspace生成・launch経路へhost interfaceを挿入。host結果の返却後もcollectとverifyが済むまで完了扱いしない。
 
@@ -91,7 +91,7 @@ orcaの現行`start.py`は `orca agent launch`とタブrenameを直接実行す�
 - ASSUMPTION: `cos_memory.cli.main(argv)`にargvを渡せる。異なる場合dispatcher adapterを既存契約に合わせて変更し、旧入口を維持する。
 
 未決定。事実として扱うな。
-- ct sync実測と毎回同期採否。採否が決まるまで通常startの同期挿入は保留。
+- 2026-11-28時点の限定実測：実FM ct build 3件・計11秒、dry-run 未要約202件。全件同期時間・トークン消費は未検証で、この実測を全件同期の代表値とみなさない。追加の本番同期を行わず、通常 start は同期しない。restart の同期必須・失敗時起動抑止は維持する。
 - `cos setup` PATH配置先、DB initの条件と複合操作の再開契約。
 - herdr API/CLI、pi/hermes one-shot構文、SSH Claude引数、Orca worktree実体一致。
 - stateファイル形式、複数同時run排他、保持期間。

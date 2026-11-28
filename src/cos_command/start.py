@@ -1,9 +1,10 @@
 """`cos start` / `cos restart`: show the previous launch, add unreconciled delegations, start once.
 
 restart synchronizes the conversation tree first and does not launch when that fails. Plain start does not
-synchronize (SYNC_ON_START): ct sync ingests logs and may call the model, and its duration has not been
-measured on a production tree (design §12), so the launch record keeps each sync's duration and exit code
-for that decision. An unknown launch outcome is reported and never retried.
+synchronize (SYNC_ON_START): the available production measurements cover only three ct builds (11 seconds)
+and a dry-run with 202 unsummarized items, not a full sync; full-tree duration and token use remain unverified.
+The launch record keeps each restart sync's duration and exit code. An unknown launch outcome is reported and
+never retried.
 """
 from __future__ import annotations
 
