@@ -1,6 +1,6 @@
 # AIDD-102：共通agent設定の誤りを一貫して検出する
 
-- Status：IN_REVIEW
+- Status：DONE
 - Type：bugfix / 重さ：normal
 - Manager：Pi / Implementer：aidd_dev_mid / Reviewer：aidd_reviewer
 - 依存：AIDD-092
@@ -19,15 +19,15 @@
 - [x] 再現・原因特定
 - [x] 修正
 - [x] 回帰テスト
-- [ ] レビュー
-- [ ] バージョン更新
-- [ ] 統合確認
-- [ ] 届ける
-- [ ] 動作確認
+- [x] レビュー
+- [x] バージョン更新
+- [x] 統合確認
+- [x] 届ける
+- [x] 動作確認
 
 ## 作業・検証の結果
 
-未知共通agentを設定エラーとし、既知でMemory非対応のagentは従来どおりスキップ。対象13件成功（担当報告）。
+未知共通agentを設定エラーとし、既知でMemory非対応のagentは従来どおりスキップ。対象13件成功（担当報告）。依存チェック修正後、独立再レビュー重大指摘0件、全990件成功。
 
 ## 延期した確認
 
@@ -46,6 +46,7 @@
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 対象13件成功 |
 | 2026-11-28 | IN_REVIEW → IN_PROGRESS | Manager | 全件で既存依存チェック1件失敗を修正 |
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 対象22件成功 |
+| 2026-11-28 | IN_REVIEW → DONE | Manager | 再レビュー重大指摘0件・全990件成功 |
 
 ## 完了判定
 
