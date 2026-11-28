@@ -417,6 +417,23 @@ pre.mini { background: var(--rail); color: #edf3f7; padding: 10px 12px; border-r
   .rules li, .route-q > div, .score > div { grid-template-columns: 1fr; gap: 2px; }
   .score b { text-align: left; }
 }
+.ktree { margin: 10px 0 0; padding: 14px 16px; background: var(--ground); border-radius: 6px; font-size: 13px; }
+.ktree ul { list-style: none; margin: 0; padding-left: 22px; }
+.ktree > ul { padding-left: 0; }
+.ktree li { position: relative; margin: 0; padding: 4px 0 4px 18px; }
+.ktree ul ul li::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; border-left: 2px solid var(--line); }
+.ktree ul ul li:last-child::before { bottom: auto; height: 17px; }
+.ktree ul ul li::after { content: ""; position: absolute; left: 0; top: 17px; width: 14px; border-top: 2px solid var(--line); }
+.ktree .node { display: inline-grid; gap: 2px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 5px; background: var(--paper); max-width: 100%; }
+.ktree .node b { font-size: 12px; color: var(--muted); font-weight: 600; }
+.ktree .node.k { border-color: var(--accent); border-left-width: 4px; }
+.ktree .node.k b { color: var(--accent); }
+.ktree .node.d { border-color: var(--blue); border-left-width: 4px; }
+.ktree .node.d b { color: var(--blue); }
+.ktree .node.e { border-style: dashed; }
+.ktree .node.x { opacity: .6; border-style: dashed; }
+.ktree code { font-size: 12px; }
+.ktree .meta { color: var(--muted); font-size: 12px; }
 
   </style>
 </head>
@@ -582,6 +599,17 @@ pre.mini { background: var(--rail); color: #edf3f7; padding: 10px 12px; border-r
         <div class="fork-mini"><span>learn_none：残す知識なし</span><span>propose_memory：知識の候補</span></div></li>
       <li><b>検証して自動公開</b><p>300文字まで・秘匿化の対象なし・公開中と同じ文でない ことを確認して公開</p></li>
     </ol>
+    <h3 class="sub">例：1つの区間から知識ができるまで</h3>
+    <div class="ktree" role="img" aria-label="区間から知識が公開されるまでの木">
+      <ul><li><span class="node d"><b>区間 点数10 → 候補</b>12文字以上の発話 8 ＋ 致命的エラー 2</span>
+        <ul><li><span class="node"><b>モデルの判定</b>propose_memory（知識の候補）</span>
+          <ul>
+            <li><span class="node"><b>検証</b>300文字以内・秘匿化の対象なし・公開中と別の文</span>
+              <ul><li><span class="node k"><b>公開</b>会話木では512バイト以下の短い発言も要約せず原文のまま1行として残す（ユーザー決定）</span></li></ul></li>
+          </ul></li>
+          <li><span class="node x"><b>ほかの区間の判定例</b>learn_none（残す知識なし）</span></li>
+        </ul></li></ul>
+    </div>
     <p class="detail-note">毎朝7時に最大30件 1日の上限は200,000トークン 同じ内容の区間はモデルを呼ばない</p>
   </dialog>
 
@@ -602,6 +630,15 @@ pre.mini { background: var(--rail); color: #edf3f7; padding: 10px 12px; border-r
         <li><b>開発者向け指示に追加</b><p><code>developer_instructions</code></p></li>
       </ol></div>
     </div>
+    <p class="mini-label">配布される知識の構成（2026-11-28 時点）</p>
+    <div class="ktree" role="img" aria-label="プロジェクトごとの公開中の知識の内訳">
+      <ul><li><span class="node d"><b>プロジェクト</b>chief-of-staff</span>
+        <ul>
+          <li><span class="node k"><b>公開中 62件</b>新しいセッションへ配布</span>
+            <ul><li><span class="node"><b>自動（learn）</b>51件</span></li><li><span class="node"><b>手動で追加</b>11件</span></li></ul></li>
+          <li><span class="node x"><b>取り消し済み 0件</b>配布しない</span></li>
+        </ul></li></ul>
+    </div>
     <p class="mini-label">渡される内容の例（このセッションの開始時）</p>
     <pre class="mini">以下は project「chief-of-staff」で公開中の知識（過去の作業から学習したもの）
 利用者の現在の指示とリポジトリの規則を常に優先する
@@ -612,13 +649,22 @@ pre.mini { background: var(--rail); color: #edf3f7; padding: 10px 12px; border-r
   <dialog class="detail" id="detail.origin" aria-labelledby="detail.origin-title">
     <div class="detail-head"><span class="kind-tag">中核 / 安全性</span><h2 id="detail.origin-title">出所の確認と取り消し</h2><button type="button" class="close" aria-label="閉じる">×</button></div>
     <p class="detail-lead"><b>どの知識も元の発言までたどれる</b>取り消しても記録は消さない</p>
-    <h3 class="sub">出所をたどる</h3>
-    <ol class="chain" aria-label="知識から元のログまでの参照">
-      <li><b>知識</b><span>文・版・作った実行役</span></li>
-      <li><b>区間（digest）</b><span>依頼・発話・最終報告</span></li>
-      <li><b>イベント</b><span>ログ・世代・バイト位置</span></li>
-      <li><b>元のログの行</b><span>秘匿化して表示</span></li>
-    </ol>
+    <h3 class="sub">例：実際の知識1件の出所</h3>
+    <div class="ktree" role="img" aria-label="知識から区間・イベント・元のログまでの木">
+      <ul><li><span class="node k"><b>知識（自動 Pi openai/gpt-6-luna 2026-11-26 07:00）</b>会話木では512バイト以下の短い発言も要約せず原文のまま1行として残す（ユーザー決定）</span>
+        <ul><li><span class="node d"><b>区間 digest:bfbdd41f… 点数10（12文字以上の発話 8 ＋ 致命的エラー 2）</b>依頼「Aでよい アルゴリズムの仕組み的にBにする余地はありますか？」</span>
+          <ul>
+            <li><span class="node"><b>最終報告</b>会話木の基本設計を書き AIDD-061 を完了 B を後から足せる余地も入れた</span></li>
+            <li><span class="node e"><b>根拠のイベント 20件</b>あなたの発話・ツール実行と結果・最終報告</span>
+              <ul>
+                <li><span class="node e"><b>あなたの発話 バイト位置</b><code>2,315,533–2,316,261</code></span></li>
+                <li><span class="node e"><b>ツール実行と結果</b>…</span></li>
+                <li><span class="node e"><b>最終報告 バイト位置</b><code>2,747,603–2,750,940</code></span></li>
+                <li><span class="node"><b>元のログ（20件とも同じ Claude Code のログ）</b><code>~/.claude/projects/-Users-kikki-src-chief-of-staff/76fc220a….jsonl</code></span></li>
+              </ul></li>
+          </ul></li></ul></li></ul>
+    </div>
+    <p class="note" style="margin-top:6px">ダッシュボードの知識DBの欄で 同じつながりを元の会話と並べて確認可能</p>
     <h3 class="sub">取り消すと</h3>
     <ol class="algo compact">
       <li><b>取り消しを記録</b><p>理由と時刻つき 知識の版は残す</p></li>
