@@ -39,3 +39,5 @@
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 実装返却・対象52件成功 |
 | 2026-11-28 | IN_REVIEW → IN_PROGRESS | Manager | 同一 transcript 重複取込の重大指摘を修正 |
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 重複修正・対象18件成功 |
+| 2026-11-28 | IN_REVIEW → IN_PROGRESS | Manager | 既定 ct sync の自動振分け抑止を修正 |
+| 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | sync 修正・対象21件成功 |

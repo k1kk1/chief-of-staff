@@ -401,21 +401,22 @@ def cmd_ct_view(args: argparse.Namespace) -> int:
 def cmd_ct_sync(args: argparse.Namespace) -> int:
     """取込・木の生成・view・index を順に更新する。"""
     print("ct sync: ingest")
-    code = cmd_ct_ingest(argparse.Namespace(full=False, conversation=getattr(args, "conversation", "main")))
+    conversation = getattr(args, "conversation", None)
+    code = cmd_ct_ingest(argparse.Namespace(full=False, conversation=conversation))
     if code != EXIT_OK:
         return code
     print("ct sync: build")
     build_code = cmd_ct_build(argparse.Namespace(
-        dry_run=False, retry_failed=False, limit=args.limit, provider=None, model=None, effort=None, conversation=getattr(args, "conversation", "main")))
+        dry_run=False, retry_failed=False, limit=args.limit, provider=None, model=None, effort=None, conversation=conversation or "main"))
     # 予算超過時も取り込み済みデータの view と index は更新する。
     if build_code not in (EXIT_OK, EXIT_BUDGET):
         return build_code
     print("ct sync: view")
-    view_code = cmd_ct_view(argparse.Namespace(refresh=True, summary=True, conversation=getattr(args, "conversation", "main")))
+    view_code = cmd_ct_view(argparse.Namespace(refresh=True, summary=True, conversation=conversation or "main"))
     if view_code != EXIT_OK:
         return view_code
     print("ct sync: index")
-    index_code = cmd_ct_index(argparse.Namespace(write=True, conversation=getattr(args, "conversation", "main")))
+    index_code = cmd_ct_index(argparse.Namespace(write=True, conversation=conversation or "main"))
     if index_code != EXIT_OK:
         return index_code
     return build_code
@@ -1302,7 +1303,7 @@ def build_parser() -> argparse.ArgumentParser:
     cp.set_defaults(func=cmd_ct_ask)
     cp = csub.add_parser("sync", help="取込・木・view・index を順に更新する")
     cp.add_argument('--limit', type=_positive_int, default=5)
-    cp.add_argument('--conversation', default='main')
+    cp.add_argument('--conversation')
     cp.set_defaults(func=cmd_ct_sync)
     cp = csub.add_parser("ingest", help="管理役の入力 DB を読み取り専用で取り込む（本文は表示しない モデルは呼ばない）")
     cp.add_argument("--full", action="store_true", help="位置の最適化を使わず全件を読み直す（重複はしない）")

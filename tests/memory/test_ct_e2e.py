@@ -67,6 +67,50 @@ class ConversationSyncE2E(CtCase):
         expanded = self.ok("ct", "expand", "--id", "0", "--size", "1")
         self.assertIn(source_text, expanded)
 
+    def test_sync_defaults_to_title_routing_but_builds_main_and_honors_explicit_target(self):
+        from cos_memory.conversation import claude_sessions
+        log = self.root / "registered-manager.jsonl"
+        session = "sync-manager-session"
+
+        def row(uid, text, second):
+            return json.dumps({"type": "user", "uuid": uid, "sessionId": session,
+                               "timestamp": f"2026-01-01T00:00:0{second}Z", "isSidechain": False,
+                               "origin": {"kind": "human"},
+                               "message": {"content": [{"type": "text", "text": text}]}}) + "\n"
+
+        log.write_text(row("u1", "auto global", 0), encoding="utf-8")
+        self.init()
+        claude_sessions.register(self.home, {"session_id": session, "transcript_path": str(log)}, "orca_session_id:sync")
+        build_args, view_args, index_args = [], [], []
+        with mock.patch.object(claude_sessions, "_title", return_value="COS Orchestrator | 全体"), \
+             mock.patch("cos_memory.cli.cmd_ct_build", side_effect=lambda args: build_args.append(args) or 0), \
+             mock.patch("cos_memory.cli.cmd_ct_view", side_effect=lambda args: view_args.append(args) or 0), \
+             mock.patch("cos_memory.cli.cmd_ct_index", side_effect=lambda args: index_args.append(args) or 0):
+            self.ok("ct", "sync")
+            self.assertEqual(build_args[-1].conversation, "main")
+            self.assertEqual(view_args[-1].conversation, "main")
+            self.assertEqual(index_args[-1].conversation, "main")
+            self.assertEqual(self.scalar("SELECT COUNT(*) FROM ct_items WHERE conv_id='cos-orchestrator:global'"), 1)
+            with log.open("a", encoding="utf-8") as stream:
+                stream.write(row("u2", "explicit main", 1))
+            self.ok("ct", "sync", "--conversation", "main")
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM ct_items WHERE conv_id='main'"), 1)
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM ct_items WHERE conv_id='cos-orchestrator:global'"), 1)
+        parser = __import__("cos_memory.cli", fromlist=["build_parser"]).build_parser()
+        self.assertIsNone(parser.parse_args(["ct", "sync"]).conversation)
+        self.assertEqual(parser.parse_args(["ct", "sync", "--conversation", "main"]).conversation, "main")
+        from argparse import Namespace
+        from cos_memory import cli
+        ingest_args, compat_build, compat_view, compat_index = [], [], [], []
+        with mock.patch.object(cli, "cmd_ct_ingest", side_effect=lambda args: ingest_args.append(args) or 0), \
+             mock.patch.object(cli, "cmd_ct_build", side_effect=lambda args: compat_build.append(args) or 0), \
+             mock.patch.object(cli, "cmd_ct_view", side_effect=lambda args: compat_view.append(args) or 0), \
+             mock.patch.object(cli, "cmd_ct_index", side_effect=lambda args: compat_index.append(args) or 0):
+            self.assertEqual(cli.cmd_ct_sync(Namespace(limit=5)), 0)
+        self.assertIsNone(ingest_args[0].conversation)
+        self.assertEqual((compat_build[0].conversation, compat_view[0].conversation, compat_index[0].conversation),
+                         ("main", "main", "main"))
+
     def test_sync_stops_on_ingest_error_without_running_later_stages(self):
         add_msg(self.h, "u1", "user", "短い発言", ts=1)
         self.ready_ct()
