@@ -76,9 +76,12 @@ def generate(
                     raise ValueError("invalid safe_digest JSON") from exc
                 safe_refs = safe.get("evidence_refs") if isinstance(safe, dict) else None
                 if (not isinstance(safe_refs, list) or not safe_refs
-                        or any(not isinstance(ref, str) or not ref for ref in safe_refs)
-                        or len(set(safe_refs)) != len(safe_refs)):
+                        or any(not isinstance(ref, str) or not ref for ref in safe_refs)):
                     raise ValueError("invalid safe_digest evidence_refs")
+                # A digest can reference the same event more than once. Evidence
+                # references are set-like in projections, so preserve first-seen order
+                # while removing duplicates rather than blocking all distribution.
+                safe_refs = list(dict.fromkeys(safe_refs))
                 refs.append({"knowledge_version": version, "digest_id": source["digest_id"], "evidence_refs": safe_refs})
             if not refs:
                 raise ValueError("published knowledge has no verified provenance")

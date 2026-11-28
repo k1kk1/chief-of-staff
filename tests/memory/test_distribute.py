@@ -91,6 +91,19 @@ class DistributeTest(unittest.TestCase):
         c.execute("UPDATE memory_entries SET status='revoked' WHERE memory_id='m' AND status='published'")
         self.assertNotIn("corrected fact", self.generate(c, "p")["CONTEXT.md"].decode())
 
+    def test_projection_deduplicates_repeated_safe_evidence_refs_in_stable_order(self):
+        self.conn.execute("INSERT INTO sessions(session_id,agent_kind,native_session_id,project_id,first_seen_at,last_seen_at) VALUES('session-a','codex','native-a','p','now','now')")
+        self.conn.execute(
+            "INSERT INTO digests VALUES(?,?,?,?,?,?,?,?,?,?)",
+            ("digest-a", "session-a", "p", "event-1", "event-2", 1, "[]",
+             json.dumps({"evidence_refs": ["ref-a", "ref-a", "ref-b", "ref-a"]}), "v1", "now"),
+        )
+        self.conn.execute("INSERT INTO memory_entries VALUES('memory-a',1,'p','synthetic','published','now')")
+        self.conn.execute("INSERT INTO provenance VALUES('memory-a',1,'digest-a','candidate')")
+        files = self.generate(self.conn, "p", include_evidence=True)
+        evidence = json.loads(files["evidence.json"])
+        self.assertEqual(evidence["memory-a"][0]["evidence_refs"], ["ref-a", "ref-b"])
+
     def test_context_limit_is_16000_inclusive_and_supports_long_memory_sets(self):
         for index in range(69):
             self.conn.execute("INSERT INTO memory_entries VALUES(?,?,?,'x' || ?, 'published',?)",

@@ -57,6 +57,13 @@ class ProjectProjectionTest(unittest.TestCase):
         publish(self.conn, "project-a", self.root)
         self.assertNotIn("Synthetic A", current.joinpath("CONTEXT.md").read_text())
 
+    def test_projection_recovery_accepts_duplicate_provenance_refs(self):
+        self.conn.execute("UPDATE digests SET safe_digest=? WHERE digest_id='digest-a'",
+                          ('{"evidence_refs":["safe#1","safe#1","safe#2"]}',))
+        current = publish(self.conn, "project-a", self.root)
+        evidence = json.loads((current / "evidence.json").read_text(encoding="utf-8"))
+        self.assertEqual(evidence["a"][0]["evidence_refs"], ["safe#1", "safe#2"])
+
     def test_rejects_symlink_in_management_root_ancestor(self):
         actual = Path(self.tmp.name).resolve() / "actual"
         actual.mkdir()
