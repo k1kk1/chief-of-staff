@@ -37,7 +37,7 @@ AIDD-054 の混入要約再作成後は学習待ち153件・公開中の知識22
 
 ## IN_REVIEW
 
-- AIDD-084：知識 reject の仕様修正を再レビュー
+- AIDD-084：旧 judge-reject 振分けの最終確認
 
 ## BLOCKED
 

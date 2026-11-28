@@ -32,7 +32,7 @@
 
 | 指摘ID | 重要度 | 根拠・再現 | 対応 | 再レビューの結果 | 同じ原因の修正回数 |
 |---|---|---|---|---|---|
-| R1 | MAJOR | 承認済み `cos knowledge reject` が詳細設計で未決扱い | 旧verbへの振分・互換を確定 | 再レビュー待ち | 1 |
+| R1 | MAJOR | 承認済み `cos knowledge reject` が詳細設計で未決扱い | トップレベル旧verbへの振分・互換を修正 | 最終確認待ち | 2 |
 
 ## 状態の履歴
 
@@ -42,6 +42,8 @@
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 3文書を受領し独立レビューへ |
 | 2026-11-28 | IN_REVIEW → IN_PROGRESS | Manager | R1 仕様不一致を修正 |
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | R1修正と文書同期 |
+| 2026-11-28 | IN_REVIEW → IN_PROGRESS | Manager | 旧verbの実際の位置の不一致を修正 |
+| 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 実CLI helpと3文書を同期 |
 
 ## 完了判定
 

@@ -7,7 +7,7 @@
 | 処理 | 決定的（コード） / 判断（LLM） | 理由 |
 |---|---|---|
 | CLI解析・コマンド振分け・host選択 | 決定的 | 再現可能な契約とエラーを保証 |
-| `knowledge reject` alias解決 | 決定的 | 既存judge-reject処理の互換を保つ |
+| top-level `judge-reject` alias解決 | 決定的 | 既存Memory CLI契約の互換を保つ |
 | agent CLI引数構築・host操作 | 決定的 | 副作用の境界をMockできる |
 | 委任内容・作業判断 | 判断（agent） | Orchestratorの役割を維持 |
 
@@ -39,7 +39,7 @@
 ## 6. Tool & Interface Design
 | ツール | 入力 | 出力 | 副作用 | 冪等性 | エラー |
 |---|---|---|---|---|---|
-| dispatcher | argv | mainの終了値 | 対象commandの副作用 | 振分け自体は有 | 未知verbはusage/非0。`knowledge reject` は `judge-reject` に引数列を保って正規化 |
+| dispatcher | argv | mainの終了値 | 対象commandの副作用 | 振分け自体は有 | 未知verbはusage/非0。`cos knowledge reject <ID>` はMemoryのトップレベル `judge-reject <ID>` へIDを渡し、終了値をそのまま返す |
 | config resolve | CLI/project/config | host/agent options | なし | 有 | invalid/missingは停止 |
 | adapter.start | host・agent・prompt | launch receipt/session ID | 子プロセス/外部セッション | 無し。二重起動許容 | hostエラーを返す |
 | adapter.read | host・session |返却内容 | 読み取り | 有 | unavailable/unknown |
@@ -63,7 +63,7 @@
 | state記録失敗 | 安全に記録できるまで成功扱い禁止 | launch receipt | 状態復旧が必要 |
 
 ## 9. Evaluation Design
-- 評価ケース：各verbのrouting、`knowledge reject`/`knowledge judge-reject`の引数・終了値同値性、host全種類、禁止組合せ、host失敗、前回記録なし/あり、unverified一覧、旧入口。
+- 評価ケース：各verbのrouting、`cos knowledge reject <ID>` と `python3 -m cos_memory judge-reject <ID>` のID転送・終了値同値性、host全種類、禁止組合せ、host失敗、前回記録なし/あり、unverified一覧、旧入口。
 - 指標：起動件数、失敗件数、ct sync所要時間、モデル呼出有無。費用はサブスクリプション内のみ。
 - 失敗分類：parse/config、host launch/read/name、state persistence、legacy routing。
 - 回帰手順：単体のadapter/dispatcher Mock、次に一時COS_HOMEで自動E2E。実機CLIは承認・確認後のみ。
