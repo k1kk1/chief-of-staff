@@ -285,18 +285,45 @@ td pre { margin-top: 8px; }
 }
 /* === embedded shared CSS: end === */
 /* === usage guide styles === */
-.say > div { display: grid; grid-template-columns: minmax(180px, .8fr) 1.6fr; gap: 18px; padding: 12px 14px; border-bottom: 1px solid var(--line); align-items: start; }
-.say q { quotes: "「" "」"; font-weight: 700; }
-.say p { font-size: 14px; color: var(--muted); }
-.report { border-top: 2px solid var(--ink); }
-.report > div { display: grid; grid-template-columns: 180px 1fr; gap: 18px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
-.report b { font-size: 15px; }
-.report p { font-size: 14px; color: var(--muted); }
-.report .key { background: var(--accent-soft); }
-.report .key p { color: var(--ink); }
-@media (prefers-color-scheme: dark) { .fork-roles li { background: var(--paper); } }
+.chat { max-width: 760px; background: var(--ground); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.chat-bar { display: flex; align-items: center; gap: 8px; padding: 9px 14px; background: var(--rail); color: #e6edf3; font: 12px/1.6 ui-monospace, monospace; }
+.chat-bar i { width: 9px; height: 9px; border-radius: 50%; background: #efc2a5; display: inline-block; }
+.chat-bar span { margin-left: 4px; }
+.chat-body { display: grid; gap: 12px; padding: 16px; }
+.msg { display: grid; gap: 4px; max-width: 86%; }
+.msg .who { font-size: 12px; color: var(--muted); }
+.msg .bubble { padding: 10px 14px; border-radius: 12px; font-size: 15px; line-height: 1.7; }
+.msg.owner { justify-self: end; text-align: right; }
+.msg.owner .bubble { background: var(--blue); color: #fff; border-bottom-right-radius: 3px; text-align: left; }
+.msg.cos .bubble { background: var(--paper); border: 1px solid var(--line); border-bottom-left-radius: 3px; }
+.msg.cos .bubble p + p { margin-top: 6px; }
+.behind { justify-self: center; font-size: 12px; color: var(--muted); border: 1px dashed var(--line); border-radius: 999px; padding: 3px 12px; background: var(--paper); text-align: center; }
+.rep { display: grid; gap: 8px; }
+.rep h4 { margin: 0; font-size: 13px; color: var(--muted); }
+.rep .ask { background: var(--accent-soft); border-left: 3px solid var(--accent); padding: 8px 10px; margin: 0 -4px; }
+.rep .ask h4 { color: var(--accent); }
+.rep ul { margin: 0; padding-left: 1.2em; font-size: 14px; }
+.annot { display: grid; grid-template-columns: minmax(0, 760px) minmax(160px, 1fr); gap: 22px; align-items: center; }
+.callout { border-left: 3px solid var(--accent); padding: 4px 0 4px 14px; font-size: 14px; }
+.callout strong { display: block; font-size: 15px; margin-bottom: 4px; }
+.callout + .callout { margin-top: 16px; }
+.pairs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.pairs .chat { max-width: none; }
+.pairs .chat-body { padding: 12px; gap: 8px; }
+.pairs .msg { max-width: 92%; }
+.pairs .msg .bubble { font-size: 14px; padding: 8px 12px; }
+.linkcard { display: block; margin-top: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--ground); font-size: 13px; text-decoration: none; color: var(--ink); }
+.linkcard b { display: block; color: var(--blue); }
+.choice { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.choice span { border: 1px solid var(--blue); color: var(--blue); border-radius: 999px; padding: 1px 10px; font-size: 13px; }
+@media (prefers-color-scheme: dark) {
+  .msg.owner .bubble { background: #2f5f8a; }
+  .fork-roles li { background: var(--paper); }
+}
 @media (max-width: 900px) {
-  .say > div, .report > div { grid-template-columns: 1fr; gap: 4px; }
+  .annot { grid-template-columns: 1fr; }
+  .pairs { grid-template-columns: 1fr; }
+  .msg { max-width: 94%; }
 }
 
   </style>
@@ -309,74 +336,114 @@ td pre { margin-top: 8px; }
     <span class="mobile-nav-hint" aria-hidden="true">目次を横へ →</span>
     <p class="sidebar-title">使い方ガイド</p>
     <nav aria-label="ページ内目次 / 狭い画面では横スクロール可能">
-      <a href="#architecture.overview"><span>01</span>全体像</a>
-      <a href="#feature.phrases"><span>02</span>頼み方</a>
-      <a href="#feature.report"><span>03</span>報告の読み方</a>
-      <a href="#feature.check"><span>04</span>結果を見る</a>
-      <a href="#concept.approval"><span>05</span>承認すること</a>
+      <a href="#flow.example"><span>01</span>1回のやり取り</a>
+      <a href="#feature.report"><span>02</span>報告の読み方</a>
+      <a href="#feature.phrases"><span>03</span>頼み方</a>
+      <a href="#concept.approval"><span>04</span>承認</a>
     </nav>
     <div class="sidebar-footer"><a href="#concept.purpose">冒頭へ戻る</a></div>
   </aside>
   <main class="page" id="main">
     <header class="masthead" id="concept.purpose">
       <p class="document-id"><b>Chief of Staff</b>使い方ガイド</p>
-      <h1>オーケストレーターに頼んで判断だけ返す</h1>
-      <p class="lead">Orca のタブ「COS Orchestrator | Claude Code」に話しかけるだけで開発と記憶の更新が進む</p>
+      <h1>話しかけて 判断だけ返す</h1>
+      <p class="lead">Orca のタブ「COS Orchestrator | Claude Code」が窓口<br>担当への依頼と結果の確認はオーケストレーターが実施</p>
     </header>
 
-    <section class="section" id="architecture.overview" aria-labelledby="ui.overview-title">
-      <div class="section-heading"><span class="section-number">01</span><h2 id="ui.overview-title">窓口はオーケストレーター1つ</h2></div>
-      <div class="fork" aria-label="オーナーの依頼をオーケストレーターが担当へ振り分けて報告する流れ">
-        <div class="fork-input"><strong>オーナー</strong><p>依頼と判断</p></div>
-        <ul class="fork-roles" aria-label="オーケストレーターが選ぶ担当">
-          <li>Pi Manager：記憶の仕組みの開発</li>
-          <li>作業セッション：そのほかの作業</li>
-        </ul>
-        <div class="fork-output"><strong>報告</strong><p>結果を確認してから返す</p></div>
+    <!-- === flow.example === -->
+    <section class="section" id="flow.example" aria-labelledby="ui.example-title">
+      <div class="section-heading"><span class="section-number">01</span><h2 id="ui.example-title">1回のやり取りはこう進む</h2><p>2026-11-28 の実例を短縮</p></div>
+      <div class="chat" role="img" aria-label="オーナーの依頼から報告までのチャット例">
+        <div class="chat-bar"><i></i><span>COS Orchestrator | Claude Code</span></div>
+        <div class="chat-body">
+          <div class="msg owner"><span class="who">あなた</span><div class="bubble">会話木の要約を1日30件にして</div></div>
+          <div class="msg cos"><span class="who">オーケストレーター</span><div class="bubble">Pi Manager に依頼しました 終わったら確認して報告します</div></div>
+          <div class="behind">裏側：Pi Manager が実装・テスト・レビュー → オーケストレーターが結果を確認</div>
+          <div class="msg cos"><span class="who">オーケストレーター</span><div class="bubble">
+            <div class="rep">
+              <div><h4>届けたもの</h4><p>明朝7時から会話木の要約は1日30件</p></div>
+              <div><h4>やったこと</h4><ul><li>設定に30件が入っていることを確認</li><li>未検証：明朝7時の実行</li></ul></div>
+              <div class="ask"><h4>あなたに求めること</h4><p>なし</p></div>
+              <div><h4>次の一手</h4><p>明朝7時の結果を確認</p></div>
+            </div>
+          </div></div>
+        </div>
       </div>
-      <p class="diagram-caption">担当の選択・起動・結果の確認はオーケストレーターが実施</p>
+      <p class="diagram-caption">あなたが書いたのは最初の1行だけ 担当の選択・実装・確認はすべて裏側</p>
     </section>
 
-    <section class="section" id="feature.phrases" aria-labelledby="ui.phrases-title">
-      <div class="section-heading"><span class="section-number">02</span><h2 id="ui.phrases-title">短い言葉で頼める</h2></div>
-      <div class="say">
-        <div><q>残り作業はどれくらい？</q><p>進行中の作業と次の候補を整理</p></div>
-        <div><q>進めて</q><p>前回の報告の「次の一手」を実行</p></div>
-        <div><q>おまかせで</q><p>おすすめの案で進行</p></div>
-        <div><q>〜を直して / 〜を作って</q><p>担当を選んで依頼し 結果を確認して報告</p></div>
-        <div><q>〜を分析して</q><p>件数・使用量などを集計して報告</p></div>
-      </div>
-    </section>
-
+    <!-- === feature.report === -->
     <section class="section" id="feature.report" aria-labelledby="ui.report-title">
-      <div class="section-heading"><span class="section-number">03</span><h2 id="ui.report-title">報告は「あなたに求めること」だけ読めばよい</h2></div>
-      <div class="report">
-        <div><b>届けたもの</b><p>できあがったものと置き場所</p></div>
-        <div><b>やったこと</b><p>確認した結果と未確認の事項</p></div>
-        <div class="key"><b>あなたに求めること</b><p>判断が必要な場合だけ記載 「なし」なら返答は不要</p></div>
-        <div><b>次の一手</b><p>次に行う予定 「進めて」で実行</p></div>
+      <div class="section-heading"><span class="section-number">02</span><h2 id="ui.report-title">報告は「あなたに求めること」だけ見る</h2></div>
+      <div class="annot">
+        <div class="chat" role="img" aria-label="判断を求める報告のチャット例">
+          <div class="chat-bar"><i></i><span>COS Orchestrator | Claude Code</span></div>
+          <div class="chat-body">
+            <div class="msg cos"><span class="who">オーケストレーター</span><div class="bubble">
+              <div class="rep">
+                <div><h4>届けたもの</h4><p>使い方のページ</p></div>
+                <div><h4>やったこと</h4><ul><li>表示を2つの画面幅で確認</li></ul></div>
+                <div class="ask"><h4>あなたに求めること</h4><p>A と B のどちらで進めるか決めてください</p><div class="choice"><span>A（おすすめ）</span><span>B</span></div></div>
+                <div><h4>次の一手</h4><p>決めた案で進行</p></div>
+              </div>
+            </div></div>
+            <div class="msg owner"><span class="who">あなた</span><div class="bubble">A</div></div>
+          </div>
+        </div>
+        <div>
+          <div class="callout"><strong>「なし」なら返答は不要</strong>次の一手へ進めたいときは「進めて」</div>
+          <div class="callout"><strong>選択肢が並んだら記号だけで返す</strong>「A」「おまかせで」で十分</div>
+          <div class="callout"><strong>未検証は報告に明記</strong>確認できていないことを完了とは書かない</div>
+        </div>
       </div>
     </section>
 
-    <section class="section" id="feature.check" aria-labelledby="ui.check-title">
-      <div class="section-heading"><span class="section-number">04</span><h2 id="ui.check-title">記憶の更新結果はダッシュボードで見る</h2></div>
-      <ul>
-        <li>毎朝7時に会話から知識と会話の索引を自動で更新</li>
-        <li>ダッシュボード：<a href="https://mac-mini.tail5255ae.ts.net/cos-memory/">https://mac-mini.tail5255ae.ts.net/cos-memory/</a>（tailnet 内だけ）</li>
-        <li>最新の内容を見たいときは「ダッシュボードを更新して」と依頼</li>
-      </ul>
+    <!-- === feature.phrases === -->
+    <section class="section" id="feature.phrases" aria-labelledby="ui.phrases-title">
+      <div class="section-heading"><span class="section-number">03</span><h2 id="ui.phrases-title">短い言葉で頼める</h2></div>
+      <div class="pairs">
+        <div class="chat"><div class="chat-body">
+          <div class="msg owner"><div class="bubble">残り作業はどれくらい？</div></div>
+          <div class="msg cos"><div class="bubble">残りは2件 おすすめ順に並べました</div></div>
+        </div></div>
+        <div class="chat"><div class="chat-body">
+          <div class="msg owner"><div class="bubble">進めて</div></div>
+          <div class="msg cos"><div class="bubble">前回の「次の一手」から始めます</div></div>
+        </div></div>
+        <div class="chat"><div class="chat-body">
+          <div class="msg owner"><div class="bubble">〜を分析して</div></div>
+          <div class="msg cos"><div class="bubble">件数と使用量を集計しました</div></div>
+        </div></div>
+        <div class="chat"><div class="chat-body">
+          <div class="msg owner"><div class="bubble">ダッシュボードを更新して</div></div>
+          <div class="msg cos"><div class="bubble">更新しました<a class="linkcard" href="https://mac-mini.tail5255ae.ts.net/cos-memory/"><b>COS Memory ダッシュボード</b>会話・知識・実行結果（tailnet 内だけ）</a></div></div>
+        </div></div>
+      </div>
+      <p class="note" style="margin-top:12px">記憶の仕組みは毎朝7時に自動で更新 結果はダッシュボードで確認</p>
     </section>
 
+    <!-- === concept.approval === -->
     <section class="section" id="concept.approval" aria-labelledby="ui.approval-title">
-      <div class="section-heading"><span class="section-number">05</span><h2 id="ui.approval-title">取り消せない操作だけ承認する</h2></div>
-      <p class="note">次の操作はオーケストレーターが事前に確認</p>
-      <ul>
-        <li>GitHub への push・外部への公開</li>
-        <li>本番の記憶データの変更・削除</li>
-        <li>課金が発生する操作</li>
-      </ul>
+      <div class="section-heading"><span class="section-number">04</span><h2 id="ui.approval-title">取り消せない操作は先に聞かれる</h2></div>
+      <div class="annot">
+        <div class="chat" role="img" aria-label="承認を求めるチャット例">
+          <div class="chat-bar"><i></i><span>COS Orchestrator | Claude Code</span></div>
+          <div class="chat-body">
+            <div class="msg cos"><span class="who">オーケストレーター</span><div class="bubble">作り直す範囲はどこまでですか？<div class="choice"><span>会話木だけ（おすすめ）</span><span>DB 全体</span></div></div></div>
+            <div class="msg owner"><span class="who">あなた</span><div class="bubble">会話木だけ</div></div>
+          </div>
+        </div>
+        <div>
+          <p class="note">事前に確認される操作</p>
+          <ul>
+            <li>GitHub への push・外部への公開</li>
+            <li>本番の記憶データの変更・削除</li>
+            <li>課金が発生する操作</li>
+          </ul>
+        </div>
+      </div>
     </section>
-    <footer class="page-footer"><div class="links"><a href="#concept.purpose">冒頭へ戻る</a></div><p>Chief of Staff 使い方ガイド / 仕組みの詳細は docs/orchestrator/cos-orchestrator-setup.md</p></footer>
+    <footer class="page-footer"><div class="links"><a href="#concept.purpose">冒頭へ戻る</a></div><p>Chief of Staff 使い方ガイド / 会話は 2026-11-26〜28 の実例を短縮 / 仕組みの詳細は docs/orchestrator/cos-orchestrator-setup.md</p></footer>
   </main>
 
   <script>
