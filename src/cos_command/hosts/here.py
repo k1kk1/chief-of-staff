@@ -4,7 +4,7 @@ from __future__ import annotations
 import subprocess
 
 from .. import agents
-from . import KNOWN, HostError, LaunchFailed, LaunchRequest, Receipt
+from . import KNOWN, UNKNOWN, HostError, LaunchFailed, LaunchRequest, Receipt
 
 
 class HereAdapter:
@@ -19,9 +19,10 @@ class HereAdapter:
             result = subprocess.run(command, cwd=request.cwd)
         except OSError as exc:
             raise LaunchFailed(f"could not start {command[0]}: {exc}", 2) from exc
-        if result.returncode:
-            raise LaunchFailed(f"{command[0]} exited {result.returncode}", result.returncode)
-        return Receipt(host=self.name, agent=request.agent, status=KNOWN, kind="terminal")
+        # The interactive process ran: a non-zero exit may follow real work, so it is not a safe retry.
+        status = KNOWN if not result.returncode else UNKNOWN
+        stderr = f"{command[0]} exited {result.returncode}" if result.returncode else ""
+        return Receipt(host=self.name, agent=request.agent, status=status, kind="terminal", stderr=stderr)
 
     def read(self, receipt: Receipt, limit: int = 10) -> str:
         raise HostError("here runs in this terminal; there is no separate output to read")

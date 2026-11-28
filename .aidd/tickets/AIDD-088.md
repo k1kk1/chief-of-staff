@@ -24,7 +24,7 @@
 
 ## 作業・検証の結果
 
-herdr・here・background adapter と agent registry を実装、対象25件成功（担当報告）。herdr の codex 以外の kind と rename は未確認のため拒否。独立レビュー待ち。
+herdr・here・background adapter と agent registry を実装、対象25件成功（担当報告）。herdr の codex 以外の kind と rename は未確認のため拒否。独立レビュー BLOCKER 0・MAJOR 2（起動後の非0終了の扱い、Hermes 対話引数の確認根拠）。非0終了を UNKNOWN に変更し、Hermes 対話引数を `hermes chat --help` で確認。対象25件成功（担当報告）、独立再レビュー待ち。
 
 ## 延期した確認
 
@@ -37,6 +37,8 @@ herdr・here・background adapter と agent registry を実装、対象25件成�
 | 2026-11-28 | BACKLOG → READY | Manager | 設計を受け実装順4として起票 |
 | 2026-11-28 | READY → IN_PROGRESS | Manager | 実装担当へ委任 |
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 実装返却・対象25件成功 |
+| 2026-11-28 | IN_REVIEW → IN_PROGRESS | Manager | 重大指摘2件を修正 |
+| 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 修正返却・対象25件成功 |
 
 ## 完了判定
 

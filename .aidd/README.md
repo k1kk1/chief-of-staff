@@ -39,7 +39,7 @@ AIDD-054 の混入要約再作成後は学習待ち153件・公開中の知識22
 
 ## IN_REVIEW
 
-- AIDD-088：端末・herdr・バックグラウンド起動（独立レビュー待ち）
+- AIDD-088：重大指摘2件に対応、独立再レビュー待ち
 
 ## BLOCKED
 
@@ -47,6 +47,9 @@ AIDD-054 の混入要約再作成後は学習待ち153件・公開中の知識22
 
 ## BACKLOG
 
+- AIDD-088 レビュー MINOR：background 出力先再利用時の古い終了コードを除去する
+- AIDD-088 レビュー MINOR：herdr pane split 後の ID 解析失敗時に残る pane の扱いを確認
+- AIDD-088 レビュー MINOR：herdr agent start 直後の prompt 送信と準備完了待ちを確認
 - AIDD-087 レビュー MINOR：起動結果不明時の警告を成功と区別し、手動再実行を避ける案内にする
 - AIDD-087 レビュー MINOR：旧 rename_tab の terminal 応答で sessionId がない場合の互換性
 - AIDD-087 レビュー MINOR：Orca adapter の read で OSError を HostError に統一

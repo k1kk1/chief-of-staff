@@ -96,10 +96,9 @@ class HereAdapterTest(unittest.TestCase):
             receipt = HereAdapter().start(req("pi", cwd=Path("/w")))
         self.assertEqual(run.call_args.args[0], ["pi", "--model", "m", "--thinking", "high", "--", "do it"])
         self.assertEqual((receipt.status, receipt.kind), (KNOWN, "terminal"))
-        with mock.patch("subprocess.run", return_value=done("", 4)):
-            with self.assertRaises(LaunchFailed) as caught:
-                HereAdapter().start(req())
-        self.assertEqual(caught.exception.returncode, 4)
+        with mock.patch("subprocess.run", return_value=done("", 4)) as run:
+            receipt = HereAdapter().start(req())  # ran, so not a retry-safe failure
+        self.assertEqual((receipt.status, receipt.stderr, run.call_count), (UNKNOWN, "codex exited 4", 1))
 
     def test_unsupported_and_missing_binary_and_read_rename(self):
         with mock.patch("subprocess.run") as run:
