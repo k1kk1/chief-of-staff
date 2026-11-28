@@ -157,6 +157,7 @@ def claim_review_job(
     now: str | None = None,
     lease_seconds: int = 600,
     token_factory: Callable[[], str] = lambda: secrets.token_hex(24),
+    exclude_job_ids: frozenset[int] = frozenset(),
 ) -> ReviewJob | None:
     """期限到来 retry/queued または期限切れ lease を1件だけ原子的に claim する。"""
     now = now or now_iso()
@@ -165,13 +166,15 @@ def claim_review_job(
     lease_until = _plus_seconds(now, lease_seconds)
     token = token_factory()
     with write_transaction(conn):
+        excluded = sorted(exclude_job_ids)
+        exclusion = " AND job_id NOT IN (" + ",".join("?" for _ in excluded) + ")" if excluded else ""
         row = conn.execute(
             """SELECT job_id FROM review_jobs
-               WHERE state='queued'
+               WHERE (state='queued'
                   OR (state='retry_wait' AND (next_attempt_at IS NULL OR next_attempt_at <= ?))
-                  OR (state='leased' AND lease_until <= ?)
-               ORDER BY priority DESC, created_at, job_id LIMIT 1""",
-            (now, now),
+                  OR (state='leased' AND lease_until <= ?))""" + exclusion +
+            " ORDER BY priority DESC, created_at, job_id LIMIT 1",
+            (now, now, *excluded),
         ).fetchone()
         if row is None:
             return None

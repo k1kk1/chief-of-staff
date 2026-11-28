@@ -16,7 +16,7 @@ from math import ceil
 from pathlib import Path
 
 from .config import Config
-from .review.pipeline import process_next_review
+from .review.pipeline import InputTooLarge, process_next_review
 from .review.skill_patch import SkillPatchInputTooLarge
 from .review.provider import Provider, ProviderError, ProviderUsageLimit
 from .review.validate import InvalidReviewResponse, validate_response
@@ -24,10 +24,6 @@ from .store.db import connect, write_transaction
 from .store.review_jobs import (ReviewJob, StaleSkillPatch, prepare_skill_patch_context,
                                 requeue_after_usage_limit, save_skill_patch_candidate)
 from .util import local_day_start_utc, now_iso, sha256_hex
-
-
-class InputTooLarge(ValueError):
-    """digest の入力が review_max_input_tokens を超える（Provider は呼ばない）。"""
 
 
 @dataclass
@@ -125,15 +121,20 @@ def revoked_section(conn, project_id: str, base: str, max_input_tokens: int) -> 
     digest を優先し 上限（max_input_tokens）を超える分は後ろの項目から減らす。
     """
     rows = conn.execute(
-        """SELECT m.statement, a.note FROM approvals a JOIN memory_entries m ON m.memory_id=a.knowledge_id
+        """SELECT m.statement AS text, a.note, a.approval_id FROM approvals a JOIN memory_entries m ON m.memory_id=a.knowledge_id
            WHERE a.action='revoke' AND m.scope=? AND m.status='revoked'
              AND m.version=(SELECT MAX(version) FROM memory_entries WHERE memory_id=m.memory_id)
              AND a.approval_id=(SELECT MAX(approval_id) FROM approvals WHERE knowledge_id=m.memory_id AND action='revoke')
-           ORDER BY a.approval_id DESC LIMIT ?""", (project_id, REVOKED_MAX_ITEMS)).fetchall()
+           UNION ALL
+           SELECT s.name AS text, a.note, a.approval_id FROM approvals a JOIN skills s ON s.skill_id=a.knowledge_id
+           WHERE a.action='revoke' AND s.scope=?
+             AND EXISTS (SELECT 1 FROM skill_versions v WHERE v.skill_id=s.skill_id AND v.status='revoked')
+             AND a.approval_id=(SELECT MAX(approval_id) FROM approvals WHERE knowledge_id=s.skill_id AND action='revoke')
+           ORDER BY approval_id DESC LIMIT ?""", (project_id, project_id, REVOKED_MAX_ITEMS)).fetchall()
     header = "\nrevoked_knowledge: 利用者が誤りとして取り消した知識 同じ内容を再び提案しない\n"
     text = base
     for index, row in enumerate(rows):
-        item = f"- statement: {_flat(row['statement'])}\n  reason: {_flat(row['note'])}\n"
+        item = f"- knowledge: {_flat(row['text'])}\n  reason: {_flat(row['note'])}\n"
         candidate = text + (header if index == 0 else "") + item
         if estimate_tokens(candidate) > max_input_tokens:
             break
@@ -327,6 +328,7 @@ def run_learn(db_path: Path | str, cfg: Config, provider: Provider, redactor, *,
 
     budget = cfg.review.daily_token_budget
     model_calls = provider_errors = 0
+    failed_job_ids: set[int] = set()
     while model_calls < limit and report.processed < limit + EXTRA_DUPLICATE_JOBS:
         with closing(connect(db_path, create=False)) as conn:
             if tokens_used_today(conn, cfg.timezone) >= budget:
@@ -335,7 +337,8 @@ def run_learn(db_path: Path | str, cfg: Config, provider: Provider, redactor, *,
         measured.reset()
         ctx.clear()
         result = process_next_review(db_path, measured, prompt_for, validate, persist,
-                                     nice=cfg.nice, redactor=redactor, origin=measured.origin)
+                                     nice=cfg.nice, redactor=redactor, origin=measured.origin,
+                                     exclude_job_ids=frozenset(failed_job_ids))
         if result.state in ("idle", "pending"):
             report.stopped = "idle"
             break
@@ -370,6 +373,8 @@ def run_learn(db_path: Path | str, cfg: Config, provider: Provider, redactor, *,
         if outcome == "no_learn":
             report.no_learn += 1
         elif outcome == "failed":
+            if result.job_id is not None:
+                failed_job_ids.add(result.job_id)
             report.failed += 1
             kind = measured.error_kind or ("validation" if result.state == "quarantined" else result.state)
             report.failures[kind] = report.failures.get(kind, 0) + 1

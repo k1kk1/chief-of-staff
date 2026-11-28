@@ -21,6 +21,8 @@ prompt = sys.stdin.read()
 open(os.environ["FAKE_PI_LOG"], "a").write(json.dumps(sys.argv[1:]) + "\n")
 open(os.environ["FAKE_PI_LOG"] + ".prompt", "a").write(prompt + "\n=====\n")
 mode = os.environ.get("FAKE_PI_MODE", "ok")
+if mode == "first-two-exit1" and sum(1 for _ in open(os.environ["FAKE_PI_LOG"])) <= 2:
+    mode = "exit1"
 if mode == "exit1":
     sys.stderr.write("SECRET-BODY"); sys.exit(1)
 if mode in ("limit", "noresp"):
@@ -158,6 +160,33 @@ class LearnCommandTest(LearnBase):
                 conn.execute("UPDATE review_jobs SET state='queued', next_attempt_at=NULL, attempt=0")
                 conn.commit()
 
+    def test_failed_jobs_do_not_starve_later_jobs(self):
+        self.stage_candidate(3)
+        self.provider_config()
+        with mock.patch.dict(os.environ, {"FAKE_PI_MODE": "first-two-exit1", "FAKE_PI_UNIQUE": "1"}):
+            code, out, err = self.cli("learn", "--limit", "3")
+        self.assertEqual(code, 0, err)
+        self.assertIn("processed=3", out)
+        self.assertIn("failed=2", out)
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM review_jobs WHERE state='retry_wait'"), 2)
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM review_jobs WHERE state='completed'"), 1)
+        self.assertEqual(len(self.pi_log.read_text().splitlines()), 3)
+
+    def test_revoked_skill_reason_is_included_in_later_learn_input(self):
+        self.stage_candidate(2)
+        self.provider_config()
+        with mock.patch.dict(os.environ, {"FAKE_PI_MODE": "skill"}):
+            self.assertEqual(self.cli("learn", "--limit", "1")[0], 0)
+        skill_id = self.scalar("SELECT skill_id FROM skills")
+        code, _, err = self.cli("knowledge", "revoke", skill_id, "--reason", "Avoid this unsafe procedure")
+        self.assertEqual(code, 0, err)
+        with mock.patch.dict(os.environ, {"FAKE_PI_MODE": "ok"}):
+            code, _, err = self.cli("learn", "--limit", "1")
+        self.assertEqual(code, 0, err)
+        prompt = open(str(self.pi_log) + ".prompt").read()
+        self.assertIn("knowledge: s", prompt)
+        self.assertIn("Avoid this unsafe procedure", prompt)
+
     def test_skill_candidate_is_validated_published_and_versioned(self):
         self.stage_candidate()
         self.provider_config()
@@ -204,6 +233,17 @@ class LearnCommandTest(LearnBase):
         self.assertIn("to=1", rollback_out)
         self.assertEqual(self.scalar("SELECT MAX(version) FROM skill_versions WHERE skill_id='skill-a'"), 3)
         self.assertEqual(self.scalar("SELECT COUNT(*) FROM approvals WHERE knowledge_id='skill-a' AND action='rollback'"), 1)
+
+    def test_oversized_digest_is_quarantined_without_provider_retry(self):
+        self.stage_candidate()
+        self.provider_config(extra="review_max_input_tokens = 1\n")
+        code, out, err = self.cli("learn")
+        self.assertEqual(code, 0, err)
+        self.assertIn("failed=1", out)
+        self.assertFalse(self.pi_log.exists())
+        row = self.q("SELECT state,attempt,error FROM review_jobs")[0]
+        self.assertEqual((row["state"], row["attempt"]), ("quarantined", 0))
+        self.assertEqual(row["error"], "InputTooLarge")
 
     def test_oversized_skill_patch_base_skips_patch_and_still_reviews_digest(self):
         self.stage_candidate()

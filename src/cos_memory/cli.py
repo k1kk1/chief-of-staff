@@ -1319,6 +1319,8 @@ def main(argv: list[str] | None = None) -> int:
     passthrough: list[str] = []
     if "--" in argv:
         index = argv.index("--")
+        if not argv or argv[0] != "start":
+            parser.error("-- 以降の引数は start でのみ指定できます")
         argv, passthrough = argv[:index], argv[index + 1:]
     args = parser.parse_args(argv)
     args.passthrough = passthrough

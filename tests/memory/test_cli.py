@@ -14,6 +14,14 @@ from cos_memory.store import db
 
 
 class InitTest(helpers.CompanionCase):
+    def test_double_dash_passthrough_is_start_only(self):
+        code, _, err = self.cli("learn", "--", "--limit")
+        self.assertEqual(code, 2)
+        self.assertIn("start でのみ", err)
+        with mock.patch.object(cli, "cmd_start", return_value=0) as start:
+            self.assertEqual(cli.main(["start", "codex", "--", "--model", "x"]), 0)
+        self.assertEqual(start.call_args.args[0].passthrough, ["--model", "x"])
+
     def test_init_creates_the_home_layout(self):
         out = self.ok("init")
         self.assertIn("home=created", out)

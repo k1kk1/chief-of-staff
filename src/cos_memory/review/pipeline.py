@@ -27,6 +27,10 @@ from ..store.review_jobs import (
 from ..util import now_iso
 
 T = TypeVar("T")
+
+
+class InputTooLarge(Exception):
+    """The complete input exceeds its configured bound and cannot be retried."""
 _nice_lock = threading.Lock()
 _nice_applied = False
 
@@ -84,6 +88,7 @@ def process_next_review(
     origin: Callable[[], tuple[str | None, str | None, str | None]] | None = None,
     lease_seconds: int = 600,
     heartbeat_seconds: float = 60,
+    exclude_job_ids: frozenset[int] = frozenset(),
 ) -> ReviewResult:
     """job を1件 claim し、DB transaction 外で Provider を呼び fenced 保存する。
 
@@ -95,7 +100,7 @@ def process_next_review(
     if heartbeat_seconds <= 0 or heartbeat_seconds >= lease_seconds:
         raise ValueError("heartbeat_seconds は lease_seconds より短い正数でなければならない")
     with closing(connect(db_path, create=False)) as conn:
-        job = claim_review_job(conn, lease_seconds=lease_seconds)
+        job = claim_review_job(conn, lease_seconds=lease_seconds, exclude_job_ids=exclude_job_ids)
     if job is None:
         return ReviewResult(state="idle")
 
@@ -153,7 +158,7 @@ def process_next_review(
         with closing(connect(db_path, create=False)) as conn:
             state = fail_review_job(conn, job, error_code=type(exc).__name__)
         return ReviewResult(state=state or "lease_lost", raw_text=raw, job_id=job.job_id)
-    except SkillPatchInputTooLarge as exc:
+    except (SkillPatchInputTooLarge, InputTooLarge) as exc:
         with closing(connect(db_path, create=False)) as conn:
             quarantined = quarantine_review_job(conn, job, error_code=type(exc).__name__)
         return ReviewResult(state="quarantined" if quarantined else "lease_lost", job_id=job.job_id)
