@@ -11,10 +11,13 @@ MEMORY_VERBS = frozenset({
     "hint", "status", "judge-reject", "replay",
 })
 ORCHESTRATOR_VERBS = frozenset({"delegate", "collect", "verify"})
-UNIMPLEMENTED = {
-    "launch": "launch extension is scheduled for AIDD-090",
-    "setup": "combined setup is scheduled for AIDD-090",
-}
+
+
+def _split_passthrough(rest: list[str]) -> tuple[list[str], str, list[str]]:
+    if "--" not in rest:
+        return rest, "", []
+    index = rest.index("--")
+    return rest[:index], "--", rest[index + 1:]
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -22,9 +25,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not args:
         args = ["start"]
     verb, rest = args[0], args[1:]
-    if verb in UNIMPLEMENTED:
-        print(f"cos {verb}: not implemented ({UNIMPLEMENTED[verb]})", file=sys.stderr)
-        return 2
+    if verb == "setup":
+        from . import setup
+        return setup.main(rest)
+    if verb == "launch":  # everything after "--" reaches codex untouched
+        from cos_memory import cli as memory
+        before, marker, after = _split_passthrough(rest)
+        return memory.main(["start", "codex", *before, *([marker, *after] if marker else [])])
     if verb in ("start", "restart"):
         from . import start
         return start.main(rest, restart=verb == "restart")

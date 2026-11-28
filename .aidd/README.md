@@ -35,11 +35,11 @@ AIDD-054 の混入要約再作成後は学習待ち153件・公開中の知識22
 ## IN_PROGRESS
 
 - AIDD-078：projection 復旧済み、明朝の skill 公開確認待ち
-- AIDD-090：cos setup・launch を既存入口へ統合（実装中）
 
 ## IN_REVIEW
 
 - AIDD-089：独立レビュー重大指摘0件・全856件成功、通常起動の同期計測未了
+- AIDD-090：cos setup・launch 統合（独立レビュー待ち）
 
 ## BLOCKED
 

@@ -1,0 +1,91 @@
+from __future__ import annotations
+
+import contextlib
+import io
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from cos_command import dispatcher
+
+
+class SetupTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        env = patch.dict(os.environ, {"HOME": str(self.root), "COS_HOME": str(self.root / "cos"),
+                                      "COS_MEMORY_HOME": str(self.root / "mem")})
+        env.start()
+        self.addCleanup(env.stop)
+        # never ask a real Orca which agents exist
+        probe = patch("cos_orchestrator.setup.installed_agents", return_value=[])
+        probe.start()
+        self.addCleanup(probe.stop)
+        self.config = self.root / "cos" / "config.toml"
+        self.db = self.root / "mem" / "companion.sqlite3"
+
+    def run_setup(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = dispatcher.main(["setup", "--yes", *args])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_fresh_setup_creates_both_and_rerun_changes_nothing(self):
+        code, _, _ = self.run_setup()
+        self.assertEqual(code, 0)
+        self.assertTrue(self.config.is_file() and self.db.is_file())
+        before = (self.config.read_bytes(), (self.root / "mem" / "config.toml").read_bytes(),
+                  (self.root / "mem" / "redact.key").read_bytes())
+        code, out, _ = self.run_setup()
+        self.assertEqual(code, 0)
+        self.assertIn("config kept", out)
+        self.assertEqual(before, (self.config.read_bytes(), (self.root / "mem" / "config.toml").read_bytes(),
+                                  (self.root / "mem" / "redact.key").read_bytes()))
+
+    def test_existing_config_is_not_replaced(self):
+        self.config.parent.mkdir(parents=True)
+        self.config.write_text("# mine\n", encoding="utf-8")
+        code, _, _ = self.run_setup("--agent", "claude")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.config.read_text(encoding="utf-8"), "# mine\n")
+        self.assertTrue(self.db.is_file())
+
+    def test_force_is_not_accepted(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            dispatcher.main(["setup", "--force"])
+
+    def test_memory_init_failure_names_stage_and_resumes(self):
+        with patch("cos_memory.cli.main", return_value=2) as init:
+            code, _, err = self.run_setup()
+        init.assert_called_once_with(["init"])
+        self.assertEqual(code, 2)
+        self.assertIn("memory-init", err)
+        self.assertTrue(self.config.is_file())  # finished stage is kept
+        self.assertFalse(self.db.exists())
+        text = self.config.read_bytes()
+        code, out, _ = self.run_setup()  # resume
+        self.assertEqual(code, 0)
+        self.assertIn("config kept", out)
+        self.assertEqual(text, self.config.read_bytes())
+        self.assertTrue(self.db.is_file())
+
+    def test_config_failure_stops_before_memory_init(self):
+        with patch("cos_orchestrator.setup.main", return_value=3), patch("cos_memory.cli.main") as init:
+            code, _, err = self.run_setup()
+        self.assertEqual(code, 3)
+        self.assertIn("'config'", err)
+        init.assert_not_called()
+
+    def test_invalid_legacy_input_exits_nonzero_without_memory_init(self):
+        with patch("cos_memory.cli.main") as init:
+            code, _, err = self.run_setup("--effort", "high")  # effort without model
+        self.assertNotEqual(code, 0)
+        init.assert_not_called()
+        self.assertFalse(self.config.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

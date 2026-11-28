@@ -1,6 +1,6 @@
 # AIDD-090：cos から設定し知識付きで作業を始める
 
-- Status：IN_PROGRESS / Type：feature / 重さ：normal
+- Status：IN_REVIEW / Type：feature / 重さ：normal
 - 依存：AIDD-085・086
 - 仕様：`docs/orchestrator/cos-command-detailed-design.md` §2・8（順6）
 - 所有範囲：`src/cos_command/dispatcher.py`、setup adapter、関連テスト
@@ -14,8 +14,8 @@
 ## 段階
 
 - [x] 計画
-- [ ] 実装
-- [ ] テスト
+- [x] 実装
+- [x] テスト
 - [ ] レビュー
 - [ ] バージョン更新
 - [ ] 統合確認
@@ -24,7 +24,7 @@
 
 ## 作業・検証の結果
 
-未着手。
+setup・launch・Memory alias を接続。対象17件成功（担当報告）。PATH 配置と log verb は未対応。独立レビュー待ち。
 
 ## 延期した確認
 
@@ -36,6 +36,7 @@
 |---|---|---|---|
 | 2026-11-28 | BACKLOG → READY | Manager | 設計を受け実装順6として起票 |
 | 2026-11-28 | READY → IN_PROGRESS | Manager | 実装担当へ委任 |
+| 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 実装返却・対象17件成功 |
 
 ## 完了判定
 

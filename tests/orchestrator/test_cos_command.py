@@ -51,12 +51,21 @@ class DispatcherTests(unittest.TestCase):
             self.assertEqual(legacy.main(["start", "--print"]), 5)
         run.assert_called_once_with(["--print"])
 
-    def test_deferred_verbs_fail_with_followup_ticket(self):
-        for verb, ticket in (("setup", "AIDD-090"), ("launch", "AIDD-090")):
-            stderr = io.StringIO()
-            with self.subTest(verb=verb), contextlib.redirect_stderr(stderr):
-                self.assertNotEqual(dispatcher.main([verb]), 0)
-            self.assertIn(ticket, stderr.getvalue())
+    def test_launch_keeps_arguments_after_double_dash(self):
+        cases = (([], ["start", "codex"]),
+                 (["--print"], ["start", "codex", "--print"]),
+                 (["--project", "p", "--", "-m", "x", "--", "y"],
+                  ["start", "codex", "--project", "p", "--", "-m", "x", "--", "y"]),
+                 (["--"], ["start", "codex", "--"]))
+        for rest, expected in cases:
+            with self.subTest(rest=rest), patch("cos_memory.cli.main", return_value=4) as run:
+                self.assertEqual(dispatcher.main(["launch", *rest]), 4)
+                run.assert_called_once_with(expected)
+
+    def test_setup_routes_to_combined_setup(self):
+        with patch("cos_command.setup.main", return_value=6) as run:
+            self.assertEqual(dispatcher.main(["setup", "--yes"]), 6)
+        run.assert_called_once_with(["--yes"])
 
     def test_unknown_verb_fails(self):
         with contextlib.redirect_stderr(io.StringIO()):
