@@ -41,14 +41,48 @@ def build_prompt(role: str, task: str, kit_root: Path) -> str:
             'changes, commands/results, unverified items, and risks.')
 
 
+def resolve_worktree(selector: str, orca: str = 'orca') -> str:
+    if (not selector or selector != selector.strip()
+            or any(char.isspace() for char in selector)):
+        raise ValueError('--worktree must not contain whitespace')
+    if selector in {'current', 'active', 'new-child', 'new-top-level'}:
+        raise ValueError('--worktree must identify an existing ticket child worktree')
+    result = subprocess.run(
+        [orca, 'worktree', 'show', '--worktree', selector, '--json'],
+        check=False, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise ValueError(f'cannot resolve --worktree selector: {selector}')
+    try:
+        response = json.loads(result.stdout)
+    except (TypeError, json.JSONDecodeError) as exc:
+        raise ValueError('Orca returned invalid worktree JSON') from exc
+    if not isinstance(response, dict) or response.get('ok') is not True:
+        raise ValueError('Orca worktree lookup did not succeed')
+    worktree_data = response.get('result', {}).get('worktree') if isinstance(response.get('result'), dict) else None
+    if not isinstance(worktree_data, dict):
+        raise ValueError('Orca worktree response is missing worktree details')
+    if worktree_data.get('isMainWorktree') is not False:
+        raise ValueError('refusing main or unknown worktree')
+    parent_id = worktree_data.get('parentWorktreeId')
+    if not isinstance(parent_id, str) or not parent_id.strip():
+        raise ValueError('refusing a worktree without a known parent')
+    address = worktree_data.get('address')
+    identity = address.get('worktree') if isinstance(address, dict) else None
+    if (not isinstance(identity, str) or not identity.startswith('identity:wt2:')
+            or identity == 'identity:wt2:' or any(char.isspace() for char in identity)):
+        raise ValueError('Orca worktree response has no valid identity selector')
+    return identity
+
+
 def build_launch(role: str, from_handle: str, spec_file: Path, worktree: str,
                  ticket: str, orca: str = 'orca') -> list[str]:
     if role not in ROLES:
         raise ValueError(f'unknown AIDD role: {role}')
     if not from_handle.strip():
         raise ValueError('--from must be non-empty')
-    if not worktree.strip() or worktree in {'current', 'active', 'new-child', 'new-top-level'}:
-        raise ValueError('--worktree must explicitly identify an existing ticket worktree')
+    if (not worktree.startswith('identity:wt2:') or worktree == 'identity:wt2:'
+            or any(char.isspace() for char in worktree)):
+        raise ValueError('--worktree must be a resolved Orca identity selector')
     if not ticket.strip():
         raise ValueError('--ticket must be non-empty')
     config_path = CONFIG_DIR / f'{role}.json'
@@ -89,8 +123,9 @@ def main(argv: list[str] | None = None) -> int:
         os.chmod(temporary_spec, 0o600)
         with os.fdopen(fd, 'w', encoding='utf-8') as stream:
             stream.write(prompt)
+        worktree_identity = resolve_worktree(args.worktree, args.orca)
         command = build_launch(args.role, args.from_handle, temporary_spec,
-                               args.worktree, args.ticket, args.orca)
+                               worktree_identity, args.ticket, args.orca)
         result = subprocess.run(command, check=False)
         return result.returncode
     except (OSError, ValueError, json.JSONDecodeError, RuntimeError) as exc:
