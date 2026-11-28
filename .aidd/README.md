@@ -46,6 +46,10 @@ AIDD-054 の混入要約再作成後は学習待ち153件・公開中の知識22
 
 ## BACKLOG
 
+- AIDD-092：機能ごとに使う LLM を設定する
+- AIDD-093：会話木を Apple FM で要約する（092後）
+- AIDD-094：Pi などの管理役会話を取り込む
+- AIDD-095：Apple FM を使って学習する
 - AIDD-090 レビュー MINOR：既存の空または不正な config は setup が kept とし、後続の load で検出する
 - AIDD-090 レビュー MINOR：cos log は既存 Memory CLI に対応 verb がなく未実装、PATH 配置は設計上未決
 - AIDD-088 レビュー MINOR：background 出力先再利用時の古い終了コードを除去する
