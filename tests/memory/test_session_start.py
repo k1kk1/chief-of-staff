@@ -56,7 +56,7 @@ class StartTest(StartBase):
         self.assertTrue(args[1].startswith("developer_instructions="))
         self.assertIn("設定を変えたら再読込の要否を確認する。", args[1])
         self.assertIn(mid, args[1])
-        self.assertIn("knowledge revoke", args[1])
+        self.assertIn("`cos knowledge revoke <id>", args[1])
         self.assertEqual(args[2:], ["--model", "x"])
 
     def test_start_with_no_knowledge_still_launches_without_c(self):
@@ -131,6 +131,8 @@ class RevokeAndBackupTest(StartBase):
         mid = self.learn_one()
         code, _, err = self.cli("knowledge", "revoke", "nope", "--reason", "x")
         self.assertEqual(code, 2)
+        self.assertIn("指定が見つからない: 知識 id nope は無い", err)
+        self.assertNotIn("設定の誤り", err)
         self.ok("knowledge", "revoke", mid, "--reason", "もう当てはまらない")
         self.assertEqual(self.scalar("SELECT status FROM memory_entries WHERE memory_id=?", mid), "revoked")
         self.assertEqual(self.scalar("SELECT note FROM approvals WHERE action='revoke'"), "もう当てはまらない")

@@ -101,6 +101,22 @@ class InstallTest(ScheduleBase):
         self.assertEqual(self.cli("schedule", "install")[0], 2)
         self.assertTrue(self.plist.is_symlink())
 
+    def test_other_home_does_not_replace_or_report_the_default_home_plist(self):
+        self.ready()
+        self.plist.parent.mkdir(parents=True)
+        default_job = plistlib.dumps({"Label": schedule.LABEL, "EnvironmentVariables": {"HOME": str(self.fake_home)},
+                                      "StartCalendarInterval": {"Hour": 7, "Minute": 0}})
+        self.plist.write_bytes(default_job)
+        code, _, err = self.cli("schedule", "install")
+        self.assertEqual(code, 2)
+        self.assertIn("別の home", err)
+        self.assertEqual(self.plist.read_bytes(), default_job)
+        self.assertEqual([c for c in self.lc_calls() if c[0] in ("bootstrap", "bootout")], [])
+        out = self.ok("schedule", "status")
+        self.assertIn("plist=なし（", out)
+        self.assertIn("launchd=-（別の home の登録）", out)
+        self.assertNotIn("plist=あり", out)
+
     def test_bootstrap_failure_restores_previous_state(self):
         self.ready()
         with mock.patch.dict(os.environ, {"FAKE_LC_MODE": "bootstrap_fail"}):

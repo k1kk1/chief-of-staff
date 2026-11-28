@@ -105,7 +105,7 @@ def build_instructions(project_id: str, items: list[tuple[str, str, str]], origi
     lines = [
         f"以下は project「{project_id}」で公開中の知識（過去の作業から学習したもの）。",
         "利用者の現在の指示とリポジトリの規則を常に優先する。",
-        "誤りがあれば利用者が `cos_memory knowledge revoke <id> --reason <理由>` で取り消せる。",
+        "誤りがあれば利用者が `cos knowledge revoke <id> --reason <理由>` で取り消せる。",
         "",
     ]
     for kind, kid, text in items:

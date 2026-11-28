@@ -16,9 +16,10 @@ ORCHESTRATOR_VERBS = frozenset({"delegate", "collect", "verify"})
 USAGE = """usage: cos [command] [args...]
 
 commands:
-  start | restart | setup | status | launch [-- codex args]
+  start | restart | setup | status
+  launch [-- codex args]   start Codex with the project's knowledge (args after -- reach codex)
   delegate | collect | verify
-  """ + " | ".join(sorted(MEMORY_VERBS)) + """
+  """ + " | ".join(sorted(MEMORY_VERBS - {"status"})) + """
 
 Run `cos <command> --help` for command options. With no command, cos starts the orchestrator of the
 current directory's project. `cos status` shows the overview; `cos status --ingest` is Memory's ingest status."""
@@ -69,6 +70,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         memory_args = rest if mapped_reject else [verb, *rest]
         if mapped_reject and command_help:
             return memory.main(memory_args, prog="cos", command_names={"judge-reject": "knowledge reject"})
-        return memory.main(memory_args, prog=f"cos {verb}") if command_help else memory.main(memory_args)
+        return memory.main(memory_args, prog="cos") if command_help else memory.main(memory_args)
     print(f"cos: unknown command {verb!r}", file=sys.stderr)
     return 2

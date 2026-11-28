@@ -1,6 +1,6 @@
 # COS Memory コマンドの詳細
 
-README から移した `cos-memory`（`PYTHONPATH=src python3 -m cos_memory`）の詳しい使い方。概要はリポジトリ直下の [README](../../README.md) を参照する。
+README から移した `cos-memory` の詳しい使い方。導入後は `cos <command>`（`cos launch` 以外は `cos-memory <command>` と同じ）で実行する。開発中のリポジトリでは `PYTHONPATH=src python3 -m cos_memory <command>` でも同じ。概要はリポジトリ直下の [README](../../README.md) を参照する。
 
 ## learn（会話から知識を作る）
 
@@ -32,43 +32,43 @@ review = "openai/gpt-6-luna"   # 空なら実行役の既定
 ```
 
 ```sh
-PYTHONPATH=src python3 -m cos_memory learn --limit 5
-PYTHONPATH=src python3 -m cos_memory knowledge list   # 公開中の知識と由来の digest
+cos learn --limit 5
+cos knowledge list   # 公開中の知識と由来の digest
 ```
 
 応答時間・トークン・件数は `audit_metrics`（`learn` と `learn_run`）に記録します。Pi 1.6.0 の自動再試行は設定ファイルでしか止められず、`learn` はユーザー設定を書き換えないため止めていません（既知の問題）。
 
 ## はじめての利用
 
-`cos_memory` は `PYTHONPATH=src python3 -m cos_memory` の略です。
+以下のコマンドは `cos` に続けて実行します（例 `cos init`）。
 
 1. `init`：`~/.cos-memory/` に DB・`config.toml`・`redact.key` を作る。
 2. `config.toml` を編集する：`[[projects]]` の `id` と `paths` を実際の project に合わせ、`[review]` に `provider = "pi"` を書く（上の設定例）。
 3. `learn`：取込・triage のあと選んだ実行役で知識を作る。
 4. `knowledge list`：公開された知識と id を確認する。
-5. `start codex`：その project の知識を渡して Codex を起動する。
+5. `launch`（`cos launch`）：その project の知識を渡して Codex を起動する。
 6. 誤りがあれば `knowledge revoke <id> --reason <理由>` で取り消す。
 
 ```sh
-cos_memory start codex                         # cwd が config の paths 内にある project の知識を渡す
-cos_memory start codex --project my-project -- --model gpt-x   # -- の後ろは codex へそのまま渡す
-cos_memory start codex --print                 # 渡す内容を表示するだけ（起動しない）
-cos_memory knowledge add "文" [--project ID] [--by 作成者] [--note 根拠]   # 手動で知識を公開（300文字まで 秘匿化の対象は拒否）
-cos_memory knowledge list [--origin manual|auto]   # 手動 / 自動を表示し 絞り込める
-# 自動の知識にモデルが添えた不確かな点は「  未確認: ...」として最大3点・各150文字で list と start codex に出る
-cos_memory knowledge revoke <id> --reason "もう当てはまらない"   # 手動の知識にも効く
-cos_memory backup [--output PATH]              # DB のコピー（既定は ~/.cos-memory/backups/ 権限 0600 上書きしない）
+cos launch                         # cwd が config の paths 内にある project の知識を渡す
+cos launch --project my-project -- --model gpt-x   # -- の後ろは codex へそのまま渡す
+cos launch --print                 # 渡す内容を表示するだけ（起動しない）
+cos knowledge add "文" [--project ID] [--by 作成者] [--note 根拠]   # 手動で知識を公開（300文字まで 秘匿化の対象は拒否）
+cos knowledge list [--origin manual|auto]   # 手動 / 自動を表示し 絞り込める
+# 自動の知識にモデルが添えた不確かな点は「  未確認: ...」として最大3点・各150文字で list と cos launch に出る
+cos knowledge revoke <id> --reason "もう当てはまらない"   # 手動の知識にも効く
+cos backup [--output PATH]              # DB のコピー（既定は ~/.cos-memory/backups/ 権限 0600 上書きしない）
 ```
 
-- `start codex` は `codex -c developer_instructions=...` で渡す。利用者の設定・`AGENTS.md`・`CLAUDE.md`・`~/.codex` は書き換えない。知識が 0 件なら何も渡さずに起動する。
+- `cos launch` は `codex -c developer_instructions=...` で渡す。利用者の設定・`AGENTS.md`・`CLAUDE.md`・`~/.codex` は書き換えない。知識が 0 件なら何も渡さずに起動する。
 - 渡す内容は「利用者の現在の指示とリポジトリの規則が優先する」旨と、各知識の id を含む。
-- 取り消した知識は次の `start codex` に含まれず、文と理由が同じ project の次の `learn` の入力に「再提案しない知識」として入る（新しい順に最大 5 件）。
+- 取り消した知識は次の `cos launch` に含まれず、文と理由が同じ project の次の `learn` の入力に「再提案しない知識」として入る（新しい順に最大 5 件）。
 
 ### Claude Code に自動で渡す（SessionStart フック）
 
 ```sh
-cos_memory hook install claude [--project-dir PATH]     # <project>/.claude/settings.local.json へ追加（既定は cwd 許可 project の中だけ）
-cos_memory hook uninstall claude [--project-dir PATH]   # 自分のフックだけを外す
+cos hook install claude [--project-dir PATH]     # <project>/.claude/settings.local.json へ追加（既定は cwd 許可 project の中だけ）
+cos hook uninstall claude [--project-dir PATH]   # 自分のフックだけを外す
 ```
 
 - 入れたあとは Claude Code を普段どおり起動するだけで、`startup` / `clear` / `compact` のたびにその project の公開中の知識（新しい順・最大9,000文字）が文脈に加わる。`resume` は保存済みの文脈が再生されるので対象外。
@@ -79,9 +79,9 @@ cos_memory hook uninstall claude [--project-dir PATH]   # 自分のフックだ�
 ### 毎朝の自動 learn（macOS の launchd）
 
 ```sh
-cos_memory schedule install --hour 7 --minute 0 --limit 30   # 毎朝 7:00 に learn を30件まで（再実行しても1つだけ）
-cos_memory schedule status                                    # 登録の有無・時刻・前回の learn の結果
-cos_memory schedule uninstall                                 # 自分の LaunchAgent だけを外す
+cos schedule install --hour 7 --minute 0 --limit 30   # 毎朝 7:00 に learn を30件まで（再実行しても1つだけ）
+cos schedule status                                    # 登録の有無・時刻・前回の learn の結果
+cos schedule uninstall                                 # 自分の LaunchAgent だけを外す
 ```
 
 `install` の既定は 7:00・10件です。上の明示例のように `--limit 30` を指定すると、毎朝の自動実行を30件までにできます。

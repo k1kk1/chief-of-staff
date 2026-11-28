@@ -7,7 +7,7 @@
 - COS オーケストレーター：依頼を整理して作業エージェントへ渡し 戻った結果を完了条件と照らして報告
 - COS Memory：Codex・Claude Code の会話ログを取り込み 知識にして次の作業へ渡す
 
-画面つきの使い方ガイド：[`docs/usage.html`](docs/usage.html)
+画面つきの全体像：[`docs/usage.html`](docs/usage.html)（コマンドはこの README の「使い方」）
 
 ## 必要なもの
 

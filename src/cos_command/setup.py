@@ -20,12 +20,23 @@ from cos_orchestrator import projects
 
 
 def _stage_failed(name: str, code: int) -> int:
+    sys.stdout.flush()  # the finished stages' stdout first, so the failure is the last line
     print(f"setup: stage '{name}' failed (exit {code}); fix it and run `cos setup` again "
           "(finished stages are kept)", file=sys.stderr)
     return code if isinstance(code, int) and code else 1
 
 
 def main(argv: list[str] | None = None, *, prog: str = "cos setup") -> int:
+    try:
+        return _main(argv, prog=prog)
+    except EOFError:  # the questions met the end of input (e.g. Ctrl-D or a closed pipe)
+        sys.stdout.flush()
+        print("\nsetup: 入力が終わったため中断した。終わった段階は保持される（続きは `cos setup` か "
+              "`cos setup --yes`）", file=sys.stderr)
+        return 1
+
+
+def _main(argv: list[str] | None, *, prog: str) -> int:
     parser = argparse.ArgumentParser(prog=prog,
                                      description="Create the COS config (kept if present) and initialise Memory")
     parser.add_argument("--agent", help="default agent ID")
@@ -89,6 +100,7 @@ def main(argv: list[str] | None = None, *, prog: str = "cos setup") -> int:
         print(f"setup: placed {', '.join(placed)} in {home}")
 
     from cos_memory import cli as memory
+    sys.stdout.flush()
     code = memory.main(["init"])
     if code:
         return _stage_failed("memory-init", code)
