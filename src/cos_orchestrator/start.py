@@ -14,6 +14,9 @@ import subprocess
 import sys
 from typing import Mapping
 
+from cos_command.hosts import KNOWN, HostError, LaunchFailed, LaunchRequest, Receipt
+from cos_command.hosts.orca import OrcaAdapter
+
 from . import config
 from .delegate import launch_outcome, session_id
 
@@ -64,17 +67,12 @@ def entry_prompt(path: Path, *, now: datetime | None = None) -> str:
 def rename_tab(reply, title: str, orca: str = "orca") -> None:
     """Rename exactly the launched tab; never start a replacement launch."""
     outcome = launch_outcome(reply)
-    kind = outcome.get("kind")
-    if kind in ("chat", "structured"):
-        command = [orca, "chat", "rename", "--session", session_id(reply), "--name", title, "--json"]
-    elif kind in ("terminal", "terminal-agent"):
-        terminal = outcome.get("handle") or outcome.get("terminalHandle")
-        if not terminal:
-            raise ValueError("Orca launched a terminal but returned no handle")
-        command = [orca, "terminal", "rename", "--terminal", terminal, "--title", title, "--json"]
-    else:
-        raise ValueError(f"unrecognized launch surface {kind!r}")
-    subprocess.run(command, check=True, text=True, capture_output=True)
+    receipt = Receipt(host="orca", agent="", status=KNOWN, kind=outcome.get("kind"),
+                      session=session_id(reply), handle=outcome.get("handle") or outcome.get("terminalHandle"))
+    try:
+        OrcaAdapter(orca).rename(receipt, title)
+    except HostError as exc:
+        raise ValueError(str(exc)) from exc
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -93,23 +91,26 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(str(exc))
     home = config.cos_home()
     title = TITLE.format(agent=choice["agent"])
-    command = ["orca", "agent", "launch", *config.launch_options(choice),
-               "--worktree", args.worktree or f"path:{home}",
-               "--prompt", entry_prompt(index_path()), "--focus", "--json"]
+    request = LaunchRequest(agent=choice["agent"], prompt=entry_prompt(index_path()),
+                            options=tuple(config.launch_options(choice)[2:]),
+                            worktree=args.worktree or f"path:{home}", cwd=home if home.is_dir() else None)
+    adapter = OrcaAdapter()
     if args.print:
-        print(json.dumps({"title": title, "argv": command}, ensure_ascii=False, indent=2))
+        print(json.dumps({"title": title, "argv": adapter.launch_argv(request)}, ensure_ascii=False, indent=2))
         return 0
     try:
-        result = subprocess.run(command, cwd=home if home.is_dir() else None, text=True, capture_output=True)
-    except OSError as exc:
-        parser.error(f"could not start orca: {exc}")
-    sys.stdout.write(result.stdout)
-    sys.stderr.write(result.stderr)
-    if result.returncode:
-        return result.returncode
+        receipt = adapter.start(request)
+    except LaunchFailed as exc:
+        sys.stdout.write(exc.stdout)
+        sys.stderr.write(exc.stderr)
+        if not exc.stdout and not exc.stderr:
+            print(f"start: {exc}", file=sys.stderr)
+        return exc.returncode
+    sys.stdout.write(receipt.stdout)
+    sys.stderr.write(receipt.stderr)
     try:
-        rename_tab(json.loads(result.stdout), title)
-    except (ValueError, KeyError, subprocess.CalledProcessError) as exc:
+        adapter.rename(receipt, title)
+    except HostError as exc:
         print(f"start: launch succeeded, but the tab was not named {title!r}; "
               f"rename it before talking, or the conversation tree will not record it: {exc}", file=sys.stderr)
         return 1
