@@ -1,6 +1,6 @@
 # AIDD-101：同期時に別の会話木も更新する
 
-- Status：IN_REVIEW
+- Status：DONE
 - Type：feature / 重さ：normal
 - Manager：Pi / Implementer：aidd_dev_mid / Reviewer：aidd_reviewer
 - 依存：AIDD-097
@@ -19,15 +19,15 @@
 - [x] 計画
 - [x] 実装
 - [x] テスト
-- [ ] レビュー
-- [ ] バージョン更新
-- [ ] 統合確認
-- [ ] 届ける
-- [ ] 動作確認
+- [x] レビュー
+- [x] バージョン更新
+- [x] 統合確認
+- [x] 届ける
+- [x] 動作確認
 
 ## 作業・検証の結果
 
-既定 sync は ingest 後の登録会話を main 優先・ID順に更新、明示指定は1会話のみ。合成CLI対象5件成功（担当報告）。
+既定 sync は ingest 後の登録会話を main 優先・ID順に更新、明示指定は1会話のみ。合成CLI対象5件、修正後対象16件成功（担当報告）。独立再レビュー重大指摘0件、全987件成功。
 
 ## 延期した確認
 
@@ -46,6 +46,7 @@
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 対象5件成功 |
 | 2026-11-28 | IN_REVIEW → IN_PROGRESS | Manager | 失敗した provider 呼出が上限から漏れる指摘を修正 |
 | 2026-11-28 | IN_PROGRESS → IN_REVIEW | Manager | 対象16件成功 |
+| 2026-11-28 | IN_REVIEW → DONE | Manager | 再レビュー重大指摘0件・全987件成功 |
 
 ## 完了判定
 
