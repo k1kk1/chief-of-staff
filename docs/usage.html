@@ -1,0 +1,545 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chief of Staff 使い方</title>
+  <style>
+/* === embedded shared CSS: start === */
+/* Buildless Visual Explainer / canonical authoring CSS / embed in standalone HTML */
+:root {
+  color-scheme: light;
+  --ink: #1f3040;
+  --muted: #536477;
+  --accent: #a73e23;
+  --accent-soft: #fbede6;
+  --blue: #325c7e;
+  --blue-soft: #edf3f8;
+  --line: #d9e1e7;
+  --paper: #ffffff;
+  --ground: #f3f5f7;
+  --rail: #192e40;
+  --radius: 5px;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 24px; }
+body { margin: 0; color: var(--ink); background: var(--ground); font: 16px/1.75 system-ui, -apple-system, "Hiragino Kaku Gothic ProN", sans-serif; overflow-wrap: anywhere; }
+a { color: var(--blue); text-underline-offset: 4px; }
+button, input, select { font: inherit; }
+button, summary { cursor: pointer; }
+button, select, input { max-width: 100%; }
+button, a, summary { touch-action: manipulation; }
+:focus-visible { outline: 3px solid #bc4d26; outline-offset: 4px; }
+[hidden] { display: none !important; }
+h1, h2, h3, p, ul, ol, dl, pre { margin: 0; }
+h1 { font-size: clamp(28px, 3vw, 40px); line-height: 1.45; letter-spacing: -.035em; text-wrap: balance; }
+h2 { font-size: 23px; line-height: 1.5; letter-spacing: -.02em; }
+h3 { font-size: 17px; line-height: 1.6; }
+ul, ol { padding-left: 1.3em; }
+li + li { margin-top: 3px; }
+code, pre { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 14px; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.8; }
+code { overflow-wrap: anywhere; }
+summary { min-height: 40px; padding-block: 8px; color: var(--blue); font-size: 14px; }
+details > :not(summary) { margin-top: 10px; }
+details + details { border-top: 1px solid var(--line); }
+.skip-link { position: fixed; z-index: 50; top: 8px; left: 8px; padding: 10px 16px; background: #fff; transform: translateY(-200%); }
+.skip-link:focus { transform: none; }
+.sidebar { position: fixed; inset: 0 auto 0 0; width: 212px; padding: 32px 22px; background: var(--rail); color: white; display: flex; flex-direction: column; z-index: 20; }
+.brand { display: flex; gap: 10px; align-items: center; font-size: 14px; font-weight: 750; letter-spacing: .04em; }
+.brand-mark { display: grid; place-items: center; width: 30px; height: 30px; background: #efc2a5; color: #192e40; border-radius: 3px; }
+.mobile-nav-hint { display: none; }
+.sidebar-title { font-size: 14px; color: #c2d3df; margin-top: 24px; }
+.sidebar nav { display: grid; gap: 5px; margin-top: 22px; }
+.sidebar nav a { display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 7px 10px; margin-left: -10px; text-decoration: none; color: #d6e3eb; border-left: 2px solid transparent; font-size: 14px; }
+.sidebar nav a:hover, .sidebar nav a[aria-current="location"] { color: #fff; border-left-color: #efc2a5; background: #ffffff09; }
+.sidebar nav span { font-size: 12px; color: #9fb6c7; font-family: ui-monospace, monospace; }
+.sidebar-footer { margin-top: auto; padding-top: 24px; border-top: 1px solid #405465; display: grid; gap: 8px; font-size: 13px; }
+.sidebar-footer a { color: #d6e3eb; }
+.page { margin-left: 212px; max-width: 1440px; min-height: 100vh; background: var(--paper); padding: 28px clamp(24px, 4vw, 64px) 52px; }
+.masthead { border-bottom: 1px solid var(--line); padding-bottom: 22px; margin-bottom: 24px; }
+.document-id { color: var(--muted); font: 12px/1.7 ui-monospace, monospace; margin-bottom: 10px; }
+.document-id b { color: var(--accent); margin-right: 12px; }
+.lead { color: var(--muted); margin-top: 10px; max-width: 52em; }
+.doc-meta { display: flex; flex-wrap: wrap; gap: 6px 22px; padding: 0; margin-top: 16px; list-style: none; font-size: 13px; color: var(--muted); }
+.doc-meta li { margin: 0; }
+.doc-meta a { color: var(--muted); }
+.section { margin-top: 32px; padding-top: 24px; border-top: 1px solid var(--line); scroll-margin-top: 24px; }
+.section:first-of-type { border-top: none; padding-top: 0; margin-top: 0; }
+.section-heading { display: flex; align-items: baseline; gap: 12px; margin-bottom: 18px; flex-wrap: wrap; }
+.section-number { font: 12px/1.5 ui-monospace, monospace; color: var(--accent); }
+.section-heading > p { color: var(--muted); font-size: 14px; margin-left: auto; }
+.note { color: var(--muted); font-size: 14px; }
+.note-box { border-left: 3px solid var(--accent); background: var(--accent-soft); padding: 12px 16px; font-size: 14px; margin-top: 18px; }
+.note-box > strong { display: block; margin-bottom: 4px; }
+.note-box ul { margin-top: 6px; }
+.route { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px; list-style: none; padding: 18px 0; border-block: 1px solid var(--line); counter-reset: step; }
+.route.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.route > li { position: relative; margin: 0; min-width: 0; padding-left: 32px; }
+.route > li::before { counter-increment: step; content: counter(step, decimal-leading-zero); position: absolute; left: 0; top: 2px; color: var(--accent); font: 700 13px/1.6 ui-monospace, monospace; }
+.route > li:not(:last-child)::after { content: "→"; position: absolute; right: -19px; top: 0; color: var(--blue); }
+.route strong { display: block; font-size: 15px; }
+.route p { color: var(--muted); font-size: 14px; margin-top: 4px; }
+.workbench { border: 1px solid #bacbd6; border-radius: var(--radius); overflow: hidden; }
+.example-select { display: flex; flex-wrap: wrap; gap: 4px; background: var(--ground); border-bottom: 1px solid #bacbd6; padding: 10px 12px; }
+.example-select button { border: none; padding: 7px 11px; min-height: 38px; background: transparent; border-radius: 3px; color: var(--muted); font-size: 14px; }
+.example-select button[aria-pressed="true"] { background: var(--rail); color: white; }
+.example-select button:hover { text-decoration: underline; text-underline-offset: 4px; }
+.comparison { display: grid; grid-template-columns: 1fr 1fr; }
+.comparison > div { padding: 20px 24px; min-width: 0; min-height: 190px; }
+.before { background: #fafafa; border-right: 1px solid var(--line); }
+.after { background: #fff; border-top: 3px solid var(--accent); }
+.column-label { font-size: 13px; color: var(--muted); margin-bottom: 16px; }
+.after .column-label { color: var(--accent); font-weight: 700; }
+.before pre { font: inherit; font-size: 15px; }
+.after-content { font-size: 15px; }
+.after-content > strong { display: block; margin-bottom: 12px; }
+.after-content > p { margin: 12px 0 3px; }
+.after-content pre { padding: 10px 12px; background: var(--ground); }
+.after-content ul, .after-content ol { margin-top: 4px; }
+.example-note { display: grid; grid-template-columns: auto 1fr; gap: 12px 20px; align-items: start; padding: 14px 24px; border-top: 1px solid var(--line); font-size: 14px; }
+.badge-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.pill { padding: 1px 6px; background: var(--blue-soft); color: var(--blue); font: 12px/1.8 ui-monospace, monospace; text-decoration: none; }
+.markdown { padding: 0 24px 12px; }
+.markdown pre { background: var(--ground); padding: 16px; }
+.sr-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.rule-list { border-top: 2px solid var(--ink); }
+.rule { display: grid; grid-template-columns: 48px 1fr auto; gap: 18px; border-bottom: 1px solid var(--line); padding: 16px 12px; scroll-margin-top: 24px; border-left: 3px solid transparent; }
+.rule.is-relevant { border-left-color: var(--accent); background: #fdf7f3; }
+.rule-index { font: 13px/1.8 ui-monospace, monospace; color: var(--accent); }
+.rule-copy { display: grid; grid-template-columns: minmax(140px, .8fr) 1.5fr; column-gap: 22px; align-items: start; }
+.rule-copy > p, .rule-copy li { font-size: 14px; color: var(--muted); }
+.rule-copy details { grid-column: 2; }
+.rule button { align-self: start; border: 0; background: transparent; color: var(--blue); min-height: 36px; font-size: 14px; text-decoration: underline; text-underline-offset: 4px; padding: 0 4px; }
+.split { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; }
+.split h3 { margin-bottom: 10px; }
+.split p, .split li { font-size: 14px; }
+.sample-page { background: var(--ground); border-left: 3px solid var(--blue); padding: 18px 22px; }
+.sample-page > strong { display: block; }
+.sample-page > p { margin-top: 14px; }
+.anatomy-key { display: grid; gap: 14px; align-content: center; }
+.anatomy-key p { font-size: 14px; color: var(--muted); }
+.fork { display: grid; grid-template-columns: minmax(110px, .7fr) minmax(180px, 1.4fr) minmax(140px, .9fr); gap: 28px; align-items: center; background: var(--blue-soft); padding: 24px; border-radius: var(--radius); }
+.fork-input, .fork-output { border: 1px solid #8fa8ba; background: #fff; padding: 16px; font-size: 14px; position: relative; }
+.fork-input strong, .fork-output strong { display: block; margin-bottom: 6px; }
+.fork-input::after { content: "→"; position: absolute; right: -22px; top: 40%; color: var(--blue); }
+.fork-output::before { content: "→"; position: absolute; left: -23px; top: 40%; color: var(--blue); }
+.fork-roles { display: grid; gap: 7px; border-inline: 2px solid #8fa8ba; padding-inline: 16px; list-style: none; }
+.fork-roles li { margin: 0; padding: 7px 12px; background: white; font-size: 14px; position: relative; }
+.fork-roles li::before, .fork-roles li::after { content: ""; width: 16px; height: 1px; position: absolute; top: 50%; background: #8fa8ba; }
+.fork-roles li::before { left: -16px; }
+.fork-roles li::after { right: -16px; }
+.diagram-caption { font-size: 14px; color: var(--muted); margin-top: 10px; }
+.result-strip { display: grid; grid-template-columns: repeat(3, 1fr); border-block: 1px solid var(--line); margin-top: 18px; }
+.result-strip article { padding: 14px 18px; border-left: 3px solid var(--blue); }
+.result-strip article:first-child { border-left-color: var(--accent); }
+.result-strip p { font-size: 14px; color: var(--muted); margin-top: 5px; }
+.playground { display: grid; grid-template-columns: 1.05fr 1fr; gap: 24px; align-items: start; }
+/* Optional interaction preview */
+.preview { min-width: 0; padding: 20px; border-top: 3px solid var(--accent); background: var(--ground); }
+.code-block, .preview pre, .command-list code { background: var(--rail); color: #edf3f7; padding: 16px; border-radius: 3px; }
+.code-wrap { position: relative; }
+.copy-button { position: absolute; top: 8px; right: 8px; min-height: 32px; padding: 4px 10px; font-size: 12px; color: #edf3f7; background: #ffffff14; border: 1px solid #ffffff38; border-radius: 3px; opacity: 0; }
+.code-wrap:hover .copy-button, .code-wrap:focus-within .copy-button { opacity: 1; }
+.copy-button:hover { background: #ffffff2b; }
+@media (hover: none) { .copy-button { opacity: 1; } }
+.button { background: var(--rail); color: white; border: 1px solid var(--rail); padding: 8px 14px; border-radius: 3px; min-height: 42px; font-size: 14px; }
+.glossary { display: grid; grid-template-columns: 1fr 1fr; gap: 0 24px; }
+.glossary > div { border-bottom: 1px solid var(--line); padding: 10px 0; }
+.glossary dt { font-weight: 700; font-size: 14px; }
+.glossary dd { margin: 4px 0 0; font-size: 14px; color: var(--muted); }
+.issue-report { border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: var(--radius); }
+.issue-header { padding: 16px 20px; border-bottom: 1px solid var(--line); display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+.issue-tag { background: var(--accent-soft); color: var(--accent); font-size: 13px; font-weight: 700; padding: 2px 8px; }
+.issue-body { padding: 20px; }
+.issue-body > strong { display: block; font-size: 18px; margin-bottom: 8px; }
+.issue-body > ul { font-size: 14px; margin-bottom: 20px; }
+.code-comparison { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.code-comparison h3 { font-size: 14px; margin-bottom: 8px; }
+.code-comparison pre { border-left: 3px solid #9ba8b5; }
+.code-comparison .fixed pre { border-left-color: var(--accent); }
+.output-footer { display: flex; gap: 12px; flex-wrap: wrap; justify-content: space-between; background: var(--ground); padding: 12px 20px; font-size: 14px; }
+.table-hint { color: var(--muted); font-size: 14px; margin-block: 12px 8px; }
+.ve-table-region { overflow-x: auto; overscroll-behavior-x: contain; border: 1px solid var(--line); }
+table { width: 100%; border-collapse: collapse; font-size: 14px; min-width: 640px; }
+th, td { padding: 12px 14px; vertical-align: top; text-align: left; border-bottom: 1px solid var(--line); }
+th { background: var(--ground); }
+td pre { margin-top: 8px; }
+.decision-tree { background: var(--blue-soft); padding: 22px; }
+.tree-root { text-align: center; padding-bottom: 18px; font-weight: 700; }
+.tree-root::after { content: "↓"; display: block; color: var(--blue); margin-top: 5px; }
+.tree-branches { display: grid; grid-template-columns: 2fr 1fr; gap: 20px; align-items: start; }
+.tree-verified { min-width: 0; }
+.tree-check { text-align: center; border-top: 2px solid var(--blue); padding: 12px; background: #fff; font-size: 14px; }
+.tree-check strong { display: block; margin-top: 4px; }
+.tree-ends { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 18px; }
+.tree-outcome { padding: 14px; background: white; border-top: 3px solid var(--blue); }
+.tree-outcome.found { border-top-color: var(--accent); }
+.tree-outcome.unknown { border-top-style: dashed; }
+.tree-outcome .branch-label { font-size: 13px; color: var(--muted); margin-bottom: 5px; }
+.tree-outcome p, .tree-outcome li { font-size: 14px; }
+.tree-outcome h3 { margin-bottom: 8px; }
+.condition-list { margin-top: 16px; }
+.condition-list li { font-size: 14px; }
+.command-list { display: grid; gap: 16px; }
+.command-list strong { display: block; font-size: 14px; margin-bottom: 6px; }
+.command-list code { display: block; }
+.links { display: flex; flex-wrap: wrap; gap: 8px 20px; font-size: 14px; }
+.page-footer { border-top: 1px solid var(--line); margin-top: 32px; padding-top: 20px; color: var(--muted); font-size: 13px; }
+.page-footer p { margin-top: 12px; }
+@media (min-width: 1652px) { .page { margin-right: auto; } }
+@media (max-width: 1050px) {
+  .sidebar { width: 180px; padding-inline: 16px; }
+  .page { margin-left: 180px; padding-inline: 28px; }
+  .rule-copy { grid-template-columns: 1fr; }
+  .rule-copy details { grid-column: 1; }
+  .route.four { grid-template-columns: 1fr 1fr; row-gap: 20px; }
+  .route.four > li:nth-child(2)::after { display: none; }
+}
+@media (max-width: 900px) {
+  html { scroll-padding-top: 108px; }
+  .sidebar { position: sticky; inset: auto; top: 0; width: 100%; padding: 10px 18px 0; display: block; }
+  .brand { font-size: 13px; }
+  .mobile-nav-hint { display: block; position: absolute; right: 18px; top: 12px; font-size: 12px; color: #c2d3df; }
+  .brand-mark { width: 24px; height: 24px; }
+  .sidebar-title, .sidebar-footer { display: none; }
+  .sidebar nav { display: flex; gap: 10px; margin-top: 5px; overflow-x: auto; white-space: nowrap; }
+  .sidebar nav a { padding: 7px 2px; min-height: 38px; margin: 0; border-left: 0; border-bottom: 2px solid transparent; }
+  .sidebar nav a:hover, .sidebar nav a[aria-current="location"] { border-bottom-color: #efc2a5; }
+  .sidebar nav span { display: none; }
+  .page { margin: 0; padding: 22px 20px 40px; }
+  .masthead { padding-bottom: 18px; margin-bottom: 20px; }
+  .document-id { margin-bottom: 6px; }
+  .lead { font-size: 15px; }
+  .section, .rule { scroll-margin-top: 108px; }
+  .section-heading { gap: 8px; }
+  .section-heading > p { margin-left: 0; width: 100%; }
+  .section { margin-top: 26px; padding-top: 20px; }
+  .comparison > div { padding: 16px; min-height: 170px; }
+  .example-note { padding: 12px 16px; grid-template-columns: 1fr; gap: 8px; }
+  .example-select { padding: 6px; gap: 2px; }
+  .example-select button { font-size: 13px; padding-inline: 9px; }
+  .comparison, .split, .playground, .code-comparison { grid-template-columns: 1fr; gap: 16px; }
+  .comparison { gap: 0; }
+  .before { border-right: none; border-bottom: 1px solid var(--line); }
+  .rule { grid-template-columns: 36px 1fr; gap: 5px 10px; padding: 14px 8px; }
+  .rule button { grid-column: 2; justify-self: start; min-height: 32px; }
+  .rule-copy > p { margin-top: 4px; }
+  .fork { grid-template-columns: 1fr; gap: 16px; padding: 16px; }
+  .fork-input, .fork-output { text-align: center; padding: 10px; }
+  .fork-input::after { content: "↓"; right: 50%; top: auto; bottom: -21px; }
+  .fork-output::before { content: "↓"; left: 50%; top: -24px; }
+  .fork-roles { grid-template-columns: 1fr 1fr; gap: 6px; padding: 10px 0; border-inline: none; border-block: 1px solid #8fa8ba; }
+  .fork-roles li { font-size: 13px; text-align: center; padding: 6px; }
+  .fork-roles li::before, .fork-roles li::after { display: none; }
+  .result-strip article { padding: 10px; }
+  .result-strip h3 { font-size: 15px; }
+  .result-strip p { font-size: 13px; }
+  .preview { position: static; }
+  .tree-branches { grid-template-columns: 1fr; }
+  .tree-outcome.unknown { margin-top: 4px; }
+  .decision-tree { padding: 16px; }
+  .tree-ends { gap: 10px; }
+  .glossary { grid-template-columns: 1fr; }
+}
+@media (max-width: 400px) {
+  .page { padding-inline: 16px; }
+  .route { grid-template-columns: 1fr; gap: 14px; }
+  .route > li { padding-left: 34px; }
+  .route > li:not(:last-child)::after { display: none; }
+  .route.four { grid-template-columns: 1fr; }
+  .tree-ends { grid-template-columns: 1fr; }
+  .result-strip { grid-template-columns: 1fr; }
+  .result-strip article { padding-block: 8px; }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+@media print {
+  .sidebar, .skip-link, .copy-button { display: none; }
+  .page { margin: 0; padding: 0; max-width: none; }
+  .preview { position: static; }
+  .rule, .issue-report, .fork { break-inside: avoid; }
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --ink: #e6edf3;
+    --muted: #9db0c0;
+    --accent: #e07a52;
+    --accent-soft: #38241c;
+    --blue: #8fb6d9;
+    --blue-soft: #1d2f40;
+    --line: #33475a;
+    --paper: #131e29;
+    --ground: #0b131b;
+    --rail: #1d2f40;
+  }
+  :focus-visible { outline-color: #e07a52; }
+  .skip-link { background: var(--paper); color: var(--ink); }
+  .before { background: var(--ground); }
+  .after { background: var(--paper); }
+  .rule.is-relevant { background: var(--accent-soft); }
+  .fork-input, .fork-output { background: var(--paper); }
+  .tree-check { background: var(--paper); }
+  .workbench, .example-select { border-color: var(--line); }
+}
+/* === embedded shared CSS: end === */
+/* === usage guide styles === */
+.roles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; border-top: 2px solid var(--ink); }
+.roles article { padding: 16px 18px; border-bottom: 1px solid var(--line); border-left: 1px solid var(--line); min-width: 0; }
+.roles article:first-child { border-left: none; }
+.roles h3 { font-size: 16px; }
+.roles .tab { font: 12px/1.8 ui-monospace, monospace; color: var(--accent); }
+.roles ul { font-size: 14px; margin-top: 8px; }
+.roles .not { color: var(--muted); }
+.say { display: grid; gap: 10px; }
+.say > div { display: grid; grid-template-columns: minmax(180px, .9fr) 1.6fr; gap: 18px; padding: 12px 14px; border-bottom: 1px solid var(--line); align-items: start; }
+.say q { quotes: "「" "」"; font-weight: 700; }
+.say p { font-size: 14px; color: var(--muted); }
+.timeline { list-style: none; padding: 0; border-left: 2px solid var(--blue); margin-left: 8px; }
+.timeline li { position: relative; padding: 0 0 14px 22px; margin: 0; }
+.timeline li::before { content: ""; position: absolute; left: -7px; top: 8px; width: 12px; height: 12px; background: var(--paper); border: 2px solid var(--blue); border-radius: 50%; }
+.timeline b { font-family: ui-monospace, monospace; color: var(--accent); margin-right: 8px; }
+.timeline p { font-size: 14px; color: var(--muted); }
+.cmd-group h3 { margin: 18px 0 8px; }
+.cmd-group .note { margin: 4px 0 8px; }
+@media (prefers-color-scheme: dark) { .fork-roles li { background: var(--paper); } }
+@media (max-width: 900px) {
+  .roles { grid-template-columns: 1fr; }
+  .roles article { border-left: none; }
+  .say > div { grid-template-columns: 1fr; gap: 4px; }
+}
+
+  </style>
+</head>
+<body>
+
+  <a class="skip-link" href="#main">本文へ移動</a>
+  <aside class="sidebar" aria-label="使い方の目次">
+    <div class="brand"><span class="brand-mark" aria-hidden="true">C</span>CHIEF OF STAFF</div>
+    <span class="mobile-nav-hint" aria-hidden="true">目次を横へ →</span>
+    <p class="sidebar-title">使い方ガイド</p>
+    <nav aria-label="ページ内目次 / 狭い画面では横スクロール可能">
+      <a href="#architecture.overview"><span>01</span>全体像</a>
+      <a href="#concept.roles"><span>02</span>役割と担当</a>
+      <a href="#flow.request"><span>03</span>依頼の流れ</a>
+      <a href="#feature.phrases"><span>04</span>話しかけ方</a>
+      <a href="#flow.daily"><span>05</span>毎朝の自動処理</a>
+      <a href="#feature.check"><span>06</span>結果の確認</a>
+      <a href="#feature.commands"><span>07</span>コマンド</a>
+      <a href="#concept.rules"><span>08</span>承認とルール</a>
+      <a href="#concept.limits"><span>09</span>制約と未確認</a>
+    </nav>
+    <div class="sidebar-footer"><a href="#concept.purpose">冒頭へ戻る</a><span>2026-11-28 時点</span></div>
+  </aside>
+  <main class="page" id="main">
+    <header class="masthead" id="concept.purpose">
+      <p class="document-id"><b>Chief of Staff</b>使い方ガイド / 2026-11-28 時点</p>
+      <h1>オーケストレーターに話しかけて開発と記憶を回す</h1>
+      <p class="lead">オーナーは Orca の COS Orchestrator に依頼と判断だけを伝える<br>実装は Manager と作業セッション 記憶は毎朝の自動処理が担当</p>
+      <ul class="doc-meta"><li>対象：オーナー</li><li>範囲：COS オーケストレーターと COS Memory の日常の操作</li><li><a href="#concept.limits">制約と未確認</a></li></ul>
+    </header>
+
+    <section class="section" id="architecture.overview" aria-labelledby="ui.overview-title">
+      <div class="section-heading"><span class="section-number">01</span><h2 id="ui.overview-title">2つの仕組みを1つの窓口で使う</h2></div>
+      <div class="fork" aria-label="オーナーの依頼をオーケストレーターが担当へ振り分ける構成">
+        <div class="fork-input"><strong>オーナー</strong><p>依頼・判断・承認</p></div>
+        <ul class="fork-roles" aria-label="オーケストレーターが選ぶ委任先">
+          <li><b>Pi Manager</b>：COS Memory の開発（AIDD）</li>
+          <li><b>作業セッション</b>：オーケストレーターの開発・単発の作業</li>
+          <li><b>オーケストレーター自身</b>：状況確認・照合・報告</li>
+        </ul>
+        <div class="fork-output"><strong>報告</strong><p>完了条件ごとの達成・未達・未確認</p></div>
+      </div>
+      <p class="diagram-caption">窓口は Orca のタブ「COS Orchestrator | Claude Code」</p>
+      <div class="split" style="margin-top:22px">
+        <div class="sample-page"><strong>COS オーケストレーター</strong><p>依頼を整理して適切な担当へ渡し 返却を完了条件と照合する窓口<br>利用時のルール：<code>~/.cos/AGENTS.md</code></p></div>
+        <div class="sample-page"><strong>COS Memory</strong><p>Claude Code・Codex・管理役の会話を取り込み 知識DBと会話木を作る記憶の仕組み<br>データ：<code>~/.cos-memory/</code></p></div>
+      </div>
+    </section>
+
+    <section class="section" id="concept.roles" aria-labelledby="ui.roles-title">
+      <div class="section-heading"><span class="section-number">02</span><h2 id="ui.roles-title">役割ごとに担当とタブ名を分ける</h2><p>タブ名の先頭に役割を付けるルール</p></div>
+      <div class="roles">
+        <article>
+          <p class="tab">COS Orchestrator | Claude Code</p>
+          <h3>オーケストレーター</h3>
+          <ul><li>依頼の整理と4要素の指示</li><li>委任先の選択と起動</li><li>返却の照合と報告</li><li>統合と push（承認済みの範囲）</li></ul>
+          <ul class="not"><li>AIDD の台帳・チケットの管理はしない</li></ul>
+        </article>
+        <article>
+          <p class="tab">Pi Manager N | …</p>
+          <h3>Pi Manager</h3>
+          <ul><li>COS Memory の開発（AIDD）</li><li>台帳 <code>.aidd/README.md</code> の管理</li><li>作業担当への委任とレビュー</li></ul>
+          <ul class="not"><li>同時に1セッションだけ</li></ul>
+        </article>
+        <article>
+          <p class="tab">Worker | …</p>
+          <h3>作業セッション</h3>
+          <ul><li>指定された範囲の実装・文書作成</li><li>自分の worktree のブランチにコミット</li><li>結果をオーケストレーターへ返却</li></ul>
+          <ul class="not"><li>main への統合と push はしない</li></ul>
+        </article>
+      </div>
+    </section>
+
+    <section class="section" id="flow.request" aria-labelledby="ui.request-title">
+      <div class="section-heading"><span class="section-number">03</span><h2 id="ui.request-title">依頼は返却の照合まで終えて完了</h2></div>
+      <ol class="route four" aria-label="依頼から報告までの順序">
+        <li><strong>依頼を整理</strong><p>Goal・Context・Constraints・Done when の4要素</p></li>
+        <li><strong>担当へ委任</strong><p>Pi Manager か作業セッションを起動</p></li>
+        <li><strong>返却を照合</strong><p>完了条件をオーケストレーターが自分で確認</p></li>
+        <li><strong>報告</strong><p>届けたもの・やったこと・求めること・次の一手</p></li>
+      </ol>
+      <p class="note-box"><strong>返却を受け取っただけでは完了扱いにしない</strong><span>作業担当の自己申告とは別に Git・テスト・DB で確認</span></p>
+      <details style="margin-top:14px">
+        <summary>作業セッションへの委任の中身</summary>
+        <ol class="note">
+          <li>Task Workspace を作り 4要素を記録（<code>~/.local/share/chief-of-staff/workspaces/&lt;タスク&gt;</code>）</li>
+          <li><code>orca worktree create</code> で Orca 管理の worktree を作成</li>
+          <li><code>pi_delegate</code> で Pi を起動し 起動の記録を保存</li>
+          <li><code>pi_task_return collect</code> で返却を取り込み（状態：照合待ち）</li>
+          <li>完了条件を確認して <code>pi_task_return verify</code> で記録（状態：完了）</li>
+        </ol>
+        <p class="note">main に未コミットの変更があっても委任可能 変更ファイルの一覧を記録して Pi に伝える</p>
+      </details>
+    </section>
+
+    <section class="section" id="feature.phrases" aria-labelledby="ui.phrases-title">
+      <div class="section-heading"><span class="section-number">04</span><h2 id="ui.phrases-title">短い言葉で依頼して判断だけ返す</h2><p>2026-11-26〜28 に実際に使った依頼</p></div>
+      <div class="say">
+        <div><q>残り作業はあとどれくらい？</q><p>台帳・チケット・溜まった処理・未検証の一覧を整理して報告</p></div>
+        <div><q>続けて / 進めて</q><p>前回の報告の「次の一手」を実行</p></div>
+        <div><q>おまかせで</q><p>おすすめの案で進行 判断の記録に「オーナー承認」として残す</p></div>
+        <div><q>Pi Manager に〜させて</q><p>COS Memory の開発をチケットとして依頼</p></div>
+        <div><q>今起動してテストしてみて</q><p>毎朝の自動処理を手動で1回実行して結果を報告</p></div>
+        <div><q>〜を分析して</q><p>DB・ログから件数・トークン・時間を集計して報告</p></div>
+      </div>
+      <p class="note" style="margin-top:12px">報告の「あなたに求めること」に判断が並ぶ場合だけ回答が必要 「なし」なら返答は不要</p>
+    </section>
+
+    <section class="section" id="flow.daily" aria-labelledby="ui.daily-title">
+      <div class="section-heading"><span class="section-number">05</span><h2 id="ui.daily-title">毎朝7時に記憶を自動で更新</h2><p>launchd：<code>dev.chief-of-staff.learn</code></p></div>
+      <ol class="timeline">
+        <li><b>1</b>DB のバックアップ<p><code>~/.cos-memory/backups/auto-*.sqlite3</code></p></li>
+        <li><b>2</b>ログの取込<p>Claude Code・Codex のログを秘匿化して保存</p></li>
+        <li><b>3</b>区間の要約（triage）<p>依頼・訂正・最終報告を含む区間を抽出</p></li>
+        <li><b>4</b>学習（learn）<p>1回30件 Pi（openai/gpt-6-luna）が知識の候補を判定して公開</p></li>
+        <li><b>5</b>会話木の更新（ct sync）<p>オーケストレーターの会話を取込 要約は1日30件</p></li>
+      </ol>
+      <div class="split" style="margin-top:10px">
+        <div><h3>上限</h3><ul><li>1日のトークン：200,000（学習と要約の合計 日本時間0時で区切り）</li><li>上限に達すると終了コード4で停止 翌日に続きを処理</li><li>従量課金は使わない</li></ul></div>
+        <div><h3>知識の使われ方</h3><ul><li>新しい Claude Code セッションの開始時に hook で配布</li><li>公開した知識は既定で残す</li><li>取り消しはオーナーの指示があったときだけ</li></ul></div>
+      </div>
+    </section>
+
+    <section class="section" id="feature.check" aria-labelledby="ui.check-title">
+      <div class="section-heading"><span class="section-number">06</span><h2 id="ui.check-title">結果はダッシュボードで元データと並べて確認</h2></div>
+      <div class="result-strip">
+        <article><h3>ダッシュボード</h3><p>tailnet：<code>https://mac-mini.tail5255ae.ts.net/cos-memory/</code><br>ローカル：<code>~/.cos-memory/dashboard/index.html</code></p></article>
+        <article><h3>実行ログ</h3><p><code>~/.cos-memory/logs/schedule.log</code></p></article>
+        <article><h3>開発の状況</h3><p>台帳：<code>.aidd/README.md</code><br>チケット：<code>.aidd/tickets/</code></p></article>
+      </div>
+      <ul class="note" style="margin-top:12px"><li>ダッシュボードの内容は生成時点のもの 最新を見る前に再生成</li><li>個人の会話を含むため tailnet の外へ公開しない</li></ul>
+    </section>
+
+    <section class="section" id="feature.commands" aria-labelledby="ui.commands-title">
+      <div class="section-heading"><span class="section-number">07</span><h2 id="ui.commands-title">よく使うコマンド</h2><p>通常はオーケストレーターが実行</p></div>
+      <p class="note">リポジトリ <code>~/src/chief-of-staff</code> で実行</p>
+      <div class="cmd-group">
+        <h3>状況の確認</h3>
+        <pre class="code-block"><code>PYTHONPATH=src python3 -m cos_memory status
+PYTHONPATH=src python3 -m cos_memory schedule status</code></pre>
+        <h3>毎朝の自動処理を今すぐ1回実行</h3>
+        <pre class="code-block"><code>launchctl kickstart gui/$(id -u)/dev.chief-of-staff.learn</code></pre>
+        <h3>ダッシュボードの再生成</h3>
+        <pre class="code-block"><code>PYTHONPATH=~/src/chief-of-staff/src python3 ~/.cos-memory/dashboard/gen_dashboard.py</code></pre>
+        <h3>知識の検索と取り消し</h3>
+        <pre class="code-block"><code>PYTHONPATH=src python3 -m cos_memory knowledge search &lt;語&gt;
+PYTHONPATH=src python3 -m cos_memory knowledge revoke &lt;知識ID&gt; --reason &lt;理由&gt;</code></pre>
+        <p class="note">知識IDは <code>knowledge list</code> かダッシュボードで確認</p>
+        <h3>会話木をたどる</h3>
+        <pre class="code-block"><code>PYTHONPATH=src python3 -m cos_memory ct search &lt;語&gt;
+PYTHONPATH=src python3 -m cos_memory ct expand --id &lt;連番&gt; --size &lt;2の冪&gt;</code></pre>
+        <h3>Pi Manager の起動</h3>
+        <pre class="code-block"><code>./.aidd/scripts/pi-manager.sh "再開"</code></pre>
+        <p class="note">タブ名「Pi Manager N | …」を自動で付与</p>
+      </div>
+    </section>
+
+    <section class="section" id="concept.rules" aria-labelledby="ui.rules-title">
+      <div class="section-heading"><span class="section-number">08</span><h2 id="ui.rules-title">取り消せない操作はオーナーが承認</h2></div>
+      <div class="split">
+        <div><h3>承認が必要</h3><ul><li>push・外部公開</li><li>本番 DB の変更</li><li>データの削除</li><li>課金</li><li>秘密情報の外部送信</li></ul></div>
+        <div><h3>運用のルール</h3><ul><li>タブ名の先頭に役割</li><li>AIDD の Manager は同時に1セッション</li><li>担当ファイルが重ならなければチケットを並列で進行</li><li>検証は単体テスト・Mock・件数などの計測 品質は実運用のフィードバックで評価</li></ul></div>
+      </div>
+    </section>
+
+    <section class="section" id="concept.limits" aria-labelledby="ui.limits-title">
+      <div class="section-heading"><span class="section-number">09</span><h2 id="ui.limits-title">制約と未確認</h2></div>
+      <div class="split">
+        <div><h3>既知の制約</h3><ul><li>ダッシュボードは自動で再生成されない</li><li>会話木の要約で原因不明の失敗が1件（BACKLOG）</li><li>Orca のチャットのタブは CLI から閉じられない</li></ul></div>
+        <div><h3>未確認</h3><ul><li>オーケストレーターを新しいセッションで起動し直したときの会話木の自動取込</li><li>main に未コミットの変更がある状態からの実機での委任</li><li>Pi・Codex を <code>~/.cos</code> で起動したときのルールの読込</li><li>tailnet のほかの端末からのダッシュボードの表示</li></ul></div>
+      </div>
+    </section>
+    <footer class="page-footer"><div class="links"><a href="#concept.purpose">冒頭へ戻る</a><a href="#feature.commands">コマンド</a></div><p>Chief of Staff 使い方ガイド / 2026-11-28 時点 / セットアップの詳細は docs/orchestrator/cos-orchestrator-setup.md</p></footer>
+  </main>
+
+  <script>
+    (() => {
+      function revealHash() {
+        const target = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+        if (!target) return;
+        if (target.tagName === 'DETAILS') target.open = true;
+        let parent = target.parentElement;
+        while (parent) {
+          if (parent.tagName === 'DETAILS') parent.open = true;
+          parent = parent.parentElement;
+        }
+      }
+      addEventListener('hashchange', revealHash);
+      revealHash();
+      const links = [...document.querySelectorAll('.sidebar nav a')];
+      const observer = new IntersectionObserver(entries => {
+        const visible = entries.filter(entry => entry.isIntersecting);
+        if (!visible.length) return;
+        const id = visible[0].target.id;
+        links.forEach(link => {
+          if (link.hash === '#' + id) link.setAttribute('aria-current', 'location');
+          else link.removeAttribute('aria-current');
+        });
+      }, { rootMargin: '-35% 0px -60% 0px' });
+      links.forEach(link => {
+        const node = document.getElementById(link.hash.slice(1));
+        if (node) observer.observe(node);
+      });
+      document.querySelectorAll('pre.code-block').forEach(pre => {
+        const wrap = document.createElement('div');
+        wrap.className = 'code-wrap';
+        pre.parentNode.insertBefore(wrap, pre);
+        wrap.appendChild(pre);
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'copy-button';
+        button.textContent = 'コピー';
+        button.addEventListener('click', async () => {
+          const code = pre.querySelector('code');
+          const text = code ? code.textContent : pre.textContent;
+          try {
+            await navigator.clipboard.writeText(text);
+          } catch {
+            const area = document.createElement('textarea');
+            area.value = text;
+            document.body.appendChild(area);
+            area.select();
+            document.execCommand('copy');
+            area.remove();
+          }
+          button.textContent = 'コピーしました';
+          setTimeout(() => { button.textContent = 'コピー'; }, 2000);
+        });
+        wrap.appendChild(button);
+      });
+    })();
+  </script>
+</body>
+</html>
