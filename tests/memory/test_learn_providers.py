@@ -183,6 +183,32 @@ class SelectionTest(ProviderBase):
 
 
 class AppleFmProviderTest(unittest.TestCase):
+    def test_synthetic_valid_actions_pass_existing_validator(self):
+        import subprocess
+        from cos_memory.review.apple_fm_provider import AppleFmLearnProvider
+        from cos_memory.review.validate import validate_response
+
+        provider = AppleFmLearnProvider()
+        cases = [
+            {"action": "learn_none", "proposals": [], "needs_evidence": []},
+            {"action": "propose_memory", "proposals": [{"type": "memory", "target_id": "",
+             "scope": "project-1", "summary": "memory", "candidate_text": "Reusable fact.",
+             "evidence_refs": ["digest-1"], "uncertainties": []}], "needs_evidence": []},
+            {"action": "propose_skill", "proposals": [{"type": "skill_new", "target_id": "",
+             "scope": "project-1", "summary": "skill", "candidate_text": "---\nname: example\ndescription: example\n---\n",
+             "evidence_refs": ["digest-1"], "uncertainties": []}], "needs_evidence": []},
+        ]
+        for response in cases:
+            with self.subTest(action=response["action"]), mock.patch(
+                "cos_memory.review.apple_fm_provider.subprocess.run",
+                return_value=subprocess.CompletedProcess([], 0, json.dumps(response), ""),
+            ):
+                normalized = provider.complete("synthetic prompt")
+                result = validate_response(normalized, digest_id="digest-1", project_id="project-1",
+                                          input_text="synthetic input", max_input_tokens=100)
+                self.assertEqual(result.action, response["action"])
+                self.assertEqual(len(result.proposals), len(response["proposals"]))
+
     def test_schema_success_timeout_exit_and_bad_json_are_mapped(self):
         import subprocess
         from cos_memory.review.apple_fm_provider import AppleFmLearnProvider, REVIEW_SCHEMA
