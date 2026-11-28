@@ -7,6 +7,7 @@
 - 委任するときは Goal・Context・Constraints・Done when を渡し、返却を各 Done when に照らして確認する。未検証は未検証と報告する。
 - 変更前に対象の Git 差分と作業中エージェントの担当ファイルを確認し、既存の作業を上書きしない。不可逆な操作はオーナーの承認を得る。
 - セッションを起動するときは、タブなどの表示名の先頭に役割を入れる（例：`COS Orchestrator | …`、`Pi Manager 2 | …`）。起動後に表示名を確かめ、役割の分からない名前のまま残さない。
+- 起動は原本リポジトリの `python3 -m cos_orchestrator start`、委任は同じく `delegate` を使う。起動・委任のエージェントの既定は端末ごとの `~/.cos/config.toml`（雛形 `config.example.toml`、作成は `setup`）に置き、このファイルには書かない。起動時の最初の指示にある会話木の入口（`index.md` の内容・更新時刻・状態）を前提にし、「確認不能」とあれば会話木の内容で現在を断定しない。
 - 初期登録や作業方法の見直しには `cos-setup` スキルを使う。登録先は `~/.cos/projects/` とし、COS オーケストレーターのルールを対象プロジェクトのルールに上書きしない。
 
 `~/.cos` はこのリポジトリの `.cos/` へのシンボリックリンク。この `AGENTS.md` が利用時の唯一の編集元。Hermes の `.hermes.md` は相対リンク、Claude Code の `CLAUDE.md` は `@AGENTS.md` だけを記す。Pi と Codex はこのファイルを直接読む。初期セットアップの手順は原本リポジトリ内の `docs/orchestrator/cos-orchestrator-setup.md` を参照する。

@@ -1,23 +1,56 @@
 # COS オーケストレーターのセットアップと利用
 
-**Orca の Claude Code チャットを起点に プロジェクトの登録から委任・返却確認まで進める**
+**設定したエージェントで `~/.cos` から起動し プロジェクトの登録から委任・返却確認まで進める**
 
 - 利用時の共通ルール：`~/.cos/AGENTS.md`（原本は `.cos/AGENTS.md`）
 - 対象プロジェクトの開発ルール：そのプロジェクト自身のルール
 - COS Memory の Pi Manager：オーケストレーターとは別の役割
 
-## 起動：Orca とタブ名
+## 初回設定：setup と設定ファイル
 
-1. 原本リポジトリの `.cos/` が存在することを確認
-2. `~/.cos` が原本リポジトリの `.cos/` を指すことを `readlink ~/.cos` で確認
-3. リンクがない新しい端末では `REPO` に原本リポジトリの絶対パスを設定し `ln -s "$REPO/.cos" "$HOME/.cos"` を実行
-4. Orca で `~/.cos` を作業場所とする Claude Code チャットを開く
-5. タブ名を `COS Orchestrator | …` とし 起動後に表示名を確認
-6. `~/.cos/AGENTS.md` と対象プロジェクトの登録を読み 依頼を整理
+1. `~/.cos` が原本リポジトリの `.cos/` を指すことを `readlink ~/.cos` で確認
+2. リンクがない新しい端末では `REPO` に原本リポジトリの絶対パスを設定し `ln -s "$REPO/.cos" "$HOME/.cos"` を実行
+3. 原本リポジトリのルートで `PYTHONPATH=src python3 -m cos_orchestrator setup` を実行
+4. 表示された `orca agent installed` の一覧から既定のエージェントを選択（Enter で `pi`）
+5. 作成された `~/.cos/config.toml` を開き 必要ならエージェントごとのモデル・effort とプロジェクトごとの委任先を記入
 
 - 既存のファイル・ディレクトリ・壊れたリンクがある場合：上書きせず内容と参照先を確認
-- Claude Code の入口：`.cos/CLAUDE.md` の `@AGENTS.md`
-- Hermes の入口：`.cos/.hermes.md` から `AGENTS.md` への相対リンク
+- 非対話：`setup --yes`（既定 `pi`）  別のエージェント：`setup --agent codex --model <モデルID> --effort high`
+- 既存の設定ファイルは上書きしない  作り直す場合だけ `--force`
+- Orca の一覧が取れない場合：「確認不能」と表示し 既定 `pi` で作成
+- 設定ファイルは端末ごと（`.cos/.gitignore` で追跡外）  雛形は `.cos/config.example.toml`
+- 設定の置き場所の変更：環境変数 `COS_HOME`（既定 `~/.cos`）
+
+| 設定 | 意味 |
+| --- | --- |
+| `[default] agent` | 起動・委任の既定のエージェント ID（`orca agent installed` の `id`） |
+| `[agents.<ID>] model`・`effort` | そのエージェントの起動時のモデルと effort（effort はモデルの指定が必要） |
+| `[projects.<ID>] agent` | Task Workspace の `project_ids` がこの ID のときの委任先 |
+
+- エージェントの決定順：コマンドの `--agent` → `[projects.<ID>]` → `[default]`
+- モデル・effort の決定順：コマンドの `--model`・`--effort` → `[agents.<ID>]` → 指定なし（Orca 側の既定）
+
+## 起動：start と会話木の入口
+
+1. 原本リポジトリのルートで `PYTHONPATH=src python3 -m cos_orchestrator start` を実行
+2. 設定のエージェントが `~/.cos` を作業場所として起動し タブ名が `COS Orchestrator | <エージェントID>` になる
+3. 起動後に Orca で表示名を確認
+4. オーケストレーターは `~/.cos/AGENTS.md` と対象プロジェクトの登録を読み 依頼を整理
+
+- 別のエージェントで起動：`start --agent <ID>`（`--model`・`--effort` も指定可）
+- 起動せずに渡す内容だけ確認：`start --print`
+- 最初の指示に入るもの：会話木の入口 `$COS_MEMORY_HOME/conversation/index.md`（既定 `~/.cos-memory`）の本文・更新時刻・会話木の状態（会話・件数・最新 view・未要約）
+- 入口を読めない場合：更新時刻と状態を「確認不能」として起動
+- 入口の渡し方：起動コマンドの最初の指示に入れる  エージェントの hook やルールの読込に依存しない
+- 更新時刻は `index.md` のもの（`ct sync` が毎朝更新）  最終取込の時刻とは別
+- タブ名の変更に失敗した場合：再起動せずエラーを表示  会話木は `COS Orchestrator |` のタブだけを取り込むため 会話の前に手で名前を付ける
+- 会話木への記録：現在は Claude Code で起動した場合だけ（下の「関連する置き場所」）  既定の `pi` で起動した会話は記録されない
+- Orca の作業場所：`--worktree` の既定は `path:~/.cos` を展開したパス  Orca に別の名前で登録した場合は `--worktree` で指定
+
+**読込の入口（ルール）**
+
+- Claude Code：`.cos/CLAUDE.md` の `@AGENTS.md`
+- Hermes：`.cos/.hermes.md` から `AGENTS.md` への相対リンク
 - Pi・Codex：利用時の共通ルールを直接参照
 - 読込境界：実パスの親にある開発用ルールも読み得るため 各エージェントに投入される全プロンプトが同一とは限らない
 - 確認済み（2026-11-28）：`~/.cos` で起動した Claude Code の新規セッションに `.cos/AGENTS.md` が入り、ルートの `AGENTS.md` の本文は入らない
@@ -36,7 +69,7 @@
 - 登録手順の正本：`.cos/skills/cos-setup/SKILL.md`
 - 対象プロジェクトのルールを共通ルールへコピーしない
 
-## 委任：Pi Manager と Pi 作業セッション
+## 委任：Pi Manager と delegate
 
 1. 登録内容と対象の Git 差分を確認し 他の作業との担当重複を避ける
 2. Goal・Context・Constraints・Done when を整理
@@ -50,25 +83,30 @@
 - Manager は `.aidd/README.md` の台帳と対象チケットを使って進行
 - この入口を COS オーケストレーターの開発担当と同一視しない
 
-**オーケストレーター開発・単発作業：Pi 作業セッション**
+**オーケストレーター開発・単発作業：delegate**
 
-- 対象リポジトリのルートで `PYTHONPATH=src python3 -m cos_orchestrator.pi_delegate --help` を実行し 必須引数を確認
+- 対象リポジトリのルートで `PYTHONPATH=src python3 -m cos_orchestrator delegate --help` を実行し 必須引数を確認
 - `--style` に `development`・`review`・`research` のいずれかを指定
 - `--goal`・`--context`・`--constraints`・`--done-when` に各要素を指定
-- 既存の Task Workspace を使う場合：`--workspace` に既存タスクの絶対パス `--repo-alias` に登録済みリポジトリの別名を指定
-- 登録元に未コミットの変更がある場合：委任は止まらない  worktree は登録元の最後のコミットから作られ 未コミットの変更は含まれない  変更の一覧は Task Workspace の `task/source-changes/<別名>.json` とPiへのプロンプトに入る  Pi に必要な変更は委任前にコミット
+- 委任先：設定の決定順で選ぶ  `--agent <ID>`（`orca agent installed` の `id`）で上書き
+- 既存の Task Workspace を使う場合：`--workspace` に既存タスクの絶対パス `--repo-alias` に登録済みリポジトリの別名を指定  起動したエージェント ID は `task/launches/<セッションID>.json` の `agent` に記録
+- Task Workspace がない場合：`--project <ID>` で設定の `[projects.<ID>]` を適用
+- 作業手順の渡し方：スタイルの `pi_skill` が指す `.pi/skills/<スキル>/SKILL.md` をプロンプトで示す  Pi だけは先頭に `/skill:<スキル>` も付ける
+- 互換の入口：`python3 -m cos_orchestrator.pi_delegate`（既定のエージェントは `pi`  `--agent` で変更可）
+- 登録元に未コミットの変更がある場合：委任は止まらない  worktree は登録元の最後のコミットから作られ 未コミットの変更は含まれない  変更の一覧は Task Workspace の `task/source-changes/<別名>.json` とプロンプトに入る  必要な変更は委任前にコミット
 - Workspace の作成と起動時の条件：`docs/orchestrator/workspace-context-contract.md` を参照
 - 起動結果が不明な場合：重複起動せず Orca で既存セッションと予約を確認
 
 ## 返却確認：通知・収集・照合
 
 1. 作業担当から `orca orchestration send` でオーケストレーター宛てに結果を通知してもらう  宛先や通知形式は `orca orchestration send --help` で確認
-2. Pi の終了と対象セッションを確認
-3. 対象リポジトリのルートで `PYTHONPATH=src python3 -m cos_orchestrator.pi_task_return collect --workspace <タスクの絶対パス> --session <セッションID>` を実行
+2. 作業セッションの終了と対象セッションを確認
+3. 対象リポジトリのルートで `PYTHONPATH=src python3 -m cos_orchestrator collect --workspace <タスクの絶対パス> --session <セッションID>` を実行
 4. 返却・変更・検証結果を各 Done when と照合し 未確認を区別
-5. `PYTHONPATH=src python3 -m cos_orchestrator.pi_task_return verify --workspace <タスクの絶対パス> --session <セッションID> --done-when-met <yesまたはno> --evidence <照合根拠>` で照合結果を記録
+5. `PYTHONPATH=src python3 -m cos_orchestrator verify --workspace <タスクの絶対パス> --session <セッションID> --done-when-met <yesまたはno> --evidence <照合根拠>` で照合結果を記録
 
 - `--evidence` は複数回指定可能
+- 旧来の `python3 -m cos_orchestrator.pi_task_return collect|verify` も同じ動作  どのエージェントの返却も同じ手順
 - 通知や収集だけでは完了扱いにしない
 - 確認済み：Task Workspace 経由の委任から返却までの一巡（2026-11-28 `cos-001-setup-doc`。記録は `.aidd/tickets/COS-001.md`）
 
@@ -83,5 +121,5 @@
 | `~/.cos-memory/dashboard/` | ダッシュボードの配信データ |
 
 - ダッシュボード：tailnet の `/cos-memory` で配信
-- 会話木：Orca のタイトルが `COS Orchestrator |` で始まる認定済みセッションを自動取込  SessionStart の対応記録とタイトル確認が必要
+- 会話木：Orca のタイトルが `COS Orchestrator |` で始まる認定済みセッションを自動取込  SessionStart の対応記録とタイトル確認が必要  タブ名は `start` が付ける  取込の対象は現在 Claude Code のセッションだけ（`src/cos_memory/conversation/claude_sessions.py`）で 他のエージェントで起動した会話は会話木に入らない
 - 会話木の詳細：`docs/memory/conversation-tree-detailed-design.md`
