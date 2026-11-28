@@ -73,6 +73,10 @@ class OrcaAdapterTest(unittest.TestCase):
         with mock.patch("subprocess.run", return_value=done("", 1)):
             with self.assertRaises(HostError):
                 OrcaAdapter().read(receipt)
+        with mock.patch("subprocess.run", side_effect=OSError("read failed")):
+            with self.assertRaisesRegex(HostError, "read failed") as caught:
+                OrcaAdapter().read(receipt)
+        self.assertIsInstance(caught.exception.__cause__, OSError)
         with self.assertRaises(HostError):
             OrcaAdapter().read(Receipt("orca", "codex", UNKNOWN))
 

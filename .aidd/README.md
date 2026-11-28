@@ -7,7 +7,7 @@
 
 ## 次の一手
 
-**AIDD-102・103 完了。残るBACKLOGを整理。078 は明朝7時の公開確認待ち**
+**AIDD-104・105 を並列対応中。078 は明朝7時の公開確認待ち**
 
 2026-11-27 本番会話木を再作成し351件を取込 修正済み build は5件成功・失敗0件 未要約141件 朝7時・limit 30 の定期実行を再登録。事前のDB全体控えは `/Users/kikki/.cos-memory/backups/companion-pre-ct-rebuild-20261126T152315Z.sqlite3`。詳細は `AIDD-072.md`。
 
@@ -33,10 +33,11 @@ AIDD-054 の混入要約再作成後は学習待ち153件・公開中の知識22
 ## IN_PROGRESS
 
 - AIDD-078：projection 復旧済み、明朝の skill 公開確認待ち
+- AIDD-105：記号で始まる会話要約を表示
 
 ## IN_REVIEW
 
-- なし
+- AIDD-104：Orca読取エラー（独立レビュー待ち）
 
 ## BLOCKED
 

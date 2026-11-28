@@ -48,8 +48,11 @@ class OrcaAdapter:
     def read(self, receipt: Receipt, limit: int = 10) -> str:
         if not receipt.session:
             raise HostError("receipt has no session to read")
-        proc = subprocess.run([self.orca, "agent", "read", receipt.session, "--limit", str(limit), "--json"],
-                              text=True, capture_output=True)
+        try:
+            proc = subprocess.run([self.orca, "agent", "read", receipt.session, "--limit", str(limit), "--json"],
+                                  text=True, capture_output=True)
+        except OSError as exc:
+            raise HostError(f"could not read Orca session: {exc}") from exc
         if proc.returncode:
             raise HostError(f"orca agent read exited {proc.returncode}")
         return proc.stdout
