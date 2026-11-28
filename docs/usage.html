@@ -338,6 +338,85 @@ td pre { margin-top: 8px; }
 @media (prefers-color-scheme: dark) { .feature .ask-chip { background: #2f5f8a; } }
 @media (max-width: 1050px) { .features { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 600px) { .features { grid-template-columns: 1fr; } }
+.feature[data-detail] { cursor: pointer; transition: box-shadow .15s, transform .15s; }
+.feature[data-detail]:hover { box-shadow: 0 4px 14px #19304022; transform: translateY(-1px); }
+.feature .more-btn { justify-self: start; border: 0; background: transparent; color: var(--blue); font-size: 13px; padding: 2px 0; text-decoration: underline; text-underline-offset: 3px; }
+dialog.detail { width: min(860px, calc(100vw - 32px)); max-height: calc(100vh - 48px); border: 1px solid var(--line); border-radius: 10px; padding: 0 26px 24px; background: var(--paper); color: var(--ink); overflow: auto; }
+dialog.detail::backdrop { background: #0b131bb3; }
+.detail-head { position: sticky; top: 0; background: var(--paper); display: flex; align-items: center; gap: 12px; padding: 18px 0 10px; border-bottom: 1px solid var(--line); z-index: 1; }
+.detail-head h2 { font-size: 21px; }
+.detail-head .close { margin-left: auto; border: 1px solid var(--line); background: var(--ground); color: var(--ink); width: 36px; height: 36px; border-radius: 50%; font-size: 18px; }
+.detail-lead { margin: 14px 0 6px; font-size: 14px; color: var(--muted); }
+.detail-lead b { display: block; font-size: 16px; color: var(--ink); }
+.detail-note { margin-top: 16px; font-size: 13px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 10px; }
+.algo { list-style: none; padding: 0; margin: 14px 0 0; counter-reset: a; display: grid; gap: 0; }
+.algo > li { position: relative; padding: 0 0 16px 44px; margin: 0; counter-increment: a; }
+.algo > li::before { content: counter(a); position: absolute; left: 0; top: 0; width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: #fff; font: 700 13px/28px ui-monospace, monospace; text-align: center; }
+.algo > li:not(:last-child)::after { content: ""; position: absolute; left: 13px; top: 30px; bottom: 2px; width: 2px; background: var(--line); }
+.algo > li > b { font-size: 15px; }
+.algo > li > p { font-size: 14px; color: var(--muted); }
+.algo.compact > li { padding-bottom: 10px; }
+.branch { margin-top: 6px; font-size: 13px; border-left: 3px dashed var(--blue); padding: 4px 10px; background: var(--blue-soft); }
+.branch span { font-weight: 700; color: var(--blue); margin-right: 8px; }
+.branch.ok { border-left-style: solid; border-left-color: var(--accent); background: var(--accent-soft); }
+.branch.ok span { color: var(--accent); }
+.branch-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+.branch-row .branch { margin: 0; }
+.bytes { display: grid; grid-template-columns: 4fr 2fr 1fr; margin-top: 8px; font-size: 12px; text-align: center; border: 1px solid var(--line); }
+.bytes span { padding: 6px 4px; }
+.bytes .done { background: var(--ground); color: var(--muted); }
+.bytes .new { background: var(--accent); color: #fff; font-weight: 700; }
+.bytes .partial { background: repeating-linear-gradient(45deg, var(--blue-soft), var(--blue-soft) 4px, var(--paper) 4px, var(--paper) 8px); color: var(--blue); }
+pre.mini { background: var(--rail); color: #edf3f7; padding: 10px 12px; border-radius: 4px; font-size: 13px; margin-top: 6px; white-space: pre-wrap; }
+.mini-label { font-size: 13px; color: var(--muted); margin-top: 14px; }
+.score { margin-top: 6px; border-top: 1px solid var(--line); font-size: 13px; }
+.score > div { display: grid; grid-template-columns: 1fr 40px 44px; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--line); align-items: center; }
+.score b { font: 700 14px ui-monospace, monospace; text-align: right; color: var(--accent); }
+.score i { font-style: normal; font-size: 12px; color: var(--accent); }
+.fork-mini { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+.fork-mini span { border: 1px solid var(--blue); color: var(--blue); border-radius: 4px; padding: 2px 8px; font-size: 13px; }
+.lanes { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 12px; }
+.lane { background: var(--ground); padding: 12px 14px; border-radius: 6px; }
+.lane h3 { font-size: 15px; margin-bottom: 4px; }
+.sub { font-size: 15px; margin: 16px 0 6px; }
+.chain { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 26px; }
+.chain li { position: relative; margin: 0; border: 1px solid var(--line); border-top: 3px solid var(--accent); padding: 10px; background: var(--paper); }
+.chain li:not(:last-child)::after { content: "→"; position: absolute; right: -20px; top: 40%; color: var(--blue); }
+.chain b { display: block; font-size: 14px; }
+.chain span { font-size: 12px; color: var(--muted); }
+.states { list-style: none; padding: 0; margin: 14px 0 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 22px; }
+.states li { position: relative; margin: 0; padding: 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--ground); }
+.states li:not(:last-child)::after { content: "→"; position: absolute; right: -17px; top: 40%; color: var(--blue); }
+.states li.wait { border-style: dashed; border-color: var(--blue); }
+.states li.end { border-color: var(--accent); background: var(--accent-soft); }
+.states b { display: block; font-size: 14px; }
+.states span { font-size: 12px; color: var(--muted); }
+.tree { display: grid; gap: 14px; margin-top: 14px; padding: 16px; background: var(--ground); border-radius: 6px; }
+.tree .lv { display: grid; gap: 10px; position: relative; }
+.tree .lv { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.tree .lv2 .nd { grid-column: 2 / 4; }
+.tree .lv1 .nd { grid-column: span 2; }
+.tree .nd { text-align: center; padding: 8px 6px; font-size: 13px; border-radius: 4px; border: 1px solid var(--line); background: var(--paper); }
+.tree .nd.sum { border-color: var(--accent); color: var(--accent); }
+.tree .nd.cat { border-style: dashed; color: var(--muted); }
+.tree .nd.raw { color: var(--ink); }
+.tree .lv:not(.lv0)::after { content: "↓ 2件ずつ"; position: absolute; left: 50%; bottom: -14px; transform: translateX(-50%); font-size: 11px; color: var(--blue); }
+.rules { list-style: none; padding: 0; margin-top: 12px; display: grid; gap: 6px; }
+.rules li { display: grid; grid-template-columns: 90px 1fr; gap: 12px; font-size: 14px; margin: 0; }
+.rules b { color: var(--accent); }
+.route-q { display: grid; gap: 6px; }
+.route-q > div { display: grid; grid-template-columns: 170px 1fr; gap: 12px; font-size: 14px; padding: 6px 10px; background: var(--ground); border-radius: 4px; }
+.route-q q { quotes: "「" "」"; font-weight: 700; }
+@media (max-width: 760px) {
+  dialog.detail { padding: 0 16px 18px; }
+  .lanes, .branch-row { grid-template-columns: 1fr; }
+  .chain, .states { grid-template-columns: 1fr; gap: 18px; }
+  .chain li:not(:last-child)::after, .states li:not(:last-child)::after { content: "↓"; right: auto; left: 50%; top: auto; bottom: -18px; }
+  .tree .nd { font-size: 11px; padding: 6px 2px; }
+  .tree { padding: 12px 8px; }
+  .rules li, .route-q > div, .score > div { grid-template-columns: 1fr; gap: 2px; }
+  .score b { text-align: left; }
+}
 
   </style>
 </head>
@@ -381,14 +460,14 @@ td pre { margin-top: 8px; }
         <li><strong>報告</strong><p>判断が必要なことだけ質問</p></li>
       </ol>
       <div class="features">
-        <article class="feature mem"><span class="kind-tag">中核 / 永続性</span><h3>会話の自動収集</h3><p>直接指示したセッションも含めて自動で取込 セッションが終わっても後から回収</p><span class="auto-chip">依頼不要 自動で実行</span></article>
-        <article class="feature mem"><span class="kind-tag">中核 / 自動学習</span><h3>知識の自動学習</h3><p>「覚えて」と言わなくても判断・失敗と回避策・手順を知識に 雑談や一時的な試行は残さない</p><span class="auto-chip">依頼不要 毎朝7時</span></article>
-        <article class="feature mem"><span class="kind-tag">中核 / 還流</span><h3>次のセッションへ還流</h3><p>新しいセッションの開始時に そのプロジェクトの公開中の知識だけを配布</p><span class="auto-chip">依頼不要 開始時に自動</span></article>
-        <article class="feature mem"><span class="kind-tag">中核 / 安全性</span><h3>出所の確認と取り消し</h3><p>知識がどの会話から作られたかを元の発言までたどれる 誤った知識は取り消すと再学習でも復活しない</p><span class="ask-chip">この知識を取り消して</span></article>
-        <article class="feature"><span class="kind-tag">窓口</span><h3>開発の委任と照合</h3><p>内容に合う担当を選んで起動 担当の自己申告で完了にせず 結果を確かめてから報告</p><span class="ask-chip">〜を直して</span></article>
-        <article class="feature"><span class="kind-tag">窓口</span><h3>過去の判断をたどる</h3><p>オーケストレーターとの会話を記録 過去の依頼・判断を元の発言まで検索 見つからなければ知識DBも探す</p><span class="ask-chip">前に〜について何を決めた？</span></article>
+        <article data-detail="detail.collect" class="feature mem"><span class="kind-tag">中核 / 永続性</span><h3>会話の自動収集</h3><p>直接指示したセッションも含めて自動で取込 セッションが終わっても後から回収</p><span class="auto-chip">依頼不要 自動で実行</span><button type="button" class="more-btn" aria-haspopup="dialog">仕組みを見る →</button></article>
+        <article data-detail="detail.learn" class="feature mem"><span class="kind-tag">中核 / 自動学習</span><h3>知識の自動学習</h3><p>「覚えて」と言わなくても判断・失敗と回避策・手順を知識に 雑談や一時的な試行は残さない</p><span class="auto-chip">依頼不要 毎朝7時</span><button type="button" class="more-btn" aria-haspopup="dialog">仕組みを見る →</button></article>
+        <article data-detail="detail.reflow" class="feature mem"><span class="kind-tag">中核 / 還流</span><h3>次のセッションへ還流</h3><p>新しいセッションの開始時に そのプロジェクトの公開中の知識だけを配布</p><span class="auto-chip">依頼不要 開始時に自動</span><button type="button" class="more-btn" aria-haspopup="dialog">仕組みを見る →</button></article>
+        <article data-detail="detail.origin" class="feature mem"><span class="kind-tag">中核 / 安全性</span><h3>出所の確認と取り消し</h3><p>知識がどの会話から作られたかを元の発言までたどれる 誤った知識は取り消すと再学習でも復活しない</p><span class="ask-chip">この知識を取り消して</span><button type="button" class="more-btn" aria-haspopup="dialog">仕組みを見る →</button></article>
+        <article data-detail="detail.delegate" class="feature"><span class="kind-tag">窓口</span><h3>開発の委任と照合</h3><p>内容に合う担当を選んで起動 担当の自己申告で完了にせず 結果を確かめてから報告</p><span class="ask-chip">〜を直して</span><button type="button" class="more-btn" aria-haspopup="dialog">仕組みを見る →</button></article>
+        <article data-detail="detail.tree" class="feature"><span class="kind-tag">窓口</span><h3>過去の判断をたどる</h3><p>オーケストレーターとの会話を記録 過去の依頼・判断を元の発言まで検索 見つからなければ知識DBも探す</p><span class="ask-chip">前に〜について何を決めた？</span><button type="button" class="more-btn" aria-haspopup="dialog">仕組みを見る →</button></article>
       </div>
-      <p class="note" style="margin-top:10px">結果はダッシュボード（tailnet 内）で 元の会話と作られた知識を並べて確認</p>
+      <p class="note" style="margin-top:10px">カードを押すと仕組みの図を表示 結果はダッシュボード（tailnet 内）で 元の会話と作られた知識を並べて確認</p>
     </section>
 
     <!-- === flow.example === -->
@@ -462,6 +541,148 @@ td pre { margin-top: 8px; }
     </section>
     <footer class="page-footer"><div class="links"><a href="#concept.purpose">冒頭へ戻る</a></div><p>Chief of Staff 使い方ガイド / 会話は 2026-11-26〜28 の実例を短縮 / 仕組みの詳細は docs/orchestrator/cos-orchestrator-setup.md</p></footer>
   </main>
+  <dialog class="detail" id="detail.collect" aria-labelledby="detail.collect-title">
+    <div class="detail-head"><span class="kind-tag">中核 / 永続性</span><h2 id="detail.collect-title">会話の自動収集</h2><button type="button" class="close" aria-label="閉じる">×</button></div>
+    <p class="detail-lead"><b>ログファイルの続きだけを読み 秘匿化してから保存</b>同じ箇所は何度読んでも1件</p>
+    <ol class="algo">
+      <li><b>ログを列挙</b><p>Claude Code・Codex がそれぞれ書き出す会話ログ（JSONL）を定期的に探索</p></li>
+      <li><b>プロジェクトを照合</b><p>ログ内の作業フォルダを登録済みプロジェクトのパスと照合（最長一致）</p>
+        <div class="branch"><span>一致しない</span>取り込まず隔離 設定が変われば次回に再評価</div></li>
+      <li><b>続きだけ読む</b><p>前回の読込位置から最大 8MiB まで 改行で終わっていない最後の行は次回へ</p>
+        <div class="bytes" role="img" aria-label="ログファイルのうち読込済み・今回読む範囲・書きかけの行の区分">
+          <span class="done">読込済み</span><span class="new">今回読む追記分</span><span class="partial">書きかけ</span>
+        </div>
+        <div class="branch"><span>ファイルが作り直された</span>先頭のハッシュ・サイズで検出し 新しい世代として先頭から</div></li>
+      <li><b>共通イベントへ変換</b><p>発話・最終報告・ツール実行・エラーなどを 2つのツールで共通の形に</p></li>
+      <li><b>秘匿化</b><p>鍵・トークン・パスワード・メールアドレスなどを置換</p>
+        <pre class="mini">値 → [REDACTED:&lt;種類&gt;:&lt;鍵つきハッシュ8文字&gt;]</pre>
+        <div class="branch"><span>1件に20個超</span>そのイベントは保存せず隔離</div></li>
+      <li><b>保存</b><p>ファイル・世代・位置から決まるIDで保存 同じ位置の再読込は重複にならない</p></li>
+    </ol>
+    <p class="detail-note">元のログは複製せず 参照（ファイル・世代・バイト位置）だけを保持</p>
+  </dialog>
+
+  <dialog class="detail" id="detail.learn" aria-labelledby="detail.learn-title">
+    <div class="detail-head"><span class="kind-tag">中核 / 自動学習</span><h2 id="detail.learn-title">知識の自動学習</h2><button type="button" class="close" aria-label="閉じる">×</button></div>
+    <p class="detail-lead"><b>点数の高い区間だけをモデルに渡す</b>回数が少なくても重要なシグナルは保護</p>
+    <ol class="algo">
+      <li><b>区間に分ける</b><p>あなたの発話から次の発話の直前までを1区間</p></li>
+      <li><b>シグナルで採点</b>
+        <div class="score" role="table" aria-label="採点のシグナルと重み">
+          <div role="row"><span role="cell">12文字以上のあなたの発話</span><b role="cell">8</b><i role="cell">保護</i></div>
+          <div role="row"><span role="cell">訂正（「違う」「そうではなく」など）</span><b role="cell">3</b><i role="cell">保護</i></div>
+          <div role="row"><span role="cell">失敗したコマンドがその後成功</span><b role="cell">3</b><i role="cell">保護</i></div>
+          <div role="row"><span role="cell">致命的エラー（Traceback など）</span><b role="cell">2</b><i role="cell">保護</i></div>
+          <div role="row"><span role="cell">同じエラーが別のセッションで再発</span><b role="cell">2</b><i role="cell"></i></div>
+        </div>
+        <div class="branch ok"><span>合計3以上 または 保護あり</span>学習の候補へ</div>
+        <div class="branch"><span>それ以外</span>見送り（雑談・一時的な試行）</div></li>
+      <li><b>要約（digest）を作る</b><p>依頼・発話・最終報告・操作と結果 4,000文字まで モデルを使わず機械的に作成</p></li>
+      <li><b>モデルが判定</b><p>Pi（openai/gpt-6-luna）がツールなしで判定 公開中の知識と取り消し済みの知識も一緒に渡す</p>
+        <div class="fork-mini"><span>learn_none：残す知識なし</span><span>propose_memory：知識の候補</span></div></li>
+      <li><b>検証して自動公開</b><p>300文字まで・秘匿化の対象なし・公開中と同じ文でない ことを確認して公開</p></li>
+    </ol>
+    <p class="detail-note">毎朝7時に最大30件 1日の上限は200,000トークン 同じ内容の区間はモデルを呼ばない</p>
+  </dialog>
+
+  <dialog class="detail" id="detail.reflow" aria-labelledby="detail.reflow-title">
+    <div class="detail-head"><span class="kind-tag">中核 / 還流</span><h2 id="detail.reflow-title">次のセッションへ還流</h2><button type="button" class="close" aria-label="閉じる">×</button></div>
+    <p class="detail-lead"><b>起動した場所からプロジェクトを決め その知識だけを渡す</b>長い履歴は渡さない</p>
+    <div class="lanes">
+      <div class="lane"><h3>Claude Code</h3><ol class="algo compact">
+        <li><b>セッション開始</b><p>SessionStart フックが起動</p></li>
+        <li><b>プロジェクトを決定</b><p>作業フォルダを登録パスと照合</p></li>
+        <li><b>知識を抽出</b><p>公開中 かつ 取り消されていない</p></li>
+        <li><b>文脈に追加</b><p>最初の指示と一緒にモデルへ</p></li>
+      </ol></div>
+      <div class="lane"><h3>Codex</h3><ol class="algo compact">
+        <li><b>起動コマンド</b><p><code>cos-memory start codex</code></p></li>
+        <li><b>プロジェクトを決定</b><p>同じ照合規則</p></li>
+        <li><b>知識を抽出</b><p>同じ抽出条件</p></li>
+        <li><b>開発者向け指示に追加</b><p><code>developer_instructions</code></p></li>
+      </ol></div>
+    </div>
+    <p class="mini-label">渡される内容の例（このセッションの開始時）</p>
+    <pre class="mini">以下は project「chief-of-staff」で公開中の知識（過去の作業から学習したもの）
+利用者の現在の指示とリポジトリの規則を常に優先する
+- [memory manual:… 手動] 早い段階で一度、実物を動かす…</pre>
+    <p class="detail-note">知識は利用者の指示とリポジトリの規則より優先しない</p>
+  </dialog>
+
+  <dialog class="detail" id="detail.origin" aria-labelledby="detail.origin-title">
+    <div class="detail-head"><span class="kind-tag">中核 / 安全性</span><h2 id="detail.origin-title">出所の確認と取り消し</h2><button type="button" class="close" aria-label="閉じる">×</button></div>
+    <p class="detail-lead"><b>どの知識も元の発言までたどれる</b>取り消しても記録は消さない</p>
+    <h3 class="sub">出所をたどる</h3>
+    <ol class="chain" aria-label="知識から元のログまでの参照">
+      <li><b>知識</b><span>文・版・作った実行役</span></li>
+      <li><b>区間（digest）</b><span>依頼・発話・最終報告</span></li>
+      <li><b>イベント</b><span>ログ・世代・バイト位置</span></li>
+      <li><b>元のログの行</b><span>秘匿化して表示</span></li>
+    </ol>
+    <h3 class="sub">取り消すと</h3>
+    <ol class="algo compact">
+      <li><b>取り消しを記録</b><p>理由と時刻つき 知識の版は残す</p></li>
+      <li><b>配布から除外</b><p>次のセッションには渡さない</p></li>
+      <li><b>再学習を防止</b><p>取り消した知識をモデルの入力に渡し 同じ意味の再提案を抑止</p></li>
+    </ol>
+    <p class="detail-note">取り消しはあなたの指示があったときだけ実行</p>
+  </dialog>
+
+  <dialog class="detail" id="detail.delegate" aria-labelledby="detail.delegate-title">
+    <div class="detail-head"><span class="kind-tag">窓口</span><h2 id="detail.delegate-title">開発の委任と照合</h2><button type="button" class="close" aria-label="閉じる">×</button></div>
+    <p class="detail-lead"><b>作業ごとに専用の作業場所を作り 返ってきた結果を確かめてから完了</b>あなたの作業中の変更には触れない</p>
+    <ol class="states" aria-label="委任したタスクの状態の移り変わり">
+      <li><b>依頼を記録</b><span>Goal・Context・Constraints・Done when</span></li>
+      <li><b>作業場所を作成</b><span>最後のコミットから Orca の worktree</span></li>
+      <li><b>担当を起動</b><span>タブ名「Worker | …」</span></li>
+      <li class="wait"><b>照合待ち</b><span>返却を取り込んだ状態</span></li>
+      <li class="end"><b>完了 / 未達</b><span>完了条件ごとに確認して記録</span></li>
+    </ol>
+    <div class="branch-row">
+      <div class="branch"><span>未コミットの変更がある</span>止めずに一覧を記録して担当に伝える 作業場所には含めない</div>
+      <div class="branch"><span>起動の応答が不明</span>重複して起動せず 実際の状態を確認するまで待つ</div>
+      <div class="branch"><span>担当が「完了」と報告</span>それだけでは完了にせず テスト・Git・データで確認</div>
+    </div>
+    <p class="detail-note">記憶の仕組み自体の開発は Pi Manager に依頼 台帳とチケットは Pi Manager が管理</p>
+  </dialog>
+
+  <dialog class="detail" id="detail.tree" aria-labelledby="detail.tree-title">
+    <div class="detail-head"><span class="kind-tag">窓口</span><h2 id="detail.tree-title">過去の判断をたどる（会話木）</h2><button type="button" class="close" aria-label="閉じる">×</button></div>
+    <p class="detail-lead"><b>会話を1行ずつの葉にして 2件ずつまとめた木で探す</b>概要から元の発言へ段階的に開く</p>
+    <div class="tree" role="img" aria-label="発言4件の会話木 葉は原文か要約 親は連結か要約">
+      <div class="lv lv2"><span class="nd sum">親：4件をモデルが要約</span></div>
+      <div class="lv lv1"><span class="nd cat">親：2件を連結</span><span class="nd sum">親：2件を要約</span></div>
+      <div class="lv lv0"><span class="nd raw">葉：短い発言は原文</span><span class="nd raw">葉：原文</span><span class="nd sum">葉：長い発言は要約</span><span class="nd sum">葉：要約</span></div>
+    </div>
+    <ul class="rules">
+      <li><b>葉</b>512バイト以下は原文のまま 超えるとモデルが1行に要約</li>
+      <li><b>親</b>隣り合う2つをつないで512バイト以下なら連結 超えると要約</li>
+      <li><b>展開</b>連結しただけの親は飛ばして中身の違う段まで一度に開く</li>
+      <li><b>記録の対象</b>オーケストレーター（タブ「COS Orchestrator |」）とあなたの会話</li>
+    </ul>
+    <h3 class="sub">質問の振り分け</h3>
+    <div class="route-q">
+      <div><q>今も正しい？</q><span>→ 知識の現行版と実際の状態を確認</span></div>
+      <div><q>前に何を決めた？</q><span>→ 会話木を検索</span></div>
+      <div><q>手順・やり方は？</q><span>→ 知識DBを検索</span></div>
+    </div>
+    <p class="detail-note">片方で見つからなければもう片方も検索 要約は毎朝7時に1日30件まで作成</p>
+  </dialog>
+
+  <script>
+    (() => {
+      document.querySelectorAll('[data-detail]').forEach(card => {
+        const dlg = document.getElementById(card.dataset.detail);
+        const open = () => dlg.showModal();
+        card.querySelector('.more-btn').addEventListener('click', e => { e.stopPropagation(); open(); });
+        card.addEventListener('click', open);
+      });
+      document.querySelectorAll('dialog.detail').forEach(dlg => {
+        dlg.querySelector('.close').addEventListener('click', () => dlg.close());
+        dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
+      });
+    })();
+  </script>
 
   <script>
     (() => {
