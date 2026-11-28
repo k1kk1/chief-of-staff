@@ -3,7 +3,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from cos_memory.conversation import pi_jsonl
+from cos_memory.conversation import ingest, pi_jsonl
+from cos_memory.config import load_config
+from cos_memory.normalize.redact import Redactor
+from helpers import CompanionCase
 
 
 def record(value):
@@ -55,6 +58,86 @@ class PiJsonlReaderTests(unittest.TestCase):
     def test_unknown_or_invalid_header_does_not_yield_messages(self):
         self.path.write_bytes(record({"type": "message", "id": "u1", "parentId": None, "message": {"role": "user", "content": "x"}}))
         self.assertEqual(pi_jsonl.read(str(self.path), 0, None)[0], [])
+
+
+class PiJsonlIngestTests(CompanionCase):
+    def setUp(self):
+        super().setUp()
+        self.init()
+        self.cfg = load_config(self.home / "config.toml")
+        self.redactor = Redactor(b"synthetic-redaction-key-32bytes!!")
+        self.path = self.root / "pi.jsonl"
+        self.header = {"type": "session", "version": 3, "id": "pi-synthetic", "timestamp": "2025-01-01T00:00:00Z", "cwd": "/synthetic"}
+        self.path.write_bytes(record(self.header))
+
+    def append(self, uid, role, content, parent=None):
+        value = {"type": "message", "id": uid, "parentId": parent, "timestamp": f"2025-01-01T00:00:0{len(self.items()) + 1}Z",
+                 "message": {"role": role, "content": content, "timestamp": 1735689600000}}
+        with self.path.open("ab") as stream:
+            stream.write(record(value))
+
+    def items(self, conv_id="main"):
+        return self.db().execute("SELECT * FROM ct_items WHERE conv_id=? ORDER BY seq", (conv_id,)).fetchall()
+
+    def test_increments_via_temporary_watermark_and_reingest_is_idempotent(self):
+        self.append("u1", "user", "first")
+        first = ingest.ingest_pi_jsonl(self.db(), self.cfg, self.redactor, self.path)
+        self.assertEqual(first.new, 1)
+        watermark = self.q("SELECT source_key,kind FROM ct_sources")
+        self.assertEqual(len(watermark), 1)
+        self.assertEqual(watermark[0]["kind"], "hermes")  # schema 9 legacy allowed category
+        self.append("a1", "assistant", [{"type": "text", "text": "second"} ], "u1")
+        second = ingest.ingest_pi_jsonl(self.db(), self.cfg, self.redactor, self.path)
+        self.assertEqual(second.new, 1)
+        self.assertEqual([r["message_uid"] for r in self.items()], ["u1", "a1"])
+        repeat = ingest.ingest_pi_jsonl(self.db(), self.cfg, self.redactor, self.path)
+        self.assertEqual((repeat.new, repeat.duplicates), (0, 0))
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM ct_watermarks"), 1)
+        self.assertEqual(self.scalar("SELECT last_rowid FROM ct_watermarks"), self.path.stat().st_size)
+
+    def test_partial_line_waits_for_completion_then_ingests_once(self):
+        partial = record({"type": "message", "id": "u1", "parentId": None, "timestamp": "2025-01-01T00:00:01Z",
+                          "message": {"role": "user", "content": "partial", "timestamp": 1735689600000}})[:-1]
+        with self.path.open("ab") as stream:
+            stream.write(partial)
+        before = ingest.ingest_pi_jsonl(self.db(), self.cfg, self.redactor, self.path)
+        self.assertEqual(before.new, 0)
+        offset = self.scalar("SELECT last_rowid FROM ct_watermarks")
+        self.assertEqual(offset, len(record(self.header)))
+        with self.path.open("ab") as stream:
+            stream.write(b"\n")
+        after = ingest.ingest_pi_jsonl(self.db(), self.cfg, self.redactor, self.path)
+        self.assertEqual(after.new, 1)
+        self.assertEqual(self.items()[0]["message_uid"], "u1")
+
+    def test_cli_pi_session_is_explicit_single_file_incremental_and_conversation_scoped(self):
+        self.append("u1", "user", "only this session")
+        first = self.ok("ct", "ingest", "--pi-session", str(self.path), "--conversation", "cos-orchestrator:global")
+        self.assertIn("new=1", first)
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM ct_items WHERE conv_id='cos-orchestrator:global'"), 1)
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM ct_items WHERE conv_id='main'"), 0)
+        repeated = self.ok("ct", "ingest", "--pi-session", str(self.path), "--conversation", "cos-orchestrator:global")
+        self.assertIn("new=0", repeated)
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM ct_sources"), 1)
+
+    def test_cli_invalid_pi_path_errors_and_legacy_entry_keeps_old_behavior(self):
+        code, _, err = self.cli("ct", "ingest", "--pi-session", str(self.root / "missing.jsonl"))
+        self.assertEqual(code, 1)
+        self.assertIn("Pi session path", err)
+        old = self.ok("ct", "ingest")
+        self.assertIn("入力元が未設定", old)
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM ct_sources"), 0)
+
+    def test_main_remains_valid_and_conversation_ids_are_separate(self):
+        self.append("u1", "user", "main line")
+        ingest.ingest_pi_jsonl(self.db(), self.cfg, self.redactor, self.path, conv_id="main")
+        other = self.root / "other.jsonl"
+        other.write_bytes(record({**self.header, "id": "other-session"}) + record({
+            "type": "message", "id": "u1", "parentId": None, "timestamp": "2025-01-01T00:00:02Z",
+            "message": {"role": "user", "content": "other line", "timestamp": 1735689601000}}))
+        ingest.ingest_pi_jsonl(self.db(), self.cfg, self.redactor, other, conv_id="cos-orchestrator:global")
+        self.assertEqual([r["conv_id"] for r in self.q("SELECT conv_id FROM ct_items ORDER BY conv_id")], ["cos-orchestrator:global", "main"])
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM ct_conversations WHERE conv_id='main'"), 1)
 
 
 if __name__ == "__main__":

@@ -300,7 +300,7 @@ def cmd_ingest(args: argparse.Namespace) -> int:
 
 def cmd_ct_ingest(args: argparse.Namespace) -> int:
     from .conversation import hdb
-    from .conversation.ingest import run_ct_ingest
+    from .conversation.ingest import ingest_pi_jsonl, run_ct_ingest
     paths = resolve_paths()
     _require_home(paths)
     cfg = load_config(paths.config, require_projects=False)
@@ -308,6 +308,20 @@ def cmd_ct_ingest(args: argparse.Namespace) -> int:
     with WriterLock(paths.lock):
         conn = _open_db(paths)     # 何も取り込まないときも 最初のコマンドなら控えの後に移行する
         try:
+            pi_session = getattr(args, "pi_session", None)
+            if pi_session is not None:
+                try:
+                    report = ingest_pi_jsonl(conn, cfg, redactor, pi_session,
+                                             conv_id=getattr(args, "conversation", None) or "main",
+                                             full=args.full)
+                except FileNotFoundError:
+                    print("ct ingest: 指定した Pi session path がありません", file=sys.stderr)
+                    return EXIT_ERROR
+                except ValueError as exc:
+                    print(f"ct ingest: 会話の指定が無効: {exc}", file=sys.stderr)
+                    return EXIT_CONFIG
+                _print_kv("ct ingest", report.fields())
+                return EXIT_OK
             from .conversation.ingest import _claude_paths
             claude_paths = [p for p in _claude_paths(cfg) if Path(p).is_file()]
             if not cfg.conversation.hermes_db and not claude_paths:
@@ -1307,6 +1321,7 @@ def build_parser() -> argparse.ArgumentParser:
     cp.set_defaults(func=cmd_ct_sync)
     cp = csub.add_parser("ingest", help="管理役の入力 DB を読み取り専用で取り込む（本文は表示しない モデルは呼ばない）")
     cp.add_argument("--full", action="store_true", help="位置の最適化を使わず全件を読み直す（重複はしない）")
+    cp.add_argument("--pi-session", type=Path, help="明示指定した単一 Pi JSONL session のみ取り込む（自動探索しない）")
     cp.add_argument("--conversation")
     cp.set_defaults(func=cmd_ct_ingest)
     cp = csub.add_parser("build", help="未生成の葉と親を上限内で生成する")

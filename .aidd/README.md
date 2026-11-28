@@ -33,11 +33,11 @@ AIDD-054 の混入要約再作成後は学習待ち153件・公開中の知識22
 ## IN_PROGRESS
 
 - AIDD-078：projection 復旧済み、明朝の skill 公開確認待ち
-- AIDD-094：Pi 管理役会話の reader を実装中
 
 ## IN_REVIEW
 
-- AIDD-095：Apple FM 単独学習（独立レビュー待ち）
+- AIDD-094：Pi 明示セッション取込（独立レビュー待ち）
+- AIDD-095：Apple FM 単独学習（独立レビュー重大指摘0件、統合確認待ち)
 - なし
 
 ## BLOCKED

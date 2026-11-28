@@ -14,7 +14,7 @@ from ..normalize.redact import Redactor
 from ..store.db import write_transaction
 from ..util import now_iso
 from . import hdb, tree
-from .schema import CONV_ID
+from .schema import CONV_ID, validate_conv_id
 
 LINE_SUMMARY_CHARS = 200     # 委任・返却の1行に入れる 1行目の要点の長さ
 
@@ -222,6 +222,55 @@ def _ingest_claude_jsonls(conn, cfg, redactor: Redactor, paths: list[tuple[str, 
         report.total = sum(v[0] for v in sequences.values()) if sequences else 0
         for fingerprint, offset, key in watermarks:
             conn.execute("UPDATE ct_source_metadata SET fingerprint=?,byte_offset=? WHERE source_key=?", (fingerprint, offset, key))
+
+
+def ingest_pi_jsonl(conn, cfg: Config, redactor: Redactor, path: str | Path, *, conv_id: str = CONV_ID, full: bool = False) -> CtIngestReport:
+    """Incrementally ingest one explicitly selected Pi session file; never discovers sessions."""
+    from . import pi_jsonl
+
+    target_conv_id = validate_conv_id(conv_id)
+    source_path = Path(path).expanduser()
+    if not source_path.is_file():
+        raise FileNotFoundError(source_path)
+    key = "pi-jsonl:" + hdb.source_key(source_path).removeprefix("hdb:")
+    report = CtIngestReport(mode="full" if full else "incremental")
+    now = now_iso()
+    with write_transaction(conn):
+        conn.execute("INSERT OR IGNORE INTO ct_conversations (conv_id,created_at) VALUES (?,?)", (target_conv_id, now))
+        # schema 9's ct_sources.kind is constrained to 'hermes'; Claude JSONL uses
+        # this same legacy source category. Distinguish Pi by its stable source key.
+        conn.execute("INSERT OR IGNORE INTO ct_sources (source_key,kind,created_at) VALUES (?,'hermes',?)", (key, now))
+        watermark = conn.execute("SELECT last_rowid,fingerprint FROM ct_watermarks WHERE source_key=?", (key,)).fetchone()
+        offset = 0 if full or watermark is None else int(watermark["last_rowid"])
+        rows, new_offset, fingerprint = pi_jsonl.read(str(source_path), offset,
+            None if full or watermark is None else watermark["fingerprint"], full=full)
+        report.messages = len(rows)
+        fresh = []
+        for session, uid, role, occurred, raw, position in rows:
+            text, overflow = hdb.redact_body(redactor, raw)
+            if not text.strip():
+                report.empty += 1
+                continue
+            if conn.execute("SELECT 1 FROM ct_items WHERE source_key=? AND session_id=? AND message_uid=? AND part='body'", (key, session, uid)).fetchone():
+                report.duplicates += 1
+                continue
+            fresh.append(Candidate(session, uid, "body", role, occurred, (occurred, session, position), text, overflow))
+        fresh.sort(key=lambda c: c.sort_key)
+        top = conn.execute("SELECT MAX(seq) AS s,MAX(occurred_at) AS t FROM ct_items WHERE conv_id=?", (target_conv_id,)).fetchone()
+        seq = 0 if top["s"] is None else top["s"] + 1
+        newest = top["t"]
+        for candidate in fresh:
+            late = newest is not None and candidate.occurred_at < newest
+            _store(conn, cfg, key, seq, candidate, late=late, limit=cfg.conversation.line_max_bytes,
+                   now=now, stats=report.tree, conv_id=target_conv_id)
+            report.late += late
+            seq += 1
+        report.new = len(fresh)
+        report.total = seq
+        conn.execute("INSERT INTO ct_watermarks (source_key,last_rowid,fingerprint,updated_at) VALUES (?,?,?,?) "
+                     "ON CONFLICT(source_key) DO UPDATE SET last_rowid=excluded.last_rowid, fingerprint=excluded.fingerprint, updated_at=excluded.updated_at",
+                     (key, new_offset, fingerprint, now))
+    return report
 
 
 def _store(conn, cfg: Config, key: str, seq: int, c: Candidate, *, late: bool, limit: int, now: str, stats: tree.TreeStats, conv_id: str = CONV_ID) -> None:
