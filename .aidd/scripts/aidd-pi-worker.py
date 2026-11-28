@@ -41,11 +41,50 @@ def build_prompt(role: str, task: str, kit_root: Path) -> str:
             'changes, commands/results, unverified items, and risks.')
 
 
-def build_launch(role: str, from_handle: str, spec_file: Path, orca: str = 'orca') -> list[str]:
+def resolve_worktree(selector: str, orca: str = 'orca') -> str:
+    if (not selector or selector != selector.strip()
+            or any(char.isspace() for char in selector)):
+        raise ValueError('--worktree must not contain whitespace')
+    if selector in {'current', 'active', 'new-child', 'new-top-level'}:
+        raise ValueError('--worktree must identify an existing ticket child worktree')
+    result = subprocess.run(
+        [orca, 'worktree', 'show', '--worktree', selector, '--json'],
+        check=False, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise ValueError(f'cannot resolve --worktree selector: {selector}')
+    try:
+        response = json.loads(result.stdout)
+    except (TypeError, json.JSONDecodeError) as exc:
+        raise ValueError('Orca returned invalid worktree JSON') from exc
+    if not isinstance(response, dict) or response.get('ok') is not True:
+        raise ValueError('Orca worktree lookup did not succeed')
+    worktree_data = response.get('result', {}).get('worktree') if isinstance(response.get('result'), dict) else None
+    if not isinstance(worktree_data, dict):
+        raise ValueError('Orca worktree response is missing worktree details')
+    if worktree_data.get('isMainWorktree') is not False:
+        raise ValueError('refusing main or unknown worktree')
+    parent_id = worktree_data.get('parentWorktreeId')
+    if not isinstance(parent_id, str) or not parent_id.strip():
+        raise ValueError('refusing a worktree without a known parent')
+    address = worktree_data.get('address')
+    identity = address.get('worktree') if isinstance(address, dict) else None
+    if (not isinstance(identity, str) or not identity.startswith('identity:wt2:')
+            or identity == 'identity:wt2:' or any(char.isspace() for char in identity)):
+        raise ValueError('Orca worktree response has no valid identity selector')
+    return identity
+
+
+def build_launch(role: str, from_handle: str, spec_file: Path, worktree: str,
+                 ticket: str, orca: str = 'orca') -> list[str]:
     if role not in ROLES:
         raise ValueError(f'unknown AIDD role: {role}')
     if not from_handle.strip():
         raise ValueError('--from must be non-empty')
+    if (not worktree.startswith('identity:wt2:') or worktree == 'identity:wt2:'
+            or any(char.isspace() for char in worktree)):
+        raise ValueError('--worktree must be a resolved Orca identity selector')
+    if not ticket.strip():
+        raise ValueError('--ticket must be non-empty')
     config_path = CONFIG_DIR / f'{role}.json'
     config = json.loads(config_path.read_text())
     required = ('orca_agent_id', 'model', 'reasoning_effort', 'read_only', 'return_to')
@@ -59,8 +98,9 @@ def build_launch(role: str, from_handle: str, spec_file: Path, orca: str = 'orca
             or not isinstance(config['return_to'], str) or not config['return_to'].strip()):
         raise ValueError(f'{config_path} contains invalid Orca launch settings')
     return [orca, 'orchestration', 'worker-start', '--from', from_handle,
-            '--spec-file', str(spec_file), '--worktree', 'current', '--agent', config['orca_agent_id'],
-            '--model', config['model'], '--effort', config['reasoning_effort']]
+            '--spec-file', str(spec_file), '--worktree', worktree, '--agent', config['orca_agent_id'],
+            '--model', config['model'], '--effort', config['reasoning_effort'],
+            '--task-title', f'Worker | {ticket} {role}']
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -68,6 +108,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--role', required=True, choices=ROLES)
     parser.add_argument('--from', dest='from_handle', required=True, help='Manager Orca session/handle')
     parser.add_argument('--task-file', type=Path, required=True, help='file containing worker task brief')
+    parser.add_argument('--ticket', required=True, help='ticket ID used in the Orca worker title')
+    parser.add_argument('--worktree', required=True, help='exact selector for the existing ticket child worktree')
     parser.add_argument('--kit-root', type=Path, help='aidd-setup kit; also AIDD_SETUP_KIT_ROOT')
     parser.add_argument('--orca', default='orca', help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
@@ -81,7 +123,9 @@ def main(argv: list[str] | None = None) -> int:
         os.chmod(temporary_spec, 0o600)
         with os.fdopen(fd, 'w', encoding='utf-8') as stream:
             stream.write(prompt)
-        command = build_launch(args.role, args.from_handle, temporary_spec, args.orca)
+        worktree_identity = resolve_worktree(args.worktree, args.orca)
+        command = build_launch(args.role, args.from_handle, temporary_spec,
+                               worktree_identity, args.ticket, args.orca)
         result = subprocess.run(command, check=False)
         return result.returncode
     except (OSError, ValueError, json.JSONDecodeError, RuntimeError) as exc:
