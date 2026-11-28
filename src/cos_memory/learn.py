@@ -17,6 +17,7 @@ from pathlib import Path
 
 from .config import Config
 from .review.pipeline import process_next_review
+from .review.skill_patch import SkillPatchInputTooLarge
 from .review.provider import Provider, ProviderError, ProviderUsageLimit
 from .review.validate import InvalidReviewResponse, validate_response
 from .store.db import connect, write_transaction

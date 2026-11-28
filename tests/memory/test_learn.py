@@ -205,6 +205,32 @@ class LearnCommandTest(LearnBase):
         self.assertEqual(self.scalar("SELECT MAX(version) FROM skill_versions WHERE skill_id='skill-a'"), 3)
         self.assertEqual(self.scalar("SELECT COUNT(*) FROM approvals WHERE knowledge_id='skill-a' AND action='rollback'"), 1)
 
+    def test_oversized_skill_patch_base_skips_patch_and_still_reviews_digest(self):
+        self.stage_candidate()
+        self.provider_config(extra="review_max_input_tokens = 1000\n")
+        conn = self.db()
+        conn.execute("INSERT INTO skills(skill_id,name,scope) VALUES('skill-a','Existing','proj-a')")
+        base = "---\nname: reusable-steps\ndescription: Reusable steps\n---\n\n" + "x" * 6000
+        conn.execute("INSERT INTO skill_versions VALUES('skill-a',1,?,'basehash','published','2026-01-01')", (base,))
+        conn.commit()
+        from cos_memory import learn
+        original_prepare = learn.prepare_skill_patch_context
+        oversized = []
+        def observed_prepare(*args, **kwargs):
+            try:
+                return original_prepare(*args, **kwargs)
+            except learn.SkillPatchInputTooLarge:
+                oversized.append(True)
+                raise
+        with mock.patch.object(learn, "prepare_skill_patch_context", side_effect=observed_prepare), mock.patch.dict(os.environ, {"FAKE_PI_MODE": "none"}):
+            code, out, err = self.cli("learn")
+        self.assertTrue(oversized)
+        self.assertEqual(code, 0, err)
+        self.assertIn("no_learn=1", out)
+        self.assertEqual(len(self.pi_log.read_text().splitlines()), 1)
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM review_jobs WHERE state='completed'"), 1)
+        self.assertNotIn("NameError", " ".join(str(row["error"]) for row in self.q("SELECT error FROM review_jobs")))
+
     def test_invalid_skill_patch_is_quarantined_without_publication(self):
         self.stage_candidate()
         self.provider_config()
