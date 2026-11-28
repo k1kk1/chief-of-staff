@@ -6,6 +6,16 @@
 - 対象プロジェクトの開発ルール：そのプロジェクト自身のルール
 - COS Memory の Pi Manager：オーケストレーターとは別の役割
 
+## 導入：cos と cos-memory
+
+1. uv がない端末では `brew install uv`
+2. `uv tool install <原本リポジトリの絶対パス>` を実行（開発中は `--editable` を付ける。uv がない場合は `pipx install` か `python3 -m pip install --user`）
+3. リポジトリの外のフォルダで `cos --help` と `cos status` が動くことを確認（`PYTHONPATH` は不要）
+4. 既存の Claude Code のフックと毎朝の launchd を導入済みのコマンドへ切り替える場合：`cos-memory hook install claude --project-dir <プロジェクト>` と `cos-memory schedule install` を実行し直す（自分の登録だけを置き換える）
+
+- 更新：`uv tool install --reinstall <同じパス>`（`--editable` の場合は不要）
+- `PYTHONPATH=src python3 -m ...` での起動は開発用として引き続き使える
+
 ## 初回設定：setup と設定ファイル
 
 1. `~/.cos` が原本リポジトリの `.cos/` を指すことを `readlink ~/.cos` で確認

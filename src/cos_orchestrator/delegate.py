@@ -15,7 +15,9 @@ import sys
 from . import config
 from .function_launch import launch_choice
 
-ROOT = Path(__file__).resolve().parents[2]
+# Checkout run (src on sys.path): the repository; installed run (site-packages): the current folder.
+_CHECKOUT = Path(__file__).resolve().parents[2]
+ROOT = _CHECKOUT if (_CHECKOUT / "src" / "cos_orchestrator").is_dir() else Path.cwd()
 _NAME = re.compile(r"[a-z][a-z0-9-]*\Z")
 # Agents that load a repository skill by command; others are told to read the SKILL.md file.
 SKILL_COMMANDS = {"pi": "/skill:{skill}\n"}

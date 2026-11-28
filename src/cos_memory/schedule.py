@@ -20,6 +20,7 @@ from pathlib import Path
 
 from .function_select import select_function
 from .config import ENV_HOME, Config, ConfigError, Paths, home_override
+from .util import installed_script
 
 LABEL = "dev.chief-of-staff.learn"
 KEEP_BACKUPS = 7
@@ -127,14 +128,17 @@ def check_ready(cfg: Config, path_dirs: list[str], provider: str | None = None) 
 
 
 def build_plist(paths: Paths, path_dirs: list[str], hour: int, minute: int, limit: int) -> dict:
-    env = {"PYTHONPATH": str(Path(__file__).resolve().parents[1]), "PATH": os.pathsep.join(path_dirs),
-           "HOME": str(Path.home())}
+    script = installed_script()
+    env = {"PATH": os.pathsep.join(path_dirs), "HOME": str(Path.home())}
+    if script is None:  # 開発時（src から動く）は PYTHONPATH と python3 -m で起動する
+        env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
+    program = [script] if script else [sys.executable, "-m", "cos_memory"]
     if home_override(os.environ):
         env[ENV_HOME] = str(paths.home)
     log = str(log_path(paths))
     return {
         "Label": LABEL,
-        "ProgramArguments": [sys.executable, "-m", "cos_memory", "schedule", "run", "--limit", str(limit)],
+        "ProgramArguments": [*program, "schedule", "run", "--limit", str(limit)],
         "EnvironmentVariables": env,
         "StartCalendarInterval": {"Hour": hour, "Minute": minute},
         "StandardOutPath": log,

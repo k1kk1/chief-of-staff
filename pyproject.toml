@@ -20,4 +20,4 @@ version = { attr = "cos_memory.__version__" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-cos_memory = ["store/schema.sql", "review/rules/learn/SKILL.md"]
+cos_memory = ["store/schema.sql", "review/rules/*/SKILL.md"]
