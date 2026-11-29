@@ -863,7 +863,6 @@ def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
                 conn.commit()
                 if "fold_pending" in view.get("warnings", []):
                     report.stopped = "waiting_fold"
-                    report.no_learn += 1
                     continue
                 item = run_chat_candidate_learn(
                     paths.db, cfg, provider, redactor, candidate_id=view["candidate_id"],
