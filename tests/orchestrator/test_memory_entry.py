@@ -1,14 +1,17 @@
 """Synthetic memory-entry tests; no real HOME, database, agent, or model is used."""
 import io
 import json
+import sqlite3
 import subprocess
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
-from cos_memory.chat.entry import (MEMORY_VIEW_REMINDER, claude_settings, get_context, hook_mode,
-                                   hook_output, log_id, mcp_config)
+from cos_memory.chat import entry
+from cos_memory.chat.entry import (claude_settings, get_context, hook_mode, hook_output, log_id,
+                                   mcp_config)
 
 
 class MemoryEntryTest(unittest.TestCase):
@@ -42,22 +45,211 @@ class MemoryEntryTest(unittest.TestCase):
         self.assertEqual(output["hookSpecificOutput"]["hookEventName"], "SessionStart")
         self.assertLessEqual(len(output["hookSpecificOutput"]["additionalContext"]), 32)
 
-    def test_delta_cursor_excludes_own_log_and_overflow_requests_full_view(self):
-        with TemporaryDirectory() as home:
-            totals = {"session:pi:other": 2, "session:pi:self": 4}
+    @staticmethod
+    def _make_db(path, rows):
+        conn = sqlite3.connect(path)
+        conn.execute("CREATE TABLE messages(log_id TEXT,seq INTEGER,occurred_at TEXT,source_id TEXT,source_uid TEXT)")
+        conn.executemany("INSERT INTO messages VALUES(?,?,?,?,?)", rows)
+        conn.commit()
+        conn.close()
+
+    @staticmethod
+    def _run(_argv, **_kwargs):
+        return subprocess.CompletedProcess([], 0, "", "")
+
+    def test_resequence_delta_uses_source_identity_not_seq_and_repeat_is_empty(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            db = root / "memory.sqlite"
+            rows = [
+                ("other", 0, "2025-02-02T00:00:00Z", "source-a", "uid-a"),
+                ("other", 1, "2025-02-03T00:00:00Z", "source-a", "uid-b"),
+                ("session:pi:self", 0, "2025-02-02T00:00:00Z", "own-source", "own-uid"),
+                ("hidden", 0, "2025-02-02T00:00:00Z", "hidden-source", "hidden-uid"),
+            ]
+            self._make_db(db, rows)
+            zoomed = []
             def mcp(_own, name, args):
                 if name == "memory_logs":
-                    return [{"log_id": key, "total": count} for key, count in totals.items()]
-                return {"content": {"text": f"message-{args['id']}"}}
-            def run(argv, **kwargs):
-                return subprocess.CompletedProcess(argv, 0, "", "")
-            event = {"agent": "pi", "session_id": "self", "hook_event_name": "UserPromptSubmit"}
-            self.assertEqual(get_context(event, run=run, mcp_call=mcp, state_home=Path(home)), "")
-            totals["session:pi:other"] = 10
-            delta = get_context(event, run=run, mcp_call=mcp, state_home=Path(home), budget=100)
-            self.assertIn("8 件", delta)
+                    return [{"log_id": "other", "total": 2}, {"log_id": "session:pi:self", "total": 1}]
+                zoomed.append((args["log"], args["id"]))
+                return {"content": {"text": f"body-at-{args['id']}"}}
+            event = {"agent": "pi", "session_id": "self", "mode": "full"}
+            self.assertEqual(get_context(event, run=self._run, mcp_call=mcp, state_home=root,
+                                         database=db), "")
+            event["mode"] = "delta"
+            conn = sqlite3.connect(db)
+            conn.execute("INSERT INTO messages VALUES(?,?,?,?,?)",
+                         ("other", 2, "2025-02-01T00:00:00Z", "source-a", "uid-late"))
+            conn.execute("UPDATE messages SET seq=3 WHERE source_uid='uid-b'")
+            conn.execute("UPDATE messages SET seq=2 WHERE source_uid='uid-a'")
+            conn.execute("UPDATE messages SET seq=0 WHERE source_uid='uid-late'")
+            conn.commit()
+            conn.close()
+            zoomed.clear()
+            delta = get_context(event, run=self._run, mcp_call=mcp, state_home=root, database=db)
+            self.assertEqual(zoomed, [("other", 0)])
+            self.assertIn("body-at-0", delta)
+            self.assertNotIn("hidden", delta)
+            self.assertEqual(get_context(event, run=self._run, mcp_call=mcp, state_home=root,
+                                         database=db), "")
+            self.assertEqual(zoomed, [("other", 0)])
+            cursor = entry._read_cursor(entry.cursor_path("self", home=root))
+            self.assertNotIn("hidden", cursor)
+
+    def test_concurrent_resequence_during_zoom_fails_closed_and_retries_by_identity(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            db = root / "memory.sqlite"
+            self._make_db(db, [("other", 0, "2025-02-02", "src", "uid-old")])
+            logs = [{"log_id": "other", "total": 1}]
+            event = {"agent": "pi", "session_id": "resequenced", "mode": "delta"}
+            def run(_argv, **_kwargs):
+                return subprocess.CompletedProcess([], 0, "", "")
+            def mcp(_own, name, args):
+                if name == "memory_logs": return list(logs)
+                return {"content": {"text": f"body-{args['id']}"}}
+            get_context(event, run=run, mcp_call=mcp, state_home=root, database=db)
+            conn = sqlite3.connect(db)
+            conn.execute("INSERT INTO messages VALUES(?,?,?,?,?)", ("other", 1, "2025-02-01", "src", "uid-late"))
+            conn.commit()
+            conn.close()
+            logs[0]["total"] = 2
+            changed = False
+            def racing_mcp(_own, name, args):
+                nonlocal changed
+                if name == "memory_logs": return list(logs)
+                if not changed:
+                    conn = sqlite3.connect(db)
+                    conn.execute("UPDATE messages SET seq=2 WHERE source_uid='uid-late'")
+                    conn.execute("UPDATE messages SET seq=1 WHERE source_uid='uid-old'")
+                    conn.execute("UPDATE messages SET seq=0 WHERE source_uid='uid-late'")
+                    conn.commit()
+                    conn.close()
+                    changed = True
+                return {"content": {"text": f"body-{args['id']}"}}
+            with self.assertRaisesRegex(RuntimeError, "reseq"):
+                get_context(event, run=run, mcp_call=racing_mcp, state_home=root, database=db)
+            self.assertEqual(get_context(event, run=run, mcp_call=mcp, state_home=root,
+                                         database=db), "other 0|body-0")
+
+    def test_empty_session_cursor_persists_initialized_empty_snapshot(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            db = root / "memory.sqlite"
+            self._make_db(db, [])
+            logs = []
+            def mcp(_own, name, args):
+                if name == "memory_logs": return list(logs)
+                return {"content": {"text": "new"}}
+            event = {"agent": "pi", "session_id": "empty", "mode": "delta"}
+            self.assertEqual(get_context(event, run=self._run, mcp_call=mcp, state_home=root, database=db), "")
+            self.assertEqual(entry._read_cursor(entry.cursor_path("empty", home=root)), {})
+            conn = sqlite3.connect(db)
+            conn.execute("INSERT INTO messages VALUES(?,?,?,?,?)", ("other", 0, None, "src", "uid-new"))
+            conn.commit()
+            conn.close()
+            logs.append({"log_id": "other", "total": 1})
+            self.assertEqual(get_context(event, run=self._run, mcp_call=mcp, state_home=root, database=db), "other 0|new")
+            event["session_id"] = "first-prompt"
+            self.assertEqual(get_context(event, run=self._run, mcp_call=mcp, state_home=root,
+                                         database=db), "other 0|new")
+
+    def test_cursor_capacity_atomic_write_and_permissions(self):
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / "entry-cursors" / "one.json"
+            entry._write_cursor(path, {"log": {"a" * 64}})
+            original = path.read_bytes()
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(path.parent.stat().st_mode & 0o777, 0o700)
+            with self.assertRaises(entry.CursorStateError):
+                entry._write_cursor(path, {"log": {"a" * 64, "b" * 64}}, max_bytes=10)
+            self.assertEqual(path.read_bytes(), original)
+            with patch.object(entry.os, "replace", side_effect=OSError("synthetic rename failure")):
+                with self.assertRaises(OSError):
+                    entry._write_cursor(path, {"log": {"c" * 64}})
+            self.assertEqual(path.read_bytes(), original)
+            self.assertEqual(list(path.parent.glob("*.tmp")), [])
+
+    def test_failed_cursor_replace_does_not_advance_and_next_hook_retries(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            db = root / "memory.sqlite"
+            self._make_db(db, [("other", 0, None, "src", "uid-old")])
+            logs = [{"log_id": "other", "total": 1}]
+            def mcp(_own, name, args):
+                if name == "memory_logs": return list(logs)
+                return {"content": {"text": f"body-{args['id']}"}}
+            event = {"agent": "pi", "session_id": "retry", "mode": "delta"}
+            get_context(event, run=self._run, mcp_call=mcp, state_home=root, database=db)
+            conn = sqlite3.connect(db)
+            conn.execute("INSERT INTO messages VALUES(?,?,?,?,?)", ("other", 1, None, "src", "uid-new"))
+            conn.commit()
+            conn.close()
+            logs[0]["total"] = 2
+            with self.assertRaises(OSError):
+                get_context(event, run=self._run, mcp_call=mcp, state_home=root, database=db,
+                            deliver=lambda _output: (_ for _ in ()).throw(OSError("synthetic stdout failure")))
+            with patch.object(entry.os, "replace", side_effect=OSError("synthetic replace failure")):
+                with self.assertRaises(OSError):
+                    get_context(event, run=self._run, mcp_call=mcp, state_home=root, database=db)
+            self.assertEqual(get_context(event, run=self._run, mcp_call=mcp, state_home=root,
+                                         database=db), "other 1|body-1")
+
+    def test_notification_budget_reports_omitted_count_and_marks_fallback(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            db = root / "memory.sqlite"
+            self._make_db(db, [])
+            logs = []
+            def mcp(_own, name, args):
+                if name == "memory_logs": return list(logs)
+                return {"content": {"text": "x" * 200}}
+            event = {"agent": "pi", "session_id": "limited", "mode": "delta"}
+            get_context(event, run=self._run, mcp_call=mcp, state_home=root, database=db)
+            conn = sqlite3.connect(db)
+            conn.executemany("INSERT INTO messages VALUES(?,?,?,?,?)", [
+                ("other", 0, None, "src", "uid-0"), ("other", 1, None, "src", "uid-1")])
+            conn.commit()
+            conn.close()
+            logs.append({"log_id": "other", "total": 2})
+            delta = get_context(event, run=self._run, mcp_call=mcp, state_home=root, database=db, budget=64)
+            self.assertLessEqual(len(delta), 64)
+            self.assertIn("2 件", delta)
             self.assertIn("memory_view", delta)
-            self.assertNotIn("session:pi:self", delta)
+            self.assertEqual(get_context(event, run=self._run, mcp_call=mcp, state_home=root,
+                                         database=db, budget=64), "")
+
+    def test_concurrent_hooks_serialize_cursor_and_emit_each_identity_once(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            db = root / "memory.sqlite"
+            self._make_db(db, [("other", 0, None, "src", "uid-old")])
+            logs = [{"log_id": "other", "total": 1}]
+            def mcp(_own, name, args):
+                if name == "memory_logs": return list(logs)
+                return {"content": {"text": f"body-{args['id']}"}}
+            event = {"agent": "pi", "session_id": "concurrent", "mode": "full"}
+            get_context(event, run=lambda *_a, **_kw: subprocess.CompletedProcess([], 0, "view", ""),
+                        mcp_call=mcp, state_home=root, database=db)
+            conn = sqlite3.connect(db)
+            conn.execute("INSERT INTO messages VALUES(?,?,?,?,?)", ("other", 1, None, "src", "uid-new"))
+            conn.commit()
+            conn.close()
+            logs[0]["total"] = 2
+            event["mode"] = "delta"
+            delivered = []
+            def invoke(_):
+                return get_context(event, run=self._run, mcp_call=mcp, state_home=root, database=db,
+                                   deliver=delivered.append)
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                results = list(pool.map(invoke, range(2)))
+            self.assertEqual(sum(bool(result) for result in results), 1)
+            self.assertEqual([result for result in results if result], ["other 1|body-1"])
+            self.assertEqual(sorted(delivered), ["", "other 1|body-1"])
+            lock_path = entry.cursor_path("concurrent", home=root).with_suffix(".lock")
+            self.assertEqual(lock_path.stat().st_mode & 0o777, 0o600)
+
 
     def test_claude_event_modes_and_precompact_instruction(self):
         self.assertEqual(hook_mode({"hook_event_name": "SessionStart", "source": "startup"}), "full")
@@ -80,6 +272,16 @@ class MemoryEntryTest(unittest.TestCase):
                 patch.object(entry.sys, "stdout", new_callable=io.StringIO) as stdout:
             self.assertEqual(entry.main(["--hook"]), 0)
             self.assertEqual(json.loads(stdout.getvalue()), startup)
+        def emit_while_locked(event, *, deliver):
+            deliver("incremental")
+            return entry._hook_result(event, "incremental")
+        with patch.object(entry, "hook_output", side_effect=emit_while_locked), \
+                patch.object(entry.sys, "stdin", io.StringIO('{"session_id":"s","agent":"claude_code","hook_event_name":"UserPromptSubmit"}')), \
+                patch.object(entry.sys, "stdout", new_callable=io.StringIO) as stdout:
+            self.assertEqual(entry.main(["--hook"]), 0)
+            self.assertEqual(json.loads(stdout.getvalue()), entry._hook_result(
+                {"hook_event_name": "UserPromptSubmit"}, "incremental"))
+            self.assertEqual(len(stdout.getvalue().splitlines()), 1)
         directive = "preserve log and T; call memory_view"
         with patch.object(entry, "hook_output", return_value=directive), \
                 patch.object(entry.sys, "stdin", io.StringIO('{"session_id":"s","agent":"claude_code"}')), \

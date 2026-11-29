@@ -6,14 +6,18 @@ agent history or personal settings are modified.
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
+import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import shlex
+import sqlite3
 import subprocess
 import sys
-from typing import Callable, Sequence
+import tempfile
+from typing import Callable, Iterator, Sequence
 
 CLAUDE_LIMIT = 9_000
 
@@ -62,25 +66,117 @@ def cursor_path(session: str, *, home: Path | None = None) -> Path:
     return Path(home) / "entry-cursors" / f"{token}.json"
 
 
-def _read_cursor(path: Path) -> dict[str, int]:
+CURSOR_VERSION = 1
+MAX_CURSOR_BYTES = 8 * 1024 * 1024
+
+
+class CursorStateError(RuntimeError):
+    """Cursor state is corrupt or exceeds the safe persistence limit."""
+
+
+@contextmanager
+def _cursor_lock(path: Path) -> Iterator[None]:
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(path.parent, 0o700)
+    lock_path = path.with_suffix(".lock")
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+
+
+def _read_cursor(path: Path) -> dict[str, set[str]] | None:
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return {}
-    except (OSError, ValueError):
-        return {}
-    if not isinstance(value, dict):
-        return {}
-    return {key: count for key, count in value.items()
-            if isinstance(key, str) and isinstance(count, int) and not isinstance(count, bool) and count >= 0}
+        return None
+    except (OSError, ValueError) as exc:
+        raise CursorStateError("entry cursor cannot be read; refusing to skip unseen messages") from exc
+    if not isinstance(value, dict) or value.get("version") != CURSOR_VERSION or not isinstance(value.get("seen"), dict):
+        raise CursorStateError("entry cursor format is invalid; refusing to skip unseen messages")
+    seen = value["seen"]
+    if any(not isinstance(log, str) or not isinstance(ids, list)
+           or any(not isinstance(item, str) or len(item) != 64 for item in ids) for log, ids in seen.items()):
+        raise CursorStateError("entry cursor identities are invalid; refusing to skip unseen messages")
+    return {log: set(ids) for log, ids in seen.items()}
 
 
-def _write_cursor(path: Path, cursor: dict[str, int]) -> None:
+def _write_cursor(path: Path, cursor: dict[str, set[str]], *, max_bytes: int = MAX_CURSOR_BYTES) -> None:
+    payload = json.dumps({"version": CURSOR_VERSION,
+                          "seen": {log: sorted(ids) for log, ids in sorted(cursor.items())}},
+                         sort_keys=True, separators=(",", ":")).encode("utf-8")
+    if len(payload) > max_bytes:
+        raise CursorStateError(f"entry cursor capacity exceeded ({len(payload)} > {max_bytes} bytes)")
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    temp = path.with_suffix(f".{os.getpid()}.tmp")
-    temp.write_text(json.dumps(cursor, sort_keys=True), encoding="utf-8")
-    os.chmod(temp, 0o600)
-    os.replace(temp, path)
+    os.chmod(path.parent, 0o700)
+    fd, temp_name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as temp:
+            os.fchmod(temp.fileno(), 0o600)
+            temp.write(payload)
+            temp.flush()
+            os.fsync(temp.fileno())
+        os.replace(temp_name, path)
+    except BaseException:
+        try:
+            os.unlink(temp_name)
+        except FileNotFoundError:
+            pass
+        raise
+
+
+def _identity(source_id: str, source_uid: str) -> str:
+    return hashlib.sha256((source_id + "\0" + source_uid).encode("utf-8")).hexdigest()
+
+
+def _database_path(database: Path | None) -> Path:
+    if database is None:
+        from ..config import resolve_paths
+        database = resolve_paths().db
+    return Path(database)
+
+
+def _identity_at(log: str, seq: int, database: Path | None = None) -> str | None:
+    uri = _database_path(database).resolve().as_uri() + "?mode=ro"
+    conn = sqlite3.connect(uri, uri=True)
+    try:
+        conn.execute("PRAGMA query_only=ON")
+        row = conn.execute("SELECT source_id,source_uid FROM messages WHERE log_id=? AND seq=?",
+                           (log, seq)).fetchone()
+        return _identity(row[0], row[1]) if row else None
+    finally:
+        conn.close()
+
+
+def _message_identities(logs: list[dict], *, database: Path | None = None) -> list[dict]:
+    """Read only immutable row identifiers/sequences for already scope-filtered logs; never join message_bodies."""
+    visible = sorted({item["log_id"] for item in logs if isinstance(item.get("log_id"), str)})
+    if not visible:
+        return []
+    uri = _database_path(database).resolve().as_uri() + "?mode=ro"
+    conn = sqlite3.connect(uri, uri=True)
+    try:
+        conn.execute("PRAGMA query_only=ON")
+        marks = ",".join("?" for _ in visible)
+        rows = conn.execute(
+            f"SELECT log_id,seq,source_id,source_uid FROM messages WHERE log_id IN ({marks}) ORDER BY log_id,seq",
+            visible).fetchall()
+        return [{"log_id": row[0], "seq": row[1], "identity": _identity(row[2], row[3])} for row in rows]
+    finally:
+        conn.close()
+
+
+def _snapshot(rows: list[dict], own_log: str) -> dict[str, set[str]]:
+    result: dict[str, set[str]] = {}
+    for row in rows:
+        log = row["log_id"]
+        if log != own_log:
+            result.setdefault(log, set()).add(row["identity"])
+    return result
 
 
 def _mcp_call(own_log: str, name: str, args: dict, *, run=subprocess.run) -> object:
@@ -103,50 +199,58 @@ def _mcp_call(own_log: str, name: str, args: dict, *, run=subprocess.run) -> obj
     response = next((item for item in responses if item.get("id") == 2), None)
     if response is None or "error" in response:
         raise RuntimeError("memory MCP request failed")
-    content = response.get("result", {}).get("content", [])
+    result_body = response.get("result", {})
+    if result_body.get("isError"):
+        raise RuntimeError("memory MCP tool returned an error")
+    content = result_body.get("content", [])
     if not content or not isinstance(content[0].get("text"), str):
         raise RuntimeError("memory MCP returned no text")
     return json.loads(content[0]["text"])
 
 
-def _delta(logs: list[dict], cursor: dict[str, int], own_log: str, *,
-           fetch: Callable[[str, int], str], budget: int) -> tuple[str, dict[str, int]]:
+def _delta(rows: list[dict], cursor: dict[str, set[str]], own_log: str, *,
+           fetch: Callable[[str, int, str], str], budget: int) -> tuple[str, dict[str, set[str]]]:
     parts: list[str] = []
-    updated = dict(cursor)
+    updated = {log: set(ids) for log, ids in cursor.items()}
     used = 0
-    overflow_count = 0
-    for row in logs:
+    content_budget = max(0, budget - 96)
+    overflow: dict[str, list[str]] = {}
+    grouped: dict[str, list[dict]] = {}
+    for row in rows:
         log = row.get("log_id")
-        total = row.get("total")
-        if not isinstance(log, str) or log == own_log or isinstance(total, bool) or not isinstance(total, int) or total < 0:
+        if isinstance(log, str) and log != own_log:
+            grouped.setdefault(log, []).append(row)
+    for log, items in grouped.items():
+        seen = updated.setdefault(log, set())
+        unseen = [item for item in items if item["identity"] not in seen]
+        if not unseen:
             continue
-        previous = cursor.get(log, 0)
-        if total < previous:
-            # A migrated/resequenced log cannot be diffed safely by sequence alone.
-            overflow_count += previous - total
-            updated[log] = total
-            continue
-        count = total - previous
-        if count <= 0:
-            updated[log] = total
-            continue
-        if used + count * 32 > budget:
-            overflow_count += count
-            updated[log] = total
-            continue
-        messages = [fetch(log, seq) for seq in range(previous, total)]
-        block = "\n".join(messages)
-        if used + len(block) + 1 > budget:
-            overflow_count += count
-            updated[log] = total
-            continue
-        parts.append(block)
-        used += len(block) + 1
-        updated[log] = total
+        messages: list[str] = []
+        omitted: list[str] = []
+        for index, item in enumerate(unseen):
+            message = fetch(log, item["seq"], item["identity"])
+            block = "\n".join([*messages, message])
+            separator = 1 if parts or messages else 0
+            if used + len(block) + separator <= content_budget:
+                messages.append(message)
+            else:
+                omitted = [row["identity"] for row in unseen[index:]]
+                break
+        if messages:
+            parts.append("\n".join(messages))
+            used += len(parts[-1]) + (1 if len(parts) > 1 else 0)
+        if omitted:
+            overflow[log] = omitted
+        # Persist only after every unseen row is emitted or explicitly covered by the overflow notice.
+        seen.update(item["identity"] for item in unseen)
     output = "\n".join(parts)
-    if overflow_count:
-        notice = f"差分上限を超えた発言 {overflow_count} 件があります。{MEMORY_VIEW_REMINDER}"
-        output = (output + "\n" + notice) if output and len(output) + len(notice) + 1 <= budget else notice
+    if overflow:
+        omitted = sum(len(ids) for ids in overflow.values())
+        targets = ", ".join(sorted(overflow))
+        notice = f"差分上限で {omitted} 件を省略。memory_viewを確認してください（{targets}）。"
+        if len(notice) > 80:
+            notice = f"差分 {omitted} 件を省略。memory_viewを確認してください。"
+        output = (output + "\n" + notice) if output and len(output) + len(notice) + 1 <= budget else notice[:budget]
     return output[:budget], updated
 
 
@@ -159,16 +263,10 @@ def _logs(own_log: str, *, mcp_call=_mcp_call) -> list[dict]:
     return [item for item in result if isinstance(item, dict)]
 
 
-def _snapshot(logs: list[dict], own_log: str) -> dict[str, int]:
-    return {row["log_id"]: row["total"] for row in logs
-            if isinstance(row.get("log_id"), str) and row["log_id"] != own_log
-            and isinstance(row.get("total"), int) and not isinstance(row.get("total"), bool)
-            and row["total"] >= 0}
-
-
 def get_context(event: dict, *, run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
                 budget: int = CLAUDE_LIMIT, mcp_call=_mcp_call,
-                state_home: Path | None = None) -> str:
+                state_home: Path | None = None, database: Path | None = None,
+                deliver: Callable[[str], None] | None = None) -> str:
     """Sync all sessions, then provide a full view or only unseen other-session messages."""
     session, agent, mode = _validate(event)
     if isinstance(budget, bool) or not isinstance(budget, int) or budget <= 0:
@@ -185,50 +283,68 @@ def get_context(event: dict, *, run: Callable[..., subprocess.CompletedProcess] 
             raise RuntimeError("chat view failed")
         output = result.stdout[:budget]
         # Save the baseline of other visible sessions represented at startup.
-        try:
-            _write_cursor(cursor_path(session, home=state_home),
-                          _snapshot(_logs(log, mcp_call=mcp_call), log))
-        except (OSError, RuntimeError, subprocess.SubprocessError):
-            pass  # The next event establishes a baseline instead of replaying the whole archive.
+        path = cursor_path(session, home=state_home)
+        with _cursor_lock(path):
+            logs = _logs(log, mcp_call=mcp_call)
+            rows = _message_identities(logs, database=database)
+            if deliver is not None:
+                deliver(output)
+            _write_cursor(path, _snapshot(rows, log))
     else:
         path = cursor_path(session, home=state_home)
-        cursor = _read_cursor(path)
-        try:
-            logs = _logs(log, mcp_call=mcp_call)
-        except ChatLogUnavailable:
-            return MEMORY_VIEW_REMINDER if mode == "refresh" else ""
-        if not cursor:
-            cursor = _snapshot(logs, log)
+        with _cursor_lock(path):
+            cursor = _read_cursor(path)
+            try:
+                logs = _logs(log, mcp_call=mcp_call)
+            except ChatLogUnavailable:
+                return MEMORY_VIEW_REMINDER if mode == "refresh" else ""
+            rows = _message_identities(logs, database=database)
+            if cursor is None:
+                # No startup baseline exists (for example, the first prompt of an empty session).
+                # Deliver current visible rows rather than silently treating them as already seen.
+                cursor = {}
+
+            def fetch(target: str, seq: int, identity: str) -> str:
+                if _identity_at(target, seq, database) != identity:
+                    raise RuntimeError("chat rows were resequenced during delta delivery; retry hook")
+                result = mcp_call(log, "memory_zoom", {"log": target, "id": seq, "n": 1})
+                if _identity_at(target, seq, database) != identity:
+                    raise RuntimeError("chat rows were resequenced during delta delivery; retry hook")
+                if isinstance(result, dict) and "content" in result:
+                    content = result["content"]
+                    if isinstance(content, dict):
+                        content = content.get("text", content)
+                    text = content.get("text", "") if isinstance(content, dict) else str(content)
+                else:
+                    text = str(result)
+                return f'{target} {seq}|{text}'
+
+            output, cursor = _delta(rows, cursor, log, fetch=fetch, budget=budget)
+            if mode == "refresh":
+                if len(output) + len(MEMORY_VIEW_REMINDER) + 1 > budget:
+                    output = MEMORY_VIEW_REMINDER[:budget]
+                else:
+                    output = (output + "\n" if output else "") + MEMORY_VIEW_REMINDER
+            if deliver is not None:
+                deliver(output)
             _write_cursor(path, cursor)
-            return MEMORY_VIEW_REMINDER if mode == "refresh" else ""
-        def fetch(target: str, seq: int) -> str:
-            result = mcp_call(log, "memory_zoom", {"log": target, "id": seq, "n": 1})
-            if isinstance(result, dict) and "content" in result:
-                content = result["content"]
-                if isinstance(content, dict):
-                    content = content.get("text", content)
-                text = content.get("text", "") if isinstance(content, dict) else str(content)
-            else:
-                text = str(result)
-            return f'{target} {seq}|{text}'
-        output, cursor = _delta(logs, cursor, log, fetch=fetch, budget=budget)
-        if mode == "refresh":
-            if len(output) + len(MEMORY_VIEW_REMINDER) + 1 > budget:
-                output = MEMORY_VIEW_REMINDER[:budget]
-            else:
-                output = (output + "\n" if output else "") + MEMORY_VIEW_REMINDER
-        _write_cursor(path, cursor)
     return output
 
 
-def hook_output(event: dict, *, run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
-                limit: int = CLAUDE_LIMIT, mcp_call=_mcp_call, state_home: Path | None = None) -> dict | str:
-    view = get_context(event, run=run, budget=limit, mcp_call=mcp_call, state_home=state_home)
+def _hook_result(event: dict, view: str, limit: int = CLAUDE_LIMIT) -> dict | str:
     if event.get("hook_event_name") == "PreCompact":
         return ("圧縮要約には直近の memory_view の log と T を残してください。"
                 "圧縮後は memory_view を呼び、最新の全体 view を読み直してください。")
     return {"hookSpecificOutput": {"hookEventName": event.get("hook_event_name", "UserPromptSubmit"),
                                    "additionalContext": view[:limit]}}
+
+
+def hook_output(event: dict, *, run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+                limit: int = CLAUDE_LIMIT, mcp_call=_mcp_call, state_home: Path | None = None,
+                deliver: Callable[[str], None] | None = None) -> dict | str:
+    view = get_context(event, run=run, budget=limit, mcp_call=mcp_call,
+                       state_home=state_home, deliver=deliver)
+    return _hook_result(event, view, limit)
 
 
 def claude_settings(command: list[str]) -> dict:
@@ -252,15 +368,27 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--event", help="synthetic event JSON (otherwise read stdin)")
     parser.add_argument("--agent", help="agent identifier supplied by configured hook")
     args = parser.parse_args(argv)
+    emitted = False
     try:
         event = json.loads(args.event) if args.event is not None else json.load(sys.stdin)
         if args.agent:
             event.setdefault("agent", args.agent)
-        result = hook_output(event) if args.hook else {"context": get_context(event)}
-    except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
+
+        def deliver(view: str) -> None:
+            nonlocal emitted
+            payload = _hook_result(event, view) if args.hook else {"context": view}
+            text = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
+            sys.stdout.write(text + "\n")
+            sys.stdout.flush()
+            emitted = True
+
+        result = (hook_output(event, deliver=deliver) if args.hook
+                  else {"context": get_context(event, deliver=deliver)})
+    except (ValueError, OSError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as exc:
         print(f"cos memory entry: {type(exc).__name__}", file=sys.stderr)
         return 1
-    print(result if isinstance(result, str) else json.dumps(result, ensure_ascii=False))
+    if not emitted:
+        print(result if isinstance(result, str) else json.dumps(result, ensure_ascii=False))
     return 0
 
 
