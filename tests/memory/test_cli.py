@@ -22,6 +22,96 @@ class InitTest(helpers.CompanionCase):
             self.assertEqual(cli.main(["start", "codex", "--", "--model", "x"]), 0)
         self.assertEqual(start.call_args.args[0].passthrough, ["--model", "x"])
 
+    def test_chat_view_command_renders_existing_session_log(self):
+        from cos_memory.chat.store import ensure_schema, put_body
+        self.ok("init")
+        conn=self.db()
+        ensure_schema(conn)
+        now="2026-01-01T00:00:00+00:00"
+        conn.execute("INSERT INTO logs(log_id,agent,title,created_at,updated_at,total) VALUES ('session:pi:test','pi','synthetic',?,?,1)",(now,now))
+        body=put_body(conn,"synthetic chat view")
+        conn.execute("INSERT INTO messages VALUES ('session:pi:test',0,'user',?,'fixture','0','u1',?,?)",(now,body,len('synthetic chat view')))
+        conn.commit()
+        output=self.ok("chat","view","session:pi:test","--budget","1024")
+        self.assertIn('<memory log="session:pi:test" T=1',output)
+        self.assertIn('0+1|synthetic chat view',output)
+        self.assertEqual(self.cli("chat","view","session:pi:missing")[0],1)
+
+    def test_chat_view_reserves_before_provider_and_tracks_daily_usage(self):
+        from types import SimpleNamespace
+        from datetime import date
+        import sqlite3
+        from cos_memory.chat.store import ensure_schema, put_body
+        self.ok("init")
+        conn=self.db(); ensure_schema(conn)
+        now="2026-01-01T00:00:00+00:00"
+        def add_log(log_id):
+            conn.execute("INSERT INTO logs(log_id,agent,title,created_at,updated_at,total) VALUES (?,'pi','synthetic',?,?,2)",(log_id,now,now))
+            for seq,body_text in enumerate(('a'*700,'b'*700)):
+                body=put_body(conn,body_text)
+                conn.execute("INSERT INTO messages VALUES (?,?,'user',?,'fixture',?, ?,?,?)",(log_id,seq,now,str(seq),f'{log_id}-{seq}',body,len(body_text)))
+            conn.commit()
+        add_log('session:pi:cached')
+        selected=SimpleNamespace(provider='pi',model='synthetic',effort=None)
+        provider=SimpleNamespace(last_usage=(10,3))
+        def complete(prompt):
+            # A different SQLite connection can see the reservation before execution.
+            other=sqlite3.connect(self.home/'companion.sqlite3')
+            try:
+                self.assertEqual(other.execute('SELECT tokens FROM chat_summary_usage WHERE usage_date=?',(date.today().isoformat(),)).fetchone()[0],200000)
+            finally:
+                other.close()
+            return 'synthetic summary'
+        provider.complete=mock.Mock(side_effect=complete)
+        audit_before=conn.execute('SELECT COUNT(*) FROM audit_metrics').fetchone()[0]
+        with mock.patch('cos_memory.function_select.select_function',return_value=selected), mock.patch('cos_memory.review.provider.make_provider',return_value=provider) as make:
+            self.ok('chat','view','session:pi:cached','--budget','1000')
+            self.assertEqual(make.call_count,0)  # budget内は実行役を解決しない
+            self.ok('chat','view','session:pi:cached','--budget','100')
+            self.assertEqual(provider.complete.call_count,1)
+            self.ok('chat','view','session:pi:cached','--budget','100')
+            self.assertEqual(provider.complete.call_count,1)
+        self.assertEqual(tuple(conn.execute("SELECT text,method FROM chat_nodes WHERE log_id='session:pi:cached' AND level=1 AND node_index=0").fetchone()),('synthetic summary','summary'))
+        self.assertEqual(conn.execute('SELECT tokens FROM chat_summary_usage WHERE usage_date=?',(date.today().isoformat(),)).fetchone()[0],13)
+        self.assertEqual(conn.execute('SELECT COUNT(*) FROM audit_metrics').fetchone()[0],audit_before)  # learnは別枠
+
+        add_log('session:pi:overresponse')
+        conn.execute('DELETE FROM chat_summary_usage WHERE usage_date=?',(date.today().isoformat(),)); conn.commit()
+        provider.complete.reset_mock(); provider.last_usage=(200001,1)
+        with mock.patch('cos_memory.function_select.select_function',return_value=selected), mock.patch('cos_memory.review.provider.make_provider',return_value=provider):
+            _,_,err=self.cli('chat','view','session:pi:overresponse','--budget','100')
+        self.assertIn('実usageが残量を超えた',err)
+        self.assertEqual(conn.execute("SELECT method FROM chat_nodes WHERE log_id='session:pi:overresponse' AND level=1 AND node_index=0").fetchone()[0],'provisional')
+        self.assertEqual(conn.execute('SELECT tokens FROM chat_summary_usage WHERE usage_date=?',(date.today().isoformat(),)).fetchone()[0],200002)
+        with mock.patch('cos_memory.function_select.select_function',return_value=selected), mock.patch('cos_memory.review.provider.make_provider',return_value=provider) as make:
+            self.ok('chat','view','session:pi:overresponse','--budget','100')
+            self.assertEqual(make.call_count,0)
+            self.assertEqual(provider.complete.call_count,1)
+
+        # Near the daily limit, conservative reservation refuses a fresh call.
+        add_log('session:pi:boundary')
+        conn.execute('UPDATE chat_summary_usage SET tokens=199999 WHERE usage_date=?',(date.today().isoformat(),)); conn.commit()
+        with mock.patch('cos_memory.function_select.select_function',return_value=selected), mock.patch('cos_memory.review.provider.make_provider',return_value=provider) as make:
+            self.ok('chat','view','session:pi:boundary','--budget','100')
+            self.assertEqual(make.call_count,0)
+            self.assertEqual(provider.complete.call_count,1)
+
+        # A failed call with unknown usage keeps the pre-call reservation committed.
+        conn.execute('DELETE FROM chat_summary_usage WHERE usage_date=?',(date.today().isoformat(),)); conn.commit()
+        add_log('session:pi:failure')
+        failure=RuntimeError('synthetic failure')
+        provider.last_usage=None; provider.complete.reset_mock(side_effect=True); provider.complete.side_effect=failure
+        with mock.patch('cos_memory.function_select.select_function',return_value=selected), mock.patch('cos_memory.review.provider.make_provider',return_value=provider):
+            _,_,err=self.cli('chat','view','session:pi:failure','--budget','100')
+        self.assertIn('失敗時usage不明',err)
+        self.assertEqual(conn.execute('SELECT tokens FROM chat_summary_usage WHERE usage_date=?',(date.today().isoformat(),)).fetchone()[0],200000)
+        self.assertEqual(conn.execute("SELECT method FROM chat_nodes WHERE log_id='session:pi:failure' AND level=1 AND node_index=0").fetchone()[0],'provisional')
+        provider.complete.side_effect=None
+        with mock.patch('cos_memory.function_select.select_function',return_value=selected), mock.patch('cos_memory.review.provider.make_provider',return_value=provider) as make:
+            self.ok('chat','view','session:pi:failure','--budget','100')
+            self.assertEqual(make.call_count,0)
+            self.assertEqual(provider.complete.call_count,1)
+
     def test_init_creates_the_home_layout(self):
         out = self.ok("init")
         self.assertIn("home=created", out)
@@ -112,7 +202,7 @@ class InitTest(helpers.CompanionCase):
 
     def test_schema_version_and_tables_after_init(self):
         self.ok("init")
-        self.assertEqual(self.scalar("SELECT value FROM meta WHERE key = 'schema_version'"), "12")
+        self.assertEqual(self.scalar("SELECT value FROM meta WHERE key = 'schema_version'"), "13")
         self.assertIn("lease_token", {row[1] for row in self.q("PRAGMA table_info(review_jobs)")})
         self.assertIsNotNone(self.scalar("SELECT 1 FROM sqlite_master WHERE name = 'triage_decisions'"))
         self.assertIsNone(self.scalar("SELECT 1 FROM sqlite_master WHERE name = 'search_index'"))

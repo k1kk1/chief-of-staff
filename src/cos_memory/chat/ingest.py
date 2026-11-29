@@ -203,7 +203,23 @@ def ingest_file(conn,agent,path,redactor,*,project=None,deadline=None,clock=time
                     else:
                         attach(conn,log_id,seq,target_log=None,ref_type=str(reference.get('type') or 'delegate'),candidate=f'{origin}#{origin_seq}')
         for log_id in totals:
+            before={row[0]:row[1] for row in conn.execute('SELECT seq,body_id FROM messages WHERE log_id=?',(log_id,))}
             _resequence(conn,log_id)
+            after={row[0]:row[1] for row in conn.execute('SELECT seq,body_id FROM messages WHERE log_id=?',(log_id,))}
+            changed={seq for seq in before.keys() | after.keys() if before.get(seq)!=after.get(seq)}
+            # Invalidate only cached nodes whose covered interval contains a moved
+            # or newly-added message; unaffected immutable summary branches survive.
+            from .view import ensure_schema as ensure_view_schema, _leaf, _persist
+            ensure_view_schema(conn)
+            if changed:
+                for level,index in conn.execute('SELECT level,node_index FROM chat_nodes WHERE log_id=?',(log_id,)).fetchall():
+                    start=index*(1<<level); end=start+(1<<level)
+                    if any(start<=seq<end for seq in changed):
+                        conn.execute('DELETE FROM chat_nodes WHERE log_id=? AND level=? AND node_index=?',(log_id,level,index))
+                conn.execute('DELETE FROM chat_views WHERE log_id=?',(log_id,))
+            for seq,body in conn.execute('SELECT m.seq,b.body FROM messages m JOIN message_bodies b USING(body_id) WHERE m.log_id=? ORDER BY m.seq',(log_id,)).fetchall():
+                if conn.execute('SELECT 1 FROM chat_nodes WHERE log_id=? AND level=0 AND node_index=?',(log_id,seq)).fetchone() is None:
+                    _persist(conn,log_id,0,seq,_leaf(body),'excerpt' if len(body.encode())>512 else 'original')
             count=conn.execute('SELECT COUNT(*) FROM messages WHERE log_id=?',(log_id,)).fetchone()[0]
             conn.execute('UPDATE logs SET updated_at=?,total=? WHERE log_id=?',(now,count,log_id))
         from .links import resolve_candidates
