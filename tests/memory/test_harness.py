@@ -25,6 +25,32 @@ def imported_top_levels(path: Path) -> set[str]:
     return names
 
 
+def _hermes_agent_findings(path: Path, source: str) -> list[str]:
+    """Keep external-agent import/copy checks while allowing known identifiers precisely."""
+    text = source.lower()
+    findings = []
+    if re.search(r"(import|from)\s+hermes", text):
+        findings.append("external Hermes import")
+    if path.parent == SRC / "conversation":
+        if re.search(r"hermes[-_]agent|\.hermes/", text):
+            findings.append("Hermes Agent implementation reference")
+        return findings
+    text = re.sub(r"hermes_(db|sources)", "", text)
+    text = text.replace("'hermes'", "")  # Existing conversation adapter_kind identifier.
+    if path == SRC / "chat" / "segment.py":
+        # The chat log's agent discriminator is a data enum, not an Agent dependency.
+        text = text.replace('log["agent"] in ("pi", "hermes")',
+                            'log["agent"] in ("pi", <allowed-agent-kind>)')
+    if path == SRC / "function_select.py":
+        # Existing explicit COS agent ID allowance; no imports or implementation are exempted.
+        text = text.replace('_known_common_agents = frozenset((*provider_names, "hermes"))',
+                            "_known_common_agents = frozenset((*provider_names, <external-agent-id>))")
+    text = re.sub(r"hermes[ _-]*agent[^\n]*(参考|ではない|依存|コピー)[^\n]*", "", text)
+    if "hermes" in text:
+        findings.append("unapproved Hermes mention")
+    return findings
+
+
 class DependencyTest(unittest.TestCase):
     def setUp(self):
         self.pyproject = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))
@@ -53,18 +79,18 @@ class DependencyTest(unittest.TestCase):
 
     def test_no_hermes_agent_dependency_or_copy(self):
         for path in list(SRC.rglob("*.py")) + [REPO / "pyproject.toml", REPO / "check.sh"]:
-            text = path.read_text(encoding="utf-8").lower()
-            self.assertNotRegex(text, r"(import|from)\s+hermes", str(path))
-            if path.parent == SRC / "conversation":    # 会話木は入力 DB の表の列だけを読む（語の使用だけを許す）
-                self.assertNotRegex(text, r"hermes[-_]agent|\.hermes/", str(path))
-                continue
-            text = re.sub(r"hermes_(db|sources)", "", text)       # 設定のキー名（[conversation]）
-            text = text.replace("'hermes'", "")                   # 入力元の adapter_kind 値
-            if path == SRC / "function_select.py":
-                # 明示的な COS agent ID の設定値は許可。import・実装コピー・他の言及は引き続き検査する。
-                text = text.replace('_known_common_agents = frozenset((*provider_names, "hermes"))',
-                                    "_known_common_agents = frozenset((*provider_names, <external-agent-id>))")
-            self.assertNotIn("hermes", re.sub(r"hermes[ _-]*agent[^\n]*(参考|ではない|依存|コピー)[^\n]*", "", text), str(path))
+            text = path.read_text(encoding="utf-8")
+            self.assertEqual(_hermes_agent_findings(path, text), [], str(path))
+
+    def test_chat_agent_identifier_allowance_does_not_hide_dependencies_or_copies(self):
+        path = SRC / "chat" / "segment.py"
+        self.assertEqual(_hermes_agent_findings(path, 'if log["agent"] in ("pi", "hermes"): return True'), [])
+        for bad_source in (
+                "from hermes_agent import Client",
+                'agent_path = "~/.hermes/agent.py"',
+                "hermes_agent protocol implementation"):
+            with self.subTest(bad_source=bad_source):
+                self.assertTrue(_hermes_agent_findings(path, bad_source))
 
     def test_all_sources_compile_on_python_311_syntax(self):
         for path in sorted(SRC.rglob("*.py")):
