@@ -1,6 +1,6 @@
 # AIDD-119：廃止されたコマンドから代わりの手順へ進む
 
-- Status：READY / Type：feature / 重さ：normal
+- Status：IN_PROGRESS / Type：feature / 重さ：normal
 - 仕様：`docs/orchestrator/cos-scope-and-packs.md` §13 S-1
 - 目的：廃止された `delegate`・`collect`・`verify`・`launch`・`hint` を実行した利用者に、現在の操作を案内する。
 - 受け入れ条件：
@@ -15,3 +15,4 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-29 | 起票 → READY | Manager | COS-015・017の仕様 S-1 |
+| 2026-11-29 | READY → IN_PROGRESS | Manager | 子worktreeで実装 |

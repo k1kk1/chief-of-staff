@@ -1,6 +1,6 @@
 # AIDD-120：委任先の作業フォルダから記憶をたどる
 
-- Status：READY / Type：feature / 重さ：normal
+- Status：IN_PROGRESS / Type：feature / 重さ：normal
 - 仕様：`docs/orchestrator/cos-scope-and-packs.md` §13 S-4
 - 目的：委任とワーカーの会話を作業フォルダのcwdで結び、記憶から参照先をたどれるようにする。
 - 受け入れ条件：
@@ -15,3 +15,4 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-29 | 起票 → READY | Manager | COS-015・017の仕様 S-4 |
+| 2026-11-29 | READY → IN_PROGRESS | Manager | 子worktreeで実装 |
