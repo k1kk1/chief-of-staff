@@ -49,6 +49,11 @@ def _summary_fields(value):
     return summary, usage, False, False
 
 
+def _estimated_usage_bound(reservation: int, response: str | None) -> int:
+    from .view import estimate_summary_usage_bound
+    return estimate_summary_usage_bound(reservation, response)
+
+
 def _record_estimated_usage(conn: sqlite3.Connection, usage_date: str, tokens: int) -> None:
     conn.execute("INSERT INTO chat_summary_estimated_usage VALUES (?,?) ON CONFLICT(usage_date) DO UPDATE SET tokens=tokens+excluded.tokens",
                  (usage_date, tokens))
@@ -148,23 +153,24 @@ def _fold_body(conn: sqlite3.Connection, candidate_id: str, cache_hash: str, mes
                     clean_summary = _clean(summary) if summary else ""
                     output_bounded = bool(clean_summary and len(clean_summary.encode("utf-8")) <= MAX_NODE_BYTES)
                     usage_known = isinstance(tokens, int) and not isinstance(tokens, bool) and tokens > 0
-                    estimated = bool(budget_exempt and provider_known and output_bounded and not usage_known)
-                    actual = tokens if usage_known else (reserve if estimated else remaining)
+                    estimated = bool(budget_exempt and provider_known and not usage_known)
+                    estimated_tokens = _estimated_usage_bound(reserve, summary) if estimated else 0
+                    actual = tokens if usage_known else (estimated_tokens if estimated else remaining)
                     if estimated:
                         warnings.add("summary_usage_estimated_from_utf8_upper_bound")
-                        _record_estimated_usage(conn, today, reserve)
-                    if budget_exempt and provider_known and output_bounded:
+                        _record_estimated_usage(conn, today, estimated_tokens)
+                    if budget_exempt and provider_known:
                         conn.execute("UPDATE chat_summary_usage SET tokens=tokens-? WHERE usage_date=?", (remaining, today))
                         release_reservation = True
                         warnings.add("summary_usage_local_fm_exempt")
                     elif not usage_known and not estimated:
                         warnings.add("summary_usage_unknown_reserved")
-                    if actual > remaining and not (budget_exempt and provider_known and output_bounded):
+                    if actual > remaining and not (budget_exempt and provider_known):
                         warnings.add("actual_summary_usage_exceeded_budget")
                     if not release_reservation:
                         conn.execute("UPDATE chat_summary_usage SET tokens=tokens+? WHERE usage_date=?", (actual - remaining, today))
-                    if output_bounded and (budget_exempt or actual <= remaining):
-                        method = ("summary_fm_estimated" if estimated else "summary_fm") if budget_exempt else ("summary_usage_unknown_reserved" if not usage_known else "summary")
+                    if output_bounded and ((budget_exempt and provider_known) or actual <= remaining):
+                        method = ("summary_fm_estimated" if estimated else "summary_fm") if (budget_exempt and provider_known) else ("summary_usage_unknown_reserved" if not usage_known else "summary")
                         result = clean_summary
                 else:
                     warnings.add("daily_summary_budget_insufficient_for_reservation" if reserve_valid else "summary_usage_bound_unavailable")
@@ -323,24 +329,25 @@ def build_candidate_view(conn: sqlite3.Connection, candidate: dict, *, budget: i
                     clean_summary = _leaf(summary) if summary else ""
                     output_bounded = bool(clean_summary and len(clean_summary.encode("utf-8")) <= MAX_NODE_BYTES)
                     usage_known = isinstance(tokens,int) and not isinstance(tokens,bool) and tokens > 0
-                    estimated = bool(budget_exempt and provider_known and output_bounded and not usage_known)
-                    actual = tokens if usage_known else (reserve if estimated else remaining)
+                    estimated = bool(budget_exempt and provider_known and not usage_known)
+                    estimated_tokens = _estimated_usage_bound(reserve, summary) if estimated else 0
+                    actual = tokens if usage_known else (estimated_tokens if estimated else remaining)
                     if estimated:
                         warnings.add("summary_usage_estimated_from_utf8_upper_bound")
-                        _record_estimated_usage(conn, today, reserve)
-                    if budget_exempt and provider_known and output_bounded:
+                        _record_estimated_usage(conn, today, estimated_tokens)
+                    if budget_exempt and provider_known:
                         conn.execute("UPDATE chat_summary_usage SET tokens=tokens-? WHERE usage_date=?",(remaining,today))
                         release_reservation = True
                         warnings.add("summary_usage_local_fm_exempt")
                     elif not usage_known and not estimated:
                         warnings.add("summary_usage_unknown_reserved")
-                    if actual > remaining and not (budget_exempt and provider_known and output_bounded):
+                    if actual > remaining and not (budget_exempt and provider_known):
                         warnings.add("actual_summary_usage_exceeded_budget")
                     if not release_reservation:
                         conn.execute("UPDATE chat_summary_usage SET tokens=tokens+? WHERE usage_date=?",(actual-remaining,today))
-                    if output_bounded and (budget_exempt or actual <= remaining):
+                    if output_bounded and ((budget_exempt and provider_known) or actual <= remaining):
                         result = clean_summary
-                        method = ("summary_fm_estimated" if estimated else "summary_fm") if budget_exempt else ("summary_usage_unknown_reserved" if not usage_known else "summary")
+                        method = ("summary_fm_estimated" if estimated else "summary_fm") if (budget_exempt and provider_known) else ("summary_usage_unknown_reserved" if not usage_known else "summary")
                 else:
                     warnings.add("daily_summary_budget_insufficient_for_reservation" if reserve_valid else "summary_usage_bound_unavailable")
             if result is None:
