@@ -1,0 +1,90 @@
+import json
+import os
+import tempfile
+import unittest
+from unittest import mock
+from pathlib import Path
+
+from cos_memory.hook_install import InstallError, install, status, uninstall
+
+
+class HookInstallTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = Path(self.tmp.name) / "home"
+        self.home.mkdir()
+        self.project = Path(self.tmp.name) / "project"
+        self.project.mkdir()
+        self.asset = Path(self.tmp.name) / "cos-extension.ts"
+        self.asset.touch()
+
+    def test_claude_roundtrip_is_idempotent_and_preserves_other_settings(self):
+        path = self.project / ".claude/settings.local.json"
+        path.parent.mkdir()
+        path.write_text(json.dumps({"model": "keep", "hooks": {"Stop": [{"hooks": []}],
+            "SessionStart": [{"matcher": "x", "hooks": [{"type": "command", "command": "echo user"}]}]}}))
+        path.chmod(0o640)
+        for _ in range(2):
+            self.assertEqual(install("claude", home=self.home, project_dir=self.project), path)
+        self.assertTrue(status("claude", home=self.home, project_dir=self.project))
+        data = json.loads(path.read_text())
+        self.assertEqual(data["model"], "keep")
+        self.assertEqual(data["hooks"]["Stop"], [{"hooks": []}])
+        self.assertEqual(len(data["hooks"]["SessionStart"]), 2)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o640)
+        self.assertTrue(uninstall("claude", home=self.home, project_dir=self.project))
+        self.assertFalse(status("claude", home=self.home, project_dir=self.project))
+        self.assertEqual(json.loads(path.read_text()), {"model": "keep", "hooks": {"Stop": [{"hooks": []}],
+            "SessionStart": [{"matcher": "x", "hooks": [{"type": "command", "command": "echo user"}]}]}})
+
+    def test_pi_asset_required_and_roundtrip(self):
+        with self.assertRaises(InstallError):
+            install("pi", home=self.home)
+        install("pi", home=self.home, pi_asset=self.asset)
+        install("pi", home=self.home, pi_asset=self.asset)
+        path = self.home / ".pi/agent/settings.json"
+        self.assertTrue(status("pi", home=self.home, pi_asset=self.asset))
+        self.assertEqual(json.loads(path.read_text())["extensions"], [str(self.asset)])
+        self.assertTrue(uninstall("pi", home=self.home, pi_asset=self.asset))
+        self.assertFalse(status("pi", home=self.home, pi_asset=self.asset))
+
+    def test_rejects_codex_malformed_settings_and_symlink_without_mutation(self):
+        with self.assertRaises(InstallError):
+            install("codex", home=self.home)
+        target = self.project / ".claude/settings.local.json"
+        target.parent.mkdir()
+        for content in ("{bad", "[]", '{"hooks": []}'):
+            target.write_text(content)
+            with self.assertRaises(InstallError):
+                install("claude", home=self.home, project_dir=self.project)
+            self.assertEqual(target.read_text(), content)
+        actual = self.project / "actual.json"
+        actual.write_text("{}")
+        target.unlink()
+        target.symlink_to(actual)
+        with self.assertRaises(InstallError):
+            install("claude", home=self.home, project_dir=self.project)
+        self.assertEqual(actual.read_text(), "{}")
+
+    def test_failed_atomic_replace_leaves_original_settings_unchanged(self):
+        path = self.project / ".claude/settings.local.json"
+        path.parent.mkdir()
+        original = '{"model": "keep"}'
+        path.write_text(original)
+        with mock.patch("cos_memory.hook_install.os.replace", side_effect=OSError("injected failure")):
+            with self.assertRaises(OSError):
+                install("claude", home=self.home, project_dir=self.project)
+        self.assertEqual(path.read_text(), original)
+        self.assertEqual(list(path.parent.glob(".cos-hook-*")), [])
+
+    def test_project_scope_does_not_touch_global_settings(self):
+        global_path = self.home / ".claude/settings.json"
+        global_path.parent.mkdir(parents=True)
+        global_path.write_text('{"global": true}')
+        install("claude", home=self.home, project_dir=self.project)
+        self.assertEqual(global_path.read_text(), '{"global": true}')
+
+
+if __name__ == "__main__":
+    unittest.main()
