@@ -32,6 +32,8 @@ AIDD-054 の混入要約再作成後は学習待ち153件・公開中の知識22
 
 ## IN_PROGRESS
 
+- AIDD-124：取り込んだ会話を学習できる（子worktreeで実装）
+- AIDD-125：最新の定期learn結果をstatusで見る（子worktreeで実装）
 - AIDD-121：会話のproject・cwdを修正する（子worktreeで実装中）
 - AIDD-122：毎朝の定期実行で会話を同期する（子worktreeで実装中）
 - AIDD-123：テスト後も利用者のproject登録を保つ（子worktreeで原因確認中）
