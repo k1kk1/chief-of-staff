@@ -268,6 +268,15 @@ class MemoryEntryTest(unittest.TestCase):
             self.assertEqual(lock_path.stat().st_mode & 0o777, 0o600)
 
 
+    def test_entry_policy_uses_shared_cos_memory_parser_for_role_config(self):
+        cos_home = Path(os.environ["COS_HOME"])
+        cos_home.mkdir(parents=True)
+        (cos_home / "config.toml").write_text(
+            '[memory_entry.project]\nview = false\nmap = true\ndelta = false\nmap_limit = 3\n',
+            encoding="utf-8")
+        self.assertEqual(entry.entry_policy({"entry_role": "project"}),
+                         {"view": False, "map": True, "delta": False, "map_limit": 3})
+
     def test_role_policy_disables_worker_delta_after_sync(self):
         calls = []
         def run(command, **kwargs):

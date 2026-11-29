@@ -19,6 +19,8 @@ import sys
 import tempfile
 from typing import Callable, Iterator, Sequence
 
+from .. import entry_policy as memory_entry_policy
+
 CLAUDE_LIMIT = 9_000
 
 
@@ -55,14 +57,12 @@ def entry_role(event: dict) -> str:
 
 
 def entry_policy(event: dict) -> dict[str, bool | int]:
-    from cos_orchestrator import config as orchestrator_config
     role = entry_role(event)
     try:
-        loaded = orchestrator_config.load()
+        return memory_entry_policy.load_policy(role)
     except ValueError:
         # A malformed optional COS policy must not break the existing memory entry.
-        loaded = {"memory_entry": {}}
-    return orchestrator_config.memory_entry_policy(loaded, role)
+        return memory_entry_policy.policy_for({}, role)
 
 
 def _map_event(event: dict, mode: str) -> bool:

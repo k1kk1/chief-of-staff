@@ -10,14 +10,11 @@ from typing import Mapping
 import tomllib
 
 from cos_command import functions as function_choice
+from cos_memory import entry_policy as _memory_entry_policy
 
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
 STALE_FIELDS = frozenset({"title", "until"})
-MEMORY_ENTRY_DEFAULTS = {
-    "global": {"view": True, "map": True, "delta": True, "map_limit": 20},
-    "project": {"view": True, "map": True, "delta": True, "map_limit": 20},
-    "worker": {"view": True, "map": False, "delta": False, "map_limit": 20},
-}
+MEMORY_ENTRY_DEFAULTS = _memory_entry_policy.DEFAULTS
 NO_AGENT = "no default agent: run `cos setup` (picks from `orca agent installed`) or pass --agent"
 
 
@@ -44,8 +41,7 @@ def load(path: Path | None = None) -> dict:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {"default": {}, "agents": {}, "projects": {}, "functions": {}, "orca": {},
-                "memory_entry": {role: dict(settings) for role, settings in MEMORY_ENTRY_DEFAULTS.items()},
-                "source": None}
+                "memory_entry": _memory_entry_policy.normalize({}), "source": None}
     except (OSError, tomllib.TOMLDecodeError) as exc:
         raise ValueError(f"could not read {path}: {exc}") from None
     default = raw.get("default", {})
@@ -53,20 +49,9 @@ def load(path: Path | None = None) -> dict:
     projects = raw.get("projects", {})
     functions = raw.get("functions", {})
     orca = raw.get("orca", {})
-    raw_memory_entry = raw.get("memory_entry", {})
-    if not all(isinstance(part, dict) for part in (default, agents, projects, functions, orca, raw_memory_entry)):
-        raise ValueError(f"{path}: default, agents, projects, functions, orca, memory_entry must be tables")
-    memory_entry = {role: dict(settings) for role, settings in MEMORY_ENTRY_DEFAULTS.items()}
-    for role in MEMORY_ENTRY_DEFAULTS:
-        settings = raw_memory_entry.get(role, {})
-        if not isinstance(settings, dict):
-            raise ValueError(f"{path} [memory_entry.{role}] must be a table")
-        for key in ("view", "map", "delta"):
-            if key in settings and type(settings[key]) is not bool:
-                raise ValueError(f"{path} [memory_entry.{role}] {key} must be true or false")
-        if "map_limit" in settings and (type(settings["map_limit"]) is not int or not 0 <= settings["map_limit"] <= 20):
-            raise ValueError(f"{path} [memory_entry.{role}] map_limit must be an integer from 0 to 20")
-        memory_entry[role].update({key: settings[key] for key in MEMORY_ENTRY_DEFAULTS[role] if key in settings})
+    if not all(isinstance(part, dict) for part in (default, agents, projects, functions, orca)):
+        raise ValueError(f"{path}: default, agents, projects, functions, orca must be tables")
+    memory_entry = _memory_entry_policy.normalize(raw.get("memory_entry", {}), str(path))
     if set(orca) - {"stale_tab"}:
         raise ValueError(f"{path} [orca] takes stale_tab only")
     if "stale_tab" in orca:
@@ -105,11 +90,8 @@ def _stale_tab(value, where: str) -> str:
 
 
 def memory_entry_policy(config: dict, role: str) -> dict[str, bool | int]:
-    """Return explicit role-specific view/map/delta policy with defaults for old configs."""
-    if role not in MEMORY_ENTRY_DEFAULTS:
-        role = "worker"
-    configured = config.get("memory_entry", {}).get(role, {})
-    return {**MEMORY_ENTRY_DEFAULTS[role], **configured}
+    """Public compatibility wrapper over COS Memory's shared role-policy interpretation."""
+    return _memory_entry_policy.policy_for(config, role)
 
 
 def stale_tab(config: dict) -> str | None:
