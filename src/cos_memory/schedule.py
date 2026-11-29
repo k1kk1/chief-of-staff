@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .function_select import select_function
-from .config import DEFAULT_HOME, ENV_HOME, Config, ConfigError, Paths, home_override, resolve_paths
+from .config import DEFAULT_HOME, ENV_HOME, Config, ConfigError, Paths, home_override
 from .util import installed_script
 
 LABEL = "dev.chief-of-staff.learn"
@@ -41,11 +41,25 @@ def _default_home() -> Path:
 
 
 def plist_home(data: dict) -> Path:
-    """plist が動かす COS Memory の home。未指定時は実行時と同じ旧 home fallback を使う。"""
-    # resolve_paths owns the compatibility rules for unset, explicit legacy, and
-    # migrated homes. Its expansion uses the current process HOME, as schedule run does.
+    """plist が動かす COS Memory の home。plist 固有の HOME で旧 home fallback も解決する。"""
     env = data.get("EnvironmentVariables") or {}
-    return resolve_paths(env).home
+    # resolve_paths/expanduser use this process's HOME; launchd can provide a
+    # different HOME in the plist, so expand only the leading current-user ~ here.
+    home = env.get("HOME") or str(Path.home())
+
+    def expand(raw: str) -> Path:
+        value = os.path.expanduser(raw)
+        if raw == "~" or raw.startswith("~/"):
+            value = home + raw[1:]
+        return Path(os.path.abspath(value))
+
+    override = home_override(env)
+    target = expand(override or DEFAULT_HOME)
+    if override is None:
+        legacy = expand("~/.cos-memory")
+        if not (target / "cos.sqlite3").exists() and (legacy / "companion.sqlite3").exists():
+            target = legacy
+    return target
 
 
 def log_path(paths: Paths) -> Path:
