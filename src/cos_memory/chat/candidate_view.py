@@ -40,6 +40,108 @@ def _placeholder(a: str, b: str) -> str:
     return f"{a[:240]} {b[:240]} [未要約]"
 
 
+def _utf8_chunks(text: str, limit: int = MAX_NODE_BYTES) -> list[str]:
+    """Split text on code-point boundaries without dropping any characters."""
+    chunks: list[str] = []
+    current: list[str] = []
+    size = 0
+    for char in text:
+        char_size = len(char.encode("utf-8"))
+        if current and size + char_size > limit:
+            chunks.append("".join(current))
+            current, size = [], 0
+        current.append(char)
+        size += char_size
+    if current:
+        chunks.append("".join(current))
+    return chunks
+
+
+def _fold_body(conn: sqlite3.Connection, candidate_id: str, cache_hash: str, message_index: int,
+               body: str, *, summarize: Callable[[list[str]], tuple[str, int]] | None,
+               reserve_tokens: Callable[[list[str]], int] | None, daily_token_limit: int,
+               warnings: set[str]) -> str:
+    """Fold one oversized source body in a separate, message-scoped binary tree."""
+    namespace = f"{cache_hash}:message:{message_index}"
+    leaves = _utf8_chunks(body)
+    for index, text in enumerate(leaves):
+        conn.execute("INSERT OR IGNORE INTO chat_candidate_nodes VALUES (?,?,?,?,?,?)",
+                     (candidate_id, namespace, 0, index, text, "chunk"))
+    level = 0
+    count = len(leaves)
+    while count > 1:
+        next_count = (count + 1) // 2
+        for index in range(next_count):
+            cached = conn.execute("SELECT text,method FROM chat_candidate_nodes WHERE candidate_id=? AND message_hash=? AND level=? AND node_index=?",
+                                  (candidate_id, namespace, level + 1, index)).fetchone()
+            if cached and cached[1] != "provisional":
+                continue
+            left = conn.execute("SELECT text,method FROM chat_candidate_nodes WHERE candidate_id=? AND message_hash=? AND level=? AND node_index=?",
+                                (candidate_id, namespace, level, index * 2)).fetchone()
+            right = (conn.execute("SELECT text,method FROM chat_candidate_nodes WHERE candidate_id=? AND message_hash=? AND level=? AND node_index=?",
+                                  (candidate_id, namespace, level, index * 2 + 1)).fetchone()
+                     if index * 2 + 1 < count else None)
+            if right is None:
+                conn.execute("INSERT OR REPLACE INTO chat_candidate_nodes VALUES (?,?,?,?,?,?)",
+                             (candidate_id, namespace, level + 1, index, left[0], "carry"))
+                continue
+            if left[1] == "provisional" or right[1] == "provisional":
+                warnings.add("fold_pending")
+                return "未要約"
+            joined = left[0] + " " + right[0]
+            release_reservation = False
+            result, method = (joined, "concat") if len(joined.encode("utf-8")) <= MAX_NODE_BYTES else (None, "provisional")
+            if result is None and summarize:
+                today = date.today().isoformat()
+                used_row = conn.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?", (today,)).fetchone()
+                used = used_row[0] if used_row else 0
+                remaining = daily_token_limit - used
+                children = [left[0], right[0]]
+                try:
+                    reserve = reserve_tokens(children) if reserve_tokens else sum(len(x.encode("utf-8")) for x in children) + MAX_NODE_BYTES
+                except Exception:
+                    reserve = daily_token_limit + 1
+                if isinstance(reserve, int) and not isinstance(reserve, bool) and 0 <= reserve <= remaining:
+                    conn.execute("INSERT INTO chat_summary_usage VALUES (?,?) ON CONFLICT(usage_date) DO UPDATE SET tokens=tokens+excluded.tokens",
+                                 (today, remaining))
+                    conn.commit()
+                    release_reservation = False
+                    try:
+                        summary, tokens = summarize(children)
+                    except Exception as exc:
+                        from .view import SummaryNotInvoked
+                        summary, tokens = None, -1
+                        if isinstance(exc, SummaryNotInvoked):
+                            release_reservation = True
+                            conn.execute("UPDATE chat_summary_usage SET tokens=tokens-? WHERE usage_date=?", (remaining, today))
+                            warnings.add("summary_provider_unavailable")
+                        else:
+                            warnings.add("summary_provider_failed")
+                    actual = tokens if isinstance(tokens, int) and not isinstance(tokens, bool) and tokens > 0 else remaining
+                    if actual > remaining:
+                        warnings.add("actual_summary_usage_exceeded_budget")
+                    if not release_reservation:
+                        conn.execute("UPDATE chat_summary_usage SET tokens=tokens+? WHERE usage_date=?", (actual - remaining, today))
+                    clean_summary = _clean(summary) if summary else ""
+                    if clean_summary and len(clean_summary.encode("utf-8")) <= MAX_NODE_BYTES and actual <= remaining:
+                        result, method = clean_summary, "summary"
+                else:
+                    warnings.add("daily_summary_budget_insufficient_for_reservation")
+            if result is None:
+                conn.execute("INSERT OR REPLACE INTO chat_candidate_nodes VALUES (?,?,?,?,?,?)",
+                             (candidate_id, namespace, level + 1, index, "未要約", "provisional"))
+                warnings.add("fold_pending")
+                return "未要約"
+            conn.execute("INSERT OR REPLACE INTO chat_candidate_nodes VALUES (?,?,?,?,?,?)",
+                         (candidate_id, namespace, level + 1, index, result, method))
+            if release_reservation:
+                warnings.add("fold_pending")
+                return "未要約"
+        count, level = next_count, level + 1
+    return conn.execute("SELECT text FROM chat_candidate_nodes WHERE candidate_id=? AND message_hash=? AND level=? AND node_index=0",
+                         (candidate_id, namespace, level)).fetchone()[0]
+
+
 def _bind_view(conn: sqlite3.Connection, candidate_id: str, message_ids_hash: str,
                source_content_hash: str, text: str, warnings: list[str]) -> dict:
     view_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()
@@ -108,10 +210,23 @@ def build_candidate_view(conn: sqlite3.Connection, candidate: dict, *, budget: i
     leaves = [f"{i}+1|{text}" for i, text in enumerate(bodies)]
     if len(wrapper(leaves)) <= budget:
         return _bind_view(conn, candidate_id, digest, source_content_hash, wrapper(leaves), [])
-    # Build the dense binary hierarchy solely in this candidate's namespace.
-    for i, text in enumerate(bodies):
-        conn.execute("INSERT OR IGNORE INTO chat_candidate_nodes VALUES (?,?,?,?,?,?)", (candidate_id,cache_hash,0,i,text,"leaf"))
+    # Oversized individual messages get a private chunk tree, then occupy one
+    # ordinary candidate leaf so all published ranges and provenance stay message-based.
     warnings: set[str] = set()
+    folded_bodies = [
+        _fold_body(conn, candidate_id, cache_hash, i, text, summarize=summarize,
+                   reserve_tokens=reserve_tokens, daily_token_limit=daily_token_limit,
+                   warnings=warnings) if total == 1 or len(text) > MAX_VIEW_CHARS else text
+        for i, text in enumerate(bodies)
+    ]
+    folded_leaves = [f"{i}+1|{text}" for i, text in enumerate(folded_bodies)]
+    folded_view = wrapper(folded_leaves)
+    if len(folded_view) <= budget:
+        return _bind_view(conn, candidate_id, digest, source_content_hash, folded_view, sorted(warnings))
+    for i, text in enumerate(folded_bodies):
+        method = "provisional" if text == "未要約" else "leaf"
+        conn.execute("INSERT OR REPLACE INTO chat_candidate_nodes VALUES (?,?,?,?,?,?)",
+                     (candidate_id, cache_hash, 0, i, text, method))
     level = 0
     while len(wrapper([f"{i}+1|{v}" for i,v in enumerate(bodies)])) > budget and (1 << level) < total:
         width = 1 << level
@@ -119,13 +234,16 @@ def build_candidate_view(conn: sqlite3.Connection, candidate: dict, *, budget: i
             cached = conn.execute("SELECT text,method FROM chat_candidate_nodes WHERE candidate_id=? AND message_hash=? AND level=? AND node_index=?", (candidate_id,cache_hash,level+1,idx)).fetchone()
             if cached and cached[1] != "provisional":
                 continue
-            left = conn.execute("SELECT text FROM chat_candidate_nodes WHERE candidate_id=? AND message_hash=? AND level=? AND node_index=?",(candidate_id,cache_hash,level,idx*2)).fetchone()[0]
-            right = conn.execute("SELECT text FROM chat_candidate_nodes WHERE candidate_id=? AND message_hash=? AND level=? AND node_index=?",(candidate_id,cache_hash,level,idx*2+1)).fetchone()[0]
+            left_row = conn.execute("SELECT text,method FROM chat_candidate_nodes WHERE candidate_id=? AND message_hash=? AND level=? AND node_index=?",(candidate_id,cache_hash,level,idx*2)).fetchone()
+            right_row = conn.execute("SELECT text,method FROM chat_candidate_nodes WHERE candidate_id=? AND message_hash=? AND level=? AND node_index=?",(candidate_id,cache_hash,level,idx*2+1)).fetchone()
+            left, right = left_row[0], right_row[0]
             joined = left + " " + right
             result, method = None, "provisional"
-            if len(joined.encode()) <= MAX_NODE_BYTES:
+            if left_row[1] == "provisional" or right_row[1] == "provisional":
+                result, method = "未要約", "provisional"
+            if result is None and len(joined.encode()) <= MAX_NODE_BYTES:
                 result, method = joined, "concat"
-            elif summarize:
+            elif result is None and summarize:
                 today = date.today().isoformat()
                 used_row = conn.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?",(today,)).fetchone()
                 used = used_row[0] if used_row else 0
@@ -156,8 +274,9 @@ def build_candidate_view(conn: sqlite3.Connection, candidate: dict, *, budget: i
                     # conservatively keep that reservation (except an uninvoked provider).
                     if not release_reservation:
                         conn.execute("UPDATE chat_summary_usage SET tokens=tokens+? WHERE usage_date=?",(actual-remaining,today))
-                    if summary and actual <= remaining:
-                        result, method = _leaf(summary), "summary"
+                    clean_summary = _leaf(summary) if summary else ""
+                    if clean_summary and len(clean_summary.encode("utf-8")) <= MAX_NODE_BYTES and actual <= remaining:
+                        result, method = clean_summary, "summary"
                 else:
                     warnings.add("daily_summary_budget_insufficient_for_reservation")
             if result is None:
