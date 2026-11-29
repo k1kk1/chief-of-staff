@@ -69,16 +69,39 @@ def _reconcile_cos_tasks(conn, root: Path, redactor=None) -> int:
                     except (OSError,RuntimeError): workdir=None
                 break
         if workdir is None: continue
+        launches=task_dir/'launches'
+        if not launches.is_dir() or launches.is_symlink(): continue
+        launch_records=[]
+        invalid_launch=False
+        for launch_path in launches.glob('*.json'):
+            if launch_path.is_symlink():
+                invalid_launch=True; continue
+            try: record=json.loads(launch_path.read_text(encoding='utf8'))
+            except (OSError,ValueError):
+                invalid_launch=True; continue
+            if (not isinstance(record,dict) or not all(isinstance(record.get(key),str) and record[key].strip()
+                    for key in ('session_id','agent','project')) or launch_path.stem!=record['session_id']):
+                invalid_launch=True; continue
+            launch_records.append(record)
+        # Current task.md format does not guarantee launch identity; cwd alone is not evidence.
+        if invalid_launch or len(launch_records)!=1: continue
+        launch=launch_records[0]
+        project=launch['project']
+        workdir=workdir.resolve()
         workers=[]
-        for log_id,cwd in conn.execute('SELECT log_id,cwd FROM logs').fetchall():
-            if not isinstance(cwd,str): continue
+        for log_id,agent,log_project,cwd in conn.execute('SELECT log_id,agent,project,cwd FROM logs').fetchall():
+            if (log_id.rsplit(':',1)[-1]!=launch['session_id'] or agent!=launch['agent']
+                    or log_project!=project or not isinstance(cwd,str)): continue
             try:
                 cwd_path=Path(cwd).resolve()
                 if cwd_path==workdir or cwd_path.is_relative_to(workdir): workers.append(log_id)
-            except OSError: continue
-        delegates=conn.execute("SELECT m.log_id,m.seq,b.body FROM messages m JOIN message_bodies b USING(body_id) WHERE m.kind='delegate'").fetchall()
+            except (OSError,RuntimeError): continue
+        if len(workers)!=1: continue
+        worker=workers[0]
+        delegates=conn.execute("SELECT m.log_id,m.seq,b.body,l.project FROM messages m JOIN message_bodies b USING(body_id) JOIN logs l USING(log_id) WHERE m.kind='delegate'").fetchall()
         delegate_candidates=[]
         for row in delegates:
+            if row['project']!=project: continue
             for line in row['body'].splitlines():
                 if not line.strip().startswith('作業フォルダ:'): continue
                 value=Path(line.split(':',1)[1].strip()).expanduser()
@@ -87,18 +110,18 @@ def _reconcile_cos_tasks(conn, root: Path, redactor=None) -> int:
                 if same_workdir:
                     delegate_candidates.append((row['log_id'],row['seq']))
                     break
-        if len(workers)==1 and len(delegate_candidates)==1:
-            source_log,source_seq=delegate_candidates[0]; worker=workers[0]
+        if len(delegate_candidates)==1:
+            source_log,source_seq=delegate_candidates[0]
             confirmed=conn.execute("SELECT target_log_id FROM refs WHERE source_log_id=? AND source_seq=? AND ref_type='delegate' AND state='linked'",(source_log,source_seq)).fetchone()
             if confirmed is None or confirmed[0]==worker:
                 attach(conn,source_log,source_seq,target_log=worker,ref_type='delegate'); linked+=1
-        if not returns.is_dir() or returns.is_symlink() or len(workers)!=1: continue
+        if not returns.is_dir() or returns.is_symlink(): continue
         for returned_path in returns.iterdir():
             if returned_path.is_symlink() or not returned_path.is_file() or returned_path.suffix!='.md': continue
             try: body=returned_path.read_text(encoding='utf8')
             except OSError: continue
             safe=redactor.redact_text(body)[0] if redactor else body
-            leaves=conn.execute("SELECT m.log_id,m.seq FROM messages m JOIN message_bodies b USING(body_id) WHERE m.kind='return' AND b.body=?",(safe,)).fetchall()
+            leaves=conn.execute("SELECT m.log_id,m.seq FROM messages m JOIN message_bodies b USING(body_id) JOIN logs l USING(log_id) WHERE m.kind='return' AND b.body=? AND l.project=?",(safe,project)).fetchall()
             if len(leaves)!=1: continue
             source_log,source_seq=leaves[0]
             confirmed=conn.execute("SELECT target_log_id FROM refs WHERE source_log_id=? AND source_seq=? AND ref_type='return' AND state='linked'",(source_log,source_seq)).fetchone()
