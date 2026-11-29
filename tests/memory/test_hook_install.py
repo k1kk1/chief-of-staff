@@ -1,5 +1,4 @@
 import json
-import os
 import tempfile
 import unittest
 from unittest import mock
@@ -26,7 +25,7 @@ class HookInstallTest(unittest.TestCase):
             "SessionStart": [{"matcher": "x", "hooks": [{"type": "command", "command": "echo user"}]}]}}))
         path.chmod(0o640)
         for _ in range(2):
-            self.assertEqual(install("claude", home=self.home, project_dir=self.project), path)
+            self.assertEqual(install("claude", home=self.home, project_dir=self.project), path.resolve())
         self.assertTrue(status("claude", home=self.home, project_dir=self.project))
         data = json.loads(path.read_text())
         self.assertEqual(data["model"], "keep")
@@ -77,6 +76,49 @@ class HookInstallTest(unittest.TestCase):
                 install("claude", home=self.home, project_dir=self.project)
         self.assertEqual(path.read_text(), original)
         self.assertEqual(list(path.parent.glob(".cos-hook-*")), [])
+
+    def test_symlinked_missing_parent_is_refused_in_install_status_and_uninstall(self):
+        external = Path(self.tmp.name) / "external"
+        external.mkdir()
+        (self.home / ".pi").symlink_to(external, target_is_directory=True)
+        for operation in (install, status, uninstall):
+            with self.subTest(operation=operation.__name__):
+                with self.assertRaises(InstallError):
+                    operation("pi", home=self.home, pi_asset=self.asset)
+        self.assertEqual(list(external.iterdir()), [])
+
+    def test_selected_home_symlink_is_trusted_boundary_but_descendants_are_checked(self):
+        real_home = Path(self.tmp.name) / "real-home"
+        real_home.mkdir()
+        home_link = Path(self.tmp.name) / "home-link"
+        home_link.symlink_to(real_home, target_is_directory=True)
+        install("pi", home=home_link, pi_asset=self.asset)
+        self.assertTrue(status("pi", home=home_link, pi_asset=self.asset))
+        self.assertTrue((real_home / ".pi/agent/settings.json").exists())
+
+    def test_project_scope_symlink_parent_is_refused(self):
+        external = Path(self.tmp.name) / "external-project-settings"
+        external.mkdir()
+        (self.project / ".pi").symlink_to(external, target_is_directory=True)
+        for operation in (install, status, uninstall):
+            with self.subTest(operation=operation.__name__):
+                with self.assertRaises(InstallError):
+                    operation("pi", home=self.home, project_dir=self.project, pi_asset=self.asset)
+        self.assertEqual(list(external.iterdir()), [])
+
+    def test_missing_and_existing_parent_paths_work_for_all_operations(self):
+        asset = self.asset
+        install("pi", home=self.home, pi_asset=asset)
+        self.assertTrue(status("pi", home=self.home, pi_asset=asset))
+        self.assertTrue(uninstall("pi", home=self.home, pi_asset=asset))
+        settings = self.home / ".pi/agent/settings.json"
+        self.assertFalse(status("pi", home=self.home, pi_asset=asset))
+        # Existing safe parents still support project-scoped file creation.
+        (self.project / ".pi").mkdir()
+        install("pi", home=self.home, project_dir=self.project, pi_asset=asset)
+        self.assertTrue(status("pi", home=self.home, project_dir=self.project, pi_asset=asset))
+        self.assertTrue(uninstall("pi", home=self.home, project_dir=self.project, pi_asset=asset))
+        self.assertTrue(settings.parent.is_dir())
 
     def test_project_scope_does_not_touch_global_settings(self):
         global_path = self.home / ".claude/settings.json"
