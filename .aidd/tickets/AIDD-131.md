@@ -1,6 +1,6 @@
 # AIDD-131：非会話イベントを学習失敗に数えない
 
-- Status：IN_PROGRESS / Type：bugfix / 重さ：light
+- Status：取り下げ / Type：bugfix / 重さ：light
 - 目的：非会話イベントと、会話messageが不足している実際の不整合を区別して集計する。
 - 受け入れ条件：
   1. 合成fixtureの会話に対応しないeventは学習対象外として扱い、失敗に加算しない。
@@ -13,3 +13,4 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-30 | 起票 → IN_PROGRESS | Manager | eventとmessage不一致の分類依頼 |
+| 2026-11-30 | IN_PROGRESS → 取り下げ | Manager | 複製DBの6件は全て会話eventを含み、非会話として除外できない。提案差分は統合せず不足を維持 |
