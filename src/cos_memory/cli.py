@@ -8,6 +8,7 @@ run は discover → ingest を実行し、LLM を呼ばない（Provider を初
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -780,10 +781,11 @@ def _has_v2_migration_marker(db_path: Path) -> bool:
 
 def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
     from .chat.ingest import discover_sources, sync
-    from .chat.segment import ensure_schema as ensure_segment_schema, triage_intervals
+    from .chat.segment import ensure_schema as ensure_segment_schema, extract_triage_candidates, triage_intervals
     from .chat.store import ensure_schema as ensure_chat_schema
     from .chat.view import build_view
-    from .learn import LearnReport, run_learn
+    from .chat.candidate_view import build_candidate_view
+    from .learn import LearnReport, run_chat_candidate_learn, run_learn
     conn = _open_db(paths)
     try:
         ensure_chat_schema(conn)
@@ -818,12 +820,25 @@ def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
         if not logs:
             return None
         pending = []
+        candidates_pending = []
         interval_errors = {}
         for row in logs:
-            ranges, errors = triage_intervals(conn, row["log_id"], cfg.projects)
+            source_count = conn.execute("SELECT COUNT(DISTINCT source_id) FROM messages WHERE log_id=?", (row["log_id"],)).fetchone()[0]
+            candidates, errors = extract_triage_candidates(conn, row["log_id"], cfg.projects) if source_count > 1 else ([], [])
             for error in errors:
                 interval_errors[error] = interval_errors.get(error, 0) + 1
+            for candidate in candidates:
+                done = conn.execute("SELECT 1 FROM chat_learn_jobs WHERE log_id=? AND start_seq=0 AND end_seq=0 AND state='completed'",
+                                    ("candidate-job:" + hashlib.sha256(candidate["candidate_id"].encode()).hexdigest(),)).fetchone()
+                if not done:
+                    candidates_pending.append(candidate)
+            ranges, range_errors = triage_intervals(conn, row["log_id"], cfg.projects)
+            for error in range_errors:
+                interval_errors[error] = interval_errors.get(error, 0) + 1
+            candidate_ranges = {(c["start_seq"], c["end_seq"]) for c in candidates}
             for start_seq, end_seq in ranges:
+                if (start_seq, end_seq) in candidate_ranges:
+                    continue
                 done = conn.execute("SELECT 1 FROM chat_learn_jobs WHERE log_id=? AND start_seq=? AND end_seq=? AND state='completed'",
                                     (row["log_id"], start_seq, end_seq)).fetchone()
                 if not done:
@@ -831,7 +846,7 @@ def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
         report = LearnReport(stopped="limit")
         report.failed = sum(interval_errors.values())
         report.failures.update(interval_errors)
-        if not pending:
+        if not pending and not candidates_pending:
             if has_chat_logs:
                 report.stopped = "interval_error" if interval_errors else "idle"
                 return report
@@ -839,7 +854,38 @@ def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
         if provider is None:
             return LearnReport(stopped="provider_unavailable")
         summarize, reserve = _chat_summary_callbacks(cfg)
-        for log_id, start_seq, end_seq in pending[:limit]:
+        for candidate in candidates_pending[:limit]:
+            try:
+                view = build_candidate_view(conn, candidate, budget=4000, summarize=summarize,
+                                           reserve_tokens=reserve, daily_token_limit=200_000)
+                conn.commit()
+                if "fold_pending" in view.get("warnings", []):
+                    report.stopped = "waiting_fold"
+                    report.no_learn += 1
+                    continue
+                item = run_chat_candidate_learn(
+                    paths.db, cfg, provider, redactor, candidate_id=view["candidate_id"],
+                    log_id=candidate["log_id"], message_ids=candidate["message_ids"],
+                    start_seq=candidate["start_seq"], end_seq=candidate["end_seq"],
+                    rendered_view=view["text"], view_candidate_id=view["candidate_id"],
+                    view_message_ids_hash=view["message_ids_hash"])
+            except ValueError as exc:
+                conn.rollback()
+                report.failed += 1
+                report.failures[type(exc).__name__] = report.failures.get(type(exc).__name__, 0) + 1
+                continue
+            for field in ("published", "no_learn", "failed", "duplicate", "processed", "input_tokens", "output_tokens", "elapsed_ms"):
+                setattr(report, field, getattr(report, field) + getattr(item, field))
+            for kind, count in item.failures.items():
+                report.failures[kind] = report.failures.get(kind, 0) + count
+            if item.stopped not in ("limit", "idle"):
+                report.stopped = item.stopped
+                if item.stopped in ("budget", "provider_error", "waiting_fold"):
+                    break
+        if report.stopped in ("budget", "provider_error", "waiting_fold"):
+            return report
+        remaining = max(0, limit - min(limit, len(candidates_pending)))
+        for log_id, start_seq, end_seq in pending[:remaining]:
             try:
                 build_view(conn, log_id, 4000, summarize=summarize,
                            reserve_tokens=reserve, daily_token_limit=200_000,
