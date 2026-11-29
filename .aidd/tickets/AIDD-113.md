@@ -1,0 +1,17 @@
+# AIDD-113：MCPで別セッションの記憶を探して開く
+
+- Status：BACKLOG / Type：feature / 重さ：normal
+- 依存：AIDD-111。仕様：`docs/orchestrator/memory-v2.md` §6・§13 M2-3
+- 目的：index.mdを使わずMCPの道具から対象sessionを探し、木や参照をたどる。
+- 受け入れ条件：
+  1. 仕様のMCP道具6種を偽クライアントから呼び、合成データに対する応答を確認する。
+  2. 別logのview・zoomと、委任・返却からworker logへの参照をたどれる。
+  3. project外のlogが指定されたスコープに現れない。
+- 制約：実DB・実ログ・実モデル・ネットワークは禁止。合成fixture・一時DB・Mockで確認。
+- 承認：2026-11-29 オーナー承認済みv2仕様。
+
+## 状態の履歴
+
+| 日時 | 遷移 | 担当 | 根拠 |
+|---|---|---|---|
+| 2026-11-29 | 起票 → BACKLOG | Manager | v2仕様 M2-3、AIDD-111待ち |
