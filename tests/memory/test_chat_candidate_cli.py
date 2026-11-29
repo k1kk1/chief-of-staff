@@ -44,10 +44,80 @@ class CandidateLearnCliTests(helpers.CompanionCase):
         db.close()
         self.provider = CandidateProvider('')
 
+    def prepare_native_source_log(self, agent):
+        from cos_memory.store.db import connect
+        from cos_memory.chat.segment import ensure_schema
+        db = connect(self.home / 'companion.sqlite3')
+        ensure_schema(db)
+        native_log_id = 'session:pi:interleaved'
+        db.execute("UPDATE logs SET agent=? WHERE log_id=?", (agent,native_log_id))
+        db.execute("INSERT INTO sessions(session_id,agent_kind,native_session_id,project_id,first_seen_at,last_seen_at) VALUES (?,?,?,?,?,?)",
+                   (f'{agent}-session',agent,native_log_id,'proj-a','now','now'))
+        paths = {'source-a':f'/synthetic/{agent}-a.jsonl', 'source-b':f'/synthetic/{agent}-b.jsonl'}
+        for source, path in paths.items():
+            native = f'native-{source}'
+            db.execute("INSERT INTO log_sources(source_id,agent_kind,path,session_id) VALUES (?,?,?,?)", (native,agent,path,f'{agent}-session'))
+            db.execute("INSERT INTO chat_sources VALUES (?,?,?,?,0)", (native_log_id,source,path,f'fp-{source}'))
+        for seq in range(4):
+            chat_source = 'source-a' if seq < 2 else 'source-b'
+            uid = f'msg-{seq}'
+            db.execute("UPDATE messages SET source_id=?,source_uid=? WHERE log_id=? AND seq=?", (chat_source,uid,native_log_id,seq))
+            start = 10 + (seq % 2) * 10
+            db.execute("INSERT INTO chat_message_offsets VALUES (?,?,?,?,?)", (native_log_id,chat_source,uid,start,start+10))
+        from helpers import PROJECT_A
+        for source in ('source-a','source-b'):
+            native = f'native-{source}'
+            events = [('start','turn_start',0,10,{'turn_id':source,'reason':'user_message','duration_ms':None}),
+                      ('user','user_message',10,20,{'text':'Please remember this synthetic source decision.','cwd':PROJECT_A}),
+                      ('assistant','assistant_message',20,30,{'text':'I will keep this synthetic source decision.','cwd':PROJECT_A}),
+                      ('end','turn_end',30,40,{'turn_id':source,'reason':'completed','duration_ms':1000})]
+            for suffix,kind,start,end,payload in events:
+                db.execute("INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                           (f'{source}-{suffix}',f'{agent}-session',native,1 if source == 'source-a' else 2,start,end,kind,'2026-01-01T00:00:00Z',json.dumps(payload),0,'1','synthetic'))
+        db.commit()
+        db.close()
+
     def run_learn(self):
         with mock.patch('cos_memory.chat.ingest.discover_sources', return_value=[]), mock.patch(
                 'cos_memory.review.provider.make_provider', return_value=self.provider):
             return self.cli('learn', '--limit', '5')
+
+    def test_codex_and_claude_session_decisions_use_exact_candidate_routes_once(self):
+        self.prepare_native_source_log('codex')
+        code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertIn('published=2', out)
+        self.assertEqual(len(self.provider.prompts), 2)
+        self.assertTrue(all('candidate_id: chat-candidate:' in prompt for prompt in self.provider.prompts))
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            origins = [json.loads(row[0]) for row in db.execute('SELECT message_ids_json FROM chat_origin_history ORDER BY start_seq')]
+            self.assertEqual(origins, [['msg-0','msg-1'],['msg-2','msg-3']])
+            jobs = db.execute('SELECT log_id,start_seq,end_seq,state FROM chat_learn_jobs').fetchall()
+            self.assertEqual(len(jobs), 2)
+            self.assertTrue(all(row[0].startswith('candidate-job:') and row[1:3] == (0,0) for row in jobs))
+        code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self.provider.prompts), 2)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM chat_origin_history').fetchone()[0], 2)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM memory_entries WHERE status='published'").fetchone()[0], 2)
+
+    def test_claude_session_decisions_use_exact_candidate_routes_once(self):
+        self.prepare_native_source_log('claude_code')
+        code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertIn('published=2', out)
+        self.assertEqual(len(self.provider.prompts), 2)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            origins = [json.loads(row[0]) for row in db.execute('SELECT message_ids_json FROM chat_origin_history ORDER BY start_seq')]
+            self.assertEqual(origins, [['msg-0','msg-1'],['msg-2','msg-3']])
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM chat_learn_jobs').fetchone()[0], 2)
+        code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self.provider.prompts), 2)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM chat_origin_history').fetchone()[0], 2)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM memory_entries WHERE status='published'").fetchone()[0], 2)
 
     def test_interleaved_source_candidate_stops_at_daily_budget(self):
         from cos_memory.store.db import connect
