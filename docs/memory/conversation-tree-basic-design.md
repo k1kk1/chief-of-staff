@@ -1,5 +1,7 @@
 # COS Memory 会話木と知識DB 基本設計書
 
+> **置き換え**：2026-11-29 `docs/orchestrator/memory-v2.md`（COS-014）が本書を置き換える 本書は経緯として残す
+>
 > **版**：v0.1（AIDD-061）
 > **更新日**：2026-11-25
 > **上位文書**：`docs/memory/conversation-tree-requirements.md`（v0.2）、`docs/memory/basic-design-v1.0.md`
