@@ -1,6 +1,6 @@
 # AIDD-118：普段のセッションに記憶のhookを設定する
 
-- Status：BACKLOG / Type：feature / 重さ：normal
+- Status：IN_PROGRESS / Type：feature / 重さ：normal
 - 依存：AIDD-117・114。AIDD-114とは同一ファイルを同時編集しない。
 - 目的：COS以外のClaude Code・Codex・Piセッションにも、知識の受け渡しとメッセージごとのchat sync入口を設定できるようにする。
 - 受け入れ条件：
@@ -15,3 +15,4 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-29 | 起票 → BACKLOG | Manager | AIDD-117・114の完了待ち |
+| 2026-11-29 | BACKLOG → IN_PROGRESS | Manager | 依存待ちの間に可逆な設定操作を準備。実設定には未適用 |

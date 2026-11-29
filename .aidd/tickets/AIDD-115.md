@@ -1,6 +1,6 @@
 # AIDD-115：記憶DBを一つの場所に移行する
 
-- Status：BACKLOG / Type：feature / 重さ：normal
+- Status：IN_PROGRESS / Type：feature / 重さ：normal
 - 依存：AIDD-111〜114。仕様：`docs/orchestrator/memory-v2.md` §6・§13 M2-5
 - 目的：記憶DBを `~/.cos/cos.sqlite3` に統合し、v2の保存形式へ移行する。
 - 受け入れ条件：
@@ -15,3 +15,4 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-29 | 起票 → BACKLOG | Manager | v2仕様 M2-5、実移行は別途承認 |
+| 2026-11-29 | BACKLOG → IN_PROGRESS | Manager | 依存待ちの間に合成移行の準備。実環境では実行しない |
