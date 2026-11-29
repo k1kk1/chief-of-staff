@@ -1,6 +1,6 @@
 # AIDD-130：学習待ちと学習なしを区別して見る
 
-- Status：IN_PROGRESS / Type：bugfix / 重さ：light
+- Status：DONE / Type：bugfix / 重さ：light
 - 目的：要約待ちの候補を `no_learn` と誤表示せず、実際に処理された件数を確認する。
 - 受け入れ条件：
   1. 合成fold待ちは `no_learn`・`processed` を増やさず、waiting状態を報告する。
@@ -13,3 +13,4 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-30 | 起票 → IN_PROGRESS | Manager | 複製learnの集計誤りを確認 |
+| 2026-11-30 | IN_PROGRESS → DONE | Manager | 独立レビュー重大指摘なし、main全1318件成功 |
