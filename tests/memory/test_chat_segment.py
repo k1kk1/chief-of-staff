@@ -79,13 +79,90 @@ class ChatSegmentTests(unittest.TestCase):
                             (eid,'sess','legacy-source',1,start,end,kind,'2026-01-01T00:00:00Z',__import__('json').dumps(payload),0,'1','test'))
         projects=[SimpleNamespace(id='p',paths=('/tmp/project',))]
         self.assertEqual(triage_intervals(self.db,'l',projects), ([(0,1),(2,3)],[]))
+        from cos_memory.chat.segment import extract_triage_candidates
+        candidates, errors = extract_triage_candidates(self.db, 'l', projects)
+        self.assertEqual(errors, [])
+        self.assertEqual([c['message_ids'] for c in candidates], [['user-0','assistant-0'], ['user-1','assistant-1']])
+        self.assertEqual({c['generation'] for c in candidates}, {1})
+        self.db.execute("INSERT INTO chat_knowledge_origins VALUES ('published-k',1,'l',0,1)")
         self.db.execute("DELETE FROM chat_message_offsets WHERE source_uid='assistant-1'")
-        ranges,errors=triage_intervals(self.db,'l',projects)
-        self.assertEqual(ranges,[])
-        self.assertIn('chat_source_offsets_missing',errors)
+        missing, errors = extract_triage_candidates(self.db, 'l', projects)
+        self.assertEqual(missing, [])
+        self.assertIn('chat_source_offsets_missing', errors)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM chat_triage_candidates").fetchone()[0], 0)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM chat_knowledge_origins WHERE knowledge_id='published-k'").fetchone()[0], 1)
+        self.db.execute("INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                        ('late-generation','sess','legacy-source',2,10,30,'assistant_message','2026-01-01T00:00:00Z','{}',0,'1','test'))
         self.db.execute("INSERT INTO chat_message_offsets VALUES ('l','chat-source','assistant-1',60,70)")
+        mixed_generation, errors = extract_triage_candidates(self.db, 'l', projects)
+        self.assertEqual(mixed_generation, [])
+        self.assertIn('candidate_generation_ambiguous', errors)
+        self.db.execute("DELETE FROM events WHERE event_id='late-generation'")
+        retried, errors = extract_triage_candidates(self.db, 'l', projects)
+        self.assertEqual(errors, [])
+        self.assertEqual(len(retried), 2)
+        self.db.execute("INSERT INTO log_sources(source_id,agent_kind,path,session_id) VALUES ('other-native','codex','/synthetic/other.jsonl','sess')")
+        self.db.execute("INSERT INTO chat_sources VALUES ('l','other-chat','/synthetic/other.jsonl','other-fp',0)")
+        self.db.execute("UPDATE messages SET source_id='other-chat',source_uid='interleaved' WHERE log_id='l' AND seq=1")
+        self.db.execute("UPDATE chat_message_offsets SET byte_start=20,byte_end=30 WHERE source_uid='user-1'")
+        self.db.execute("INSERT INTO chat_message_offsets VALUES ('l','other-chat','interleaved',20,25)")
+        interleaved, errors = extract_triage_candidates(self.db, 'l', projects)
+        self.assertEqual(interleaved, [])
+        self.assertIn('triage_segments_interleave_chat_sources', errors)
+        ranges,errors=triage_intervals(self.db,'l',projects)
+        self.assertNotIn('triage_intervals_overlap',errors)
+        self.db.execute("INSERT OR REPLACE INTO chat_message_offsets VALUES ('l','chat-source','assistant-1',60,70)")
         self.db.execute("DELETE FROM events WHERE kind='turn_start'")
         self.assertEqual(triage_intervals(self.db,'l',projects), ([],['codex_turn_boundaries_missing']))
+
+    def test_claude_candidate_tracks_generation_and_rejects_ambiguous_arrival(self):
+        import json
+        from types import SimpleNamespace
+        from cos_memory.chat.segment import extract_triage_candidates
+        from cos_memory.store.migrate import ensure_schema
+        ensure_schema(self.db)
+        self.db.execute("INSERT INTO projects VALUES ('p','[]','project','now')")
+        self.db.execute("UPDATE logs SET agent='claude_code',project='p' WHERE log_id='l'")
+        self.db.execute("INSERT INTO sessions(session_id,agent_kind,native_session_id,project_id,first_seen_at,last_seen_at) VALUES ('claude-sess','claude_code','l','p','now','now')")
+        self.db.execute("INSERT INTO log_sources(source_id,agent_kind,path,session_id) VALUES ('claude-native','claude_code','/synthetic/claude.jsonl','claude-sess')")
+        self.db.execute("INSERT INTO chat_sources VALUES ('l','claude-chat','/synthetic/claude.jsonl','fp',0)")
+        for seq, uid, kind, text in ((0,'c-user','user','Please remember this synthetic Claude decision.'), (1,'c-assistant','talk','I will remember this synthetic Claude decision.')):
+            self.db.execute("UPDATE messages SET source_id='claude-chat',source_uid=?,kind=?,occurred_at='2026-01-01T00:00:00Z' WHERE log_id='l' AND seq=?", (uid,kind,seq))
+            self.db.execute("UPDATE chat_nodes SET text=? WHERE log_id='l' AND level=0 AND node_index=?", (text,seq))
+        for uid,start,end in (('c-user',10,20),('c-assistant',20,30)):
+            self.db.execute("INSERT INTO chat_message_offsets VALUES ('l','claude-chat',?,?,?)", (uid,start,end))
+        for event_id,kind,start,end,payload in (('cu','user_message',10,20,{'text':'Please remember this synthetic Claude decision.','cwd':'/tmp/project'}),('ca','assistant_message',20,30,{'text':'I will remember this synthetic Claude decision.','cwd':'/tmp/project'})):
+            self.db.execute("INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", (event_id,'claude-sess','claude-native',7,start,end,kind,'2026-01-01T00:00:00Z',json.dumps(payload),0,'1','test'))
+        projects=[SimpleNamespace(id='p',paths=('/tmp/project',))]
+        candidates, errors = extract_triage_candidates(self.db,'l',projects)
+        self.assertEqual(errors, [])
+        self.assertEqual(len(candidates),1)
+        self.assertEqual(candidates[0]['generation'],7)
+        self.assertEqual(candidates[0]['message_ids'],['c-user','c-assistant'])
+        self.db.execute("INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", ('late-claude','claude-sess','claude-native',8,10,30,'assistant_message','2026-01-01T00:00:00Z','{}',0,'1','test'))
+        candidates, errors = extract_triage_candidates(self.db,'l',projects)
+        self.assertEqual(candidates,[])
+        self.assertIn('candidate_generation_ambiguous',errors)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM chat_triage_candidates WHERE log_id='l'").fetchone()[0],0)
+
+    def test_candidate_identity_is_stable_and_exact_across_reruns(self):
+        from cos_memory.chat.segment import extract_triage_candidates
+        for seq, kind, stamp, text in ((0,'user','2026-01-01T00:00:00Z','Please remember this specific synthetic decision.'), (1,'talk','2026-01-01T00:00:01Z','I will remember this specific synthetic decision.')):
+            self.db.execute("UPDATE messages SET kind=?,occurred_at=? WHERE log_id='l' AND seq=?", (kind,stamp,seq))
+            self.db.execute("UPDATE chat_nodes SET text=? WHERE log_id='l' AND level=0 AND node_index=?", (text,seq))
+        first, errors = extract_triage_candidates(self.db, 'l', [])
+        second, errors2 = extract_triage_candidates(self.db, 'l', [])
+        self.assertEqual(errors, [])
+        self.assertEqual(errors2, [])
+        self.assertEqual(len(first), 1)
+        self.assertEqual(first[0]['message_ids'], ['0','1'])
+        self.assertEqual(first[0]['candidate_id'], second[0]['candidate_id'])
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM chat_triage_candidates").fetchone()[0], 1)
+        self.db.execute("UPDATE messages SET source_id='other-source' WHERE log_id='l' AND seq=1")
+        mixed, errors = extract_triage_candidates(self.db, 'l', [])
+        self.assertEqual(mixed, [])
+        self.assertIn('candidate_source_or_message_set_incomplete', errors)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM chat_triage_candidates").fetchone()[0], 0)
 
     def test_origins_store_inclusive_bounds_and_do_not_touch_other_tables(self):
         record_origin(self.db, 'k', 1, 'l', 0, 3)
@@ -102,6 +179,13 @@ class ChatSegmentTests(unittest.TestCase):
         db.execute("INSERT INTO log_sources(source_id,agent_kind,path) VALUES ('legacy-source','codex','/synthetic/legacy.log')")
         db.commit()
         ensure_schema(db, target=14)
+        from cos_memory.chat.segment import ensure_schema as ensure_segment_schema
+        ensure_segment_schema(db)
+        db.execute("INSERT INTO chat_learn_jobs(log_id,start_seq,end_seq,state,created_at) VALUES ('legacy-log',0,1,'queued','now')")
+        db.execute("INSERT INTO chat_knowledge_origins VALUES ('legacy-k',1,'legacy-log',0,1)")
+        ensure_segment_schema(db)
+        self.assertEqual(db.execute("SELECT state FROM chat_learn_jobs WHERE log_id='legacy-log'").fetchone()[0], 'queued')
+        self.assertEqual(tuple(db.execute("SELECT start_seq,end_seq FROM chat_knowledge_origins WHERE knowledge_id='legacy-k'").fetchone()), (0,1))
         self.assertEqual(db.execute("SELECT created_at FROM ct_conversations WHERE conv_id='legacy'").fetchone()[0], 'unchanged')
         names = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         self.assertTrue({'fold_queue','chat_knowledge_origins','chat_learn_jobs','chat_learn_proposals','chat_sources'} <= names)
