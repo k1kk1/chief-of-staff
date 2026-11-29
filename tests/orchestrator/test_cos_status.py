@@ -82,6 +82,14 @@ class StatusTest(unittest.TestCase):
         self.assertIn("cos setup --orchestrator-agent <ID>", text)
         self.assertIn("委任の codex が orca agent installed に無い", text)
 
+    def test_role_memory_entry_settings_are_visible(self):
+        (self.home / "config.toml").write_text(
+            '[memory_entry.worker]\nview = true\nmap = true\ndelta = false\nmap_limit = 5\n',
+            encoding="utf-8")
+        text = self.show()
+        self.assertIn("作業エージェント: view=on map=on delta=off map_limit=5", text)
+        self.assertIn("全体: view=on map=on delta=on map_limit=20", text)
+
     def test_stale_tab_setting_is_shown(self):
         self.assertIn("未設定（付け替えなし）", self.show())
         with (self.home / "config.toml").open("a", encoding="utf-8") as out:

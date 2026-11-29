@@ -92,10 +92,32 @@ class FunctionsConfigTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 host_config.load(self.path)
 
+    def test_host_config_accepts_orchestrator_memory_entry_policy_without_using_it(self):
+        self.write('[default]\nagent = "pi"\n[memory_entry.worker]\nview = true\nmap = false\ndelta = false\n')
+        self.assertEqual(host_config.load(self.path)["default"], "orca")
+        self.assertEqual(config.memory_entry_policy(config.load(self.path), "worker")["delta"], False)
+
     def test_host_config_accepts_functions(self):
         self.write('[default]\nagent = "pi"\n[functions.ct_summary]\nagent = "codex"\n')
         self.assertEqual(host_config.load(self.path)["functions"], {"ct_summary": {"agent": "codex"}})
         self.assertEqual(host_config.load(self.path.with_name("none.toml"))["functions"], {})
+
+    def test_role_memory_entry_policy_defaults_and_validation(self):
+        defaults = config.load(self.path.with_name("missing.toml"))
+        self.assertEqual(config.memory_entry_policy(defaults, "global"),
+                         {"view": True, "map": True, "delta": True, "map_limit": 20})
+        self.assertEqual(config.memory_entry_policy(defaults, "project"),
+                         {"view": True, "map": True, "delta": True, "map_limit": 20})
+        self.assertEqual(config.memory_entry_policy(defaults, "worker"),
+                         {"view": True, "map": False, "delta": False, "map_limit": 20})
+        cfg = config.load(self.write('[memory_entry.worker]\nview = false\nmap = true\ndelta = true\nmap_limit = 0\nunknown = "kept in TOML"\n'))
+        self.assertEqual(config.memory_entry_policy(cfg, "worker"),
+                         {"view": False, "map": True, "delta": True, "map_limit": 0})
+        self.assertIn('unknown = "kept in TOML"', self.path.read_text())
+        for text in ('[memory_entry.worker]\nview = "false"\n',
+                     '[memory_entry.project]\nmap_limit = 21\n'):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                config.load(self.write(text))
 
     def test_setup_writes_function_flags_and_reload_resolves(self):
         with patch("cos_orchestrator.setup.installed_agents", return_value=[]), \

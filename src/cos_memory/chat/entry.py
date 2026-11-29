@@ -19,6 +19,8 @@ import sys
 import tempfile
 from typing import Callable, Iterator, Sequence
 
+from .. import entry_policy as memory_entry_policy
+
 CLAUDE_LIMIT = 9_000
 
 
@@ -39,6 +41,52 @@ def hook_mode(event: dict) -> str:
     if name == "SessionStart" and event.get("source") in {"resume", "compact", "clear", "fork"}:
         return "refresh"
     return "full"
+
+
+def entry_role(event: dict) -> str:
+    """Resolve config role; old hooks without a role keep the historically enabled behavior."""
+    role = event.get("entry_role")
+    if role in ("global", "project", "worker"):
+        return role
+    scope = event.get("memory_scope")
+    if scope == "project":
+        return "project"
+    if scope == "full":
+        return "global"
+    return "global"
+
+
+def entry_policy(event: dict) -> dict[str, bool | int]:
+    role = entry_role(event)
+    try:
+        return memory_entry_policy.load_policy(role)
+    except ValueError:
+        # A malformed optional COS policy must not break the existing memory entry.
+        return memory_entry_policy.policy_for({}, role)
+
+
+def _map_event(event: dict, mode: str) -> bool:
+    if event.get("entry_phase") in ("startup", "resume", "compact"):
+        return True
+    name = event.get("hook_event_name")
+    if name == "PreCompact":
+        return True
+    return name == "SessionStart" and (mode in ("full", "refresh")
+                                         or event.get("source") in {"startup", "resume", "compact", "clear", "fork"})
+
+
+def _render_map(logs: list[dict], limit: int) -> str:
+    if limit <= 0 or not logs:
+        return ""
+    rows = logs[:min(limit, 20)]
+    lines = [f"<conversation map count={len(rows)}>"]
+    for item in rows:
+        fields = (item.get("log_id", "?"), item.get("agent", "?"), item.get("title") or "(untitled)",
+                  item.get("updated_at", "?"), item.get("total", 0))
+        safe = [" ".join(str(value).replace("\r", " ").replace("\n", " ").split()) for value in fields]
+        lines.append(f"- {safe[0]} | {safe[1]} | {safe[2]} | updated={safe[3]} | T={safe[4]}")
+    lines.append("</conversation map>")
+    return "\n".join(lines)
 
 
 def _validate(event: dict) -> tuple[str, str, str]:
@@ -283,6 +331,7 @@ def get_context(event: dict, *, run: Callable[..., subprocess.CompletedProcess] 
     session, agent, mode = _validate(event)
     if isinstance(budget, bool) or not isinstance(budget, int) or budget <= 0:
         raise ValueError("budget must be a positive integer")
+    policy = entry_policy(event)
     memory_scope = event.get("memory_scope")
     memory_project = event.get("memory_project")
     if memory_scope is not None and memory_scope not in ("full", "project"):
@@ -306,23 +355,40 @@ def get_context(event: dict, *, run: Callable[..., subprocess.CompletedProcess] 
         own, name, args, memory_scope=memory_scope, memory_project=memory_project, memory_home=memory_home))
     run_cli([sys.executable, "-m", "cos_memory", "chat", "sync"], check=True,
             text=True, capture_output=True)
+    if mode == "delta" and not policy["delta"]:
+        return ""
     log = log_id(agent, session)
-    if mode == "full":
-        result = run_cli([sys.executable, "-m", "cos_memory", "chat", "view", log,
-                          "--budget", str(budget)], check=False, text=True, capture_output=True)
-        if result.returncode:
-            if "failed: ValueError" in (result.stderr or ""):
+    if mode in ("full", "refresh"):
+        include_map = bool(policy["map"] and policy["map_limit"] and _map_event(event, mode))
+        view = ""
+        if policy["view"]:
+            result = run_cli([sys.executable, "-m", "cos_memory", "chat", "view", log,
+                              "--budget", str(budget)], check=False, text=True, capture_output=True)
+            if result.returncode and "failed: ValueError" not in (result.stderr or ""):
+                raise RuntimeError("chat view failed")
+            if result.returncode and not include_map:
                 return ""
-            raise RuntimeError("chat view failed")
-        output = result.stdout[:budget]
+            if not result.returncode:
+                view = result.stdout[:budget]
         # Save the baseline of other visible sessions represented at startup.
         path = cursor_path(session, home=state_home)
         with _cursor_lock(path):
-            logs = _logs(log, mcp_call=call_mcp)
-            rows = _message_identities(logs, database=identity_db)
+            need_logs = bool(include_map or policy["delta"])
+            try:
+                logs = _logs(log, mcp_call=call_mcp) if need_logs else []
+            except (ChatLogUnavailable, subprocess.CalledProcessError):
+                # Startup/refresh context is opportunistic; a missing new-session log must not break the run.
+                logs = []
+            map_text = (_render_map(logs, int(policy["map_limit"]))
+                        if include_map else "")
+            rows = _message_identities(logs, database=identity_db) if policy["delta"] else []
+            output = "\n".join(part for part in (map_text, view) if part)
+            if mode == "refresh" and event.get("hook_event_name") == "PreCompact":
+                output = (output + "\n" if output else "") + MEMORY_VIEW_REMINDER
             if deliver is not None:
                 deliver(output)
-            _write_cursor(path, _snapshot(rows, log))
+            if policy["delta"]:
+                _write_cursor(path, _snapshot(rows, log))
     else:
         path = cursor_path(session, home=state_home)
         with _cursor_lock(path):
@@ -366,8 +432,9 @@ def get_context(event: dict, *, run: Callable[..., subprocess.CompletedProcess] 
 
 def _hook_result(event: dict, view: str, limit: int = CLAUDE_LIMIT) -> dict | str:
     if event.get("hook_event_name") == "PreCompact":
-        return ("圧縮要約には直近の memory_view の log と T を残してください。"
-                "圧縮後は memory_view を呼び、最新の全体 view を読み直してください。")
+        instruction = ("圧縮要約には直近の memory_view の log と T を残してください。"
+                       "圧縮後は memory_view を呼び、最新の全体 view を読み直してください。")
+        return (view + "\n" if view else "") + instruction
     return {"hookSpecificOutput": {"hookEventName": event.get("hook_event_name", "UserPromptSubmit"),
                                    "additionalContext": view[:limit]}}
 
@@ -402,7 +469,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--agent", help="agent identifier supplied by configured hook")
     parser.add_argument("--memory-scope", choices=("full", "project"))
     parser.add_argument("--memory-project", help="project slug for project-scoped memory")
+    parser.add_argument("--entry-role", choices=("global", "project", "worker"),
+                        help="role used to select ~/.cos/config.toml [memory_entry.*]")
+    parser.add_argument("--entry-phase", choices=("startup", "resume", "compact"),
+                        help="lifecycle phase for an integration without native hook event names")
+    parser.add_argument("--policy", action="store_true", help="print resolved role policy as JSON without syncing")
     args = parser.parse_args(argv)
+    if args.policy:
+        print(json.dumps(entry_policy({"entry_role": args.entry_role or "worker"}), ensure_ascii=False))
+        return 0
     emitted = False
     try:
         event = json.loads(args.event) if args.event is not None else json.load(sys.stdin)
@@ -412,6 +487,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             event["memory_scope"] = args.memory_scope
         if args.memory_project:
             event["memory_project"] = args.memory_project
+        if args.entry_role:
+            event["entry_role"] = args.entry_role
+        if args.entry_phase:
+            event["entry_phase"] = args.entry_phase
 
         def deliver(view: str) -> None:
             nonlocal emitted

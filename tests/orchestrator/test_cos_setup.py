@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -44,6 +45,37 @@ class SetupTests(unittest.TestCase):
         self.assertIn("config kept", out)
         self.assertEqual(before, (self.config.read_bytes(), (self.root / "mem" / "config.toml").read_bytes(),
                                   (self.root / "mem" / "redact.key").read_bytes()))
+
+    def test_hook_install_is_opt_in_from_setup(self):
+        code, out, err = self.run_setup("--hook-agent", "pi")
+        self.assertEqual(code, 0, err)
+        settings = self.root / ".pi/agent/settings.json"
+        data = json.loads(settings.read_text())
+        self.assertEqual(len(data["extensions"]), 1)
+        self.assertTrue(data["extensions"][0].endswith("cos-memory.ts"))
+        self.assertIn("hook install: agent=pi", out)
+        # A normal setup run does not install or rewrite any hook configuration.
+        before = settings.read_bytes()
+        self.assertEqual(self.run_setup()[0], 0)
+        self.assertEqual(settings.read_bytes(), before)
+
+    def test_setup_selects_new_claude_hook_without_replacing_legacy_project_file(self):
+        legacy = self.root / ".claude/settings.local.json"
+        legacy.parent.mkdir(parents=True)
+        legacy.write_text('{"hooks":{"SessionStart":[]},"permissions":{"allow":["keep"]}}')
+        code, out, err = self.run_setup("--hook-agent", "claude")
+        self.assertEqual(code, 0, err)
+        self.assertTrue((self.root / ".claude/settings.json").is_file())
+        self.assertEqual(json.loads(legacy.read_text()), {
+            "hooks": {"SessionStart": []}, "permissions": {"allow": ["keep"]}})
+        self.assertIn("hook install: agent=claude", out)
+
+    def test_codex_hook_is_rejected_before_setup_changes(self):
+        code, _, err = self.run_setup("--hook-agent", "codex")
+        self.assertEqual(code, 2)
+        self.assertIn("unsupported", err)
+        self.assertFalse(self.config.exists())
+        self.assertFalse(self.db.exists())
 
     def test_existing_config_is_not_replaced(self):
         self.config.parent.mkdir(parents=True)

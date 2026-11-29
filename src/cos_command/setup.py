@@ -45,8 +45,11 @@ def _migrate_legacy_memory() -> None:
             return
         raise RuntimeError(f"既存DBが未移行のため自動上書きしない: {target}")
     from cos_memory.migration_v2 import activate_staged_migration, prepare_migration
-    staged = prepare_migration(legacy_home=old_home, destination=home)
-    activate_staged_migration(staged)
+    from cos_memory.store.db import WriterLock
+    # Hold the same non-blocking lock as Memory writers through staging and cutover.
+    with WriterLock(old_home / "lock"):
+        staged = prepare_migration(legacy_home=old_home, destination=home)
+        activate_staged_migration(staged)
 
 
 def _stage_failed(name: str, code: int) -> int:
@@ -82,7 +85,16 @@ def _main(argv: list[str] | None, *, prog: str) -> int:
                         help="register the current folder as a project (COS and Memory) without asking")
     parser.add_argument("--slug", help="project slug for --register (default: the folder name)")
     parser.add_argument("--yes", action="store_true", help="do not ask; use flags and defaults")
+    parser.add_argument("--hook-agent", choices=("claude", "codex", "pi"),
+                        help="opt in to installing a normal-session hook after setup")
+    parser.add_argument("--hook-project-dir", type=Path,
+                        help="install the hook in this project's settings instead of the global settings")
     args = parser.parse_args(argv)
+    if args.hook_project_dir and not args.hook_agent:
+        parser.error("--hook-project-dir requires --hook-agent")
+    if args.hook_agent == "codex":
+        print("setup: Codex hooks are unsupported until the provider schema is verified", file=sys.stderr)
+        return 2
 
     path = args.config or agent_config.config_path()
     interactive = not args.yes and sys.stdin.isatty()
@@ -145,6 +157,15 @@ def _main(argv: list[str] | None, *, prog: str) -> int:
             return code
     for project in projects.registered(home):
         print(f"setup: {project.slug}: {projects.sync_memory(project)}")
+    if args.hook_agent:
+        hook_args = ["hook", "install", args.hook_agent]
+        if args.hook_agent == "claude":
+            hook_args.append("--session")
+        if args.hook_project_dir:
+            hook_args += ["--project-dir", str(args.hook_project_dir)]
+        code = memory.main(hook_args)
+        if code:
+            return _stage_failed("hook-install", code)
     if interactive:
         code = ask_functions(path, input) or (0 if args.register else ask_project(home, Path.cwd(), input))
         if code:

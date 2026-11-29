@@ -233,7 +233,10 @@ def collect(home: Path, env: Mapping[str, str], probes: Probes | None = None) ->
         for project in projects.registered(home):
             if not projects.in_memory(project, allowed):
                 missing.append((f"{project.slug} が COS Memory の [[projects]] に無い", "cos setup"))
+    entry_policy = {role: config.memory_entry_policy(cfg, role)
+                    for role in config.MEMORY_ENTRY_DEFAULTS}
     return {"rows": rows, "config": str(path), "stale_tab": config.stale_tab(cfg),
+            "memory_entry": entry_policy,
             "global": _session(open_sessions, GLOBAL_TITLE),
             "global_here": current[0] == "global", "projects": listed, "registry": str(projects.registry(home)),
             "unregistered_here": str(here) if current[0] == "unregistered" else None,
@@ -277,6 +280,11 @@ def render(data: dict) -> str:
     lines += ["", f"端末の設定（{data['config']}）",
               f"  {_pad('古いタブの付け替え', width)} "
               + (f"[orca] stale_tab = {json.dumps(data['stale_tab'], ensure_ascii=False)}" if data["stale_tab"] else "未設定（付け替えなし）")]
+    lines += ["", "通常セッションの記憶入口（設定 memory_entry）"]
+    for role, label in (("global", "全体"), ("project", "project"), ("worker", "作業エージェント")):
+        policy = data["memory_entry"][role]
+        enabled = lambda key: "on" if policy[key] else "off"
+        lines.append(f"  {label}: view={enabled('view')} map={enabled('map')} delta={enabled('delta')} map_limit={policy['map_limit']}")
     lines += ["", f"プロジェクトとオーケストレーター（登録 {data['registry']}）",
               f"  全体  {data['global']}" + ("  ← 今のフォルダ" if data["global_here"] else "")]
     if not data["projects"]:

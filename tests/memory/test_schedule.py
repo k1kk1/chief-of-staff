@@ -284,6 +284,41 @@ class RunTest(ScheduleBase):
 
 
 class StatusTest(ScheduleBase):
+    def test_plist_home_tracks_unset_legacy_fallback_and_migration(self):
+        legacy = self.root / ".cos-memory"
+        legacy.mkdir()
+        (legacy / "companion.sqlite3").touch()
+        launch_home = self.root / "launch-home"
+        launch_legacy = launch_home / ".cos-memory"
+        launch_legacy.mkdir(parents=True)
+        (launch_legacy / "companion.sqlite3").touch()
+        with mock.patch.dict(os.environ, {"HOME": str(self.root)}, clear=False):
+            self.assertEqual(schedule.plist_home({"EnvironmentVariables": {}}), legacy)
+            self.assertEqual(schedule.plist_home({"EnvironmentVariables": {"HOME": str(launch_home)}}), launch_legacy)
+            launch_default = launch_home / ".cos"
+            launch_default.mkdir()
+            (launch_default / "cos.sqlite3").touch()
+            self.assertEqual(schedule.plist_home({"EnvironmentVariables": {"HOME": str(launch_home)}}), launch_default)
+            explicit = launch_home / "explicit-home"
+            self.assertEqual(schedule.plist_home({"EnvironmentVariables": {"HOME": str(launch_home), "COS_MEMORY_HOME": "~/explicit-home"}}), explicit)
+            old_explicit = launch_home / "old-explicit"
+            self.assertEqual(schedule.plist_home({"EnvironmentVariables": {"HOME": str(launch_home), "AI_COMPANION_HOME": "~/old-explicit"}}), old_explicit)
+
+    def test_status_and_install_preserve_plist_for_another_home(self):
+        self.ready()
+        other_home = self.root / "other-home"
+        self.plist.parent.mkdir(parents=True)
+        original = plistlib.dumps({"Label": schedule.LABEL, "EnvironmentVariables": {"HOME": str(other_home), "COS_MEMORY_HOME": "~/.cos"}})
+        self.plist.write_bytes(original)
+        out = self.ok("schedule", "status")
+        self.assertIn(f"別の home {other_home / '.cos'} の登録", out)
+        with mock.patch.object(schedule, "_require_macos"), mock.patch.object(schedule, "_launchctl") as launchctl:
+            code, _, err = self.cli("schedule", "install")
+        self.assertEqual(code, 2)
+        self.assertIn("別の home", err)
+        self.assertEqual(self.plist.read_bytes(), original)
+        launchctl.assert_not_called()
+
     def test_status_shows_plist_launchd_and_last_learn_read_only(self):
         self.ready()
         out = self.ok("schedule", "status")

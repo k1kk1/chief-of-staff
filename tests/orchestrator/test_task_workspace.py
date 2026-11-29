@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 from cos_orchestrator import task_workspace
@@ -206,6 +207,47 @@ class TaskWorkspaceTest(unittest.TestCase):
         (self.repo / "untracked.txt").unlink()
         self.assertEqual(attach_worktree(first, "main", orca=str(self.orca)), target)
         self.assertEqual(task_workspace.source_changes(first, "main"), [" M README.md"])  # refreshed on reuse
+
+    def _launched_task(self, task_id="collect-test"):
+        workspace = self.create(task_id=task_id)
+        reserve_launch(workspace)
+        record_launch(workspace, "synthetic-pi")
+        return workspace
+
+    def test_collect_pi_return_selects_last_assistant_report_and_records_unverified_return(self):
+        workspace = self._launched_task()
+        response = {"result": {"orcaSessionId": "synthetic-pi", "state": "done", "entries": [
+            {"kind": "message", "role": "assistant", "text": "initial report"},
+            {"kind": "message", "role": "user", "text": "not the report"},
+            {"kind": "message", "role": "assistant", "text": "   "},
+            {"kind": "message", "role": "assistant", "text": "final report"},
+            {"kind": "tool", "role": "assistant", "text": "not a message"},
+        ]}}
+        with mock.patch.object(task_workspace.subprocess, "run", return_value=SimpleNamespace(
+                returncode=0, stdout=json.dumps(response), stderr="")) as run:
+            receipt = task_workspace.collect_pi_return(workspace, "synthetic-pi", orca="mock-orca")
+        run.assert_called_once_with(["mock-orca", "agent", "read", "synthetic-pi", "--limit", "10", "--json"],
+                                    text=True, capture_output=True)
+        saved = json.loads(receipt.read_text(encoding="utf-8"))
+        self.assertEqual(saved, {"session_id": "synthetic-pi", "report": "final report", "verified": False})
+        self.assertIn("state: awaiting_verification", (workspace / "task" / "overview.md").read_text())
+        self.assertFalse((workspace / "task" / "returns" / "synthetic-pi-verification.json").exists())
+
+    def test_collect_pi_return_rejects_incomplete_or_mismatched_session_without_record(self):
+        scenarios = (("running", "synthetic-pi"), ("done", "different-session"))
+        for index, (state, returned_id) in enumerate(scenarios):
+            with self.subTest(state=state, returned_id=returned_id):
+                workspace = self._launched_task(f"collect-failure-{index}")
+                response = {"result": {"orcaSessionId": returned_id, "state": state,
+                                        "entries": [{"kind": "message", "role": "assistant",
+                                                     "text": "must not be recorded"}]}}
+                with mock.patch.object(task_workspace.subprocess, "run", return_value=SimpleNamespace(
+                        returncode=0, stdout=json.dumps(response), stderr="")):
+                    with self.assertRaisesRegex(ValueError, "not complete or identity differs"):
+                        task_workspace.collect_pi_return(workspace, "synthetic-pi", orca="mock-orca")
+                returns = workspace / "task" / "returns"
+                self.assertEqual(list(returns.iterdir()), [])
+                self.assertIn("state: delegated", (workspace / "task" / "overview.md").read_text())
 
     def test_verification_receipt_cannot_masquerade_as_another_session_return(self):
         workspace = self.create(task_id="receipt-collision")

@@ -10,9 +10,11 @@ from typing import Mapping
 import tomllib
 
 from cos_command import functions as function_choice
+from cos_memory import entry_policy as _memory_entry_policy
 
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
 STALE_FIELDS = frozenset({"title", "until"})
+MEMORY_ENTRY_DEFAULTS = _memory_entry_policy.DEFAULTS
 NO_AGENT = "no default agent: run `cos setup` (picks from `orca agent installed`) or pass --agent"
 
 
@@ -38,7 +40,8 @@ def load(path: Path | None = None) -> dict:
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return {"default": {}, "agents": {}, "projects": {}, "functions": {}, "orca": {}, "source": None}
+        return {"default": {}, "agents": {}, "projects": {}, "functions": {}, "orca": {},
+                "memory_entry": _memory_entry_policy.normalize({}), "source": None}
     except (OSError, tomllib.TOMLDecodeError) as exc:
         raise ValueError(f"could not read {path}: {exc}") from None
     default = raw.get("default", {})
@@ -48,6 +51,7 @@ def load(path: Path | None = None) -> dict:
     orca = raw.get("orca", {})
     if not all(isinstance(part, dict) for part in (default, agents, projects, functions, orca)):
         raise ValueError(f"{path}: default, agents, projects, functions, orca must be tables")
+    memory_entry = _memory_entry_policy.normalize(raw.get("memory_entry", {}), str(path))
     if set(orca) - {"stale_tab"}:
         raise ValueError(f"{path} [orca] takes stale_tab only")
     if "stale_tab" in orca:
@@ -70,7 +74,7 @@ def load(path: Path | None = None) -> dict:
         if "agent" in settings:
             _agent_id(settings["agent"], f"{path} [projects.{project}]")
     return {"default": default, "agents": agents, "projects": projects, "functions": functions,
-            "orca": orca, "source": str(path)}
+            "orca": orca, "memory_entry": memory_entry, "source": str(path)}
 
 
 def _stale_tab(value, where: str) -> str:
@@ -83,6 +87,11 @@ def _stale_tab(value, where: str) -> str:
     if fields is None or fields - STALE_FIELDS:
         raise ValueError(f"{where} must be a nonempty string using only {{title}} and {{until}}")
     return value
+
+
+def memory_entry_policy(config: dict, role: str) -> dict[str, bool | int]:
+    """Public compatibility wrapper over COS Memory's shared role-policy interpretation."""
+    return _memory_entry_policy.policy_for(config, role)
 
 
 def stale_tab(config: dict) -> str | None:
@@ -154,7 +163,14 @@ def render(agent: str, agents: dict[str, dict], installed: list[str],
     lines += ["# プロジェクトごとの委任先（ID は Task Workspace の project_ids）", "# [projects.<ID>]",
               "# agent = \"<agent ID>\"", "",
               "# 機能ごとの実行役（learn・ct_summary は pi/codex/claude/apple-fm、orchestrator・delegate は pi/codex/claude/hermes）",
-              "# [functions.default] は全機能の共通 agent  未指定は orchestrator・delegate=[default]、learn・ct_summary=Memory の設定 model 未指定はエージェント自身の既定"]
+              "# [functions.default] は全機能の共通 agent  未指定は orchestrator・delegate=[default]、learn・ct_summary=Memory の設定 model 未指定はエージェント自身の既定", "",
+             "# 会話入口（既定: 全体/projectは全機能on、workerはviewだけ）。mapは毎回DBから生成し、ファイル保存しない。",
+             "# 各 role の map_limit は0..20（0は地図なし）。省略時20。unknown key は入口処理で無視する。",
+             "# [memory_entry.global] / [memory_entry.project] / [memory_entry.worker]",
+             "# view = true   # 起動・再開時の直近会話view",
+             "# map = true    # 起動・再開・圧縮時の会話一覧",
+             "# delta = true  # 各promptの新着分（falseなら同期だけして出力なし）",
+             "# map_limit = 20", ""]
     for name in (function_choice.COMMON, *function_choice.FUNCTIONS):
         entry = (functions or {}).get(name)
         if entry:
