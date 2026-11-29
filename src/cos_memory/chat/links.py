@@ -69,13 +69,22 @@ def reconcile_task_workspaces(conn, root: Path, redactor=None) -> int:
             for log_id,cwd in worker_rows:
                 if log_id.rsplit(':',1)[-1]!=session or not isinstance(cwd,str): continue
                 if receipt.get('agent') and not log_id.startswith(f"session:{receipt['agent']}:"): continue
-                try: inside=Path(cwd).resolve().is_relative_to(workspace.resolve())
+                try:
+                    cwd_path=Path(cwd).resolve()
+                    repo_root=(workspace/'repo').resolve()
+                    inside=cwd_path.is_relative_to(repo_root) and cwd_path!=repo_root
                 except OSError: inside=False
                 if inside: workers.append(log_id)
             if len(workers)!=1: continue
             worker=workers[0]
-            delegate_rows=conn.execute("SELECT m.log_id,m.seq,m.occurred_at,b.body FROM messages m JOIN message_bodies b USING(body_id) WHERE m.kind='delegate'").fetchall()
-            candidates=[(log_id,seq,at) for log_id,seq,at,body in delegate_rows if str(workspace.resolve()) in body]
+            delegate_rows=conn.execute("SELECT m.log_id,m.seq,m.occurred_at,b.body,l.project FROM messages m JOIN message_bodies b USING(body_id) JOIN logs l USING(log_id) WHERE m.kind='delegate'").fetchall()
+            worker_project=conn.execute('SELECT project FROM logs WHERE log_id=?',(worker,)).fetchone()[0]
+            project_ids=meta.get('project_ids')
+            candidates=[(log_id,seq,at) for log_id,seq,at,body,project in delegate_rows
+                        if str(workspace.resolve()) in body
+                        and not (project and worker_project and project!=worker_project)
+                        and not (isinstance(project_ids,list) and project and project not in project_ids)
+                        and not (isinstance(project_ids,list) and worker_project and worker_project not in project_ids)]
             launched=receipt.get('launched_at')
             try: launched_at=datetime.fromisoformat(launched.replace('Z','+00:00'))
             except (AttributeError,TypeError,ValueError): launched_at=None
@@ -86,10 +95,12 @@ def reconcile_task_workspaces(conn, root: Path, redactor=None) -> int:
                     except (AttributeError,TypeError,ValueError): continue
                     timed.append((delta,log_id,seq))
             timed.sort()
-            if timed and (len(timed)==1 or timed[0][0]<timed[1][0]):
+            if len(timed)==1:
                 _,source_log,source_seq=timed[0]
-                attach(conn,source_log,source_seq,target_log=worker,ref_type='delegate')
-                linked+=1
+                confirmed=conn.execute("SELECT target_log_id FROM refs WHERE source_log_id=? AND source_seq=? AND ref_type='delegate' AND state='linked'",(source_log,source_seq)).fetchone()
+                if confirmed is None or confirmed[0]==worker:
+                    attach(conn,source_log,source_seq,target_log=worker,ref_type='delegate')
+                    linked+=1
             elif worker:
                 # The worker log still exposes its unresolved candidate; never pick by title/cwd alone.
                 first=conn.execute('SELECT seq FROM messages WHERE log_id=? ORDER BY seq LIMIT 1',(worker,)).fetchone()
