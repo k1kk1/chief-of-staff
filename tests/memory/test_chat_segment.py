@@ -87,9 +87,9 @@ class ChatSegmentTests(unittest.TestCase):
         self.db.execute("INSERT INTO chat_knowledge_origins VALUES ('published-k',1,'l',0,1)")
         self.db.execute("DELETE FROM chat_message_offsets WHERE source_uid='assistant-1'")
         missing, errors = extract_triage_candidates(self.db, 'l', projects)
-        self.assertEqual(missing, [])
+        self.assertEqual([candidate['message_ids'] for candidate in missing], [['user-0','assistant-0']])
         self.assertIn('chat_source_offsets_missing', errors)
-        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM chat_triage_candidates").fetchone()[0], 0)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM chat_triage_candidates").fetchone()[0], 1)
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM chat_knowledge_origins WHERE knowledge_id='published-k'").fetchone()[0], 1)
         self.db.execute("INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                         ('late-generation','sess','legacy-source',2,10,30,'assistant_message','2026-01-01T00:00:00Z','{}',0,'1','test'))
@@ -102,6 +102,13 @@ class ChatSegmentTests(unittest.TestCase):
         retried, errors = extract_triage_candidates(self.db, 'l', projects)
         self.assertEqual(errors, [])
         self.assertEqual(len(retried), 2)
+        # A missing offset between the first candidate and the next known boundary
+        # cannot be attributed safely, so neither potentially affected decision is emitted.
+        self.db.execute("DELETE FROM chat_message_offsets WHERE source_uid='assistant-0'")
+        ambiguous, errors = extract_triage_candidates(self.db, 'l', projects)
+        self.assertEqual(ambiguous, [])
+        self.assertIn('chat_source_offsets_missing', errors)
+        self.db.execute("INSERT INTO chat_message_offsets VALUES ('l','chat-source','assistant-0',20,30)")
         self.db.execute("INSERT INTO log_sources(source_id,agent_kind,path,session_id) VALUES ('other-native','codex','/synthetic/other.jsonl','sess')")
         self.db.execute("INSERT INTO chat_sources VALUES ('l','other-chat','/synthetic/other.jsonl','other-fp',0)")
         self.db.execute("UPDATE messages SET source_id='other-chat',source_uid='interleaved' WHERE log_id='l' AND seq=1")

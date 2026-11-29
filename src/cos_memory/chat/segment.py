@@ -266,10 +266,29 @@ def _extract_native_triage_candidates(conn: sqlite3.Connection, log_id: str, pro
             FROM messages m LEFT JOIN chat_message_offsets o
             ON o.log_id=m.log_id AND o.source_id=m.source_id AND o.source_uid=m.source_uid
             WHERE m.log_id=? AND m.source_id=? ORDER BY m.seq""", (log_id, source_id)).fetchall()
-        if any(row["source_uid"] is None or row["byte_start"] is None or row["byte_end"] is None for row in rows):
+        decision_start, decision_end = first["byte_start"], last["byte_end"]
+        known = [row for row in rows if row["byte_start"] is not None and row["byte_end"] is not None]
+        monotonic = all(a["byte_start"] <= b["byte_start"] and a["byte_end"] <= b["byte_end"]
+                       for a, b in zip(known, known[1:]))
+        unresolved = False
+        for row in rows:
+            if row["source_uid"] is None:
+                if row["byte_start"] is None or row["byte_end"] is None or (
+                        row["byte_end"] > decision_start and row["byte_start"] < decision_end):
+                    unresolved = True
+            elif row["byte_start"] is None or row["byte_end"] is None:
+                prev = next((item for item in reversed(rows) if item["seq"] < row["seq"]
+                             and item["byte_start"] is not None and item["byte_end"] is not None), None)
+                following = next((item for item in rows if item["seq"] > row["seq"]
+                                  and item["byte_start"] is not None and item["byte_end"] is not None), None)
+                proven_before = monotonic and following is not None and following["byte_end"] <= decision_start
+                proven_after = monotonic and prev is not None and prev["byte_start"] >= decision_end
+                if not (proven_before or proven_after):
+                    unresolved = True
+        if unresolved:
             errors.append("chat_source_offsets_missing")
             continue
-        covered = [row for row in rows if row["byte_end"] > first["byte_start"] and row["byte_start"] < last["byte_end"]]
+        covered = [row for row in known if row["byte_end"] > decision_start and row["byte_start"] < decision_end]
         if not covered:
             # Decisions without corresponding ingested chat messages are not learn candidates.
             continue
