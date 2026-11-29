@@ -177,6 +177,24 @@ class ChatIngestTests(unittest.TestCase):
         self.assertEqual(result['added'],2)
         self.assertEqual(self.db.execute('SELECT COUNT(*) FROM messages').fetchone()[0],2)
 
+    def test_appending_message_preserves_existing_folded_summary(self):
+        from cos_memory.chat.view import build_view
+        path=self.source('claude_code',''.join(json.dumps({'type':'user','uuid':uid,'sessionId':'append','timestamp':f'2026-01-0{n}T00:00:00Z','message':{'content':content}})+'\n' for uid,n,content in (('a',1,'a'*700),('b',2,'b'*700))))
+        log='session:claude_code:append'
+        ingest_file(self.db,'claude_code',path,self.redactor)
+        calls=[]
+        build_view(self.db,log,100,summarize=lambda lines: calls.append(lines) or ('existing folded summary',10))
+        self.assertTrue(calls)
+        self.assertEqual(tuple(self.db.execute('SELECT text,method FROM chat_nodes WHERE log_id=? AND level=1 AND node_index=0',(log,)).fetchone()),('existing folded summary','summary'))
+        with path.open('a') as f:
+            f.write(json.dumps({'type':'user','uuid':'c','sessionId':'append','timestamp':'2026-01-03T00:00:00Z','message':{'content':'tail'}})+'\n')
+        ingest_file(self.db,'claude_code',path,self.redactor)
+        self.assertEqual(tuple(self.db.execute('SELECT text,method FROM chat_nodes WHERE log_id=? AND level=1 AND node_index=0',(log,)).fetchone()),('existing folded summary','summary'))
+        calls.clear()
+        view=build_view(self.db,log,100,summarize=lambda lines: calls.append(lines) or ('unexpected',10))
+        self.assertEqual(calls,[])
+        self.assertIn((1,0),view['nodes'])
+
     def test_multiple_sources_resequence_late_older_message_chronologically(self):
         from cos_memory.chat.ingest import get_body
         late=self.source('claude_code',json.dumps({'type':'user','uuid':'later','sessionId':'shared','timestamp':'2026-01-02T00:00:00Z','message':{'content':'later'}})+'\n')
