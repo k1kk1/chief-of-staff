@@ -180,6 +180,59 @@ class CandidateLearnCliTests(helpers.CompanionCase):
             self.assertEqual(origins, {('msg-0','msg-2'),('msg-1','msg-3')})
             self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_knowledge_origins WHERE knowledge_id='historic'").fetchone()[0], 1)
 
+    def test_pending_source_keeps_interleaved_candidate_and_recovers(self):
+        from cos_memory.store.db import connect
+        self.prepare_native_source_log('codex')
+        with connect(self.home / 'companion.sqlite3') as db:
+            db.execute("UPDATE chat_message_offsets SET byte_start=byte_start+100,byte_end=byte_end+100 WHERE source_id='source-a'")
+        key = 'codex:/synthetic/codex-a.jsonl'
+        for pending in (1, None):
+            with self.subTest(pending=pending), mock.patch('cos_memory.chat.ingest.sync', return_value=[{'source_key':key,'pending':pending}]):
+                code, out, err = self.run_learn()
+                self.assertEqual(code, 0, err)
+                self.assertIn('failed=0', out)
+                self.assertIn('stopped=waiting_chat_sync', out)
+        self.assertEqual(len(self.provider.prompts), 1)
+        with connect(self.home / 'companion.sqlite3') as db:
+            db.execute("UPDATE chat_message_offsets SET byte_start=byte_start-100,byte_end=byte_end-100 WHERE source_id='source-a'")
+        code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertIn('published=1', out)
+        self.assertEqual(len(self.provider.prompts), 2)
+
+    def test_pending_source_does_not_learn_partial_candidate_or_report_missing_lineage(self):
+        from cos_memory.store.db import connect
+        self.prepare_native_source_log('codex')
+        key = 'codex:/synthetic/codex-a.jsonl'
+        with connect(self.home / 'companion.sqlite3') as db:
+            db.execute("UPDATE chat_message_offsets SET byte_start=120,byte_end=130 WHERE source_id='source-a' AND source_uid='msg-2'")
+        with mock.patch('cos_memory.chat.ingest.sync', return_value=[{'source_key':key,'pending':1}]):
+            code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertIn('failed=0', out)
+        self.assertIn('published=1', out)
+        with connect(self.home / 'companion.sqlite3') as db:
+            db.execute("DELETE FROM chat_sources WHERE source_id='source-a'")
+        with mock.patch('cos_memory.chat.ingest.sync', return_value=[{'source_key':key,'pending':None}]):
+            code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertIn('failed=0', out)
+        self.assertIn('stopped=waiting_chat_sync', out)
+        self.assertEqual(len(self.provider.prompts), 1)
+
+    def test_unrelated_or_completed_sync_does_not_hide_missing_messages(self):
+        from cos_memory.store.db import connect
+        self.prepare_native_source_log('codex')
+        with connect(self.home / 'companion.sqlite3') as db:
+            db.execute("UPDATE chat_message_offsets SET byte_start=byte_start+100,byte_end=byte_end+100 WHERE source_id='source-a'")
+        for reports in ([{'source_key':'codex:/synthetic/codex-a.jsonl','pending':0}],
+                        [{'source_key':'codex:/synthetic/codex-b.jsonl','pending':1}]):
+            with self.subTest(reports=reports), mock.patch('cos_memory.chat.ingest.sync', return_value=reports):
+                code, out, err = self.run_learn()
+                self.assertEqual(code, 0, err)
+                self.assertIn('failed=1', out)
+                self.assertIn('triage_segment_has_no_chat_messages', out)
+
     def test_missing_source_mapping_keeps_other_candidate_and_retries_after_sync(self):
         from cos_memory.store.db import connect
         self.prepare_native_source_log('codex')

@@ -875,8 +875,10 @@ def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
         ingested = run_ingest(conn, cfg, redactor)
         # Event ingestion can expose decisions whose chat messages were absent during
         # the first sync. Give chat sources one more cooperative sync window before triage.
-        sync(conn, sources, redactor, projects=cfg.projects, time_budget_seconds=2.0,
-             hermes_sources=cfg.conversation.hermes_sources)
+        sync_reports = sync(conn, sources, redactor, projects=cfg.projects, time_budget_seconds=2.0,
+                            hermes_sources=cfg.conversation.hermes_sources)
+        pending_sources = {item['source_key'] for item in sync_reports
+                           if item.get('pending') is None or item.get('pending', 0) > 0}
         conn.commit()
         projects = tuple(project.id for project in cfg.projects)
         if not projects:
@@ -895,7 +897,7 @@ def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
         sync_pending = 0
         for row in logs:
             source_count = conn.execute("SELECT COUNT(DISTINCT source_id) FROM messages WHERE log_id=?", (row["log_id"],)).fetchone()[0]
-            candidates, errors = extract_triage_candidates(conn, row["log_id"], cfg.projects) if source_count > 1 else ([], [])
+            candidates, errors = extract_triage_candidates(conn, row["log_id"], cfg.projects, pending_sources=pending_sources) if source_count > 1 else ([], [])
             for error in errors:
                 interval_errors[error] = interval_errors.get(error, 0) + 1
             for candidate in candidates:
@@ -903,7 +905,7 @@ def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
                                     ("candidate-job:" + hashlib.sha256(candidate["candidate_id"].encode()).hexdigest(),)).fetchone()
                 if not done:
                     candidates_pending.append(candidate)
-            ranges, range_errors = triage_intervals(conn, row["log_id"], cfg.projects)
+            ranges, range_errors = triage_intervals(conn, row["log_id"], cfg.projects, pending_sources=pending_sources)
             if candidates:
                 range_errors = [error for error in range_errors if error != "triage_segments_interleave_chat_sources"]
             for error in range_errors:

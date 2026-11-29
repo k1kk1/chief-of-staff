@@ -103,7 +103,7 @@ def render_segment(conn: sqlite3.Connection, log_id: str, start_seq: int, end_se
     return rendered
 
 
-def triage_intervals(conn: sqlite3.Connection, log_id: str, projects) -> tuple[list[tuple[int, int]], list[str]]:
+def triage_intervals(conn: sqlite3.Connection, log_id: str, projects, *, pending_sources=()) -> tuple[list[tuple[int, int]], list[str]]:
     """Map existing triage segments to exact chat sequence ranges without constructing digests."""
     from datetime import datetime, timezone, timedelta
     from ..compress.digest import process_session_events
@@ -196,7 +196,12 @@ def triage_intervals(conn: sqlite3.Connection, log_id: str, projects) -> tuple[l
         if len(paths) != 1 or None in paths:
             errors.append("triage_stream_unmappable")
             continue
-        chat_source_id = chat_sources.get(next(iter(paths)))
+        path = next(iter(paths))
+        sync_pending = f"{log['agent']}:{path}" in pending_sources
+        if sync_pending:
+            errors.append("triage_chat_sync_pending")
+            continue
+        chat_source_id = chat_sources.get(path)
         if chat_source_id is None:
             errors.append("triage_source_missing_from_chat_log")
             continue
@@ -210,13 +215,7 @@ def triage_intervals(conn: sqlite3.Connection, log_id: str, projects) -> tuple[l
         covered = [row for row in rows if row["byte_end"] > first["byte_start"]
                    and row["byte_start"] < last["byte_end"]]
         if not covered:
-            source_path = next((row["path"] for row in sources if row["source_id"] == next(iter(paths))), None)
-            resume_key = f"{log['agent']}:{source_path}" if source_path else None
-            has_resume_table = conn.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='chat_source_resume'").fetchone()
-            has_pending_sync = bool(resume_key and has_resume_table and conn.execute(
-                "SELECT 1 FROM chat_source_resume WHERE source_key=?", (resume_key,)).fetchone())
-            errors.append("triage_chat_sync_pending" if has_pending_sync else "triage_segment_has_no_chat_messages")
+            errors.append("triage_segment_has_no_chat_messages")
             continue
         start, end = min(row["seq"] for row in covered), max(row["seq"] for row in covered)
         mixed = conn.execute("SELECT 1 FROM messages WHERE log_id=? AND seq BETWEEN ? AND ? AND source_id<>? LIMIT 1",
@@ -234,7 +233,7 @@ def triage_intervals(conn: sqlite3.Connection, log_id: str, projects) -> tuple[l
     return intervals, errors
 
 
-def _extract_native_triage_candidates(conn: sqlite3.Connection, log_id: str, projects) -> tuple[list[dict], list[str]]:
+def _extract_native_triage_candidates(conn: sqlite3.Connection, log_id: str, projects, *, pending_sources=()) -> tuple[list[dict], list[str]]:
     """Resolve native Codex/Claude decisions to exact source IDs, even across interleaved seqs."""
     from pathlib import Path
     from ..store.digests import session_decisions
@@ -263,6 +262,8 @@ def _extract_native_triage_candidates(conn: sqlite3.Connection, log_id: str, pro
             continue
         native_source, generation = next(iter(stream_keys))
         path = native_paths.get(native_source)
+        if path and f"{agent}:{path}" in pending_sources:
+            continue
         source_id = path_to_chat.get(path) if path else None
         if source_id is None:
             errors.append("candidate_source_lineage_missing")
@@ -336,7 +337,7 @@ def _extract_native_triage_candidates(conn: sqlite3.Connection, log_id: str, pro
     return candidates, errors
 
 
-def extract_triage_candidates(conn: sqlite3.Connection, log_id: str, projects) -> tuple[list[dict], list[str]]:
+def extract_triage_candidates(conn: sqlite3.Connection, log_id: str, projects, *, pending_sources=()) -> tuple[list[dict], list[str]]:
     """Persist and return candidates with exact ordered message identities and source lineage.
 
     IDs are content-stable over the source/generation/message identity set, not seq coordinates.
@@ -345,7 +346,7 @@ def extract_triage_candidates(conn: sqlite3.Connection, log_id: str, projects) -
     ensure_schema(conn)
     log_row = conn.execute("SELECT agent FROM logs WHERE log_id=?", (log_id,)).fetchone()
     if log_row is not None and log_row["agent"] in ("codex", "claude_code"):
-        return _extract_native_triage_candidates(conn, log_id, projects)
+        return _extract_native_triage_candidates(conn, log_id, projects, pending_sources=pending_sources)
     intervals, errors = triage_intervals(conn, log_id, projects)
     if errors:
         # A stale, formerly exact candidate must not remain consumable after its source

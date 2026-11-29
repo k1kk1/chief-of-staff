@@ -359,6 +359,10 @@ class ChatIngestTests(unittest.TestCase):
         first=sync(self.db,sources,self.redactor,time_budget_seconds=1.0,clock=one_source_clock())
         second=sync(self.db,sources,self.redactor,time_budget_seconds=1.0,clock=one_source_clock())
         self.assertEqual(sum(report['added'] for report in first),1)
+        self.assertIsNone(first[1]['pending'])
+        self.assertEqual(first[1]['source_key'], 'claude_code:'+str(sources[1][1].resolve()))
+        self.assertIsNone(self.db.execute('SELECT 1 FROM chat_source_resume WHERE source_key=?',
+                                         (first[1]['source_key'],)).fetchone())
         self.assertEqual(sum(report['added'] for report in second),1)
         self.assertEqual([row[0] for row in self.db.execute('SELECT source_key FROM chat_sync_cursor')],['claude_code:'+str(sources[1][1].resolve())])
         self.assertEqual(self.db.execute('SELECT COUNT(*) FROM messages').fetchone()[0],2)

@@ -663,10 +663,12 @@ def sync(conn,sources,redactor,*,projects=(),time_budget_seconds=2.0,clock=time.
     deadline=clock()+max(0.0,time_budget_seconds) if time_budget_seconds is not None else None
     reports=[]
     for agent,path in sources:
+        source_key=f'{agent}:{Path(path).expanduser().resolve()}'
         if deadline is not None and clock()>=deadline:
-            reports.append({'log_id':None,'log_ids':[],'added':0,'total':0,'pending':None,'deferred':str(path)})
+            reports.append({'log_id':None,'log_ids':[],'added':0,'total':0,'pending':None,'deferred':str(path),'source_key':source_key})
             continue
         report=ingest_file(conn,agent,path,redactor,projects=projects,deadline=deadline,clock=clock,hermes_sources=hermes_sources)
+        report['source_key']=source_key
         reports.append(report)
         if sources:
             source_key=f'{agent}:{Path(path).expanduser().resolve()}'
