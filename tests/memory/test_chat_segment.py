@@ -24,10 +24,68 @@ class ChatSegmentTests(unittest.TestCase):
         self.db.close()
 
     def test_inclusive_interval_exact_cover_and_fold_wait(self):
+        self.db.execute("INSERT INTO chat_nodes VALUES ('l',1,0,'outside-inclusive-summary','summary','now')")
         self.assertEqual(render_segment(self.db, 'l', 1, 2), '1+1|b\n2+1|c')
-        self.db.execute("INSERT INTO chat_nodes VALUES ('l',1,0,'pending','provisional','now')")
-        self.assertIsNone(render_segment(self.db, 'l', 0, 1))
+        self.db.execute("UPDATE chat_nodes SET text='pending',method='provisional' WHERE log_id='l' AND level=1 AND node_index=0")
+        self.assertIsNone(render_segment(self.db, 'l', 0, 1, max_chars=5))
         self.assertEqual(tuple(self.db.execute("SELECT log_id,level,node_index,priority FROM fold_queue").fetchone()), ('l',1,0,3))
+
+    def test_triage_boundaries_are_preserved_for_non_codex_and_new_turn_append(self):
+        from cos_memory.chat.segment import triage_intervals
+        messages = (
+            (0, 'user', '2026-01-01T00:00:00Z', 'Please keep this synthetic setting in mind.'),
+            (1, 'talk', '2026-01-01T00:00:01Z', 'I will retain the setting.'),
+            (2, 'user', '2026-01-01T00:01:00Z', 'Please remember this second synthetic choice.'),
+            (3, 'talk', '2026-01-01T00:01:01Z', 'The second choice is noted.'),
+        )
+        for seq, kind, stamp, text in messages:
+            self.db.execute("UPDATE messages SET kind=?,occurred_at=? WHERE log_id='l' AND seq=?", (kind,stamp,seq))
+            self.db.execute("UPDATE chat_nodes SET text=?,method='original' WHERE log_id='l' AND level=0 AND node_index=?", (text,seq))
+        self.assertEqual(triage_intervals(self.db, 'l', [])[0], [(0,1),(2,3)])
+        self.db.execute("UPDATE logs SET agent='hermes' WHERE log_id='l'")
+        self.assertEqual(triage_intervals(self.db, 'l', [])[0], [(0,1),(2,3)])
+        self.db.execute("UPDATE logs SET agent='pi' WHERE log_id='l'")
+        body = put_body(self.db, 'Please remember this appended synthetic decision.')
+        self.db.execute("INSERT INTO messages VALUES ('l',4,'user','2026-01-01T00:02:00Z','s','4','4',?,50)", (body,))
+        self.db.execute("INSERT INTO chat_nodes VALUES ('l',0,4,'Please remember this appended synthetic decision.','original','now')")
+        self.assertEqual(triage_intervals(self.db, 'l', [])[0], [(0,1),(2,3),(4,4)])
+
+    def test_codex_intervals_map_triage_byte_boundaries_to_chat_sequences(self):
+        from types import SimpleNamespace
+        from cos_memory.chat.segment import triage_intervals
+        from cos_memory.store.migrate import ensure_schema
+        ensure_schema(self.db)
+        self.db.execute("INSERT INTO projects VALUES ('p','[]','project','now')")
+        self.db.execute("UPDATE logs SET agent='codex',project='p' WHERE log_id='l'")
+        self.db.execute("INSERT INTO sessions(session_id,agent_kind,native_session_id,project_id,first_seen_at,last_seen_at) VALUES ('sess','codex','l','p','now','now')")
+        self.db.execute("INSERT INTO log_sources(source_id,agent_kind,path,session_id) VALUES ('legacy-source','codex','/synthetic/codex.jsonl','sess')")
+        self.db.execute("INSERT INTO chat_sources VALUES ('l','chat-source','/synthetic/codex.jsonl','fp',0)")
+        for seq,uid in enumerate(('user-0','assistant-0','user-1','assistant-1')):
+            self.db.execute("UPDATE messages SET source_id='chat-source',source_uid=? WHERE log_id='l' AND seq=?", (uid,seq))
+        for uid,start,end in (('user-0',10,20),('assistant-0',20,30),('user-1',50,60),('assistant-1',60,70)):
+            self.db.execute("INSERT INTO chat_message_offsets VALUES ('l','chat-source',?,?,?)", (uid,start,end))
+        events = (
+            ('start','turn_start',0,10,{'turn_id':'t','reason':'user_message','duration_ms':None}),
+            ('user','user_message',10,20,{'text':'Please retain this meaningful synthetic request.','cwd':'/tmp/project'}),
+            ('assistant','assistant_message',20,30,{'text':'Acknowledged.','cwd':'/tmp/project'}),
+            ('end','turn_end',30,40,{'turn_id':'t','reason':'completed','duration_ms':1000}),
+            ('start-2','turn_start',40,50,{'turn_id':'t2','reason':'user_message','duration_ms':None}),
+            ('user-2','user_message',50,60,{'text':'Please retain this second meaningful synthetic request.','cwd':'/tmp/project'}),
+            ('assistant-2','assistant_message',60,70,{'text':'Second acknowledgment.','cwd':'/tmp/project'}),
+            ('end-2','turn_end',70,80,{'turn_id':'t2','reason':'completed','duration_ms':1000}),
+        )
+        for eid,kind,start,end,payload in events:
+            self.db.execute("INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                            (eid,'sess','legacy-source',1,start,end,kind,'2026-01-01T00:00:00Z',__import__('json').dumps(payload),0,'1','test'))
+        projects=[SimpleNamespace(id='p',paths=('/tmp/project',))]
+        self.assertEqual(triage_intervals(self.db,'l',projects), ([(0,1),(2,3)],[]))
+        self.db.execute("DELETE FROM chat_message_offsets WHERE source_uid='assistant-1'")
+        ranges,errors=triage_intervals(self.db,'l',projects)
+        self.assertEqual(ranges,[])
+        self.assertIn('chat_source_offsets_missing',errors)
+        self.db.execute("INSERT INTO chat_message_offsets VALUES ('l','chat-source','assistant-1',60,70)")
+        self.db.execute("DELETE FROM events WHERE kind='turn_start'")
+        self.assertEqual(triage_intervals(self.db,'l',projects), ([],['codex_turn_boundaries_missing']))
 
     def test_origins_store_inclusive_bounds_and_do_not_touch_other_tables(self):
         record_origin(self.db, 'k', 1, 'l', 0, 3)

@@ -161,7 +161,13 @@ def discover_sources(home: Path,cfg):
 def ingest_file(conn,agent,path,redactor,*,project=None,deadline=None,clock=time.monotonic,hermes_sources=('local',)):
     if agent not in {'pi','claude_code','codex','hermes'}: raise ValueError('unsupported agent')
     file=Path(path).expanduser(); source_id=f'{agent}:'+hashlib.sha256(str(file.resolve()).encode()).hexdigest()[:24]
-    fingerprint=hashlib.sha256(file.read_bytes()).hexdigest(); store.ensure_schema(conn); now=store.now()
+    file_bytes=file.read_bytes(); fingerprint=hashlib.sha256(file_bytes).hexdigest()
+    line_ranges={}; offset=0
+    if agent != 'hermes':
+        for line_no,raw_line in enumerate(file_bytes.splitlines(keepends=True),1):
+            line_ranges[line_no]=(offset,offset+len(raw_line)); offset+=len(raw_line)
+    byte_ranges_by_start={start:span for span in line_ranges.values() for start in (span[0],)}
+    store.ensure_schema(conn); now=store.now()
     conn.execute('SAVEPOINT chat_ingest')
     try: rows=list(_rows(agent,file,hermes_sources))
     except Exception:
@@ -179,6 +185,16 @@ def ingest_file(conn,agent,path,redactor,*,project=None,deadline=None,clock=time
             conn.execute('INSERT OR IGNORE INTO chat_sources(log_id,source_id,source_path,fingerprint) VALUES (?,?,?,?)',(log_id,source_id,str(file),fingerprint))
             safe=redactor.redact_text(body)[0]; body_id=store.put_body(conn,safe)
             cur=conn.execute('INSERT OR IGNORE INTO messages(log_id,seq,kind,occurred_at,source_id,source_position,source_uid,body_id,byte_len) VALUES (?,(SELECT COALESCE(MAX(seq)+1,0) FROM messages WHERE log_id=?),?,?,?,?,?,?,?)',(log_id,log_id,kind,stamp,source_id,str(pos),uid,body_id,len(safe.encode())))
+            if agent == 'pi' and isinstance(pos,int):
+                byte_start=pos
+                byte_range=byte_ranges_by_start.get(byte_start)
+            elif agent != 'hermes' and isinstance(pos,int):
+                byte_range=line_ranges.get(pos)
+            else:
+                byte_range=None
+            if byte_range is not None:
+                conn.execute('INSERT OR REPLACE INTO chat_message_offsets VALUES (?,?,?,?,?)',
+                             (log_id,source_id,str(uid),byte_range[0],byte_range[1]))
             added+=cur.rowcount; totals[log_id]=True
             if cur.rowcount and isinstance(reference,dict):
                 from .links import attach

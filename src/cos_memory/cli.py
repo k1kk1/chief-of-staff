@@ -757,7 +757,7 @@ def _chat_summary_callbacks(cfg):
 
 def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
     from .chat.ingest import discover_sources, sync
-    from .chat.segment import ensure_schema as ensure_segment_schema
+    from .chat.segment import ensure_schema as ensure_segment_schema, triage_intervals
     from .chat.store import ensure_schema as ensure_chat_schema
     from .chat.view import build_view
     from .learn import LearnReport, run_learn
@@ -768,6 +768,10 @@ def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
         sources = discover_sources(Path.home(), cfg)
         sync(conn, sources, redactor, time_budget_seconds=2.0,
              hermes_sources=cfg.conversation.hermes_sources)
+        # Reuse the existing deterministic segment/triage decisions only; never create digests or review jobs here.
+        found = discover(conn, cfg)
+        reingest_stale(conn, cfg, redactor)
+        ingested = run_ingest(conn, cfg, redactor)
         conn.commit()
         projects = tuple(project.id for project in cfg.projects)
         if not projects:
@@ -776,29 +780,44 @@ def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
         has_chat_logs = conn.execute(
             f"SELECT 1 FROM logs WHERE project IN ({placeholders}) AND total>0 LIMIT 1", projects).fetchone()
         logs = conn.execute(
-            f"""SELECT l.log_id,l.total FROM logs l WHERE l.project IN ({placeholders}) AND l.total>0
-                AND NOT EXISTS (SELECT 1 FROM chat_learn_jobs j WHERE j.log_id=l.log_id
-                                AND j.start_seq=0 AND j.end_seq=l.total-1 AND j.state='completed')
-                ORDER BY l.updated_at,l.log_id LIMIT ?""", (*projects, limit)).fetchall()
+            f"SELECT log_id,total FROM logs WHERE project IN ({placeholders}) AND total>0 ORDER BY updated_at,log_id",
+            projects).fetchall()
         if not logs:
+            return None
+        pending = []
+        interval_errors = {}
+        for row in logs:
+            ranges, errors = triage_intervals(conn, row["log_id"], cfg.projects)
+            for error in errors:
+                interval_errors[error] = interval_errors.get(error, 0) + 1
+            for start_seq, end_seq in ranges:
+                done = conn.execute("SELECT 1 FROM chat_learn_jobs WHERE log_id=? AND start_seq=? AND end_seq=? AND state='completed'",
+                                    (row["log_id"], start_seq, end_seq)).fetchone()
+                if not done:
+                    pending.append((row["log_id"], start_seq, end_seq))
+        report = LearnReport(stopped="limit")
+        report.failed = sum(interval_errors.values())
+        report.failures.update(interval_errors)
+        if not pending:
             if has_chat_logs:
-                return LearnReport(stopped="idle")
+                report.stopped = "interval_error" if interval_errors else "idle"
+                return report
             return None
         if provider is None:
             return LearnReport(stopped="provider_unavailable")
         summarize, reserve = _chat_summary_callbacks(cfg)
-        report = LearnReport(stopped="limit")
-        for row in logs:
+        for log_id, start_seq, end_seq in pending[:limit]:
             try:
-                build_view(conn, row["log_id"], 4000, summarize=summarize,
-                           reserve_tokens=reserve, daily_token_limit=200_000)
+                build_view(conn, log_id, 4000, summarize=summarize,
+                           reserve_tokens=reserve, daily_token_limit=200_000,
+                           interval=(start_seq, end_seq))
                 conn.execute("""DELETE FROM fold_queue WHERE log_id=? AND EXISTS (
                     SELECT 1 FROM chat_nodes n WHERE n.log_id=fold_queue.log_id
                       AND n.level=fold_queue.level AND n.node_index=fold_queue.node_index
-                      AND n.method IN ('summary','concat'))""", (row["log_id"],))
+                      AND n.method IN ('summary','concat'))""", (log_id,))
                 conn.commit()
                 item = run_learn(paths.db, cfg, provider, redactor,
-                                 chat_interval=(row["log_id"], 0, int(row["total"])-1))
+                                 chat_interval=(log_id, start_seq, end_seq))
             except ValueError as exc:
                 conn.rollback()
                 report.failed += 1
