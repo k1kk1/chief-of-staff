@@ -237,6 +237,9 @@ def extract_triage_candidates(conn: sqlite3.Connection, log_id: str, projects) -
     ensure_schema(conn)
     intervals, errors = triage_intervals(conn, log_id, projects)
     if errors:
+        # A stale, formerly exact candidate must not remain consumable after its source
+        # mapping becomes incomplete. Published origins live in separate tables.
+        conn.execute("DELETE FROM chat_triage_candidates WHERE log_id=?", (log_id,))
         return [], errors
     log = conn.execute("SELECT agent FROM logs WHERE log_id=?", (log_id,)).fetchone()
     candidates = []
@@ -289,6 +292,16 @@ def extract_triage_candidates(conn: sqlite3.Connection, log_id: str, projects) -
         candidates.append({'candidate_id':candidate_id, 'log_id':log_id, 'agent':log['agent'],
                            'source_id':source_id, 'generation':generation, 'start_seq':start,
                            'end_seq':end, 'message_ids':identities, 'message_ids_hash':digest})
+    if errors:
+        conn.execute("DELETE FROM chat_triage_candidates WHERE log_id=?", (log_id,))
+        return [], errors
+    keep = [candidate['candidate_id'] for candidate in candidates]
+    if keep:
+        placeholders = ','.join('?' for _ in keep)
+        conn.execute(f"DELETE FROM chat_triage_candidates WHERE log_id=? AND candidate_id NOT IN ({placeholders})",
+                     (log_id, *keep))
+    else:
+        conn.execute("DELETE FROM chat_triage_candidates WHERE log_id=?", (log_id,))
     return candidates, errors
 
 
