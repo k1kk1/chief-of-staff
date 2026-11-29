@@ -98,6 +98,7 @@ class ChatSegmentTests(unittest.TestCase):
         from cos_memory.chat.segment import ensure_schema as ensure_segment_schema
         ensure_segment_schema(self.db)
         self.db.execute("INSERT INTO chat_source_generation_proofs VALUES ('chat-source','legacy-source',1,80,'fp')")
+        self.db.execute("INSERT INTO chat_message_generations SELECT log_id,source_id,source_uid,1 FROM messages WHERE source_id='chat-source'")
         self.assertEqual(triage_intervals(self.db,'l',projects), ([(0,1),(2,3)],[]))
         from cos_memory.chat.segment import extract_triage_candidates
         candidates, errors = extract_triage_candidates(self.db, 'l', projects)
@@ -115,9 +116,8 @@ class ChatSegmentTests(unittest.TestCase):
                         ('late-generation','sess','legacy-source',2,10,30,'assistant_message','2026-01-01T00:00:00Z','{}',0,'1','test'))
         self.db.execute("INSERT INTO chat_message_offsets VALUES ('l','chat-source','assistant-1',60,70)")
         mixed_generation, errors = extract_triage_candidates(self.db, 'l', projects)
-        self.assertEqual([candidate['message_ids'] for candidate in mixed_generation], [['user-1','assistant-1']])
-        self.assertIn('candidate_generation_ambiguous', errors)
-        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM chat_triage_candidates WHERE log_id='l'").fetchone()[0], 1)
+        self.assertEqual([candidate['message_ids'] for candidate in mixed_generation], [['user-0','assistant-0'], ['user-1','assistant-1']])
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM chat_triage_candidates WHERE log_id='l'").fetchone()[0], 2)
         self.db.execute("DELETE FROM events WHERE event_id='late-generation'")
         retried, errors = extract_triage_candidates(self.db, 'l', projects)
         self.assertEqual(errors, [])
@@ -167,6 +167,7 @@ class ChatSegmentTests(unittest.TestCase):
         from cos_memory.chat.segment import ensure_schema as ensure_segment_schema
         ensure_segment_schema(self.db)
         self.db.execute("INSERT INTO chat_source_generation_proofs VALUES ('claude-chat','claude-native',7,30,'fp')")
+        self.db.execute("INSERT INTO chat_message_generations SELECT log_id,source_id,source_uid,7 FROM messages WHERE source_id='claude-chat'")
         candidates, errors = extract_triage_candidates(self.db,'l',projects)
         self.assertEqual(errors, [])
         self.assertEqual(len(candidates),1)
@@ -174,9 +175,9 @@ class ChatSegmentTests(unittest.TestCase):
         self.assertEqual(candidates[0]['message_ids'],['c-user','c-assistant'])
         self.db.execute("INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", ('late-claude','claude-sess','claude-native',8,10,30,'assistant_message','2026-01-01T00:00:00Z','{}',0,'1','test'))
         candidates, errors = extract_triage_candidates(self.db,'l',projects)
-        self.assertEqual(candidates,[])
-        self.assertIn('candidate_generation_ambiguous',errors)
-        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM chat_triage_candidates WHERE log_id='l'").fetchone()[0],0)
+        self.assertEqual(len(candidates),1)
+        self.assertEqual(candidates[0]['generation'],7)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM chat_triage_candidates WHERE log_id='l'").fetchone()[0],1)
 
     def test_candidate_identity_is_stable_and_exact_across_reruns(self):
         from cos_memory.chat.segment import extract_triage_candidates

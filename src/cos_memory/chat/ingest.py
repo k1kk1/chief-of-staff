@@ -521,6 +521,19 @@ def _project_for_cwd(cwd,projects):
     return next(iter(repo_matches)) if len(repo_matches)==1 else None
 
 
+def _sqlite_source_signature(path):
+    parts=[]
+    for item in (Path(path),Path(str(path)+'-wal')):
+        try:
+            st=item.stat()
+            parts.append((st.st_ino,st.st_size,st.st_mtime_ns))
+        except FileNotFoundError:
+            parts.append(None)
+        except OSError:
+            return None
+    return json.dumps(parts) if parts[0] is not None else None
+
+
 def ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=None,clock=time.monotonic,hermes_sources=('local',)):
     if agent not in {'pi','claude_code','codex','hermes'}: raise ValueError('unsupported agent')
     file=Path(path).expanduser(); source_id=f'{agent}:'+hashlib.sha256(str(file.resolve()).encode()).hexdigest()[:24]
@@ -540,13 +553,44 @@ def ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=Non
     resume_key=f'{agent}:{file.resolve()}'
     resume=conn.execute('SELECT fingerprint,row_index,prefix_hash FROM chat_source_resume WHERE source_key=?',(resume_key,)).fetchone()
     conn.execute('SAVEPOINT chat_ingest')
+    sqlite_signature = _sqlite_source_signature(file) if agent=='hermes' and file.suffix in ('.db','.sqlite','.sqlite3') else None
     try: rows=list(_rows(agent,file,hermes_sources))
     except Exception:
         conn.execute('ROLLBACK TO chat_ingest'); conn.execute('RELEASE chat_ingest'); raise
-    # Validate logical output, not file metadata: tool-call aggregates can change
-    # when a later append supplies a result for an earlier call.
+    # Persist all source memberships before applying a bounded prefix. A shared
+    # database can contain sessions whose first row lies beyond the deadline.
+    for session in {str(row[5]) for row in rows}:
+        conn.execute('INSERT OR IGNORE INTO chat_source_sessions VALUES (?,?)', (resume_key,f'session:{agent}:{session}'))
+    if agent=='pi':
+        conn.execute('DELETE FROM chat_source_inventory WHERE source_key=?',(resume_key,))
+    if agent=='hermes' and file.suffix in ('.db','.sqlite','.sqlite3'):
+        if sqlite_signature and sqlite_signature==_sqlite_source_signature(file):
+            conn.execute('INSERT OR REPLACE INTO chat_source_inventory VALUES (?,?)',(resume_key,sqlite_signature))
+        else:
+            conn.execute('DELETE FROM chat_source_inventory WHERE source_key=?',(resume_key,))
+    native=[]; wm=None; generation=None
+    tables={r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('log_sources','watermarks')")}
+    if agent in ('codex','claude_code') and len(tables)==2:
+        native=[r for r in conn.execute('SELECT source_id,path FROM log_sources WHERE agent_kind=?',(agent,))
+                if Path(r[1]).expanduser().resolve()==file.resolve()]
+        if len(native)==1:
+            from ..ingest import judge_generation, latest_watermark
+            wm=latest_watermark(conn,native[0][0])
+            if wm is not None:
+                with file.open('rb') as current:
+                    st=os.fstat(current.fileno())
+                    if judge_generation(current.fileno(),st,wm) is None and hashlib.sha256(current.read()).hexdigest()==fingerprint:
+                        generation=int(wm['generation'])
+    previous=conn.execute('SELECT generation FROM chat_source_generation_state WHERE source_id=?',(source_id,)).fetchone()
+    if agent in ('codex','claude_code') and generation is None and (native or previous) and conn.execute(
+            'SELECT 1 FROM messages WHERE source_id=? LIMIT 1', (source_id,)).fetchone():
+        conn.execute('DELETE FROM chat_source_generation_proofs WHERE source_id=?',(source_id,))
+        conn.execute('RELEASE chat_ingest')
+        return {'log_id':None,'log_ids':[],'added':0,'total':0,'pending':max(1,len(rows))}
+    # A resume offset from a different or unproven generation is never reused.
+    same_generation = generation is None or previous is not None and previous[0]==generation
     resume_index=0
-    if resume and resume[2] and 0 < int(resume[1]) <= len(rows):
+    if same_generation and resume and resume[2] and 0 < int(resume[1]) <= len(rows):
         candidate=_prefix_hasher(rows,int(resume[1]))
         if _prefix_digest(candidate,int(resume[1])) == resume[2]: resume_index=int(resume[1])
     prefix_state=_prefix_hasher(rows,resume_index)
@@ -560,6 +604,15 @@ def ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=Non
                 conn.execute('INSERT INTO chat_source_resume(source_key,fingerprint,row_index,prefix_hash) VALUES (?,?,?,?) ON CONFLICT(source_key) DO UPDATE SET fingerprint=excluded.fingerprint,row_index=excluded.row_index,prefix_hash=excluded.prefix_hash',(resume_key,fingerprint,index,_prefix_digest(prefix_state,index)))
                 break
             log_id=f'session:{agent}:{session}'
+            if generation is not None and generation > 1:
+                uid=f'gen:{generation}:{uid}'
+                collision=conn.execute('SELECT generation FROM chat_message_generations WHERE log_id=? AND source_id=? AND source_uid=?',
+                                       (log_id,source_id,uid)).fetchone()
+                if collision is not None and collision[0] != generation:
+                    raise ValueError('chat source generation identity collision')
+                if collision is None and conn.execute('SELECT 1 FROM messages WHERE log_id=? AND source_id=? AND source_uid=?',
+                                                       (log_id,source_id,uid)).fetchone():
+                    raise ValueError('chat source generation identity unverified')
             # The session ID is the stable display title; cwd comes from source metadata.
             # Project is assigned only from an explicit ID or an allowed cwd match.
             row_project=project or _project_for_cwd(cwd,projects)
@@ -586,8 +639,11 @@ def ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=Non
             if byte_range is not None:
                 conn.execute('INSERT OR REPLACE INTO chat_message_offsets VALUES (?,?,?,?,?)',
                              (log_id,source_id,str(uid),byte_range[0],byte_range[1]))
+            if generation is not None:
+                conn.execute('INSERT OR REPLACE INTO chat_message_generations VALUES (?,?,?,?)', (log_id,source_id,uid,generation))
             added+=cur.rowcount; totals[log_id]=True
-            _advance_prefix_hash(prefix_state,(uid,kind,stamp,body,pos,session,reference,cwd),index)
+            raw_uid = rows[index][0]
+            _advance_prefix_hash(prefix_state,(raw_uid,kind,stamp,body,pos,session,reference,cwd),index)
             conn.execute('INSERT INTO chat_source_resume(source_key,fingerprint,row_index,prefix_hash) VALUES (?,?,?,?) ON CONFLICT(source_key) DO UPDATE SET fingerprint=excluded.fingerprint,row_index=excluded.row_index,prefix_hash=excluded.prefix_hash',(resume_key,fingerprint,index+1,_prefix_digest(prefix_state,index+1)))
             if cur.rowcount and isinstance(reference,dict):
                 from .links import attach
@@ -650,27 +706,41 @@ def ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=Non
         # watermark are proven to describe the same file generation. Old rows are
         # left intact, but cannot be learned while their identity is uncertain.
         conn.execute('DELETE FROM chat_source_generation_proofs WHERE source_id=?',(source_id,))
-        tables={r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('log_sources','watermarks')")}
-        if agent in ('codex','claude_code') and not pending and len(tables)==2:
-            native=[r for r in conn.execute('SELECT source_id,path FROM log_sources WHERE agent_kind=?',(agent,))
-                    if Path(r[1]).expanduser().resolve()==file.resolve()]
-            expected={(f'session:{agent}:{row[5]}',str(row[0])) for row in rows}
-            actual={(r[0],str(r[1])) for r in conn.execute('SELECT log_id,source_uid FROM messages WHERE source_id=?',(source_id,))}
-            if len(native)==1 and expected==actual:
-                from ..ingest import judge_generation, latest_watermark
-                wm=latest_watermark(conn,native[0][0])
-                if wm is not None:
-                    with file.open('rb') as current:
-                        st=os.fstat(current.fileno())
-                        same=judge_generation(current.fileno(),st,wm) is None and hashlib.sha256(current.read()).hexdigest()==fingerprint
-                    if same:
-                        conn.execute('INSERT INTO chat_source_generation_proofs VALUES (?,?,?,?,?)',
-                                     (source_id,native[0][0],wm['generation'],wm['committed_offset'],fingerprint))
+        if generation is not None:
+            conn.execute('INSERT OR REPLACE INTO chat_source_generation_state VALUES (?,?)',(source_id,generation))
+        if generation is not None and not pending:
+            expected={(f'session:{agent}:{row[5]}', f'gen:{generation}:{row[0]}' if generation > 1 else str(row[0])) for row in rows}
+            actual={(r[0],str(r[1])) for r in conn.execute('SELECT log_id,source_uid FROM chat_message_generations WHERE source_id=? AND generation=?',(source_id,generation))}
+            with file.open('rb') as current:
+                st=os.fstat(current.fileno())
+                same=judge_generation(current.fileno(),st,wm) is None and hashlib.sha256(current.read()).hexdigest()==fingerprint
+            if expected==actual and same:
+                conn.execute('INSERT INTO chat_source_generation_proofs VALUES (?,?,?,?,?)',
+                             (source_id,native[0][0],generation,wm['committed_offset'],fingerprint))
         conn.execute('RELEASE chat_ingest')
     except BaseException:
         conn.execute('ROLLBACK TO chat_ingest'); conn.execute('RELEASE chat_ingest'); raise
     ids=sorted(totals)
     return {'log_id':ids[0] if ids else None,'log_ids':ids,'added':added,'total':sum(conn.execute('SELECT COUNT(*) FROM messages WHERE log_id=?',(i,)).fetchone()[0] for i in ids),'pending':pending}
+
+
+def _register_deferred_pi_source(conn, source_key, path):
+    # Pi's bounded session header supplies membership without reading the log body.
+    from .segment import ensure_schema as ensure_segment_schema
+    ensure_segment_schema(conn)
+    try:
+        with Path(path).open('rb') as stream:
+            header=json.loads(stream.readline(65537))
+    except OSError:
+        conn.execute('INSERT OR REPLACE INTO chat_source_inventory VALUES (?,?)',(source_key,'unreadable'))
+        return
+    except (ValueError,UnicodeDecodeError):
+        conn.execute('DELETE FROM chat_source_inventory WHERE source_key=?',(source_key,))
+        return
+    conn.execute('DELETE FROM chat_source_inventory WHERE source_key=?',(source_key,))
+    if isinstance(header,dict) and header.get('type')=='session' and isinstance(header.get('id'),str) and header['id']:
+        conn.execute('INSERT OR IGNORE INTO chat_source_sessions VALUES (?,?)',
+                     (source_key,f"session:pi:{header['id']}"))
 
 
 def sync(conn,sources,redactor,*,projects=(),time_budget_seconds=2.0,clock=time.monotonic,hermes_sources=('local',)):
@@ -687,6 +757,8 @@ def sync(conn,sources,redactor,*,projects=(),time_budget_seconds=2.0,clock=time.
     for agent,path in sources:
         source_key=f'{agent}:{Path(path).expanduser().resolve()}'
         if deadline is not None and clock()>=deadline:
+            if agent == 'pi':
+                _register_deferred_pi_source(conn,source_key,path)
             reports.append({'log_id':None,'log_ids':[],'added':0,'total':0,'pending':None,'deferred':str(path),'source_key':source_key})
             continue
         report=ingest_file(conn,agent,path,redactor,projects=projects,deadline=deadline,clock=clock,hermes_sources=hermes_sources)

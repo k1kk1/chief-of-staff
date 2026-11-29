@@ -65,6 +65,7 @@ class CandidateLearnCliTests(helpers.CompanionCase):
             db.execute("UPDATE messages SET source_id=?,source_uid=? WHERE log_id=? AND seq=?", (chat_source,uid,native_log_id,seq))
             start = 10 + (seq % 2) * 10
             db.execute("INSERT INTO chat_message_offsets VALUES (?,?,?,?,?)", (native_log_id,chat_source,uid,start,start+10))
+            db.execute("INSERT INTO chat_message_generations VALUES (?,?,?,?)", (native_log_id,chat_source,uid,1 if chat_source == 'source-a' else 2))
         from helpers import PROJECT_A
         for source in ('source-a','source-b'):
             native = f'native-{source}'
@@ -135,6 +136,7 @@ class CandidateLearnCliTests(helpers.CompanionCase):
         with connect(self.home / 'companion.sqlite3') as db:
             db.execute("UPDATE messages SET source_uid='msg-0' WHERE log_id='session:pi:interleaved' AND source_id='source-b' AND seq=1")
             db.execute("UPDATE chat_message_offsets SET source_uid='msg-0' WHERE log_id='session:pi:interleaved' AND source_id='source-b' AND source_uid='msg-1'")
+            db.execute("UPDATE chat_message_generations SET source_uid='msg-0' WHERE log_id='session:pi:interleaved' AND source_id='source-b' AND source_uid='msg-1'")
         code, out, err = self.run_learn()
         self.assertEqual(code, 0, err)
         self.assertIn('published=2', out)
@@ -159,6 +161,7 @@ class CandidateLearnCliTests(helpers.CompanionCase):
             db.execute("INSERT INTO messages VALUES ('session:pi:interleaved',4,'tool','2026-01-01T00:00:00Z','source-a','late-tool','msg-tool',?,22)", (tool_body,))
             db.execute("INSERT INTO chat_nodes VALUES ('session:pi:interleaved',0,4,'Synthetic tool output.','original','now')")
             db.execute("INSERT INTO chat_message_offsets VALUES ('session:pi:interleaved','source-a','msg-tool',20,25)")
+            db.execute("INSERT INTO chat_message_generations VALUES ('session:pi:interleaved','source-a','msg-tool',1)")
             db.execute("UPDATE logs SET total=5 WHERE log_id='session:pi:interleaved'")
             db.execute("UPDATE events SET byte_start=25,byte_end=30 WHERE event_id='source-a-assistant'")
             for event_id,kind,start,end,payload in (
@@ -190,6 +193,37 @@ class CandidateLearnCliTests(helpers.CompanionCase):
             self.assertEqual(origins, {('msg-0','msg-2'),('msg-1','msg-3')})
             self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_knowledge_origins WHERE knowledge_id='historic'").fetchone()[0], 1)
 
+    def _assert_new_generation_learns_with_old_messages_preserved(self, agent):
+        from cos_memory.store.db import connect
+        from cos_memory.chat.store import put_body
+        self.prepare_native_source_log(agent)
+        with connect(self.home / 'companion.sqlite3') as db:
+            db.execute("INSERT INTO chat_knowledge_origins VALUES ('historic',1,'old-log',0,1)")
+            for seq, uid, kind in ((4,'gen:3:new-user','user'),(5,'gen:3:new-assistant','talk')):
+                text = 'Synthetic new generation message.'
+                db.execute("INSERT INTO messages VALUES ('session:pi:interleaved',?,?,?,'source-a',?,?,?,?)",
+                           (seq,kind,'2026-01-01T00:00:00Z',str(seq),uid,put_body(db,text),len(text)))
+                db.execute("INSERT INTO chat_nodes VALUES ('session:pi:interleaved',0,?,?, 'original','now')",(seq,text))
+                db.execute("INSERT INTO chat_message_offsets VALUES ('session:pi:interleaved','source-a',?,?,?)",(uid,10 if seq==4 else 20,20 if seq==4 else 30))
+                db.execute("INSERT INTO chat_message_generations VALUES ('session:pi:interleaved','source-a',?,3)",(uid,))
+            db.execute("UPDATE chat_source_generation_proofs SET generation=3 WHERE source_id='source-a'")
+            db.execute("INSERT INTO events SELECT event_id || '-new',session_id,source_id,3,byte_start,byte_end,kind,occurred_at,safe_payload,redaction_hits,schema_version,parser_version FROM events WHERE source_id='native-source-a'")
+        code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertIn('published=2', out)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            origins={tuple(json.loads(row[0])) for row in db.execute('SELECT message_ids_json FROM chat_origin_history')}
+            self.assertIn(('gen:3:new-user','gen:3:new-assistant'), origins)
+            self.assertNotIn(('msg-0','msg-2'), origins)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM messages WHERE source_id='source-a'").fetchone()[0], 4)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_knowledge_origins WHERE knowledge_id='historic'").fetchone()[0], 1)
+
+    def test_codex_new_generation_keeps_old_messages_and_learns(self):
+        self._assert_new_generation_learns_with_old_messages_preserved('codex')
+
+    def test_claude_new_generation_keeps_old_messages_and_learns(self):
+        self._assert_new_generation_learns_with_old_messages_preserved('claude_code')
+
     def test_generation_reuse_cannot_fall_back_but_other_source_progresses(self):
         from cos_memory.store.db import connect
         self.prepare_native_source_log('codex')
@@ -197,10 +231,9 @@ class CandidateLearnCliTests(helpers.CompanionCase):
             db.execute("INSERT INTO events SELECT 'old-generation',session_id,source_id,3,byte_start,byte_end,kind,occurred_at,safe_payload,redaction_hits,schema_version,parser_version FROM events WHERE event_id='source-a-user'")
         code, out, err = self.run_learn()
         self.assertEqual(code, 0, err)
-        self.assertIn('candidate_generation_ambiguous', out)
-        self.assertIn('published=1', out)
+        self.assertIn('published=2', out)
         with sqlite3.connect(self.home / 'companion.sqlite3') as db:
-            self.assertEqual([json.loads(row[0]) for row in db.execute('SELECT message_ids_json FROM chat_origin_history')], [['msg-1','msg-3']])
+            self.assertEqual({tuple(json.loads(row[0])) for row in db.execute('SELECT message_ids_json FROM chat_origin_history')}, {('msg-0','msg-2'),('msg-1','msg-3')})
 
     def test_undiscovered_source_is_held_while_other_source_progresses(self):
         self.prepare_native_source_log('codex')

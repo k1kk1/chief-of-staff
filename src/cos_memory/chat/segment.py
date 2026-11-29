@@ -33,6 +33,15 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
         reason TEXT NOT NULL, message_ids_json TEXT NOT NULL, message_ids_hash TEXT NOT NULL,
         recorded_at TEXT NOT NULL,
         UNIQUE(knowledge_id,version,log_id,start_seq,end_seq,reason,message_ids_hash))""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS chat_source_sessions (
+        source_key TEXT NOT NULL, log_id TEXT NOT NULL, PRIMARY KEY(source_key,log_id))""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS chat_source_inventory (
+        source_key TEXT PRIMARY KEY, signature TEXT NOT NULL)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS chat_message_generations (
+        log_id TEXT NOT NULL, source_id TEXT NOT NULL, source_uid TEXT NOT NULL,
+        generation INTEGER NOT NULL, PRIMARY KEY(log_id,source_id,source_uid))""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS chat_source_generation_state (
+        source_id TEXT PRIMARY KEY, generation INTEGER NOT NULL)""")
     conn.execute("""CREATE TABLE IF NOT EXISTS chat_source_generation_proofs (
         source_id TEXT PRIMARY KEY, native_source_id TEXT NOT NULL, generation INTEGER NOT NULL,
         committed_offset INTEGER NOT NULL, fingerprint TEXT NOT NULL)""")
@@ -109,6 +118,7 @@ def render_segment(conn: sqlite3.Connection, log_id: str, start_seq: int, end_se
 def triage_intervals(conn: sqlite3.Connection, log_id: str, projects, *, pending_sources=()) -> tuple[list[tuple[int, int]], list[str]]:
     """Map existing triage segments to exact chat sequence ranges without constructing digests."""
     from datetime import datetime, timezone, timedelta
+    ensure_schema(conn)
     from ..compress.digest import process_session_events
     from ..store.digests import session_decisions
     log = conn.execute("SELECT agent,title,project FROM logs WHERE log_id=?", (log_id,)).fetchone()
@@ -116,13 +126,30 @@ def triage_intervals(conn: sqlite3.Connection, log_id: str, projects, *, pending
         return [], ["chat_log_missing"]
     if log["agent"] in ("pi", "hermes"):
         from pathlib import Path
-        all_known = {f"{log['agent']}:{Path(row['source_path']).expanduser().resolve()}" for row in conn.execute(
-            "SELECT DISTINCT cs.source_path FROM chat_sources cs JOIN logs l ON l.log_id=cs.log_id WHERE l.agent=?", (log['agent'],))}
         pending = {key for key in pending_sources if key.startswith(log['agent'] + ':')}
-        if pending - all_known:
-            return [], ["triage_chat_sync_pending"]
-        blocked_ids = {row['source_id'] for row in conn.execute(
-            "SELECT source_id,source_path FROM chat_sources WHERE log_id=?", (log_id,))
+        if log['agent'] == 'pi' and any(conn.execute(
+                "SELECT 1 FROM chat_source_inventory WHERE source_key=? AND signature='unreadable'", (key,)).fetchone()
+                for key in pending):
+            return [], ['triage_chat_sync_pending']
+        # Shared sources can contain sessions that have not yet reached the row loop.
+        members = {row[0] for row in conn.execute(
+            'SELECT source_key FROM chat_source_sessions WHERE log_id=?', (log_id,))}
+        if log['agent'] == 'hermes' and pending & members:
+            return [], ['triage_chat_sync_pending']
+        if log['agent'] == 'hermes':
+            from .ingest import _sqlite_source_signature
+            for key in pending:
+                path = Path(key.partition(':')[2])
+                if path.suffix not in ('.db','.sqlite','.sqlite3'):
+                    continue
+                inventory = conn.execute('SELECT signature FROM chat_source_inventory WHERE source_key=?', (key,)).fetchone()
+                if inventory is None or _sqlite_source_signature(path) != inventory[0]:
+                    return [], ['triage_chat_sync_pending']
+        mappings = conn.execute("SELECT source_id,source_path FROM chat_sources WHERE log_id=?", (log_id,)).fetchall()
+        mapped = {f"{log['agent']}:{Path(row['source_path']).expanduser().resolve()}" for row in mappings}
+        if pending & members - mapped:
+            return [], ['triage_chat_sync_pending']
+        blocked_ids = {row['source_id'] for row in mappings
             if f"{log['agent']}:{Path(row['source_path']).expanduser().resolve()}" in pending}
         rows = conn.execute("""SELECT m.seq,m.kind,m.occurred_at,m.source_id,n.text,n.node_index FROM messages m
             LEFT JOIN chat_nodes n ON n.log_id=m.log_id AND n.level=0 AND n.node_index=m.seq
@@ -289,10 +316,19 @@ def _extract_native_triage_candidates(conn: sqlite3.Connection, log_id: str, pro
             errors.append("candidate_source_lineage_missing")
             continue
         first, last = events[0], events[-1]
+        proof = conn.execute("""SELECT p.generation,p.committed_offset FROM chat_source_generation_proofs p
+            JOIN chat_sources cs ON cs.source_id=p.source_id AND cs.fingerprint=p.fingerprint
+            WHERE cs.log_id=? AND p.source_id=? AND p.native_source_id=?""",
+            (log_id, source_id, native_source)).fetchone()
+        if proof is None or int(proof['generation']) != generation or int(proof['committed_offset']) < events[-1]['byte_end']:
+            errors.append('candidate_generation_unverified')
+            continue
         rows = conn.execute("""SELECT m.seq,m.source_id,m.source_uid,o.byte_start,o.byte_end
-            FROM messages m LEFT JOIN chat_message_offsets o
+            FROM messages m JOIN chat_message_generations g
+            ON g.log_id=m.log_id AND g.source_id=m.source_id AND g.source_uid=m.source_uid AND g.generation=?
+            LEFT JOIN chat_message_offsets o
             ON o.log_id=m.log_id AND o.source_id=m.source_id AND o.source_uid=m.source_uid
-            WHERE m.log_id=? AND m.source_id=? ORDER BY m.seq""", (log_id, source_id)).fetchall()
+            WHERE m.log_id=? AND m.source_id=? ORDER BY m.seq""", (generation, log_id, source_id)).fetchall()
         decision_start, decision_end = first["byte_start"], last["byte_end"]
         known = [row for row in rows if row["byte_start"] is not None and row["byte_end"] is not None]
         monotonic = all(a["byte_start"] <= b["byte_start"] and a["byte_end"] <= b["byte_end"]
@@ -323,19 +359,6 @@ def _extract_native_triage_candidates(conn: sqlite3.Connection, log_id: str, pro
         covered = [row for row in known if row["byte_end"] > decision_start and row["byte_start"] < decision_end]
         if not covered:
             # Decisions without corresponding ingested chat messages are not learn candidates.
-            continue
-        proof = conn.execute("""SELECT p.generation,p.committed_offset FROM chat_source_generation_proofs p
-            JOIN chat_sources cs ON cs.source_id=p.source_id AND cs.fingerprint=p.fingerprint
-            WHERE cs.log_id=? AND p.source_id=? AND p.native_source_id=?""",
-            (log_id, source_id, native_source)).fetchone()
-        if proof is None or int(proof['generation']) != generation or int(proof['committed_offset']) < decision_end:
-            errors.append('candidate_generation_unverified')
-            continue
-        generations = {int(row[0]) for row in conn.execute(
-            "SELECT DISTINCT generation FROM events WHERE session_id=? AND source_id=? AND byte_end>? AND byte_start<?",
-            (session["session_id"], next(iter(stream_keys))[0], first["byte_start"], last["byte_end"]))}
-        if generations != {generation}:
-            errors.append("candidate_generation_ambiguous")
             continue
         ids = [str(row["source_uid"]) for row in covered]
         if len(set(ids)) != len(ids):

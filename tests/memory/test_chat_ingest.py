@@ -350,6 +350,62 @@ class ChatIngestTests(unittest.TestCase):
         ingest_file(self.db,'claude_code',p,self.redactor)
         self.assertIsNone(self.db.execute('SELECT 1 FROM chat_source_generation_proofs').fetchone())
 
+    def test_native_replacement_keeps_old_messages_and_proves_new_generation(self):
+        import hashlib
+        from cos_memory.store.migrate import ensure_schema
+        ensure_schema(self.db)
+        for agent in ('claude_code','codex'):
+            def payload(uid):
+                if agent=='claude_code':
+                    return json.dumps({'type':'user','uuid':uid,'sessionId':'s','message':{'content':uid}})+'\n'
+                return json.dumps({'type':'session_meta','payload':{'session_id':'s'}})+'\n'+json.dumps({'type':'event_msg','payload':{'type':'user_message','id':uid,'message':uid}})+'\n'
+            p=self.source(agent,payload('old'))
+            self.db.execute('INSERT INTO log_sources(source_id,agent_kind,path) VALUES (?,?,?)',(agent,agent,str(p)))
+            def watermark(generation):
+                raw=p.read_bytes(); st=p.stat()
+                self.db.execute('INSERT INTO watermarks VALUES (?,?,?,?,?,?,?,?,?)',(agent,generation,str(st.st_ino),str(st.st_dev),len(raw),hashlib.sha256(raw).hexdigest(),len(raw),'1','now'))
+            watermark(1)
+            ingest_file(self.db,agent,p,self.redactor,project='p')
+            old=[row[0] for row in self.db.execute('SELECT source_uid FROM messages WHERE log_id=?',(f'session:{agent}:s',))]
+            self.assertTrue(old)
+            # Reusing an old native UID must still produce a separate stored identity.
+            p.write_text(payload('new') + payload('old'))
+            # Until native ingestion records the replacement, the old snapshot is untouched.
+            self.assertGreater(ingest_file(self.db,agent,p,self.redactor,project='p')['pending'],0)
+            watermark(2)
+            ingest_file(self.db,agent,p,self.redactor,project='p')
+            uids={row[0] for row in self.db.execute('SELECT source_uid FROM messages WHERE log_id=?',(f'session:{agent}:s',))}
+            self.assertTrue(set(old) <= uids)
+            self.assertTrue(any(uid.startswith('gen:2:') for uid in uids))
+            self.assertEqual(self.db.execute('SELECT generation FROM chat_source_generation_proofs WHERE native_source_id=?',(agent,)).fetchone()[0],2)
+
+    def test_shared_hermes_membership_records_unvisited_session_before_deadline(self):
+        from cos_memory.chat.segment import triage_intervals
+        dbpath=Path(self.tmp.name)/'shared.sqlite3'
+        source=sqlite3.connect(dbpath)
+        source.executescript('CREATE TABLE sessions(id TEXT,source TEXT); CREATE TABLE messages(id INTEGER,session_id TEXT,role TEXT,content TEXT,timestamp TEXT,message_uid TEXT);')
+        source.executemany('INSERT INTO sessions VALUES (?,?)',[('s1','local'),('s2','local')])
+        source.executemany('INSERT INTO messages VALUES (?,?,?,?,?,?)',[(1,'s1','user','one',1,'u1'),(2,'s2','user','two',2,'u2')])
+        source.commit(); source.close()
+        prior=self.source('hermes',json.dumps({'role':'user','message_uid':'prior','session_id':'s2','content':'prior'})+'\n')
+        ingest_file(self.db,'hermes',prior,self.redactor,project='p')
+        ticks=iter((0.0,2.0))
+        result=ingest_file(self.db,'hermes',dbpath,self.redactor,project='p',deadline=1.0,clock=lambda:next(ticks,2.0))
+        self.assertEqual(result['pending'],1)
+        key='hermes:'+str(dbpath.resolve())
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM chat_source_sessions WHERE source_key=?',(key,)).fetchone()[0],2)
+        self.assertEqual(triage_intervals(self.db,'session:hermes:s2',[],pending_sources={key}),([],['triage_chat_sync_pending']))
+        other=self.source('hermes',json.dumps({'role':'user','message_uid':'other','session_id':'s3','content':'other'})+'\n')
+        ingest_file(self.db,'hermes',other,self.redactor,project='p')
+        self.assertNotIn('triage_chat_sync_pending',triage_intervals(self.db,'session:hermes:s3',[],pending_sources={key})[1])
+        source=sqlite3.connect(dbpath)
+        source.execute("INSERT INTO sessions VALUES ('s3','local')")
+        source.execute("INSERT INTO messages VALUES (3,'s3','user','new',3,'u3')")
+        source.commit(); source.close()
+        self.assertEqual(triage_intervals(self.db,'session:hermes:s3',[],pending_sources={key}),([],['triage_chat_sync_pending']))
+        ingest_file(self.db,'hermes',dbpath,self.redactor,project='p')
+        self.assertNotIn('triage_chat_sync_pending',triage_intervals(self.db,'session:hermes:s2',[],pending_sources=set())[1])
+
     def test_sync_budget_leaves_remaining_messages_for_next_call(self):
         from cos_memory.chat.ingest import sync
         payload=''.join(json.dumps({'type':'user','uuid':f'u{i}','message':{'content':f'line {i}'}})+'\n' for i in range(3))
@@ -360,6 +416,15 @@ class ChatIngestTests(unittest.TestCase):
         later=sync(self.db,[('claude_code',p)],self.redactor,time_budget_seconds=1.0,clock=lambda:0.0)[0]
         self.assertEqual((later['added'],later['pending']),(2,0))
         self.assertEqual([r[0] for r in self.db.execute('SELECT seq FROM messages ORDER BY seq').fetchall()],[0,1,2])
+
+    def test_deferred_pi_header_records_only_its_session_membership(self):
+        from cos_memory.chat.ingest import sync
+        p=self.source('pi',json.dumps({'type':'session','id':'same-session'})+'\n')
+        ticks=iter((0.0,2.0))
+        result=sync(self.db,[('pi',p)],self.redactor,time_budget_seconds=2.0,clock=lambda:next(ticks,3.0))
+        self.assertIsNone(result[0]['pending'])
+        self.assertEqual(tuple(self.db.execute('SELECT source_key,log_id FROM chat_source_sessions').fetchone()),
+                         ('pi:'+str(p.resolve()),'session:pi:same-session'))
 
     def test_sync_rotates_source_start_across_deadline_limited_calls(self):
         from cos_memory.chat.ingest import sync

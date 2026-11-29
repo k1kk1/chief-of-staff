@@ -115,7 +115,7 @@ class ChatLearnCommandTest(helpers.CompanionCase):
                 with sqlite3.connect(self.home / 'companion.sqlite3') as db:
                     db.execute("UPDATE logs SET agent=? WHERE log_id='session:pi:v2'", (agent,))
                     db.execute("INSERT OR REPLACE INTO chat_sources VALUES ('session:pi:v2','source',?,'fp',0)", (f'/synthetic/{agent}',))
-                for key in (f'{agent}:/synthetic/{agent}', f'{agent}:/synthetic/unvisited'):
+                for key in (f'{agent}:/synthetic/{agent}',):
                     with mock.patch('cos_memory.chat.ingest.sync', return_value=[{'source_key':key,'pending':None}]):
                         code, out, err = self._run_command('learn', '--limit', '5')
                     self.assertEqual(code, 0, err)
@@ -124,6 +124,12 @@ class ChatLearnCommandTest(helpers.CompanionCase):
                     self.assertEqual(self.provider.prompts, [])
                 with sqlite3.connect(self.home / 'companion.sqlite3') as db:
                     db.execute("DELETE FROM chat_sources WHERE log_id='session:pi:v2'")
+
+    def test_unrelated_unregistered_pi_source_does_not_starve_existing_log(self):
+        with mock.patch('cos_memory.chat.ingest.sync', return_value=[{'source_key':'pi:/synthetic/unvisited.jsonl','pending':None}]):
+            code, out, err = self._run_command('learn', '--limit', '5')
+        self.assertEqual(code, 0, err)
+        self.assertIn('published=2', out)
 
     def test_pi_and_hermes_pending_source_keeps_other_decision(self):
         for agent in ('pi', 'hermes'):
