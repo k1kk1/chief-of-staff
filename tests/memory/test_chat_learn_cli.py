@@ -108,11 +108,24 @@ class ChatLearnCommandTest(helpers.CompanionCase):
         self.assertIn('no_learn=0', out)
         self.assertIn('processed=0', out)
         self.assertEqual(self.provider.prompts, [])
-        summary = lambda children: ('Synthetic closed summary.', 20)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as conn:
+            self.assertEqual(conn.execute('SELECT COALESCE(SUM(tokens),0) FROM chat_summary_usage').fetchone()[0], 0)
+        summary_calls = []
+        def summary(children):
+            summary_calls.append(children)
+            return 'Synthetic closed summary.', 20
         with mock.patch('cos_memory.cli._chat_summary_callbacks', return_value=(summary,lambda children:100)):
-            code, out, err = self._run_command('learn', '--limit', '5')
-        self.assertEqual(code, 0, err)
+            previous_calls = 0
+            for _ in range(20):
+                code, out, err = self._run_command('learn', '--limit', '5')
+                self.assertLessEqual(len(summary_calls) - previous_calls, 8)
+                previous_calls = len(summary_calls)
+                self.assertEqual(code, 0, err)
+                if 'published=2' in out:
+                    break
+                self.assertIn('stopped=waiting_fold', out)
         self.assertIn('published=2', out)
+        self.assertEqual(len(summary_calls), len({tuple(call) for call in summary_calls}))
         self.assertEqual(len(self.provider.prompts), 2)
         with sqlite3.connect(self.home / 'companion.sqlite3') as conn:
             self.assertEqual({(start,end) for start,end in conn.execute(

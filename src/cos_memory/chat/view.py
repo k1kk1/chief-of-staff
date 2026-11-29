@@ -7,6 +7,7 @@ from datetime import date
 from typing import Callable
 
 MAX_NODE_BYTES = 512
+MAX_SUMMARY_CALLS_PER_LEARN = 8
 
 
 @dataclass(frozen=True)
@@ -180,10 +181,23 @@ def build_view(conn: sqlite3.Connection, log_id: str, budget: int, *, lower: int
         cached = conn.execute("SELECT text,method FROM chat_nodes WHERE log_id=? AND level=? AND node_index=?", (log_id,level+1,idx//2)).fetchone()
         parent = cached[0] if cached else None
         method = cached[1] if cached else "concat"
+        child_methods = conn.execute("SELECT method FROM chat_nodes WHERE log_id=? AND level=? AND node_index IN (?,?)",
+                                     (log_id, level, idx, idx + 1)).fetchall()
+        children_pending = len(child_methods) != 2 or any(row[0] == "provisional" for row in child_methods)
+        if children_pending:
+            parent = None
         # A provisional row is a retry marker, not a completed immutable summary.
         if cached and cached[1] == "provisional":
             parent = None
         if parent is None:
+            if children_pending:
+                from .store import now
+                parent, method = _placeholder(left or "", right or ""), "provisional"
+                conn.execute("INSERT INTO chat_nodes VALUES (?,?,?,?,?,?) ON CONFLICT(log_id,level,node_index) DO UPDATE SET text=excluded.text,method=excluded.method,created_at=excluded.created_at",
+                             (log_id,level+1,idx//2,parent,method,now()))
+                cover[pos:pos+2] = [(level+1,idx//2)]
+                summary_warnings.add("fold_pending")
+                continue
             joined = f"{left} {right}"
             tokens = 0
             if len(joined.encode()) > MAX_NODE_BYTES and summarize:
@@ -254,6 +268,7 @@ def build_view(conn: sqlite3.Connection, log_id: str, budget: int, *, lower: int
                 parent, method = joined, "concat"
             if parent is None:
                 parent, method = _placeholder(left or "", right or ""), "provisional"
+                summary_warnings.add("fold_pending")
             from .store import now
             conn.execute("INSERT INTO chat_nodes VALUES (?,?,?,?,?,?) ON CONFLICT(log_id,level,node_index) DO UPDATE SET text=excluded.text,method=excluded.method,created_at=excluded.created_at", (log_id,level+1,idx//2,parent,method,now()))
         cover[pos:pos+2] = [(level+1,idx//2)]
