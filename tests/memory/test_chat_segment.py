@@ -95,6 +95,9 @@ class ChatSegmentTests(unittest.TestCase):
             self.db.execute("INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                             (eid,'sess','legacy-source',1,start,end,kind,'2026-01-01T00:00:00Z',__import__('json').dumps(payload),0,'1','test'))
         projects=[SimpleNamespace(id='p',paths=('/tmp/project',))]
+        from cos_memory.chat.segment import ensure_schema as ensure_segment_schema
+        ensure_segment_schema(self.db)
+        self.db.execute("INSERT INTO chat_source_generation_proofs VALUES ('chat-source','legacy-source',1,80,'fp')")
         self.assertEqual(triage_intervals(self.db,'l',projects), ([(0,1),(2,3)],[]))
         from cos_memory.chat.segment import extract_triage_candidates
         candidates, errors = extract_triage_candidates(self.db, 'l', projects)
@@ -161,6 +164,9 @@ class ChatSegmentTests(unittest.TestCase):
         for event_id,kind,start,end,payload in (('cu','user_message',10,20,{'text':'Please remember this synthetic Claude decision.','cwd':'/tmp/project'}),('ca','assistant_message',20,30,{'text':'I will remember this synthetic Claude decision.','cwd':'/tmp/project'})):
             self.db.execute("INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", (event_id,'claude-sess','claude-native',7,start,end,kind,'2026-01-01T00:00:00Z',json.dumps(payload),0,'1','test'))
         projects=[SimpleNamespace(id='p',paths=('/tmp/project',))]
+        from cos_memory.chat.segment import ensure_schema as ensure_segment_schema
+        ensure_segment_schema(self.db)
+        self.db.execute("INSERT INTO chat_source_generation_proofs VALUES ('claude-chat','claude-native',7,30,'fp')")
         candidates, errors = extract_triage_candidates(self.db,'l',projects)
         self.assertEqual(errors, [])
         self.assertEqual(len(candidates),1)

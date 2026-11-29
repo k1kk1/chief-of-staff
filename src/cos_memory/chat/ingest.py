@@ -1,6 +1,6 @@
 """Idempotent session import from the four supported log formats."""
 from __future__ import annotations
-import hashlib, json, sqlite3, time
+import hashlib, json, os, sqlite3, time
 from pathlib import Path
 from . import store
 from ..util import to_utc_iso
@@ -531,6 +531,8 @@ def ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=Non
             line_ranges[line_no]=(offset,offset+len(raw_line)); offset+=len(raw_line)
     byte_ranges_by_start={start:span for span in line_ranges.values() for start in (span[0],)}
     store.ensure_schema(conn); now=store.now()
+    from .segment import ensure_schema as ensure_segment_schema
+    ensure_segment_schema(conn)
     conn.execute('CREATE TABLE IF NOT EXISTS chat_source_resume (source_key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, row_index INTEGER NOT NULL CHECK(row_index>=0))')
     columns={row[1] for row in conn.execute('PRAGMA table_info(chat_source_resume)')}
     if 'prefix_hash' not in columns:
@@ -644,6 +646,26 @@ def ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=Non
         if pending == 0:
             conn.execute('DELETE FROM chat_source_resume WHERE source_key=?',(resume_key,))
         conn.execute('UPDATE chat_sources SET fingerprint=? WHERE source_id=?',(fingerprint,source_id))
+        # A byte offset is meaningful only when the chat snapshot and the native
+        # watermark are proven to describe the same file generation. Old rows are
+        # left intact, but cannot be learned while their identity is uncertain.
+        conn.execute('DELETE FROM chat_source_generation_proofs WHERE source_id=?',(source_id,))
+        tables={r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('log_sources','watermarks')")}
+        if agent in ('codex','claude_code') and not pending and len(tables)==2:
+            native=[r for r in conn.execute('SELECT source_id,path FROM log_sources WHERE agent_kind=?',(agent,))
+                    if Path(r[1]).expanduser().resolve()==file.resolve()]
+            expected={(f'session:{agent}:{row[5]}',str(row[0])) for row in rows}
+            actual={(r[0],str(r[1])) for r in conn.execute('SELECT log_id,source_uid FROM messages WHERE source_id=?',(source_id,))}
+            if len(native)==1 and expected==actual:
+                from ..ingest import judge_generation, latest_watermark
+                wm=latest_watermark(conn,native[0][0])
+                if wm is not None:
+                    with file.open('rb') as current:
+                        st=os.fstat(current.fileno())
+                        same=judge_generation(current.fileno(),st,wm) is None and hashlib.sha256(current.read()).hexdigest()==fingerprint
+                    if same:
+                        conn.execute('INSERT INTO chat_source_generation_proofs VALUES (?,?,?,?,?)',
+                                     (source_id,native[0][0],wm['generation'],wm['committed_offset'],fingerprint))
         conn.execute('RELEASE chat_ingest')
     except BaseException:
         conn.execute('ROLLBACK TO chat_ingest'); conn.execute('RELEASE chat_ingest'); raise

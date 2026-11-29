@@ -333,6 +333,23 @@ class ChatIngestTests(unittest.TestCase):
         got={(agent,path.name) for agent,path in discover_sources(home,cfg)}
         self.assertEqual(got,{('codex','rollout-a.jsonl'),('claude_code','session.jsonl'),('pi','pi-session.jsonl'),('hermes','hermes.sqlite3')})
 
+    def test_generation_proof_requires_complete_matching_chat_and_native_snapshot(self):
+        import hashlib
+        from cos_memory.store.migrate import ensure_schema
+        ensure_schema(self.db)
+        p=self.source('claude_code', ''.join(json.dumps({'type':'user','uuid':f'u{i}','sessionId':'s','message':{'content':f'line {i}'}})+'\n' for i in range(2)))
+        raw=p.read_bytes(); st=p.stat()
+        self.db.execute("INSERT INTO log_sources(source_id,agent_kind,path) VALUES ('native','claude_code',?)", (str(p),))
+        self.db.execute("INSERT INTO watermarks VALUES ('native',1,?,?,?,?,?,'1','now')", (str(st.st_ino),str(st.st_dev),len(raw),hashlib.sha256(raw).hexdigest(),len(raw)))
+        ticks=iter((0.0,2.0))
+        ingest_file(self.db,'claude_code',p,self.redactor,deadline=1.0,clock=lambda:next(ticks,2.0))
+        self.assertIsNone(self.db.execute('SELECT 1 FROM chat_source_generation_proofs').fetchone())
+        ingest_file(self.db,'claude_code',p,self.redactor)
+        self.assertEqual(tuple(self.db.execute('SELECT native_source_id,generation,committed_offset FROM chat_source_generation_proofs').fetchone()), ('native',1,len(raw)))
+        p.write_text(json.dumps({'type':'user','uuid':'replacement','sessionId':'s','message':{'content':'new'}})+'\n')
+        ingest_file(self.db,'claude_code',p,self.redactor)
+        self.assertIsNone(self.db.execute('SELECT 1 FROM chat_source_generation_proofs').fetchone())
+
     def test_sync_budget_leaves_remaining_messages_for_next_call(self):
         from cos_memory.chat.ingest import sync
         payload=''.join(json.dumps({'type':'user','uuid':f'u{i}','message':{'content':f'line {i}'}})+'\n' for i in range(3))
