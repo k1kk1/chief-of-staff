@@ -197,6 +197,11 @@ def build_view(conn: sqlite3.Connection, log_id: str, budget: int, *, lower: int
                             summary_warnings.add("summary_provider_unavailable")
                         else:
                             summary_warnings.add("summary_provider_failed")
+                            usage = getattr(exc, "usage", None)
+                            valid_usage = isinstance(usage, tuple) and len(usage) == 2 and all(
+                                isinstance(value, int) and not isinstance(value, bool) and value >= 0 for value in usage)
+                            if not valid_usage:
+                                summary_warnings.add("failed_summary_usage_unknown_reserved")
                         result, tokens = None, -1
                     if result is not None:
                         clean_result = _clean(result)

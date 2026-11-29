@@ -304,6 +304,7 @@ class CandidateViewTests(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?",
                                         (date.today().isoformat(),)).fetchone()[0], 0)
         self.assertIn("summary_provider_unavailable", result["warnings"])
+        self.assertNotIn("failed_summary_usage_unknown_reserved", result["warnings"])
 
     def test_shared_daily_budget_exhaustion_prevents_provider_call(self):
         from cos_memory.chat.view import ensure_schema as ensure_view_schema
@@ -373,6 +374,7 @@ class CandidateViewTests(unittest.TestCase):
         first=build_candidate_view(self.db,self.candidate(),**kwargs)
         second=build_candidate_view(self.db,self.candidate(),**kwargs)
         self.assertIn('summary_provider_failed',first['warnings'])
+        self.assertIn('failed_summary_usage_unknown_reserved', first['warnings'])
         self.assertEqual(len(calls),1)
         self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?",(date.today().isoformat(),)).fetchone()[0],100)
 
