@@ -387,6 +387,26 @@ def _rebase_chat_learning(conn,log_id,seq_to_identity,identity_to_seq):
             conn.execute('UPDATE chat_learn_jobs SET start_seq=?,end_seq=? WHERE job_id=?',(*mapped,job_id))
 
 
+def _invalidate_changed_intervals(conn,log_id,identities):
+    if not identities: return
+    from .segment import ensure_schema as ensure_segment_schema
+    ensure_segment_schema(conn)
+    current={(row[1],row[2]):int(row[0]) for row in conn.execute('SELECT seq,source_id,source_uid FROM messages WHERE log_id=?',(log_id,))}
+    changed={current[item] for item in identities if item in current}
+    for row in conn.execute('SELECT knowledge_id,version,start_seq,end_seq FROM chat_knowledge_origins WHERE log_id=?',(log_id,)).fetchall():
+        if not any(row[2] <= seq <= row[3] for seq in changed): continue
+        message_ids=[list(item) for seq,item in sorted((int(r[0]),(r[1],r[2])) for r in conn.execute('SELECT seq,source_id,source_uid FROM messages WHERE log_id=?',(log_id,)).fetchall()) if row[2] <= seq <= row[3]]
+        payload=json.dumps(message_ids,ensure_ascii=False,separators=(',',':'))
+        digest=hashlib.sha256(payload.encode()).hexdigest()
+        conn.execute('INSERT OR IGNORE INTO chat_origin_history(knowledge_id,version,log_id,start_seq,end_seq,reason,message_ids_json,message_ids_hash,recorded_at) VALUES(?,?,?,?,?,?,?,?,?)',(row[0],row[1],log_id,row[2],row[3],'source_content_changed',payload,digest,store.now()))
+        conn.execute('DELETE FROM chat_knowledge_origins WHERE knowledge_id=? AND version=? AND log_id=? AND start_seq=? AND end_seq=?',(row[0],row[1],log_id,row[2],row[3]))
+    for row in conn.execute('SELECT job_id,start_seq,end_seq,state,result FROM chat_learn_jobs WHERE log_id=?',(log_id,)).fetchall():
+        if not any(row[1] <= seq <= row[2] for seq in changed): continue
+        marker=json.dumps({'reason':'source_content_changed','original_interval':[row[1],row[2]],'previous_result':row[4]},ensure_ascii=False,separators=(',',':'))
+        sentinel=-int(row[0])-1
+        conn.execute("UPDATE chat_learn_jobs SET start_seq=?,end_seq=?,state='invalidated',result=? WHERE job_id=?",(sentinel,sentinel,marker,row[0]))
+
+
 def _resequence(conn,log_id):
     """Use chronological order, then stable source identity to preserve interval references."""
     old_rows=conn.execute('SELECT seq,source_id,source_uid FROM messages WHERE log_id=? ORDER BY seq',(log_id,)).fetchall()
@@ -526,7 +546,7 @@ def ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=Non
             if existing and (existing['body_id']!=body_id or existing['byte_len']!=len(safe.encode()) or existing['kind']!=kind or existing['occurred_at']!=stamp):
                 seq=int(existing['seq'])
                 conn.execute('UPDATE messages SET body_id=?,byte_len=?,kind=?,occurred_at=?,source_position=? WHERE source_id=? AND source_uid=?',(body_id,len(safe.encode()),kind,stamp,str(pos),source_id,uid))
-                modified_sequences.setdefault(log_id,set()).add(seq)
+                modified_sequences.setdefault(log_id,set()).add((source_id,uid))
                 cur=type('Updated',(),{'rowcount':0})()
             else:
                 cur=conn.execute('INSERT OR IGNORE INTO messages(log_id,seq,kind,occurred_at,source_id,source_position,source_uid,body_id,byte_len) VALUES (?,(SELECT COALESCE(MAX(seq)+1,0) FROM messages WHERE log_id=?),?,?,?,?,?,?,?)',(log_id,log_id,kind,stamp,source_id,str(pos),uid,body_id,len(safe.encode())))
@@ -568,7 +588,10 @@ def ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=Non
             before={row[0]:(row[1],row[2],row[3]) for row in conn.execute('SELECT seq,source_id,source_uid,body_id FROM messages WHERE log_id=?',(log_id,))}
             _resequence(conn,log_id)
             after={row[0]:(row[1],row[2],row[3]) for row in conn.execute('SELECT seq,source_id,source_uid,body_id FROM messages WHERE log_id=?',(log_id,))}
-            changed={seq for seq in before.keys() | after.keys() if before.get(seq)!=after.get(seq)} | modified_sequences.get(log_id,set())
+            changed={seq for seq in before.keys() | after.keys() if before.get(seq)!=after.get(seq)}
+            modified_ids=modified_sequences.get(log_id,set())
+            changed.update(int(row[0]) for row in conn.execute('SELECT seq,source_id,source_uid FROM messages WHERE log_id=?',(log_id,)).fetchall() if (row[1],row[2]) in modified_ids)
+            _invalidate_changed_intervals(conn,log_id,modified_ids)
             # Invalidate only cached nodes whose covered interval contains a moved
             # or newly-added message; unaffected immutable summary branches survive.
             from .view import ensure_schema as ensure_view_schema, _leaf, _persist

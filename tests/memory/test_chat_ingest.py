@@ -396,6 +396,57 @@ class ChatIngestTests(unittest.TestCase):
         sync(self.db,[('claude_code',path)],self.redactor,time_budget_seconds=None)
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM messages WHERE log_id='session:claude_code:growing'").fetchone()[0],6)
 
+    def test_truncate_invalidates_resume_and_reimports_remaining_prefix(self):
+        from cos_memory.chat.ingest import ingest_file
+        path=Path(self.tmp.name)/'truncate.jsonl'
+        original=''.join(json.dumps({'type':'user','uuid':f't{i}','sessionId':'truncate','message':{'content':f'v{i}'}})+'\n' for i in range(3))
+        path.write_text(original)
+        ticks=iter((0.0,2.0))
+        ingest_file(self.db,'claude_code',path,self.redactor,deadline=1.0,clock=lambda:next(ticks,2.0))
+        path.write_text(json.dumps({'type':'user','uuid':'t0','sessionId':'truncate','message':{'content':'changed'}})+'\n')
+        ingest_file(self.db,'claude_code',path,self.redactor)
+        body=self.db.execute("SELECT b.body FROM messages m JOIN message_bodies b USING(body_id) WHERE m.source_uid='t0'").fetchone()[0]
+        self.assertEqual(body,'changed')
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM messages WHERE log_id='session:claude_code:truncate'").fetchone()[0],1)
+
+    def test_late_tool_results_update_pi_and_codex_rows(self):
+        fixtures={
+            'pi': ([{'type':'session','id':'pi-late'}, {'type':'message','id':'call','parentId':None,'timestamp':'2026-01-01','message':{'role':'assistant','content':[{'type':'toolCall','id':'p-call','name':'read','arguments':{'path':'x'}}]}}, {'type':'message','id':'next','parentId':'call','timestamp':'2026-01-02','message':{'role':'user','content':'next'}}],
+                   {'type':'message','id':'result','parentId':'next','timestamp':'2026-01-01T00:00:01Z','message':{'role':'user','content':[{'type':'toolResult','toolCallId':'p-call','content':'pi-result'}]}}),
+            'codex': ([{'type':'response_item','payload':{'type':'function_call','call_id':'c-call','name':'read','arguments':'{"path":"x"}','turn_id':'turn-1'}}, {'type':'response_item','payload':{'type':'message','id':'next','role':'user','content':'next'}}],
+                      {'type':'response_item','payload':{'type':'function_call_output','call_id':'c-call','output':'codex-result'}})
+        }
+        from cos_memory.chat.ingest import ingest_file
+        for agent,(initial,late) in fixtures.items():
+            path=Path(self.tmp.name)/f'late-{agent}.jsonl'
+            path.write_text(''.join(json.dumps(row)+'\n' for row in initial))
+            ticks=iter((0.0,2.0))
+            ingest_file(self.db,agent,path,self.redactor,deadline=1.0,clock=lambda:next(ticks,2.0))
+            with path.open('a',encoding='utf-8') as stream: stream.write(json.dumps(late)+'\n')
+            ingest_file(self.db,agent,path,self.redactor)
+            call_id='tool:p-call' if agent=='pi' else 'tool:c-call'
+            body=self.db.execute('SELECT b.body FROM messages m JOIN message_bodies b USING(body_id) WHERE m.source_id=? AND m.source_uid=?',(f'{agent}:'+__import__('hashlib').sha256(str(path.resolve()).encode()).hexdigest()[:24],call_id)).fetchone()
+            self.assertIsNotNone(body,agent)
+            self.assertIn(f'{agent}-result',body[0],agent)
+
+    def test_changed_body_invalidates_old_job_and_archives_published_origin(self):
+        path=self.source('claude_code',json.dumps({'type':'user','uuid':'stable','sessionId':'history','message':{'content':'before'}})+'\n')
+        report=ingest_file(self.db,'claude_code',path,self.redactor)
+        log=report['log_id']
+        from cos_memory.chat.segment import ensure_schema
+        ensure_schema(self.db)
+        self.db.execute("INSERT INTO chat_learn_jobs(log_id,start_seq,end_seq,state,result,created_at) VALUES(?,0,0,'completed','cached result','now')",(log,))
+        self.db.execute("INSERT INTO chat_knowledge_origins VALUES('published-id',1,?,0,0)",(log,))
+        path.write_text(json.dumps({'type':'user','uuid':'stable','sessionId':'history','message':{'content':'after'}})+'\n')
+        ingest_file(self.db,'claude_code',path,self.redactor)
+        job=self.db.execute('SELECT start_seq,end_seq,state,result FROM chat_learn_jobs WHERE log_id=?',(log,)).fetchone()
+        self.assertEqual(job['state'],'invalidated')
+        self.assertIn('cached result',job['result'])
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM chat_knowledge_origins WHERE knowledge_id='published-id'").fetchone()[0],0)
+        history=self.db.execute("SELECT reason,message_ids_json FROM chat_origin_history WHERE knowledge_id='published-id'").fetchone()
+        self.assertEqual(history['reason'],'source_content_changed')
+        self.assertIn('stable',history['message_ids_json'])
+
     def test_deadline_append_resume_for_pi_claude_and_codex(self):
         from cos_memory.chat.ingest import sync
         for agent in ('pi','claude_code','codex'):
