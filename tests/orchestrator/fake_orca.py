@@ -83,6 +83,14 @@ def install(bin_dir: Path) -> Path:
     return orca
 
 
+def finish_setup(cos_home: Path, memory_home: Path) -> None:
+    """What `cos setup` leaves behind besides config.toml, so `cos start` is allowed to run (COS-013)."""
+    from cos_orchestrator import projects
+    projects.place_rules(cos_home)
+    memory_home.mkdir(parents=True, exist_ok=True)
+    (memory_home / "config.toml").touch()
+
+
 def calls(orca: Path) -> list[dict]:
     log = orca.parent / "calls.jsonl"
     if not log.exists():

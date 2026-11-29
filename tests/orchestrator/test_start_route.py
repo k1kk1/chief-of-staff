@@ -41,6 +41,7 @@ class StartRouteTest(unittest.TestCase):
         self.git("init", "-q")
         self.git("commit", "-q", "--allow-empty", "-m", "init")
         (self.cos / "projects" / "alpha.md").write_text(f"# Alpha\n- ルート: {self.repo}\n", encoding="utf-8")
+        fake_orca.finish_setup(self.cos, self.tmp / "memory")
 
     def git(self, *args):
         subprocess.run(["git", "-C", str(self.repo), *args], check=True, env=self.env, capture_output=True)

@@ -141,6 +141,43 @@ def memory_row(function: str, picked, memory_config: str | None) -> Row:
     return Row(function, picked.provider, picked.model, picked.effort, source)
 
 
+def setup_gaps(home: Path, env: Mapping[str, str], *,
+               memory_projects: Callable[[Mapping[str, str]], list | None] = projects.memory_projects
+               ) -> list[tuple[str, str]]:
+    """What `cos setup` has not done yet, as (what, how to fix); empty means `cos start` may run.
+
+    The same items open `cos status`'s 足りないもの: the config and an orchestrator agent, the shared rules and
+    COS Memory's config. Only an unreadable config is fixed by hand; `cos setup` fixes the rest.
+    """
+    path = home / "config.toml"
+    gaps = []
+    try:
+        cfg = config.load(path)
+    except ValueError as exc:
+        gaps.append((f"~/.cos/config.toml を読めない（{exc}）", "ファイルを直す"))
+    else:
+        if cfg["source"] is None:
+            gaps.append((f"{path} が無い", "cos setup"))
+        elif orchestrator_row(cfg, "orchestrator").unset:
+            gaps.append((f"{LABELS['orchestrator']}のエージェントが未設定（[default] agent が無い）", "cos setup"))
+    rules = projects.missing_rules(home)
+    if rules:
+        gaps.append((f"共通ルール {'・'.join(str(home / name) for name in rules)} が無い", "cos setup"))
+    if memory_projects(env) is None:
+        gaps.append(("COS Memory の設定を読めない", "cos setup"))
+    return gaps
+
+
+def setup_guidance(gaps: list[tuple[str, str]], prog: str) -> str:
+    """Why nothing was started and what to run; printed when setup is not done and cannot be asked for."""
+    lines = [f"{prog}: 初回の設定が済んでいないため 何も書かず 何も起動していない"]
+    lines += [f"  - {what} → {fix}" for what, fix in gaps]
+    if all(fix == "cos setup" for _, fix in gaps):
+        lines.append("  端末で `cos` か `cos start`（設定のあと続けて起動）か `cos setup` を実行する。"
+                     "質問なしで既定を使うなら `cos setup --yes`")
+    return "\n".join(lines)
+
+
 def collect(home: Path, env: Mapping[str, str], probes: Probes | None = None) -> dict:
     probes = probes or Probes()
     path = home / "config.toml"
@@ -163,11 +200,7 @@ def collect(home: Path, env: Mapping[str, str], probes: Probes | None = None) ->
                        current[0] == "project" and current[1].slug == project.slug))
     schedule = (probes.schedule or _schedule_lines)(env)
 
-    missing = []  # (what, how to fix)
-    if cfg_error:
-        missing.append((f"~/.cos/config.toml を読めない（{cfg_error}）", "ファイルを直す"))
-    elif cfg["source"] is None:
-        missing.append((f"{path} が無い", "cos setup"))
+    missing = setup_gaps(home, env, memory_projects=probes.memory_projects)  # (what, how to fix)
     installed = probes.installed()
     for row in rows[:2]:
         if row.agent is None:
@@ -192,13 +225,8 @@ def collect(home: Path, env: Mapping[str, str], probes: Probes | None = None) ->
             missing.append((f"{'・'.join(served)}が fm/* のモデルを使う設定だが fm serve が起動していない（{url.geturl()}）",
                             "fm serve を起動"))
     # Optional items (~/.cos/local, the morning schedule) are not missing: cos works without them.
-    rules = projects.missing_rules(home)
-    if rules:
-        missing.append((f"共通ルール {'・'.join(str(home / name) for name in rules)} が無い", "cos setup"))
     allowed = probes.memory_projects(env)
-    if allowed is None:
-        missing.append(("COS Memory の設定を読めない", "cos setup"))
-    else:
+    if allowed is not None:
         if not allowed:
             missing.append(("COS Memory の [[projects]] が無い（取り込みと学習が動かない）",
                             "対象のフォルダで cos setup --register"))

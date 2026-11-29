@@ -52,6 +52,7 @@ class ProjectStartTest(unittest.TestCase):
         (self.cos / "config.toml").write_text('[default]\nagent = "pi"\n', encoding="utf-8")
         self.memory = self.tmp / "memory"
         self.orca = fake_orca.install(self.tmp / "bin")
+        fake_orca.finish_setup(self.cos, self.memory)
         self.env = {**os.environ, "PYTHONPATH": str(ROOT / "src"), "PATH": f"{self.tmp / 'bin'}:{os.environ['PATH']}",
                     "COS_HOME": str(self.cos), "COS_MEMORY_HOME": str(self.memory),
                     "CHIEF_OF_STAFF_WORKSPACE_ROOT": str(self.tmp / "ws"),
