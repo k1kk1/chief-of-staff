@@ -82,12 +82,9 @@ def build_view(conn: sqlite3.Connection, log_id: str, budget: int, *, lower: int
                 last = (i + 2) * (1 << l) - 1
                 candidates.append(((total - last) / (1 << l), p, l, i))
         if not candidates:
-            # Odd edge nodes cannot pair at this level; promote them as a provisional node.
-            l, i = cover[0]
-            if l >= 30: break
-            cover[0] = (l+1, i//2)
-            _persist(conn, log_id, l+1, i//2, text(l, i) or "[未要約]", "provisional")
-            continue
+            # Never fabricate a parent range: a lone odd edge (or a single-message
+            # log) remains the same real node. Rendering below can abbreviate it.
+            break
         _, pos, level, idx = max(candidates, key=lambda x:(x[0], -x[3]))
         left, right = text(level,idx), text(level,idx+1)
         parent = text(level+1,idx//2)
@@ -114,7 +111,15 @@ def build_view(conn: sqlite3.Connection, log_id: str, budget: int, *, lower: int
             break
     from .store import now
     import json
-    rendered = "\n".join(f"{i*(1<<l)}+{1<<l}|{text(l,i) or '[未要約]'}" for l,i in cover)
+    display = [text(l,i) or '[未要約]' for l,i in cover]
+    def render_lines():
+        return "\n".join(f"{i*(1<<l)}+{1<<l}|{value}" for (l,i),value in zip(cover,display))
+    rendered = render_lines()
+    # A tiny budget may be smaller than an unabridged single leaf. Preserve its
+    # true interval and reduce only the displayed text; never invent coverage.
+    if len(rendered.encode()) > budget:
+        display = ['未要約' if value != '未要約' else value for value in display]
+        rendered = render_lines()
     byte_count = len(rendered.encode())
     header = f'<memory log="{log_id}" T={total} bytes={byte_count}>\n'
     output = header + rendered + "\n</memory>"

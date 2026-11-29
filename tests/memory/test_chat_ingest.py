@@ -189,6 +189,10 @@ class ChatIngestTests(unittest.TestCase):
         ingest_file(self.db,'claude_code',early,self.redactor)
         self.assertEqual([get_body(self.db,log,i) for i in (0,1)],['earlier','later'])
         self.assertEqual(from_leaf(self.db,log,1)[0]['candidate'],'unresolved')
+        leaves=self.db.execute('SELECT node_index,text FROM chat_nodes WHERE log_id=? AND level=0 ORDER BY node_index',(log,)).fetchall()
+        self.assertEqual([(row[0],row[1]) for row in leaves],[(0,'earlier'),(1,'later')])
+        self.assertEqual(self.db.execute('SELECT nodes FROM chat_views WHERE log_id=?',(log,)).fetchone(),None)
+
 
     def test_auto_discovery_uses_only_configured_sources_and_documented_roots(self):
         from cos_memory.chat.ingest import discover_sources

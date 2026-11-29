@@ -36,6 +36,13 @@ class ChatViewTests(unittest.TestCase):
             covered.extend(range(index * 2**level, (index+1) * 2**level))
         self.assertEqual(covered, list(range(1000)))
 
+    def test_single_long_message_small_budget_keeps_real_range(self):
+        self.add('x' * 500)
+        view = build_view(self.db, 'session:pi:test', 13)
+        self.assertEqual(view['nodes'], [(0, 0)])
+        self.assertIn('0+1|未要約', view['text'])
+        self.assertLessEqual(view['bytes'], 13)
+
     def test_under_budget_does_not_call_summarizer(self):
         self.add('short one')
         self.add('short two')
