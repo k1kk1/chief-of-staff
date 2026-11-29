@@ -41,6 +41,14 @@ class AppleFmRejected(AppleFmError):
     """出力が1行文字列の条件を満たさない（空・複数行・JSON 形）。"""
 
 
+class AppleFmUnavailable(AppleFmError):
+    """Apple FM executable could not be started."""
+
+
+class AppleFmExit(AppleFmError):
+    """Apple FM subprocess returned a failure code."""
+
+
 def _plain_bracketed_prefix(text: str) -> bool:
     """明示的な [label]/ {label} と後続要約からなる通常文か判定する。"""
     if text[:1] not in ("{", "["):
@@ -104,10 +112,10 @@ def summarize_line(
             )
         except subprocess.TimeoutExpired:
             raise AppleFmTimeout(f"fm respond が {timeout:g} 秒を超えた") from None
-        except OSError as exc:
-            raise AppleFmError(f"fm を起動できない: {exc}") from exc
+        except OSError:
+            raise AppleFmUnavailable("fm_unavailable") from None
     if proc.returncode != 0:
-        raise AppleFmError(f"fm respond が終了コード {proc.returncode}")
+        raise AppleFmExit("fm_exit")
     return parse_line(proc.stdout)
 
 
@@ -145,6 +153,7 @@ class FallbackSummaryProvider:
         self.primary, self.fallback = primary, fallback
         self.fallback_gate = None
         self.last_exempt = True
+        self.last_fm_failure_kind = "none"
         self._adopt(primary)
 
     def _adopt(self, provider) -> None:
@@ -156,9 +165,14 @@ class FallbackSummaryProvider:
         self.last_exempt = True
         self._adopt(self.primary)
         try:
-            return self.primary.complete(prompt)
-        except AppleFmError:
-            pass
+            result = self.primary.complete(prompt)
+            self.last_fm_failure_kind = "none"
+            return result
+        except AppleFmError as exc:
+            self.last_fm_failure_kind = (
+                "timeout" if isinstance(exc, AppleFmTimeout) else
+                "rejected" if isinstance(exc, AppleFmRejected) else
+                "unavailable" if isinstance(exc, AppleFmUnavailable) else "exit")
         if self.fallback_gate is not None and not self.fallback_gate():
             raise FallbackBudgetExhausted("fallback_budget_exhausted")
         self.last_exempt = False

@@ -126,6 +126,55 @@ class ChatViewTests(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?", (day,)).fetchone()[0], 15 * len(calls))
         self.assertIsNone(self.db.execute("SELECT tokens FROM chat_summary_estimated_usage WHERE usage_date=?", (day,)).fetchone())
 
+    def test_failed_fallback_with_known_usage_settles_reservation(self):
+        from datetime import date
+        for i in range(4):
+            self.add("x" * 500 + str(i))
+        class Failed(Exception):
+            usage = (4, 3)
+        def summarize(children):
+            raise Failed("secret must not be persisted")
+        summarize.budget_exempt = True
+        view = build_view(self.db, "session:pi:test", 1000, summarize=summarize,
+                          reserve_tokens=lambda children: 10, daily_token_limit=100)
+        self.assertIn("fold_pending", view["summary_warnings"])
+        self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?",
+                                         (date.today().isoformat(),)).fetchone()[0], 14)
+
+    def test_summary_attempt_audit_is_secret_free_and_survives_reopen(self):
+        import os, tempfile
+        fd, path = tempfile.mkstemp()
+        os.close(fd)
+        self.addCleanup(lambda: os.path.exists(path) and os.unlink(path))
+        self.db.close()
+        self.db = sqlite3.connect(path)
+        store.ensure_schema(self.db)
+        ensure_schema(self.db)
+        now = store.now()
+        self.db.execute("INSERT INTO logs(log_id,agent,created_at,updated_at,total) VALUES ('session:pi:test','pi',?,?,0)", (now, now))
+        for i in range(4):
+            self.add("x" * 500 + str(i))
+        class Failure(Exception):
+            usage = (5, 2)
+        def fail(children):
+            raise Failure("secret prompt and response")
+        fail.last_fm_failure_kind = "timeout"
+        build_view(self.db, "session:pi:test", 1000, summarize=fail,
+                   reserve_tokens=lambda children: 10, daily_token_limit=100)
+        self.db.close()
+        self.db = sqlite3.connect(path)
+        row = self.db.execute("SELECT scope,scope_id,interval_start,interval_end,outcome,failure_kind,usage_state,input_tokens,output_tokens FROM chat_summary_attempts LIMIT 1").fetchone()
+        self.assertEqual(row, ("session", "session:pi:test", 0, 3, "failure", "timeout", "known", 5, 2))
+        schema = " ".join(r[1] for r in self.db.execute("PRAGMA table_info(chat_summary_attempts)"))
+        self.assertNotIn("prompt", schema.lower())
+        self.assertNotIn("response", schema.lower())
+
+    def test_old_v2_schema_migrates_audit_table_idempotently(self):
+        self.db.execute("DROP TABLE chat_summary_attempts")
+        ensure_schema(self.db)
+        ensure_schema(self.db)
+        self.assertIsNotNone(self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='chat_summary_attempts'").fetchone())
+
     def test_local_provider_crash_keeps_reservation_and_daily_limit_blocks_retry(self):
         from datetime import date
         for i in range(4):

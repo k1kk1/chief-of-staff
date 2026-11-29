@@ -219,6 +219,22 @@ class CandidateViewTests(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM chat_candidate_nodes WHERE method='summary_usage_unknown_reserved'").fetchone()[0], 1)
         self.assertIsNone(self.db.execute("SELECT tokens FROM chat_summary_estimated_usage WHERE usage_date=?", (day,)).fetchone())
 
+    def test_failed_fallback_with_known_usage_settles_reservation(self):
+        from datetime import date
+        candidate = self._four_message_candidate()
+        class Failed(Exception):
+            usage = (4, 3)
+        def summarize(children):
+            raise Failed("secret must not be persisted")
+        summarize.budget_exempt = True
+        result = build_candidate_view(self.db, candidate, budget=300, summarize=summarize,
+                                      reserve_tokens=lambda children: 10, daily_token_limit=100)
+        self.assertIn("fold_pending", result["warnings"])
+        self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?",
+                                         (date.today().isoformat(),)).fetchone()[0], 14)
+        audit = self.db.execute("SELECT scope,scope_id,outcome,usage_state,input_tokens,output_tokens FROM chat_summary_attempts LIMIT 1").fetchone()
+        self.assertEqual(tuple(audit), ("candidate", candidate["candidate_id"], "failure", "known", 4, 3))
+
     def test_local_fm_crash_keeps_before_call_reservation(self):
         from datetime import date
         class SimulatedCrash(BaseException):

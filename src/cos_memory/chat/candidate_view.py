@@ -24,6 +24,8 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     columns = {row[1] for row in conn.execute("PRAGMA table_info(chat_candidate_views)")}
     if "source_content_hash" not in columns:
         conn.execute("ALTER TABLE chat_candidate_views ADD COLUMN source_content_hash TEXT NOT NULL DEFAULT ''")
+    from .view import ensure_schema as ensure_summary_schema
+    ensure_summary_schema(conn)
 
 
 def _clean(text: str) -> str:
@@ -140,8 +142,25 @@ def _fold_body(conn: sqlite3.Connection, candidate_id: str, cache_hash: str, mes
                     provider_known = budget_exempt = False
                     try:
                         summary, tokens, provider_known, budget_exempt = _summary_fields(summarize(children))
+                        from .view import record_summary_attempt
+                        raw_usage = getattr(summarize, "last_usage", None)
+                        record_summary_attempt(conn, scope="candidate", scope_id=candidate_id,
+                                               interval=(message_index, message_index), outcome="success",
+                                               failure_kind=getattr(summarize, "last_fm_failure_kind", "none"),
+                                               usage=raw_usage if isinstance(raw_usage, tuple) else ((tokens, 0) if isinstance(tokens, int) and tokens >= 0 else None),
+                                               reserved=remaining)
                     except Exception as exc:
-                        from .view import SummaryNotInvoked
+                        from .view import SummaryNotInvoked, record_summary_attempt
+                        exc_usage = getattr(exc, "usage", None)
+                        name = type(exc).__name__.lower()
+                        failure_kind = getattr(summarize, "last_fm_failure_kind", None) or (
+                            "timeout" if "timeout" in name else "unavailable" if "unavailable" in name else
+                            "exit" if "exit" in name else "rejected" if "rejected" in name else
+                            "provider_error" if not isinstance(exc, SummaryNotInvoked) else "unavailable")
+                        record_summary_attempt(conn, scope="candidate", scope_id=candidate_id,
+                                               interval=(message_index, message_index),
+                                               outcome="not_invoked" if isinstance(exc, SummaryNotInvoked) else "failure",
+                                               failure_kind=failure_kind, usage=exc_usage, reserved=remaining)
                         summary, tokens = None, -1
                         if isinstance(exc, SummaryNotInvoked):
                             release_reservation = True
@@ -153,7 +172,13 @@ def _fold_body(conn: sqlite3.Connection, candidate_id: str, cache_hash: str, mes
                             usage = getattr(exc, "usage", None)
                             valid_usage = isinstance(usage, tuple) and len(usage) == 2 and all(
                                 isinstance(value, int) and not isinstance(value, bool) and value >= 0 for value in usage)
-                            if not valid_usage:
+                            if valid_usage:
+                                actual_failed = sum(usage)
+                                conn.execute("UPDATE chat_summary_usage SET tokens=tokens+? WHERE usage_date=?",
+                                             (actual_failed - remaining, today))
+                                if actual_failed > remaining:
+                                    warnings.add("actual_summary_usage_exceeded_budget")
+                            else:
                                 warnings.add("failed_summary_usage_unknown_reserved")
                     clean_summary = _bounded_summary_text(summary) if summary else ""
                     output_bounded = bool(clean_summary)
@@ -177,6 +202,7 @@ def _fold_body(conn: sqlite3.Connection, candidate_id: str, cache_hash: str, mes
                     if output_bounded and ((budget_exempt and provider_known) or actual <= remaining):
                         method = ("summary_fm_estimated" if estimated else "summary_fm") if (budget_exempt and provider_known) else ("summary_usage_unknown_reserved" if not usage_known else "summary")
                         result = clean_summary
+                    conn.commit()
                 else:
                     warnings.add("daily_summary_budget_insufficient_for_reservation" if reserve_valid else "summary_usage_bound_unavailable")
             if result is None:
@@ -317,8 +343,25 @@ def build_candidate_view(conn: sqlite3.Connection, candidate: dict, *, budget: i
                     provider_known = budget_exempt = False
                     try:
                         summary, tokens, provider_known, budget_exempt = _summary_fields(summarize(children))
+                        from .view import record_summary_attempt
+                        raw_usage = getattr(summarize, "last_usage", None)
+                        record_summary_attempt(conn, scope="candidate", scope_id=candidate_id,
+                                               interval=(0, total - 1), outcome="success",
+                                               failure_kind=getattr(summarize, "last_fm_failure_kind", "none"),
+                                               usage=raw_usage if isinstance(raw_usage, tuple) else ((tokens, 0) if isinstance(tokens, int) and tokens >= 0 else None),
+                                               reserved=remaining)
                     except Exception as exc:
-                        from .view import SummaryNotInvoked
+                        from .view import SummaryNotInvoked, record_summary_attempt
+                        exc_usage = getattr(exc, "usage", None)
+                        name = type(exc).__name__.lower()
+                        failure_kind = getattr(summarize, "last_fm_failure_kind", None) or (
+                            "timeout" if "timeout" in name else "unavailable" if "unavailable" in name else
+                            "exit" if "exit" in name else "rejected" if "rejected" in name else
+                            "provider_error" if not isinstance(exc, SummaryNotInvoked) else "unavailable")
+                        record_summary_attempt(conn, scope="candidate", scope_id=candidate_id,
+                                               interval=(0, total - 1),
+                                               outcome="not_invoked" if isinstance(exc, SummaryNotInvoked) else "failure",
+                                               failure_kind=failure_kind, usage=exc_usage, reserved=remaining)
                         if isinstance(exc, SummaryNotInvoked):
                             release_reservation = True
                             conn.execute("UPDATE chat_summary_usage SET tokens=tokens-? WHERE usage_date=?", (remaining, today))
@@ -328,7 +371,13 @@ def build_candidate_view(conn: sqlite3.Connection, candidate: dict, *, budget: i
                             usage = getattr(exc, "usage", None)
                             valid_usage = isinstance(usage, tuple) and len(usage) == 2 and all(
                                 isinstance(value, int) and not isinstance(value, bool) and value >= 0 for value in usage)
-                            if not valid_usage:
+                            if valid_usage:
+                                actual_failed = sum(usage)
+                                conn.execute("UPDATE chat_summary_usage SET tokens=tokens+? WHERE usage_date=?",
+                                             (actual_failed - remaining, today))
+                                if actual_failed > remaining:
+                                    warnings.add("actual_summary_usage_exceeded_budget")
+                            else:
                                 warnings.add("failed_summary_usage_unknown_reserved")
                         summary, tokens = None, -1
                     clean_summary = _bounded_summary_text(summary) if summary else ""
@@ -353,6 +402,7 @@ def build_candidate_view(conn: sqlite3.Connection, candidate: dict, *, budget: i
                     if output_bounded and ((budget_exempt and provider_known) or actual <= remaining):
                         result = clean_summary
                         method = ("summary_fm_estimated" if estimated else "summary_fm") if (budget_exempt and provider_known) else ("summary_usage_unknown_reserved" if not usage_known else "summary")
+                    conn.commit()
                 else:
                     warnings.add("daily_summary_budget_insufficient_for_reservation" if reserve_valid else "summary_usage_bound_unavailable")
             if result is None:
