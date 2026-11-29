@@ -117,16 +117,76 @@ class CandidateViewTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_candidate_view(self.db,self.candidate(),budget=4001)
 
-    def _four_message_candidate(self):
+    def _candidate_for_ids(self, ids):
         import hashlib, json
-        body_id = put_body(self.db, "D" * 600)
-        self.db.execute("INSERT INTO messages VALUES ('l',4,'user',NULL,'a','4','m4',?,1)", (body_id,))
-        ids = ["m0", "m1", "m3", "m4"]
         encoded = json.dumps(ids, separators=(",", ":"))
         digest = hashlib.sha256(encoded.encode()).hexdigest()
         self.db.execute("UPDATE chat_triage_candidates SET message_ids_json=?,message_ids_hash=? WHERE candidate_id='cand'", (encoded, digest))
         self.db.commit()
         return {**self.candidate(), "message_ids": ids}
+
+    def _four_message_candidate(self):
+        body_id = put_body(self.db, "D" * 600)
+        self.db.execute("INSERT INTO messages VALUES ('l',4,'user',NULL,'a','4','m4',?,1)", (body_id,))
+        self.db.commit()
+        return self._candidate_for_ids(["m0", "m1", "m3", "m4"])
+
+    def test_single_large_message_chunks_utf8_safely_and_folds_without_truncation(self):
+        from cos_memory.chat.candidate_view import MAX_NODE_BYTES
+        original = ("道具入力🙂" * 500) + ("道具結果λ" * 500)
+        body_id = put_body(self.db, original)
+        self.db.execute("UPDATE messages SET body_id=? WHERE source_uid='m0'", (body_id,))
+        candidate = self._candidate_for_ids(["m0"])
+        seen_leaf_chunks = []
+        calls = []
+        def summarize(children):
+            calls.append(children)
+            if all(not child.startswith("要約") for child in children):
+                self.assertTrue(all(len(child.encode("utf-8")) <= MAX_NODE_BYTES for child in children))
+                seen_leaf_chunks.extend(children)
+            return ("要約" + str(len(seen_leaf_chunks)), 2)
+        view = build_candidate_view(self.db, candidate, summarize=summarize,
+                                   reserve_tokens=lambda children: 1)
+        self.assertLessEqual(view["chars"], 4000)
+        self.assertNotIn("fold_pending", view["warnings"])
+        self.assertEqual("".join(seen_leaf_chunks), " ".join(original.split()))
+        self.assertIn("0+1|", view["text"])
+        self.assertTrue(verify_candidate_view_binding(self.db, candidate_id="cand",
+            message_ids_hash=view["message_ids_hash"], view_hash=view["rendered_view_hash"]))
+        reused = build_candidate_view(self.db, candidate, summarize=summarize,
+                                      reserve_tokens=lambda children: 1)
+        self.assertEqual(reused["text"], view["text"])
+        self.assertEqual(len(calls), len(seen_leaf_chunks) // 2)
+
+    def test_large_and_short_messages_keep_each_message_identity_in_mixed_view(self):
+        large_id = put_body(self.db, "結果🙂" * 1800)
+        self.db.execute("UPDATE messages SET body_id=? WHERE source_uid='m0'", (large_id,))
+        for uid, value in (("m1", "talk 保持"), ("m3", "tool 結果保持")):
+            body_id = put_body(self.db, value)
+            self.db.execute("UPDATE messages SET body_id=? WHERE source_uid=?", (body_id, uid))
+        self.db.commit()
+        view = build_candidate_view(self.db, self.candidate(), summarize=lambda children: ("compact", 1),
+                                   reserve_tokens=lambda children: 1)
+        self.assertIn("0+1|", view["text"])
+        self.assertIn("1+1|talk 保持", view["text"])
+        self.assertIn("2+1|tool 結果保持", view["text"])
+
+    def test_chunk_boundary_and_budget_retry_preserve_cached_provisional(self):
+        from cos_memory.chat.candidate_view import _utf8_chunks, MAX_NODE_BYTES
+        exact = "a" * MAX_NODE_BYTES
+        chunks = _utf8_chunks(exact + "🙂")
+        self.assertEqual(chunks, [exact, "🙂"])
+        body_id = put_body(self.db, "境界🙂" * 1500)
+        self.db.execute("UPDATE messages SET body_id=? WHERE source_uid='m0'", (body_id,))
+        candidate = self._candidate_for_ids(["m0"])
+        denied = build_candidate_view(self.db, candidate, daily_token_limit=0,
+            summarize=lambda children: self.fail("reservation should prevent provider call"),
+            reserve_tokens=lambda children: 1)
+        self.assertIn("fold_pending", denied["warnings"])
+        retried = build_candidate_view(self.db, candidate, summarize=lambda children: ("復帰要約", 2),
+            reserve_tokens=lambda children: 1)
+        self.assertNotIn("fold_pending", retried["warnings"])
+        self.assertIn("0+1|", retried["text"])
 
     def test_successful_folds_charge_actual_usage_across_repeated_calls(self):
         from datetime import date
