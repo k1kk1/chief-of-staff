@@ -352,4 +352,7 @@ def sync(conn,sources,redactor,*,time_budget_seconds=2.0,clock=time.monotonic,he
             reports.append({'log_id':None,'log_ids':[],'added':0,'total':0,'pending':None,'deferred':str(path)})
             continue
         reports.append(ingest_file(conn,agent,path,redactor,deadline=deadline,clock=clock,hermes_sources=hermes_sources))
+    from .links import default_workspace_roots,reconcile_task_workspaces
+    for workspace_root in default_workspace_roots():
+        reconcile_task_workspaces(conn,workspace_root,redactor)
     return reports
