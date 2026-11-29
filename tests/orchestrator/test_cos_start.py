@@ -131,7 +131,8 @@ class StartTest(Base):
         prompt = adapter.started[0].prompt
         self.assertIn("前回起動:", prompt)
         self.assertIn("t1: session s9 返却待ち", prompt)
-        self.assertIn("COS Orchestrator として起動した", prompt)
+        self.assertIn("Pi project extension", prompt)
+        self.assertNotIn("index.md", prompt)
         record = state.last(self.home)
         self.assertEqual((record["result"], record["session"], record["host"]), (state.STARTED, "s1", "orca"))
         self.assertEqual(adapter.renamed, ["COS Orchestrator | 全体"])
@@ -226,8 +227,9 @@ class ProjectStartTest(Base):
         self.assertEqual((request.worktree, request.cwd, folders), (f"path:{workdir.resolve()}", workdir, [workdir]))
         self.assertIn("担当範囲:", request.prompt)
         self.assertIn("⚠ 担当範囲の外の作業です", request.prompt)
-        self.assertIn(str(Path(self.env["COS_MEMORY_HOME"]) / "conversation" / "projects" / "alpha" / "index.md"),
-                      request.prompt)
+        self.assertIn("Pi project extension", request.prompt)
+        self.assertNotIn("index.md", request.prompt)
+        self.assertTrue((self.home / "projects" / "alpha" / ".pi" / "settings.json").is_file())
         self.assertEqual(adapter.renamed, ["COS Orchestrator | alpha"])
 
     def test_open_tab_is_reused_before_sync_and_record(self):

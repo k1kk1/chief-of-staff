@@ -18,6 +18,9 @@ from typing import Mapping
 
 from cos_command.hosts import KNOWN, HostError, LaunchFailed, LaunchRequest, Receipt
 from cos_command.hosts.orca import OrcaAdapter
+from cos_memory.config import resolve_paths as memory_paths
+from cos_memory.hook_install import (InstallError, install as install_memory_hook,
+                                    install_mcp, status as memory_hook_status, status_mcp)
 
 from . import config, projects
 from .function_launch import launch_choice
@@ -112,14 +115,75 @@ def project_title(slug: str) -> str:
     return PROJECT_TITLE.format(project=slug)
 
 
-def target(home: Path, project: projects.Project | None, open_sessions: dict[str, dict] | None,
-           env: Mapping[str, str] | None = None) -> tuple[str, Path, str]:
-    """Tab title, working directory and first prompt for the global or a project orchestrator."""
+def managed_entry_prompt(agent: str, scope: str, project: str | None) -> str:
+    scope_text = f"project `{project}` の会話だけ" if project else "全 project の会話"
+    approval = ("初回はこのCOS作業folderを信頼し、`cos-memory` MCP serverを承認してください。"
+                "個人global設定は変更していません。")
+    if agent == "pi":
+        setup = "Pi project extension が各API requestにviewを注入します。"
+    else:
+        setup = "Claude project hook が起動・resume・compact・各promptへview/deltaを注入します。"
+    return (f"COS Memory入口はこの作業folderのproject設定から読み込む。{setup} "
+            f"可視範囲は{scope_text}（{scope}）。{approval} "
+            "<memory log=...> を memory_view(log=...) で再読し、memory_logs / memory_search / memory_zoom で必要な記憶を探す。")
+
+
+def memory_project_id(project: projects.Project | None, env: Mapping[str, str] | None = None) -> str | None:
+    if project is None:
+        return None
+    allowed = projects.memory_projects(env)
+    if allowed is None:
+        return project.slug
+    return projects.in_memory(project, allowed) or project.slug
+
+
+def managed_memory_config(workdir: Path, agent: str, *, project: str | None,
+                          memory_project: str | None = None, install: bool,
+                          env: Mapping[str, str] | None = None) -> bool:
+    """Install or inspect only this COS workfolder's project-level agent settings."""
+    if agent not in ("pi", "claude", "claude_code"):
+        return False
+    kind = "claude" if agent in ("claude", "claude_code") else "pi"
+    scope = "project" if project else "full"
+    memory_home = memory_paths(None if env is None else dict(env)).home
+    command = sys.executable
+    mcp_args = ["-m", "cos_memory.chat.scope_mcp", "--scope", scope]
     if project:
-        prompt = projects.scope_prompt(home, project, env) + "\n\n" + entry_prompt(projects.tree_index(project, env))
+        mcp_args += ["--project", memory_project or project]
+    cos_home = config.cos_home(env)
+    mcp_env = {"COS_MEMORY_HOME": str(memory_home), "COS_HOME": str(cos_home)}
+    mcp_path = ".mcp.json" if kind == "claude" else ".pi/mcp.json"
+    if install:
+        install_mcp(workdir, command=command, args=mcp_args, env=mcp_env, mcp_path=mcp_path)
+        if kind == "claude":
+            hook_command = ["env", f"COS_MEMORY_HOME={memory_home}", command, "-m",
+                            "cos_memory.chat.entry", "--hook", "--agent", "claude_code",
+                            "--memory-scope", scope]
+            if project:
+                hook_command += ["--memory-project", memory_project or project]
+            install_memory_hook(kind, home=workdir, project_dir=workdir, hook_command=hook_command)
+        else:
+            asset = Path(__file__).resolve().parents[1] / "cos_memory" / "chat" / "cos-memory.ts"
+            install_memory_hook(kind, home=workdir, project_dir=workdir, pi_asset=asset)
+    if not status_mcp(workdir, command=command, args=mcp_args, env=mcp_env, mcp_path=mcp_path):
+        return False
+    if kind == "claude":
+        return memory_hook_status(kind, home=workdir, project_dir=workdir)
+    asset = Path(__file__).resolve().parents[1] / "cos_memory" / "chat" / "cos-memory.ts"
+    return memory_hook_status(kind, home=workdir, project_dir=workdir, pi_asset=asset)
+
+
+def target(home: Path, project: projects.Project | None, open_sessions: dict[str, dict] | None,
+           env: Mapping[str, str] | None = None, *, managed_entry: bool = False,
+           agent: str = "pi") -> tuple[str, Path, str]:
+    """Tab title, working directory and entry prompt for global or project orchestrator."""
+    if project:
+        entry = (managed_entry_prompt(agent, "project", project.slug) if managed_entry
+                 else entry_prompt(projects.tree_index(project, env)))
+        prompt = projects.scope_prompt(home, project, env) + "\n\n" + entry
         return project_title(project.slug), projects.workspace_dir(home, project.slug), prompt
-    return GLOBAL_TITLE, home, (entry_prompt(index_path(env)) + "\n\n"
-                                + projects.overview(home, open_sessions, project_title, env=env))
+    entry = (managed_entry_prompt(agent, "full", None) if managed_entry else entry_prompt(index_path(env)))
+    return GLOBAL_TITLE, home, entry + "\n\n" + projects.overview(home, open_sessions, project_title, env=env)
 
 
 def already_open(title: str, open_sessions: dict[str, dict] | None, prog: str = "start") -> int | None:
@@ -239,9 +303,18 @@ def main(argv: list[str] | None = None, *, prog: str = "cos_orchestrator start")
     except ValueError as exc:
         parser.error(str(exc))
     open_sessions = sessions()
-    title, workdir, prompt = target(home, project, open_sessions)
+    slug = project.slug if project else None
+    title = project_title(slug) if slug else GLOBAL_TITLE
+    workdir = projects.workspace_dir(home, slug) if slug else home
     adapter = OrcaAdapter()
     if args.print:
+        try:
+            enabled = managed_memory_config(workdir, choice["agent"], project=slug,
+                                            memory_project=memory_project_id(project), install=False)
+        except (InstallError, OSError, ValueError):
+            enabled = False
+        title, workdir, prompt = target(home, project, open_sessions, managed_entry=enabled,
+                                        agent=choice["agent"])
         request = LaunchRequest(agent=choice["agent"], prompt=prompt, options=tuple(config.launch_options(choice)[2:]),
                                 worktree=args.worktree or f"path:{workdir.resolve()}", cwd=None)
         print(json.dumps({"title": title, "workdir": str(workdir), "argv": adapter.launch_argv(request)},
@@ -257,6 +330,14 @@ def main(argv: list[str] | None = None, *, prog: str = "cos_orchestrator start")
         except (OSError, ValueError) as exc:
             print(f"start: {exc}; nothing was started", file=sys.stderr)
             return 1
+    try:
+        enabled = managed_memory_config(workdir, choice["agent"], project=slug,
+                                        memory_project=memory_project_id(project), install=True)
+    except (InstallError, OSError, ValueError) as exc:
+        enabled = False
+        print(f"start: project memory settings were not installed ({type(exc).__name__}); using legacy index entry",
+              file=sys.stderr)
+    title, workdir, prompt = target(home, project, open_sessions, managed_entry=enabled, agent=choice["agent"])
     request = LaunchRequest(agent=choice["agent"], prompt=prompt, options=tuple(config.launch_options(choice)[2:]),
                             worktree=args.worktree or f"path:{workdir.resolve()}", cwd=workdir if workdir.is_dir() else None)
     try:

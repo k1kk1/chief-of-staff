@@ -20,6 +20,7 @@ from typing import Callable, Mapping
 from cos_orchestrator import config as agent_config
 from cos_orchestrator import projects
 from cos_orchestrator import start as legacy
+from cos_orchestrator.start import managed_memory_config, memory_project_id
 from cos_orchestrator import task_workspace
 from cos_orchestrator.function_launch import launch_choice
 
@@ -149,8 +150,8 @@ def main(argv: list[str] | None = None, *, restart: bool = False,
                   "Fix it and run restart again", file=sys.stderr)
             return code if isinstance(code, int) else 1
 
-    _, workdir, base = legacy.target(home, project, open_sessions, environ)  # after sync: the fresh index
-    prompt = compose_prompt(base, last_line, pending_delegations(environ))
+    slug = project.slug if project else None
+    workdir = projects.workspace_dir(home, slug) if slug else home
     if project and not args.print:
         try:
             projects.prepare_workspace(home, project)
@@ -159,6 +160,18 @@ def main(argv: list[str] | None = None, *, restart: bool = False,
         except (OSError, ValueError) as exc:
             print(f"start: {exc}; nothing was started", file=sys.stderr)
             return 1
+    try:
+        enabled = managed_memory_config(workdir, choice["agent"], project=slug,
+                                        memory_project=memory_project_id(project, environ),
+                                        install=not args.print, env=environ)
+    except (OSError, ValueError) as exc:
+        enabled = False
+        if not args.print:
+            print(f"start: project memory settings were not installed ({type(exc).__name__}); "
+                  "using legacy index entry", file=sys.stderr)
+    _, workdir, base = legacy.target(home, project, open_sessions, environ,
+                                     managed_entry=enabled, agent=choice["agent"])
+    prompt = compose_prompt(base, last_line, pending_delegations(environ))
     request = LaunchRequest(agent=choice["agent"], prompt=prompt, options=tuple(agent_config.launch_options(choice)[2:]),
                             worktree=args.worktree or f"path:{workdir.resolve()}", cwd=workdir if workdir.is_dir() else None,
                             model=choice["model"], effort=choice["effort"])

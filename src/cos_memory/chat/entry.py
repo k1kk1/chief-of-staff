@@ -179,8 +179,18 @@ def _snapshot(rows: list[dict], own_log: str) -> dict[str, set[str]]:
     return result
 
 
-def _mcp_call(own_log: str, name: str, args: dict, *, run=subprocess.run) -> object:
-    """Call one existing read-only MCP tool through its documented newline JSON-RPC transport."""
+def _mcp_call(own_log: str, name: str, args: dict, *, run=subprocess.run,
+              memory_scope: str | None = None, memory_project: str | None = None,
+              memory_home: str | None = None) -> object:
+    """Call one scoped read-only MCP tool through its newline JSON-RPC transport."""
+    if memory_scope is None:
+        command = [sys.executable, "-m", "cos_memory", "chat", "mcp", "--log", own_log]
+    else:
+        if memory_scope not in ("full", "project") or (memory_scope == "project" and not memory_project):
+            raise ValueError("invalid scoped MCP configuration")
+        command = [sys.executable, "-m", "cos_memory.chat.scope_mcp", "--scope", memory_scope]
+        if memory_scope == "project":
+            command += ["--project", memory_project]
     requests = [
         {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}},
         {"jsonrpc": "2.0", "method": "notifications/initialized"},
@@ -188,9 +198,11 @@ def _mcp_call(own_log: str, name: str, args: dict, *, run=subprocess.run) -> obj
          "params": {"name": name, "arguments": args}},
     ]
     try:
-        result = run([sys.executable, "-m", "cos_memory", "chat", "mcp", "--log", own_log],
-                     input="\n".join(json.dumps(item) for item in requests) + "\n", text=True,
-                     capture_output=True, check=True)
+        options = {"input": "\n".join(json.dumps(item) for item in requests) + "\n", "text": True,
+                   "capture_output": True, "check": True}
+        if memory_home is not None:
+            options["env"] = {**os.environ, "COS_MEMORY_HOME": memory_home}
+        result = run(command, **options)
     except subprocess.CalledProcessError as exc:
         if "failed: ValueError" in (exc.stderr or ""):
             raise ChatLogUnavailable("current chat log is not initialized") from None
@@ -254,8 +266,8 @@ def _delta(rows: list[dict], cursor: dict[str, set[str]], own_log: str, *,
     return output[:budget], updated
 
 
-def _logs(own_log: str, *, mcp_call=_mcp_call) -> list[dict]:
-    result = mcp_call(own_log, "memory_logs", {"limit": 200})
+def _logs(own_log: str, *, mcp_call=None) -> list[dict]:
+    result = (mcp_call or _mcp_call)(own_log, "memory_logs", {"limit": 200})
     if isinstance(result, dict):
         result = result.get("logs", result.get("items", result))
     if not isinstance(result, list):
@@ -264,19 +276,40 @@ def _logs(own_log: str, *, mcp_call=_mcp_call) -> list[dict]:
 
 
 def get_context(event: dict, *, run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
-                budget: int = CLAUDE_LIMIT, mcp_call=_mcp_call,
+                budget: int = CLAUDE_LIMIT, mcp_call=None,
                 state_home: Path | None = None, database: Path | None = None,
                 deliver: Callable[[str], None] | None = None) -> str:
     """Sync all sessions, then provide a full view or only unseen other-session messages."""
     session, agent, mode = _validate(event)
     if isinstance(budget, bool) or not isinstance(budget, int) or budget <= 0:
         raise ValueError("budget must be a positive integer")
-    run([sys.executable, "-m", "cos_memory", "chat", "sync"], check=True,
-        text=True, capture_output=True)
+    memory_scope = event.get("memory_scope")
+    memory_project = event.get("memory_project")
+    if memory_scope is not None and memory_scope not in ("full", "project"):
+        raise ValueError("memory_scope must be full or project")
+    if memory_scope == "project" and (not isinstance(memory_project, str) or not memory_project):
+        raise ValueError("project memory_scope requires memory_project")
+    memory_home = event.get("memory_home")
+    if memory_home is not None and (not isinstance(memory_home, str) or not memory_home):
+        raise ValueError("memory_home must be a nonempty path")
+    cli_env = {**os.environ, "COS_MEMORY_HOME": memory_home} if memory_home else None
+    identity_db = database
+    if identity_db is None and memory_home:
+        from ..config import resolve_paths
+        identity_db = resolve_paths({"COS_MEMORY_HOME": memory_home}).db
+
+    def run_cli(command, **kwargs):
+        if cli_env is not None:
+            kwargs["env"] = cli_env
+        return run(command, **kwargs)
+    call_mcp = mcp_call or (lambda own, name, args: _mcp_call(
+        own, name, args, memory_scope=memory_scope, memory_project=memory_project, memory_home=memory_home))
+    run_cli([sys.executable, "-m", "cos_memory", "chat", "sync"], check=True,
+            text=True, capture_output=True)
     log = log_id(agent, session)
     if mode == "full":
-        result = run([sys.executable, "-m", "cos_memory", "chat", "view", log,
-                      "--budget", str(budget)], check=False, text=True, capture_output=True)
+        result = run_cli([sys.executable, "-m", "cos_memory", "chat", "view", log,
+                          "--budget", str(budget)], check=False, text=True, capture_output=True)
         if result.returncode:
             if "failed: ValueError" in (result.stderr or ""):
                 return ""
@@ -285,8 +318,8 @@ def get_context(event: dict, *, run: Callable[..., subprocess.CompletedProcess] 
         # Save the baseline of other visible sessions represented at startup.
         path = cursor_path(session, home=state_home)
         with _cursor_lock(path):
-            logs = _logs(log, mcp_call=mcp_call)
-            rows = _message_identities(logs, database=database)
+            logs = _logs(log, mcp_call=call_mcp)
+            rows = _message_identities(logs, database=identity_db)
             if deliver is not None:
                 deliver(output)
             _write_cursor(path, _snapshot(rows, log))
@@ -295,20 +328,20 @@ def get_context(event: dict, *, run: Callable[..., subprocess.CompletedProcess] 
         with _cursor_lock(path):
             cursor = _read_cursor(path)
             try:
-                logs = _logs(log, mcp_call=mcp_call)
+                logs = _logs(log, mcp_call=call_mcp)
             except ChatLogUnavailable:
                 return MEMORY_VIEW_REMINDER if mode == "refresh" else ""
-            rows = _message_identities(logs, database=database)
+            rows = _message_identities(logs, database=identity_db)
             if cursor is None:
                 # No startup baseline exists (for example, the first prompt of an empty session).
                 # Deliver current visible rows rather than silently treating them as already seen.
                 cursor = {}
 
             def fetch(target: str, seq: int, identity: str) -> str:
-                if _identity_at(target, seq, database) != identity:
+                if _identity_at(target, seq, identity_db) != identity:
                     raise RuntimeError("chat rows were resequenced during delta delivery; retry hook")
-                result = mcp_call(log, "memory_zoom", {"log": target, "id": seq, "n": 1})
-                if _identity_at(target, seq, database) != identity:
+                result = call_mcp(log, "memory_zoom", {"log": target, "id": seq, "n": 1})
+                if _identity_at(target, seq, identity_db) != identity:
                     raise RuntimeError("chat rows were resequenced during delta delivery; retry hook")
                 if isinstance(result, dict) and "content" in result:
                     content = result["content"]
@@ -340,7 +373,7 @@ def _hook_result(event: dict, view: str, limit: int = CLAUDE_LIMIT) -> dict | st
 
 
 def hook_output(event: dict, *, run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
-                limit: int = CLAUDE_LIMIT, mcp_call=_mcp_call, state_home: Path | None = None,
+                limit: int = CLAUDE_LIMIT, mcp_call=None, state_home: Path | None = None,
                 deliver: Callable[[str], None] | None = None) -> dict | str:
     view = get_context(event, run=run, budget=limit, mcp_call=mcp_call,
                        state_home=state_home, deliver=deliver)
@@ -367,12 +400,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--hook", action="store_true", help="emit Claude Code hook JSON")
     parser.add_argument("--event", help="synthetic event JSON (otherwise read stdin)")
     parser.add_argument("--agent", help="agent identifier supplied by configured hook")
+    parser.add_argument("--memory-scope", choices=("full", "project"))
+    parser.add_argument("--memory-project", help="project slug for project-scoped memory")
     args = parser.parse_args(argv)
     emitted = False
     try:
         event = json.loads(args.event) if args.event is not None else json.load(sys.stdin)
         if args.agent:
             event.setdefault("agent", args.agent)
+        if args.memory_scope:
+            event["memory_scope"] = args.memory_scope
+        if args.memory_project:
+            event["memory_project"] = args.memory_project
 
         def deliver(view: str) -> None:
             nonlocal emitted

@@ -174,10 +174,17 @@ def _atomic(path: Path, parent_fd: int, name: str, value: dict[str, Any], mode: 
         raise
 
 
-def _registration(agent: str, pi_asset: str | Path | None) -> tuple[str, Any]:
+def _registration(agent: str, pi_asset: str | Path | None,
+                  hook_command: list[str] | None = None) -> tuple[str, Any]:
     if agent == "claude":
-        command = f"python3 -m {ENTRY_MODULE} # {MARKER}"
-        return "hooks", {"SessionStart": [{"matcher": "", "hooks": [{"type": "command", "command": command}]}]}
+        from .chat.entry import claude_settings
+        command = hook_command or ["python3", "-m", ENTRY_MODULE, "--hook", "--agent", "claude_code"]
+        hooks = claude_settings(command)["hooks"]
+        for event_hooks in hooks.values():
+            for matcher in event_hooks:
+                for hook in matcher.get("hooks", []):
+                    hook["command"] += f" # {MARKER}"
+        return "hooks", hooks
     if pi_asset is None:
         raise InstallError("Pi installation requires an explicit pi_asset path")
     asset = str(Path(pi_asset).expanduser().absolute())
@@ -194,23 +201,23 @@ def _is_ours(agent: str, item: Any, pi_asset: str | Path | None = None) -> bool:
 
 
 def install(agent: str, *, home: str | Path | None = None, project_dir: str | Path | None = None,
-            pi_asset: str | Path | None = None) -> Path:
+            pi_asset: str | Path | None = None, hook_command: list[str] | None = None) -> Path:
     """登録する。外部変更を検出した場合は上書きせず中止する。"""
     root = Path(home or Path.home()).expanduser()
     path, base = _target(agent, root, project_dir)
-    key, payload = _registration(agent, pi_asset)
+    key, payload = _registration(agent, pi_asset, hook_command)
     with _locked_target(path, base, create=True) as (parent_fd, name):
         data, mode, snapshot = _load(path, parent_fd, name)
         old = data.get(key, {} if agent == "claude" else [])
         if agent == "claude":
             if not isinstance(old, dict):
                 raise InstallError(f"unexpected hooks schema: {path}")
-            session = old.get("SessionStart", [])
-            if not isinstance(session, list) or any(not isinstance(x, dict) for x in session):
-                raise InstallError(f"unexpected SessionStart schema: {path}")
-            kept = [x for x in session if not _is_ours(agent, x)]
             hooks_config = dict(old)
-            hooks_config["SessionStart"] = kept + [payload["SessionStart"][0]]
+            for event, additions in payload.items():
+                existing = old.get(event, [])
+                if not isinstance(existing, list) or any(not isinstance(x, dict) for x in existing):
+                    raise InstallError(f"unexpected {event} schema: {path}")
+                hooks_config[event] = [x for x in existing if not _is_ours(agent, x)] + additions
             data[key] = hooks_config
         else:
             if not isinstance(old, list) or any(not isinstance(x, str) for x in old):
@@ -218,6 +225,78 @@ def install(agent: str, *, home: str | Path | None = None, project_dir: str | Pa
             data[key] = [x for x in old if not _is_ours(agent, x, pi_asset)] + payload
         _atomic(path, parent_fd, name, data, mode, snapshot)
     return path
+
+
+def _scope_directory(project_dir: str | Path) -> Path:
+    selected = Path(project_dir).expanduser()
+    try:
+        base = selected.resolve(strict=True)
+    except OSError as exc:
+        raise InstallError(f"scope directory is unavailable: {selected}") from exc
+    if not base.is_dir():
+        raise InstallError(f"scope is not a directory: {base}")
+    return base
+
+
+def _is_scope_mcp(value: Any) -> bool:
+    return (isinstance(value, dict) and isinstance(value.get("args"), list)
+            and "cos_memory.chat.scope_mcp" in value["args"])
+
+
+def install_mcp(project_dir: str | Path, *, command: str, args: list[str],
+                env: dict[str, str] | None = None, name: str = "cos-memory",
+                mcp_path: str = ".mcp.json") -> Path:
+    """Add/update the COS-owned stdio MCP entry in project `.mcp.json`, preserving other servers."""
+    base = _scope_directory(project_dir)
+    if mcp_path not in (".mcp.json", ".pi/mcp.json"):
+        raise InstallError("unsupported project MCP configuration path")
+    path = base / mcp_path
+    desired = {"type": "stdio", "command": command, "args": list(args)}
+    if env:
+        desired["env"] = dict(env)
+    with _locked_target(path, base, create=True) as (parent_fd, filename):
+        data, mode, snapshot = _load(path, parent_fd, filename)
+        servers = data.get("mcpServers", {})
+        if not isinstance(servers, dict):
+            raise InstallError(f"unexpected mcpServers schema: {path}")
+        current = servers.get(name)
+        if current is not None and not _is_scope_mcp(current):
+            if not (isinstance(current, dict) and current.get("command") == command
+                    and current.get("args") == list(args)):
+                raise InstallError(f"MCP server name is already in use: {name}")
+        updated = dict(servers)
+        if current == desired:
+            return path
+        if current is not None:
+            merged = {**current, **desired}
+            if env and isinstance(current.get("env"), dict):
+                merged["env"] = {**current["env"], **env}
+            updated[name] = merged
+        else:
+            updated[name] = desired
+        data["mcpServers"] = updated
+        _atomic(path, parent_fd, filename, data, mode, snapshot)
+    return path
+
+
+def status_mcp(project_dir: str | Path, *, command: str, args: list[str],
+               env: dict[str, str] | None = None, name: str = "cos-memory",
+               mcp_path: str = ".mcp.json") -> bool:
+    base = _scope_directory(project_dir)
+    if mcp_path not in (".mcp.json", ".pi/mcp.json"):
+        raise InstallError("unsupported project MCP configuration path")
+    path = base / mcp_path
+    try:
+        with _locked_target(path, base, create=False) as (parent_fd, filename):
+            data, _, _ = _load(path, parent_fd, filename)
+    except FileNotFoundError:
+        return False
+    servers = data.get("mcpServers", {})
+    server = servers.get(name) if isinstance(servers, dict) else None
+    server_env = server.get("env", {}) if isinstance(server, dict) else {}
+    return (isinstance(server, dict) and isinstance(server_env, dict) and server.get("type") == "stdio"
+            and server.get("command") == command and server.get("args") == list(args)
+            and all(server_env.get(key) == value for key, value in (env or {}).items()))
 
 
 def status(agent: str, *, home: str | Path | None = None, project_dir: str | Path | None = None,
@@ -232,7 +311,10 @@ def status(agent: str, *, home: str | Path | None = None, project_dir: str | Pat
         return False
     if agent == "claude":
         hooks = data.get(key, {})
-        return isinstance(hooks, dict) and any(_is_ours(agent, x) for x in hooks.get("SessionStart", []))
+        required = ("SessionStart", "UserPromptSubmit", "PreCompact")
+        return (isinstance(hooks, dict)
+                and all(isinstance(hooks.get(event), list)
+                        and any(_is_ours(agent, item) for item in hooks[event]) for event in required))
     extensions = data.get(key, [])
     return isinstance(extensions, list) and any(_is_ours(agent, x, pi_asset) for x in extensions)
 
@@ -251,17 +333,22 @@ def uninstall(agent: str, *, home: str | Path | None = None, project_dir: str | 
             if agent == "claude":
                 if old is None:
                     return False
-                if not isinstance(old, dict) or not isinstance(old.get("SessionStart", []), list):
+                if not isinstance(old, dict):
                     raise InstallError(f"unexpected hooks schema: {path}")
-                new = [x for x in old.get("SessionStart", []) if not _is_ours(agent, x)]
-                changed = len(new) != len(old.get("SessionStart", []))
-                if changed:
-                    if new:
-                        old["SessionStart"] = new
-                    else:
-                        del old["SessionStart"]
-                    if not old:
-                        del data[key]
+                changed = False
+                for event in ("SessionStart", "UserPromptSubmit", "PreCompact"):
+                    previous = old.get(event, [])
+                    if not isinstance(previous, list):
+                        raise InstallError(f"unexpected {event} schema: {path}")
+                    new = [x for x in previous if not _is_ours(agent, x)]
+                    if len(new) != len(previous):
+                        changed = True
+                        if new:
+                            old[event] = new
+                        else:
+                            old.pop(event, None)
+                if changed and not old:
+                    del data[key]
             else:
                 if old is None:
                     return False

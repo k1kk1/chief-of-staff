@@ -6,7 +6,8 @@ from unittest import mock
 from pathlib import Path
 
 from cos_memory import hook_install
-from cos_memory.hook_install import ConcurrentUpdateError, InstallError, install, status, uninstall
+from cos_memory.hook_install import (ConcurrentUpdateError, InstallError, install, install_mcp,
+                                     status, status_mcp, uninstall)
 
 
 class HookInstallTest(unittest.TestCase):
@@ -32,7 +33,12 @@ class HookInstallTest(unittest.TestCase):
         data = json.loads(path.read_text())
         self.assertEqual(data["model"], "keep")
         self.assertEqual(data["hooks"]["Stop"], [{"hooks": []}])
-        self.assertEqual(len(data["hooks"]["SessionStart"]), 2)
+        self.assertEqual(len(data["hooks"]["SessionStart"]), 6)
+        self.assertEqual(set(data["hooks"]), {"Stop", "SessionStart", "UserPromptSubmit", "PreCompact"})
+        for event in ("SessionStart", "UserPromptSubmit", "PreCompact"):
+            ours = [item for item in data["hooks"][event] if hook_install.MARKER in json.dumps(item)]
+            self.assertTrue(ours)
+            self.assertIn("--hook", ours[0]["hooks"][0]["command"])
         self.assertEqual(path.stat().st_mode & 0o777, 0o640)
         self.assertTrue(uninstall("claude", home=self.home, project_dir=self.project))
         self.assertFalse(status("claude", home=self.home, project_dir=self.project))
@@ -153,6 +159,38 @@ class HookInstallTest(unittest.TestCase):
                                     (asset_a, asset_b)))
         data = json.loads(results[0].read_text())
         self.assertEqual(set(data["extensions"]), {str(asset_a), str(asset_b)})
+
+    def test_project_mcp_merge_is_idempotent_scoped_and_preserves_other_servers(self):
+        path = self.project / ".mcp.json"
+        path.write_text(json.dumps({"mcpServers": {"user-server": {"command": "keep", "args": []}},
+                                   "other": "preserve"}), encoding="utf-8")
+        command, args = "/synthetic/python", ["-m", "cos_memory.chat.scope_mcp", "--scope", "project",
+                                                   "--project", "alpha"]
+        env = {"COS_MEMORY_HOME": "/synthetic/memory"}
+        for _ in range(2):
+            self.assertEqual(install_mcp(self.project, command=command, args=args, env=env), path.resolve())
+        self.assertTrue(status_mcp(self.project, command=command, args=args, env=env))
+        data = json.loads(path.read_text())
+        self.assertEqual(data["other"], "preserve")
+        self.assertEqual(data["mcpServers"]["user-server"], {"command": "keep", "args": []})
+        self.assertEqual(data["mcpServers"]["cos-memory"], {"type": "stdio", "command": command,
+                                                                "args": args, "env": env})
+        self.assertFalse((self.home / ".mcp.json").exists())
+
+    def test_project_mcp_collision_and_symlink_are_non_destructive(self):
+        path = self.project / ".mcp.json"
+        original = '{"mcpServers":{"cos-memory":{"command":"user","args":[]}}}'
+        path.write_text(original)
+        with self.assertRaises(InstallError):
+            install_mcp(self.project, command="python3", args=["-m", "cos_memory.chat.scope_mcp", "--scope", "full"])
+        self.assertEqual(path.read_text(), original)
+        path.unlink()
+        outside = self.project / "outside.json"
+        outside.write_text("{}")
+        path.symlink_to(outside)
+        with self.assertRaises(InstallError):
+            install_mcp(self.project, command="python3", args=["-m", "cos_memory.chat.scope_mcp", "--scope", "full"])
+        self.assertEqual(outside.read_text(), "{}")
 
     def test_project_scope_does_not_touch_global_settings(self):
         global_path = self.home / ".claude/settings.json"
