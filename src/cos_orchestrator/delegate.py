@@ -74,6 +74,12 @@ def session_id(reply) -> str:
 
 
 def main(argv: list[str] | None = None, *, prog: str | None = None, agent: str | None = None) -> int:
+    del argv, prog, agent
+    print("cos delegate: 廃止。代わりは task-brief スキル＋パックの起動ルールで依頼・起動する。旧処理は実行しない", file=sys.stderr)
+    return 2
+
+
+def _legacy_main(argv: list[str] | None = None, *, prog: str | None = None, agent: str | None = None) -> int:
     parser = argparse.ArgumentParser(prog=prog, description="Delegate a four-part task brief to an agent")
     parser.add_argument("--style", help="style name under $COS_HOME/local/styles (optional)")
     parser.add_argument("--goal", required=True)

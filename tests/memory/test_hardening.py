@@ -1,12 +1,13 @@
 """AIDD-007：P1 の堅牢化（m-1〜m-8）の回帰試験。"""
 
+import argparse
 import json
 import os
 import unittest
 from unittest import mock
 
 import helpers
-from cos_memory import ingest, util
+from cos_memory import cli, ingest, util
 from cos_memory.adapters import claude_code, get_adapter
 from cos_memory.cli import sanitize_hint_detail
 from cos_memory.normalize.events import Line
@@ -168,7 +169,8 @@ class HintAndIdTest(helpers.CompanionCase):
 
     def test_m6_cli_hint_stores_only_allowed_detail(self):
         self.init()
-        self.ok("hint", "pane.created", "--detail", '{"status":"idle","text":"漏れてはいけない"}')
+        cli.cmd_hint(argparse.Namespace(name="pane.created", pane=None,
+                                       detail='{"status":"idle","text":"漏れてはいけない"}'))
         row = self.q("SELECT detail FROM hints")[0]
         self.assertEqual(json.loads(row["detail"]), {"status": "idle"})
 

@@ -39,11 +39,15 @@ class DispatcherTests(unittest.TestCase):
         direct_sub = next(action for action in direct if getattr(action, "choices", None))
         self.assertEqual(direct_sub.choices["judge-reject"].prog, "cos_memory judge-reject")
 
-    def test_orchestrator_verbs_forward_complete_argv_and_exit(self):
-        for verb in sorted(dispatcher.ORCHESTRATOR_VERBS):
-            with self.subTest(verb=verb), patch("cos_orchestrator.__main__.main", return_value=23) as run:
-                self.assertEqual(dispatcher.main([verb, "--flag"]), 23)
-                run.assert_called_once_with([verb, "--flag"])
+    def test_retired_orchestrator_verbs_explain_replacements_without_dispatch(self):
+        for verb, replacement in (("delegate", "task-brief"), ("collect", "returns/"), ("verify", "task-brief")):
+            out, err = io.StringIO(), io.StringIO()
+            with self.subTest(verb=verb), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+                    patch("cos_orchestrator.__main__.main", side_effect=AssertionError("dispatched")):
+                self.assertEqual(dispatcher.main([verb, "--flag"]), 2)
+            self.assertEqual(out.getvalue(), "")
+            self.assertIn(replacement, err.getvalue())
+            self.assertIn("廃止", err.getvalue())
 
     def test_start_and_restart_forward_to_start_main(self):
         for argv, restart in ((["start", "--print", "--host", "orca"], False),
@@ -73,16 +77,15 @@ class DispatcherTests(unittest.TestCase):
             self.assertEqual(legacy.main(["start", "--print"]), 5)
         run.assert_called_once_with(["--print"])
 
-    def test_launch_keeps_arguments_after_double_dash(self):
-        cases = (([], ["start", "codex"]),
-                 (["--print"], ["start", "codex", "--print"]),
-                 (["--project", "p", "--", "-m", "x", "--", "y"],
-                  ["start", "codex", "--project", "p", "--", "-m", "x", "--", "y"]),
-                 (["--"], ["start", "codex", "--"]))
-        for rest, expected in cases:
-            with self.subTest(rest=rest), patch("cos_memory.cli.main", return_value=4) as run:
-                self.assertEqual(dispatcher.main(["launch", *rest]), 4)
-                run.assert_called_once_with(expected, prog="cos")
+    def test_launch_arguments_are_not_forwarded_to_codex(self):
+        for rest in ([], ["--print"], ["--", "-m", "x"]):
+            with self.subTest(rest=rest):
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+                        patch("cos_memory.cli.main", side_effect=AssertionError("dispatched")):
+                    self.assertEqual(dispatcher.main(["launch", *rest]), 2)
+                self.assertEqual(out.getvalue(), "")
+                self.assertIn("cos hook install codex", err.getvalue())
 
     def test_setup_routes_to_combined_setup(self):
         with patch("cos_command.setup.main", return_value=6) as run:
@@ -97,23 +100,12 @@ class DispatcherTests(unittest.TestCase):
         with patch("cos_memory.cli.main", return_value=12) as memory:
             self.assertEqual(dispatcher.main(["status", "--ingest", "--help"]), 12)
         memory.assert_called_once_with(["status", "--help"], prog="cos")
-        with patch("cos_memory.cli.main", return_value=13) as memory:
-            self.assertEqual(dispatcher.main(["launch", "--help"]), 13)
-        memory.assert_called_once_with(["start", "codex", "--help"], prog="cos launch",
-                                       command_names={"start": "launch"})
-        with patch("cos_orchestrator.__main__.main", return_value=14) as orch:
-            self.assertEqual(dispatcher.main(["delegate", "--help"]), 14)
-        orch.assert_called_once_with(["delegate", "--help"], public=True)
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(dispatcher.main(["launch", "--help"]), 2)
+            self.assertEqual(dispatcher.main(["delegate", "--help"]), 2)
 
-    def test_launch_help_uses_public_usage_and_legacy_cli_name_is_preserved(self):
+    def test_active_memory_start_help_and_direct_parser_remain(self):
         from cos_memory import cli
-        public_out = io.StringIO()
-        with contextlib.redirect_stdout(public_out), self.assertRaises(SystemExit) as raised:
-            dispatcher.main(["launch", "--help"])
-        self.assertEqual(raised.exception.code, 0)
-        self.assertIn("usage: cos launch ", public_out.getvalue())
-        self.assertNotIn("cos launch start codex", public_out.getvalue())
-
         direct_out = io.StringIO()
         with contextlib.redirect_stdout(direct_out), self.assertRaises(SystemExit) as raised:
             cli.build_parser().parse_args(["start", "codex", "--help"])
@@ -129,13 +121,14 @@ class DispatcherTests(unittest.TestCase):
                 dispatcher.main([*words, "--help"])
             self.assertTrue(out.getvalue().startswith(usage), out.getvalue().splitlines()[0])
 
-    def test_top_level_help_lists_status_once_and_explains_launch(self):
+    def test_top_level_help_lists_status_once_and_omits_retired_commands(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.assertEqual(dispatcher.main(["--help"]), 0)
         commands = out.getvalue().split("commands:")[1].split("Run `cos")[0]
         self.assertEqual(commands.count("status"), 1)
-        self.assertIn("launch [-- codex args]   start Codex", commands)
+        for retired in ("launch", "delegate", "collect", "verify", "hint"):
+            self.assertNotIn(retired, commands)
 
     def test_help_only_special_cases_at_top_level(self):
         with patch("builtins.print") as output:
