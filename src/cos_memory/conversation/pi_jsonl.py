@@ -40,7 +40,7 @@ def _previous_state(value: str | None):
         return None, None, None
 
 
-def read(path: str, offset: int, previous_fingerprint: str | None, *, full: bool = False, leaf_id: str | None = None):
+def read(path: str, offset: int, previous_fingerprint: str | None, *, full: bool = False, leaf_id: str | None = None, strict_header: bool = False):
     """Return (session, entry-id, role, timestamp, text, byte-position) rows.
 
     Validates the committed byte prefix with a SHA-256 digest, so same-inode
@@ -67,6 +67,8 @@ def read(path: str, offset: int, previous_fingerprint: str | None, *, full: bool
     except (UnicodeDecodeError, json.JSONDecodeError):
         header = None
     if not isinstance(header, dict) or header.get("type") != "session" or not isinstance(header.get("id"), str) or not header["id"]:
+        if strict_header:
+            raise PiSessionFormatError("invalid or missing Pi session header")
         return [], start, _fingerprint(data, st, complete_end, None)
 
     entries = {}
