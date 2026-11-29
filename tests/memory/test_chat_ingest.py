@@ -377,6 +377,24 @@ class ChatIngestTests(unittest.TestCase):
         self.assertEqual(self.db.execute('SELECT COUNT(DISTINCT source_uid) FROM messages').fetchone()[0],21)
         self.assertEqual(self.db.execute('SELECT COUNT(*) FROM chat_source_resume').fetchone()[0],0)
 
+    def test_resume_prefix_hash_serialized_bytes_scale_linearly(self):
+        from unittest.mock import patch
+        import cos_memory.chat.ingest as ingest
+        original=ingest._advance_prefix_hash
+        costs=[]
+        for count in (64,128):
+            path=Path(self.tmp.name)/f'linear-{count}.jsonl'
+            path.write_text(''.join(json.dumps({'type':'user','uuid':f'u{i}','sessionId':f'linear-{count}','message':{'content':'x'*40}})+'\n' for i in range(count)))
+            measured=[0]
+            def counted(state,row,index,byte_counter=None):
+                measured[0]+=len(json.dumps(row,ensure_ascii=False,separators=(',',':'),default=str).encode('utf-8'))
+                return original(state,row,index,byte_counter)
+            with patch.object(ingest,'_advance_prefix_hash',counted):
+                ingest.ingest_file(self.db,'claude_code',path,self.redactor)
+            costs.append(measured[0])
+        self.assertLessEqual(costs[1],costs[0]*2.1)
+        self.assertGreaterEqual(costs[1],costs[0]*1.9)
+
     def test_deadline_resume_survives_append_and_restarts_after_prefix_edit(self):
         from cos_memory.chat.ingest import sync
         path=self.source('claude_code','')

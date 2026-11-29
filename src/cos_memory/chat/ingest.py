@@ -465,6 +465,31 @@ def _git_common_dir(path):
     return None
 
 
+def _new_prefix_hasher():
+    state=hashlib.sha256()
+    state.update(b'[')
+    return state
+
+
+def _advance_prefix_hash(state,row,index,byte_counter=None):
+    encoded=json.dumps(row,ensure_ascii=False,separators=(',',':'),default=str).encode('utf-8')
+    delimiter=b',' if index else b''
+    state.update(delimiter); state.update(encoded)
+    if byte_counter is not None: byte_counter[0]+=len(delimiter)+len(encoded)
+
+
+def _prefix_digest(state,count):
+    completed=state.copy(); completed.update(b']')
+    return completed.hexdigest()
+
+
+def _prefix_hasher(rows,count,byte_counter=None):
+    state=_new_prefix_hasher()
+    for index,row in enumerate(rows[:count]):
+        _advance_prefix_hash(state,row,index,byte_counter)
+    return state
+
+
 def _project_for_cwd(cwd,projects):
     if not cwd: return None
     try: resolved=Path(cwd).resolve()
@@ -518,12 +543,11 @@ def ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=Non
         conn.execute('ROLLBACK TO chat_ingest'); conn.execute('RELEASE chat_ingest'); raise
     # Validate logical output, not file metadata: tool-call aggregates can change
     # when a later append supplies a result for an earlier call.
-    def row_hash(items):
-        encoded=json.dumps(items,ensure_ascii=False,separators=(',',':'),default=str).encode('utf-8')
-        return hashlib.sha256(encoded).hexdigest()
     resume_index=0
     if resume and resume[2] and 0 < int(resume[1]) <= len(rows):
-        if row_hash(rows[:int(resume[1])]) == resume[2]: resume_index=int(resume[1])
+        candidate=_prefix_hasher(rows,int(resume[1]))
+        if _prefix_digest(candidate,int(resume[1])) == resume[2]: resume_index=int(resume[1])
+    prefix_state=_prefix_hasher(rows,resume_index)
     added=0; totals={}; pending=0; modified_sequences={}
     try:
         for index,(uid,kind,stamp,body,pos,session,reference,cwd) in enumerate(rows):
@@ -531,7 +555,7 @@ def ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=Non
                 continue
             if deadline is not None and clock() >= deadline:
                 pending=len(rows)-index
-                conn.execute('INSERT INTO chat_source_resume(source_key,fingerprint,row_index,prefix_hash) VALUES (?,?,?,?) ON CONFLICT(source_key) DO UPDATE SET fingerprint=excluded.fingerprint,row_index=excluded.row_index,prefix_hash=excluded.prefix_hash',(resume_key,fingerprint,index,row_hash(rows[:index])))
+                conn.execute('INSERT INTO chat_source_resume(source_key,fingerprint,row_index,prefix_hash) VALUES (?,?,?,?) ON CONFLICT(source_key) DO UPDATE SET fingerprint=excluded.fingerprint,row_index=excluded.row_index,prefix_hash=excluded.prefix_hash',(resume_key,fingerprint,index,_prefix_digest(prefix_state,index)))
                 break
             log_id=f'session:{agent}:{session}'
             # The session ID is the stable display title; cwd comes from source metadata.
@@ -561,7 +585,8 @@ def ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=Non
                 conn.execute('INSERT OR REPLACE INTO chat_message_offsets VALUES (?,?,?,?,?)',
                              (log_id,source_id,str(uid),byte_range[0],byte_range[1]))
             added+=cur.rowcount; totals[log_id]=True
-            conn.execute('INSERT INTO chat_source_resume(source_key,fingerprint,row_index,prefix_hash) VALUES (?,?,?,?) ON CONFLICT(source_key) DO UPDATE SET fingerprint=excluded.fingerprint,row_index=excluded.row_index,prefix_hash=excluded.prefix_hash',(resume_key,fingerprint,index+1,row_hash(rows[:index+1])))
+            _advance_prefix_hash(prefix_state,(uid,kind,stamp,body,pos,session,reference,cwd),index)
+            conn.execute('INSERT INTO chat_source_resume(source_key,fingerprint,row_index,prefix_hash) VALUES (?,?,?,?) ON CONFLICT(source_key) DO UPDATE SET fingerprint=excluded.fingerprint,row_index=excluded.row_index,prefix_hash=excluded.prefix_hash',(resume_key,fingerprint,index+1,_prefix_digest(prefix_state,index+1)))
             if cur.rowcount and isinstance(reference,dict):
                 from .links import attach
                 seq=conn.execute('SELECT seq FROM messages WHERE source_id=? AND source_uid=?',(source_id,uid)).fetchone()[0]
