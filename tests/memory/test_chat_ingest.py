@@ -60,6 +60,54 @@ class ChatIngestTests(unittest.TestCase):
             ingest_file(self.db,agent,path,self.redactor,projects=(allowed,))
             self.assertEqual(self.db.execute('SELECT COUNT(*) FROM messages WHERE log_id=?',(log,)).fetchone()[0],body_count)
 
+    def test_project_root_tie_is_ambiguous_but_longest_unique_root_wins(self):
+        from cos_memory.chat.ingest import _project_for_cwd
+        cwd=str(Path(self.tmp.name)/'repo'/'child'); Path(cwd).mkdir(parents=True)
+        projects=(SimpleNamespace(id='alpha',paths=(str(Path(self.tmp.name)/'repo'),)),
+                  SimpleNamespace(id='zeta',paths=(str(Path(self.tmp.name)/'repo'),)))
+        self.assertIsNone(_project_for_cwd(cwd,projects))
+        nested=SimpleNamespace(id='nested',paths=(cwd,))
+        self.assertEqual(_project_for_cwd(cwd,(*projects,nested)),'nested')
+
+    def test_metadata_sync_repairs_only_evidenced_fields_and_preserves_refs_and_origins(self):
+        from cos_memory.chat.store import ensure_schema
+        from cos_memory.chat.segment import ensure_schema as ensure_segment_schema
+        ensure_schema(self.db); ensure_segment_schema(self.db)
+        cwd=str(Path(self.tmp.name)/'repo'); Path(cwd).mkdir()
+        project=SimpleNamespace(id='right-project',paths=(cwd,))
+        path=self.source('claude_code',json.dumps({'type':'user','uuid':'u1','sessionId':'s1','cwd':cwd,'message':{'content':'kept body'}})+'\n')
+        log='session:claude_code:s1'; now='now'
+        self.db.execute('INSERT INTO logs(log_id,agent,project,title,cwd,created_at,updated_at) VALUES (?,?,?,?,?,?,?)',
+                        (log,'claude_code','wrong-project',cwd,'s1',now,now))
+        self.db.execute("INSERT INTO refs(source_log_id,source_seq,target_log_id,state,ref_type,candidate) VALUES (?,?,?,?,?,?)",
+                        (log,0,'target','linked','delegate',None))
+        self.db.execute('INSERT INTO chat_knowledge_origins VALUES (?,?,?,?,?)',('knowledge',1,log,0,0))
+        ingest_file(self.db,'claude_code',path,self.redactor,projects=(project,))
+        self.assertEqual(tuple(self.db.execute('SELECT title,cwd,project FROM logs WHERE log_id=?',(log,)).fetchone()),('s1',cwd,'right-project'))
+        self.assertEqual(self.db.execute('SELECT body FROM message_bodies').fetchone()[0],'kept body')
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM refs WHERE source_log_id=?',(log,)).fetchone()[0],1)
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM chat_knowledge_origins WHERE log_id=?',(log,)).fetchone()[0],1)
+
+        # No current cwd evidence: don't erase valid user metadata or replace its project.
+        unknown=self.source('claude_code',json.dumps({'type':'user','uuid':'u2','sessionId':'s2','message':{'content':'unknown'}})+'\n')
+        other='session:claude_code:s2'
+        self.db.execute('INSERT INTO logs(log_id,agent,project,title,cwd,created_at,updated_at) VALUES (?,?,?,?,?,?,?)',
+                        (other,'claude_code','user-project','user title','/user/kept',now,now))
+        ingest_file(self.db,'claude_code',unknown,self.redactor,projects=(project,))
+        self.assertEqual(tuple(self.db.execute('SELECT title,cwd,project FROM logs WHERE log_id=?',(other,)).fetchone()),('s2','/user/kept','user-project'))
+        ambiguous=self.source('claude_code',json.dumps({'type':'user','uuid':'u2b','sessionId':'s2','cwd':cwd,'message':{'content':'ambiguous'}})+'\n')
+        duplicate_roots=(project,SimpleNamespace(id='other-project',paths=(cwd,)))
+        ingest_file(self.db,'claude_code',ambiguous,self.redactor,projects=duplicate_roots)
+        self.assertEqual(tuple(self.db.execute('SELECT title,cwd,project FROM logs WHERE log_id=?',(other,)).fetchone()),('s2',cwd,'user-project'))
+
+        # Historical swapped columns without cwd metadata are recognizable by cwd=session ID.
+        legacy=self.source('claude_code',json.dumps({'type':'user','uuid':'u3','sessionId':'s3','message':{'content':'legacy'}})+'\n')
+        old='session:claude_code:s3'
+        self.db.execute('INSERT INTO logs(log_id,agent,project,title,cwd,created_at,updated_at) VALUES (?,?,?,?,?,?,?)',
+                        (old,'claude_code',None,'/former/cwd','s3',now,now))
+        ingest_file(self.db,'claude_code',legacy,self.redactor,projects=(project,))
+        self.assertEqual(tuple(self.db.execute('SELECT title,cwd,project FROM logs WHERE log_id=?',(old,)).fetchone()),('s3',None,None))
+
     def test_four_session_formats_are_idempotent_and_append_contiguous_sequences(self):
         fixtures={
           'pi':'{"type":"session","id":"pi-s"}\n{"type":"message","id":"m1","timestamp":"2026-01-01","message":{"role":"user","content":"hello"}}\n',

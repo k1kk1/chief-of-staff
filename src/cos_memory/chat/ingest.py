@@ -258,7 +258,10 @@ def _project_for_cwd(cwd,projects):
                 if resolved==candidate or candidate in resolved.parents:
                     matches.append((len(str(candidate)),item.id))
             except (OSError,RuntimeError): continue
-    return max(matches)[1] if matches else None
+    if not matches: return None
+    longest=max(length for length,_ in matches)
+    winners={project_id for length,project_id in matches if length==longest}
+    return next(iter(winners)) if len(winners)==1 else None
 
 
 def ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=None,clock=time.monotonic,hermes_sources=('local',)):
@@ -286,8 +289,8 @@ def ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=Non
             # Project is assigned only from an explicit ID or an allowed cwd match.
             row_project=project or _project_for_cwd(cwd,projects)
             conn.execute('INSERT OR IGNORE INTO logs(log_id,agent,project,title,cwd,created_at,updated_at) VALUES (?,?,?,?,?,?,?)',(log_id,agent,row_project,str(session),cwd,now,now))
-            conn.execute('UPDATE logs SET title=?,cwd=CASE WHEN ? IS NOT NULL THEN ? WHEN cwd=? THEN NULL ELSE cwd END,project=COALESCE(project,?) WHERE log_id=?',
-                         (str(session),cwd,cwd,str(session),row_project,log_id))
+            conn.execute('UPDATE logs SET title=?,cwd=CASE WHEN ? IS NOT NULL THEN ? WHEN cwd=? THEN NULL ELSE cwd END,project=CASE WHEN ? IS NOT NULL THEN ? ELSE project END WHERE log_id=?',
+                         (str(session),cwd,cwd,str(session),row_project,row_project,log_id))
             conn.execute('INSERT OR IGNORE INTO chat_sources(log_id,source_id,source_path,fingerprint) VALUES (?,?,?,?)',(log_id,source_id,str(file),fingerprint))
             safe=redactor.redact_text(body)[0]; body_id=store.put_body(conn,safe)
             cur=conn.execute('INSERT OR IGNORE INTO messages(log_id,seq,kind,occurred_at,source_id,source_position,source_uid,body_id,byte_len) VALUES (?,(SELECT COALESCE(MAX(seq)+1,0) FROM messages WHERE log_id=?),?,?,?,?,?,?,?)',(log_id,log_id,kind,stamp,source_id,str(pos),uid,body_id,len(safe.encode())))

@@ -1,6 +1,6 @@
 # AIDD-121：取り込んだ会話を正しいprojectで開く
 
-- Status：READY / Type：bugfix / 重さ：normal
+- Status：IN_PROGRESS / Type：bugfix / 重さ：normal
 - 目的：各セッションのtitle・cwd・projectを正しく保存し、既存ログも再取込で修復できるようにする。
 - 受け入れ条件：
   1. Pi・Claude Code・Codex・Hermesの合成ログでtitle・cwd・projectが正しい列へ入る。
@@ -14,3 +14,4 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-29 | 起票 → READY | Manager | 実運用でtitle・cwd・projectの列不一致を確認 |
+| 2026-11-29 | READY → IN_PROGRESS | Manager | 子worktreeで合成修正 |

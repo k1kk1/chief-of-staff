@@ -1,6 +1,6 @@
 # AIDD-122：毎朝の定期実行で会話を同期する
 
-- Status：READY / Type：bugfix / 重さ：normal
+- Status：IN_PROGRESS / Type：bugfix / 重さ：normal
 - 目的：定期learnの前にv2の全セッション同期を開始し、未処理を次回へ残す。
 - 受け入れ条件：
   1. 合成入力とMockでschedule runがchat syncを呼び、Pi・Claude Code・Codex・Hermesを取込む。
@@ -14,3 +14,4 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-29 | 起票 → READY | Manager | 実行結果でv2全session同期の欠落を確認 |
+| 2026-11-29 | READY → IN_PROGRESS | Manager | 子worktreeで合成修正 |

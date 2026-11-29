@@ -1,6 +1,6 @@
 # AIDD-123：テスト後も利用者のproject登録を保つ
 
-- Status：READY / Type：bugfix / 重さ：normal
+- Status：IN_PROGRESS / Type：bugfix / 重さ：normal
 - 目的：自動テストが実HOMEや実設定へ書き込まず、一時環境だけを変更する。
 - 受け入れ条件：
   1. 指摘された一時projectが実 `~/.cos/memory.toml` に入る経路を特定し、合成HOMEで再現・修正する。
@@ -14,3 +14,4 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-29 | 起票 → READY | Manager | テスト後の実設定への一時project混入を確認 |
+| 2026-11-29 | READY → IN_PROGRESS | Manager | 子worktreeで原因確認と合成修正 |
