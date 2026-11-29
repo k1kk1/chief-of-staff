@@ -34,6 +34,8 @@ class StagedMigration:
     schema_transformed: bool = False
     destination_backup: Path | None = None
     destination_fingerprint: str | None = None
+    legacy_database_fingerprint: str | None = None
+    legacy_files_fingerprint: str | None = None
 
 
 def _path_fingerprint(path: Path, *, exclude_names: set[str] = frozenset()) -> str:
@@ -64,6 +66,22 @@ def _destination_fingerprint(path: Path) -> str:
     if path.is_symlink():
         value += _path_fingerprint(path.resolve(strict=True))
     return hashlib.sha256(value.encode()).hexdigest()
+
+
+def _file_fingerprint(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _sqlite_snapshot_fingerprint(source: Path) -> str:
+    """Hash a normalized online-backup snapshot, not volatile DB/WAL file metadata."""
+    with tempfile.TemporaryDirectory(prefix="cos-memory-snapshot-") as directory:
+        snapshot = Path(directory) / "snapshot.sqlite3"
+        _copy_sqlite(source, snapshot)
+        return _file_fingerprint(snapshot)
 
 
 def _copy_sqlite(source: Path, destination: Path) -> None:
@@ -307,8 +325,9 @@ def prepare_migration(*, legacy_home: Path, destination: Path,
         raise MigrationError(f"destination database collision: {cos_source / 'cos.sqlite3'}")
     destination_fingerprint = _destination_fingerprint(destination) if cos_source is not None else None
     destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    legacy_fingerprint = _path_fingerprint(
-        legacy_home, exclude_names={database_name + "-shm"})
+    sqlite_artifacts = {database_name, database_name + "-wal", database_name + "-shm",
+                        database_name + "-journal"}
+    legacy_fingerprint = _path_fingerprint(legacy_home, exclude_names=sqlite_artifacts)
     backup = legacy_home.with_name(legacy_home.name + ".backup")
     destination_backup = destination.with_name(destination.name + ".pre-v2")
     if backup.exists() or backup.is_symlink():
@@ -324,12 +343,14 @@ def prepare_migration(*, legacy_home: Path, destination: Path,
         backup.mkdir(mode=0o700)  # exclusive reservation; never clean up another run's backup
         backup_created = True
         _copy_tree(legacy_home, backup,
-                   exclude={database_name, database_name + "-wal", database_name + "-shm"}, create=False)
+                   exclude=sqlite_artifacts, create=False)
         backup_db = backup / database_name
+        legacy_database_fingerprint = "absent"
         if old_db.exists():
             if not old_db.is_file():
                 raise MigrationError(f"legacy database is not a file: {old_db}")
             _copy_sqlite(old_db, backup_db)
+            legacy_database_fingerprint = _file_fingerprint(backup_db)
             check = sqlite3.connect(backup_db.resolve().as_uri() + "?mode=ro", uri=True)
             try:
                 if check.execute("PRAGMA integrity_check").fetchone() != ("ok",):
@@ -340,7 +361,7 @@ def prepare_migration(*, legacy_home: Path, destination: Path,
         os.chmod(temporary, 0o700)
         if cos_source is not None:
             _merge_copy(cos_source, temporary)
-        memory_exclude = {database_name, database_name + "-wal", database_name + "-shm"}
+        memory_exclude = sqlite_artifacts
         # The old Memory config takes the dedicated name in the unified home.
         for child in legacy_home.iterdir():
             if child.name in memory_exclude:
@@ -363,6 +384,8 @@ def prepare_migration(*, legacy_home: Path, destination: Path,
         staged_db = temporary / "cos.sqlite3"
         if old_db.exists():
             _copy_sqlite(old_db, staged_db)
+            if _file_fingerprint(staged_db) != legacy_database_fingerprint:
+                raise MigrationError("legacy database content changed while staging; no cutover performed")
         else:
             fresh = sqlite3.connect(staged_db)
             try:
@@ -371,13 +394,16 @@ def prepare_migration(*, legacy_home: Path, destination: Path,
             finally:
                 fresh.close()
         transform_database(staged_db)
-        if _path_fingerprint(legacy_home, exclude_names={database_name + "-shm"}) != legacy_fingerprint:
+        if _path_fingerprint(legacy_home, exclude_names=sqlite_artifacts) != legacy_fingerprint:
             raise MigrationError("legacy home changed while staging; no cutover performed")
+        if old_db.exists() and _sqlite_snapshot_fingerprint(old_db) != legacy_database_fingerprint:
+            raise MigrationError("legacy database content changed while staging; no cutover performed")
         if cos_source is not None and _destination_fingerprint(destination) != destination_fingerprint:
             raise MigrationError("destination changed while staging; no cutover performed")
         return StagedMigration(backup, temporary, destination, old_db, True,
                                destination_backup if cos_source is not None else None,
-                               destination_fingerprint)
+                               destination_fingerprint, legacy_database_fingerprint,
+                               legacy_fingerprint)
     except BaseException:
         if temporary is not None:
             shutil.rmtree(temporary, ignore_errors=True)
@@ -421,6 +447,7 @@ def activate_staged_migration(staged: StagedMigration) -> None:
     if not staged.schema_transformed:
         raise MigrationError("staged database is not schema-transformed")
     moved_old = False
+    source_guard: sqlite3.Connection | None = None
     try:
         destination_exists = staged.destination.exists() or staged.destination.is_symlink()
         if staged.destination_fingerprint is None and destination_exists:
@@ -428,6 +455,23 @@ def activate_staged_migration(staged: StagedMigration) -> None:
         if staged.destination_fingerprint is not None:
             if not destination_exists or _destination_fingerprint(staged.destination) != staged.destination_fingerprint:
                 raise MigrationError(f"destination changed after staging: {staged.destination}")
+        artifacts = {staged.legacy_database.name, staged.legacy_database.name + "-wal",
+                     staged.legacy_database.name + "-shm", staged.legacy_database.name + "-journal"}
+        if staged.legacy_files_fingerprint is not None:
+            if _path_fingerprint(staged.legacy_database.parent, exclude_names=artifacts) != staged.legacy_files_fingerprint:
+                raise MigrationError("legacy home changed after staging; no cutover performed")
+        if staged.legacy_database_fingerprint == "absent":
+            if staged.legacy_database.exists() or staged.legacy_database.is_symlink():
+                raise MigrationError(f"legacy database appeared after staging: {staged.legacy_database}")
+        elif staged.legacy_database_fingerprint is not None:
+            if not staged.legacy_database.is_file():
+                raise MigrationError(f"legacy database changed after staging: {staged.legacy_database}")
+            # Reserve SQLite's writer slot across the final snapshot check and atomic rename.
+            # This also covers writers such as append_hint that do not use WriterLock.
+            source_guard = sqlite3.connect(staged.legacy_database, timeout=0)
+            source_guard.execute("BEGIN IMMEDIATE")
+            if _sqlite_snapshot_fingerprint(staged.legacy_database) != staged.legacy_database_fingerprint:
+                raise MigrationError(f"legacy database changed after staging: {staged.legacy_database}")
         if destination_exists:
             if staged.destination_backup is None or staged.destination_backup.exists() or staged.destination_backup.is_symlink():
                 raise MigrationError(f"destination collision: {staged.destination}")
@@ -440,3 +484,7 @@ def activate_staged_migration(staged: StagedMigration) -> None:
         if moved_old and staged.destination_backup is not None and not staged.destination.exists():
             os.replace(staged.destination_backup, staged.destination)
         raise
+    finally:
+        if source_guard is not None:
+            source_guard.rollback()
+            source_guard.close()
