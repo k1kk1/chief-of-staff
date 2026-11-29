@@ -11,6 +11,8 @@ import sys
 from datetime import datetime
 from typing import Callable, TextIO
 
+SUPPORTED_PROTOCOL_VERSIONS = ("2025-03-26", "2024-11-05")
+
 TOOLS = [
     {"name": "memory_view", "description": "Show a session memory view", "inputSchema": {"type": "object", "properties": {"log": {"type": "string"}, "budget": {"type": "integer"}}}},
     {"name": "memory_zoom", "description": "Open a session memory node", "inputSchema": {"type": "object", "required": ["log", "id", "n"], "properties": {"log": {"type": "string"}, "id": {"type": "integer"}, "n": {"type": "integer"}, "page": {"type": "integer"}}}},
@@ -48,7 +50,10 @@ class MemoryMCP:
             value = self.zoom_provider(self.conn, log, args["id"], args["n"], args.get("page", 0))
             refs = [dict(r) for r in self.conn.execute("SELECT * FROM refs WHERE source_log_id=? AND source_seq=?", (log, args["id"]))]
             for ref in refs:
-                if ref.get("target_log") and not self._visible(ref["target_log"]): ref["state"] = "out_of_scope"
+                target = ref.get("target_log_id")
+                if target and not self._visible(target):
+                    ref["state"] = "out_of_scope"
+                    ref["target_log_id"] = None
             value = {"content": value, "refs": refs}
             return value
         if name == "memory_date":
@@ -73,13 +78,32 @@ class MemoryMCP:
                 sql += " AND m.log_id=?"; params.append(args["log"])
             sql += " ORDER BY m.occurred_at DESC LIMIT ?"; params.append(min(max(int(args.get("limit", 20)), 1), 100))
             return [dict(r) for r in self.conn.execute(sql, params)]
-        rows = self.conn.execute("SELECT origin,created_at FROM knowledge_origins WHERE knowledge_id=? AND (? IS NULL OR version=?)", (args["knowledge_id"], args.get("version"), args.get("version"))).fetchall()
-        return [dict(r) for r in rows]
+        columns = {row[1] for row in self.conn.execute("PRAGMA table_info(knowledge_origins)")}
+        # Legacy origins do not identify a session, so their scope cannot be proven.
+        position_column = "id" if "id" in columns else "i" if "i" in columns else None
+        if "log_id" not in columns or position_column is None or "version" not in columns:
+            return {"error": "出所の形式は未対応"}
+        rows = self.conn.execute(f"SELECT log_id,{position_column} AS id,version FROM knowledge_origins WHERE knowledge_id=? AND (? IS NULL OR version=?)", (args["knowledge_id"], args.get("version"), args.get("version"))).fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            if not self._visible(item["log_id"]):
+                return {"error": "範囲外"}
+            result.append(item)
+        return result
 
     def handle(self, request: dict):
         method, params = request.get("method"), request.get("params") or {}
+        # JSON-RPC notifications (including initialized and unknown notifications)
+        # never receive a response, even if a malformed peer supplied an id.
+        if isinstance(method, str) and method.startswith("notifications/"):
+            return None
+        if "id" not in request:
+            return None
         if method == "initialize":
-            result = {"protocolVersion": params.get("protocolVersion", "2024-11-05"), "capabilities": {"tools": {}}, "serverInfo": {"name": "cos-memory", "version": "0.1.0"}}
+            requested = params.get("protocolVersion")
+            version = requested if requested in SUPPORTED_PROTOCOL_VERSIONS else SUPPORTED_PROTOCOL_VERSIONS[0]
+            result = {"protocolVersion": version, "capabilities": {"tools": {}}, "serverInfo": {"name": "cos-memory", "version": "0.1.0"}}
         elif method == "notifications/initialized": return None
         elif method == "tools/list": result = {"tools": TOOLS}
         elif method == "tools/call":
