@@ -47,8 +47,23 @@ class ChatProjectionRegression(unittest.TestCase):
                 with case.db() as db:
                     encoded = json.dumps(['synthetic-id'], separators=(',', ':'))
                     db.execute("INSERT INTO chat_origin_history (knowledge_id,version,log_id,start_seq,end_seq,reason,message_ids_json,message_ids_hash,recorded_at) VALUES (?,1,'session:pi:interleaved',0,1,'candidate',?,?, 'now')", (kid, encoded, hashlib.sha256(encoded.encode()).hexdigest()))
+                    with self.assertRaisesRegex(ValueError, 'messages missing'):
+                        generate(db, 'proj-a', include_evidence=True)
+                    db.execute("DELETE FROM chat_origin_history WHERE knowledge_id=? AND message_ids_json=?", (kid, encoded))
+                    other = next(item for item in evidence if item != kid)
+                    db.execute("INSERT INTO chat_origin_history (knowledge_id,version,log_id,start_seq,end_seq,reason,message_ids_json,message_ids_hash,recorded_at) SELECT ?,version,log_id,start_seq,end_seq,reason,message_ids_json,message_ids_hash,recorded_at FROM chat_origin_history WHERE knowledge_id=?", (kid, other))
+                    db.execute("INSERT INTO chat_learn_proposals SELECT 'second-origin',job_id,?,1,scope,summary,candidate_text,state,created_at FROM chat_learn_proposals WHERE knowledge_id=?", (kid, other))
+                    db.execute('DELETE FROM chat_triage_candidates')
                     refs = json.loads(generate(db, 'proj-a', include_evidence=True)['evidence.json'])[kid]
                     self.assertEqual(len(refs), 2)
+                    db.execute("UPDATE chat_message_offsets SET byte_start=byte_start+100,byte_end=byte_end+100")
+                    db.execute("UPDATE messages SET seq=seq+10 WHERE log_id='session:pi:interleaved'")
+                    self.assertEqual(len(json.loads(generate(db, 'proj-a', include_evidence=True)['evidence.json'])[kid]), 2)
+                    db.execute("UPDATE messages SET seq=seq-10 WHERE log_id='session:pi:interleaved'")
+                    db.execute("UPDATE events SET generation=generation+100")
+                    with self.assertRaisesRegex(ValueError, 'source or generation missing'):
+                        generate(db, 'proj-a', include_evidence=True)
+                    db.execute("UPDATE events SET generation=generation-100")
                     db.execute("UPDATE logs SET project='other' WHERE log_id='session:pi:interleaved'")
                     with self.assertRaisesRegex(ValueError, 'project mismatch'):
                         generate(db, 'proj-a', include_evidence=True)
@@ -62,5 +77,16 @@ class ChatProjectionRegression(unittest.TestCase):
                     skill_paths = [name for name in files if name.startswith('skills/')]
                     self.assertEqual(len(skill_paths), 1)
                     self.assertIn(skill_paths[0], files['CONTEXT.md'].decode())
+                    db.execute("UPDATE chat_knowledge_origins SET end_seq=99 WHERE knowledge_id=?", (skill,))
+                    with self.assertRaisesRegex(ValueError, 'interval provenance messages missing'):
+                        generate(db, 'proj-a', include_evidence=True)
+                    db.execute("DELETE FROM chat_knowledge_origins WHERE knowledge_id=?", (skill,))
+                    pair_rows = db.execute("SELECT source_id,source_uid FROM messages WHERE log_id='session:pi:interleaved' ORDER BY seq LIMIT 2").fetchall()
+                    pairs = json.dumps([list(r) for r in pair_rows], separators=(',', ':'))
+                    db.execute("INSERT INTO chat_origin_history (knowledge_id,version,log_id,start_seq,end_seq,reason,message_ids_json,message_ids_hash,recorded_at) VALUES (?,1,'session:pi:interleaved',0,1,'resequence_noncontiguous',?,?, 'now')", (skill, pairs, hashlib.sha256(pairs.encode()).hexdigest()))
+                    self.assertEqual(json.loads(generate(db, 'proj-a', include_evidence=True)['evidence.json'])[skill][0]['origin'], 'chat_history')
+                    db.execute("DELETE FROM messages WHERE log_id='session:pi:interleaved' AND source_id=? AND source_uid=?", tuple(pair_rows[0]))
+                    with self.assertRaisesRegex(ValueError, 'messages missing'):
+                        generate(db, 'proj-a', include_evidence=True)
             finally:
                 case.doCleanups()

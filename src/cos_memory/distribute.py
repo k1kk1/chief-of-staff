@@ -125,20 +125,60 @@ def _chat_evidence(conn: sqlite3.Connection, knowledge_id: str, version: int, pr
         for row in conn.execute("SELECT o.log_id,o.start_seq,o.end_seq,l.project FROM chat_knowledge_origins o LEFT JOIN logs l ON l.log_id=o.log_id WHERE o.knowledge_id=? AND o.version=? ORDER BY o.log_id,o.start_seq,o.end_seq", (knowledge_id, source_version)):
             if row[3] != project_id:
                 raise ValueError("chat provenance project mismatch")
-            result.append({"knowledge_version": version, "origin": "chat_interval", "log_hash": hashlib.sha256(row[0].encode()).hexdigest(), "start_seq": row[1], "end_seq": row[2]})
+            start, end = row[1], row[2]
+            if not isinstance(start, int) or not isinstance(end, int) or start < 0 or end < start:
+                raise ValueError("invalid chat interval provenance")
+            messages = conn.execute("SELECT seq,source_id,source_uid FROM messages WHERE log_id=? AND seq BETWEEN ? AND ? ORDER BY seq", (row[0], start, end)).fetchall()
+            if (len(messages) != end - start + 1 or any(m[0] != start + i or not m[1] or not m[2] for i, m in enumerate(messages))):
+                raise ValueError("chat interval provenance messages missing")
+            result.append({"knowledge_version": version, "origin": "chat_interval", "log_hash": hashlib.sha256(row[0].encode()).hexdigest(), "start_seq": start, "end_seq": end})
     if 'chat_origin_history' in tables:
-        for row in conn.execute("SELECT o.log_id,o.message_ids_json,o.message_ids_hash,l.project FROM chat_origin_history o LEFT JOIN logs l ON l.log_id=o.log_id WHERE o.knowledge_id=? AND o.version=? AND o.reason='candidate' ORDER BY o.log_id,o.message_ids_hash", (knowledge_id, source_version)):
+        for row in conn.execute("SELECT o.log_id,o.message_ids_json,o.message_ids_hash,l.project,o.reason FROM chat_origin_history o LEFT JOIN logs l ON l.log_id=o.log_id WHERE o.knowledge_id=? AND o.version=? ORDER BY o.log_id,o.message_ids_hash", (knowledge_id, source_version)):
             if row[3] != project_id:
                 raise ValueError("chat provenance project mismatch")
             try:
                 ids = json.loads(row[1])
             except (TypeError, ValueError) as exc:
                 raise ValueError("invalid chat provenance") from exc
-            if (not isinstance(ids, list) or not ids or any(not isinstance(x, str) or not x for x in ids)
-                    or len(set(ids)) != len(ids) or hashlib.sha256(row[1].encode()).hexdigest() != row[2]):
+            if not isinstance(ids, list) or not ids or hashlib.sha256(row[1].encode()).hexdigest() != row[2]:
                 raise ValueError("invalid chat provenance")
-            result.append({"knowledge_version": version, "origin": "chat_candidate", "log_hash": hashlib.sha256(row[0].encode()).hexdigest(), "message_ids_hash": row[2]})
+            if row[4] == 'candidate':
+                if any(not isinstance(x, str) or not x for x in ids) or len(set(ids)) != len(ids):
+                    raise ValueError("invalid chat candidate identities")
+                _verify_candidate_origin(conn, knowledge_id, source_version, row[0], ids, row[2])
+                origin_kind = 'chat_candidate'
+            elif row[4] in ('resequence_noncontiguous', 'resequence_target_collision', 'source_content_changed'):
+                if any(not isinstance(x, list) or len(x) != 2 or any(not isinstance(v, str) or not v for v in x) for x in ids) or len({tuple(x) for x in ids}) != len(ids):
+                    raise ValueError("invalid historic chat identities")
+                for source, uid in ids:
+                    if not conn.execute("SELECT 1 FROM messages WHERE log_id=? AND source_id=? AND source_uid=?", (row[0], source, uid)).fetchone():
+                        raise ValueError("historic chat provenance messages missing")
+                origin_kind = 'chat_history'
+            else:
+                continue
+            result.append({"knowledge_version": version, "origin": origin_kind, "log_hash": hashlib.sha256(row[0].encode()).hexdigest(), "message_ids_hash": row[2]})
     return result
+
+
+def _verify_candidate_origin(conn, knowledge_id, version, log_id, ids, digest):
+    # Match exact identities to one source, independently of mutable seq/offsets.
+    source_sets = []
+    for uid in ids:
+        source_sets.append({r[0] for r in conn.execute("SELECT source_id FROM messages WHERE log_id=? AND source_uid=?", (log_id, uid)) if r[0]})
+    sources = set.intersection(*source_sets)
+    if not sources:
+        raise ValueError("chat candidate provenance messages missing")
+    jobs = {r[0] for r in conn.execute("SELECT j.log_id FROM chat_learn_jobs j JOIN chat_learn_proposals p ON p.job_id=j.job_id WHERE p.knowledge_id=? AND p.version=? AND p.state='approved'", (knowledge_id, version))}
+    matches = 0
+    for source in sources:
+        generations = {r[0] for r in conn.execute("SELECT generation FROM chat_triage_candidates WHERE log_id=? AND source_id=? AND message_ids_hash=?", (log_id, source, digest))}
+        generations.update(r[0] for r in conn.execute("SELECT DISTINCT e.generation FROM chat_sources c JOIN log_sources s ON s.path=c.source_path JOIN events e ON e.source_id=s.source_id WHERE c.log_id=? AND c.source_id=?", (log_id, source)))
+        for generation in generations:
+            candidate = 'chat-candidate:' + hashlib.sha256(f'{log_id}|{source}|{generation}|{digest}'.encode()).hexdigest()[:24]
+            job = 'candidate-job:' + hashlib.sha256(candidate.encode()).hexdigest()
+            matches += job in jobs
+    if matches != 1:
+        raise ValueError("chat candidate provenance source or generation missing")
 
 
 def _skill_directory(skill_id: str) -> str:
