@@ -107,6 +107,96 @@ def build_input(digest_id: str, project_id: str, safe_digest: str) -> str:
     return f"project_id: {project_id}\ndigest_id: {digest_id}\ndigest:\n{safe_digest}\n"
 
 
+def run_chat_learn(db_path: Path | str, cfg: Config, provider: Provider, redactor, *,
+                   log_id: str, start_seq: int, end_seq: int) -> LearnReport:
+    """Learn one ready inclusive chat interval without creating or reading a digest row."""
+    from .chat.segment import interval_id, record_origin, render_segment
+    from .store.knowledge import add_manual
+    report = LearnReport()
+    interval = interval_id(log_id, start_seq, end_seq)
+    with closing(connect(db_path, create=False)) as conn:
+        rendered = render_segment(conn, log_id, start_seq, end_seq)
+        if rendered is None:
+            report.stopped = "waiting_fold"
+            return report
+        log = conn.execute("SELECT project FROM logs WHERE log_id=?", (log_id,)).fetchone()
+        if log is None or not log["project"]:
+            report.failed = 1
+            report.stopped = "invalid_project"
+            return report
+        project_id = log["project"]
+        conn.execute("""INSERT OR IGNORE INTO chat_learn_jobs
+            (log_id,start_seq,end_seq,state,created_at) VALUES (?,?,?,'queued',?)""",
+                     (log_id, start_seq, end_seq, now_iso()))
+        job_id = conn.execute("SELECT job_id FROM chat_learn_jobs WHERE log_id=? AND start_seq=? AND end_seq=?",
+                              (log_id, start_seq, end_seq)).fetchone()[0]
+        if conn.execute("SELECT state FROM chat_learn_jobs WHERE job_id=?", (job_id,)).fetchone()[0] == "completed":
+            report.stopped = "idle"
+            return report
+        input_text = (f"project_id: {project_id}\nlog_id: {log_id}\ninterval: [{start_seq},{end_seq}]\n"
+                      f"chat_tree:\n{rendered}\n")
+        if estimate_tokens(input_text) > cfg.review.review_max_input_tokens:
+            report.failed = 1
+            report.stopped = "input_limit"
+            return report
+        input_text = revoked_section(conn, project_id, input_text, cfg.review.review_max_input_tokens)
+        input_text = published_section(conn, project_id, input_text, cfg.review.review_max_input_tokens)
+    with closing(connect(db_path, create=False)) as conn:
+        if tokens_used_today(conn, cfg.timezone) >= cfg.review.daily_token_budget:
+            report.stopped = "budget"
+            return report
+    measured = _Measured(provider)
+    try:
+        raw = measured.complete(input_text)
+        result = validate_response(strip_code_fence(raw), digest_id=interval, project_id=project_id,
+                                   input_text=input_text, max_input_tokens=cfg.review.review_max_input_tokens)
+        if any(p.type != "memory" for p in result.proposals):
+            raise InvalidReviewResponse("chat learn currently accepts memory proposals only")
+        report.processed = 1
+        report.input_tokens, report.output_tokens, report.elapsed_ms = measured.input_tokens, measured.output_tokens, measured.elapsed_ms
+        with closing(connect(db_path, create=False)) as conn, write_transaction(conn):
+            conn.execute("UPDATE chat_learn_jobs SET state='completed',result=? WHERE job_id=?",
+                         (result.action, job_id))
+            for proposal in result.proposals:
+                candidate_norm = normalize_statement(proposal.candidate_text)
+                existing = next((row for row in conn.execute(
+                    "SELECT memory_id,statement FROM memory_entries WHERE scope=? AND status='published'", (project_id,))
+                    if normalize_statement(row["statement"]) == candidate_norm), None)
+                proposal_id = "chat-proposal:" + sha256_hex(f"{interval}|{proposal.candidate_text}")[:16]
+                if existing:
+                    conn.execute("INSERT OR IGNORE INTO chat_learn_proposals VALUES (?,?,?,NULL,?,?,?,'duplicate',?)",
+                                 (proposal_id, job_id, existing[0], project_id, proposal.summary, proposal.candidate_text, now_iso()))
+                    report.duplicate += 1
+                    continue
+                kid, version = add_manual(conn, project_id, proposal.candidate_text, redactor=redactor,
+                                          author="auto", note=proposal.summary, provider=measured.origin()[0],
+                                          model=measured.origin()[1], effort=measured.origin()[2])
+                conn.execute("UPDATE knowledge_origins SET origin='auto' WHERE knowledge_id=? AND version=?", (kid, version))
+                record_origin(conn, kid, version, log_id, start_seq, end_seq)
+                conn.execute("INSERT OR IGNORE INTO chat_learn_proposals VALUES (?,?,?,?,?,?,?,'published',?)",
+                             (proposal_id, job_id, kid, version, project_id, proposal.summary, proposal.candidate_text, now_iso()))
+                report.published += 1
+            _record_conn(conn, "learn", f"chat-job:{job_id}", report.input_tokens, report.output_tokens,
+                         0, report.elapsed_ms)
+        report.no_learn = int(not result.proposals)
+        report.stopped = "limit"
+    except Exception as exc:
+        report.failed = 1
+        report.failures[type(exc).__name__] = 1
+        report.stopped = "provider_error" if isinstance(exc, ProviderError) else "validation_error"
+        with closing(connect(db_path, create=False)) as conn, write_transaction(conn):
+            conn.execute("UPDATE chat_learn_jobs SET state='failed',result=? WHERE log_id=? AND start_seq=? AND end_seq=?",
+                         (type(exc).__name__, log_id, start_seq, end_seq))
+            _record_conn(conn, "learn", f"chat-interval:{interval}:failed", measured.input_tokens,
+                         measured.output_tokens, 1, measured.elapsed_ms)
+    return report
+
+
+def _record_conn(conn, kind: str, ref: str, inp: int, out: int, retries: int, elapsed_ms: int) -> None:
+    conn.execute("""INSERT INTO audit_metrics(job_kind,job_ref,input_tokens,output_tokens,retries,elapsed_ms,cpu_ms,recorded_at)
+        VALUES (?,?,?,?,?,?,NULL,?)""", (kind, ref, inp, out, retries, elapsed_ms, now_iso()))
+
+
 REVOKED_MAX_ITEMS = 5
 REVOKED_MAX_CHARS = 300
 
@@ -220,8 +310,14 @@ def _record(db_path, kind: str, ref: str, inp: int, out: int, retries: int, elap
                VALUES (?,?,?,?,?,?,NULL,?)""", (kind, ref, inp, out, retries, elapsed_ms, now_iso()))
 
 
-def run_learn(db_path: Path | str, cfg: Config, provider: Provider, redactor, *, limit: int = 5) -> LearnReport:
-    """最大 limit 件の job を順に処理する。Provider の失敗・不正応答では知識を作らず次へ進む。"""
+def run_learn(db_path: Path | str, cfg: Config, provider: Provider, redactor, *, limit: int = 5,
+              chat_interval: tuple[str, int, int] | None = None) -> LearnReport:
+    """既定は旧digest job。chat_interval 指定時は新chat区間経路だけを実行する。"""
+    if chat_interval is not None:
+        if len(chat_interval) != 3:
+            raise ValueError("chat_interval must be (log_id,start_seq,end_seq)")
+        return run_chat_learn(db_path, cfg, provider, redactor, log_id=chat_interval[0],
+                              start_seq=chat_interval[1], end_seq=chat_interval[2])
     report = LearnReport()
     measured = _Measured(provider)
     ctx: dict = {}

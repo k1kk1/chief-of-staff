@@ -13,6 +13,14 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
         priority INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
         next_attempt_at TEXT, failure_reason TEXT,
         PRIMARY KEY(log_id,level,node_index))""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS chat_learn_jobs (
+        job_id INTEGER PRIMARY KEY, log_id TEXT NOT NULL, start_seq INTEGER NOT NULL,
+        end_seq INTEGER NOT NULL, state TEXT NOT NULL, result TEXT, created_at TEXT NOT NULL,
+        UNIQUE(log_id,start_seq,end_seq), CHECK(start_seq <= end_seq))""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS chat_learn_proposals (
+        proposal_id TEXT PRIMARY KEY, job_id INTEGER NOT NULL REFERENCES chat_learn_jobs(job_id),
+        knowledge_id TEXT, version INTEGER, scope TEXT NOT NULL, summary TEXT NOT NULL,
+        candidate_text TEXT NOT NULL, state TEXT NOT NULL, created_at TEXT NOT NULL)""")
     conn.execute("""CREATE TABLE IF NOT EXISTS chat_knowledge_origins (
         knowledge_id TEXT NOT NULL, version INTEGER NOT NULL, log_id TEXT NOT NULL,
         start_seq INTEGER NOT NULL, end_seq INTEGER NOT NULL,
@@ -83,6 +91,51 @@ def render_segment(conn: sqlite3.Connection, log_id: str, start_seq: int, end_se
                              (log_id, level, index))
         return None
     return rendered
+
+
+def process_fold_queue(conn: sqlite3.Connection, log_id: str, summarize) -> bool:
+    """Fold one queued node using cached summaries where present; return whether progress occurred."""
+    ensure_schema(conn)
+    item = conn.execute("SELECT level,node_index FROM fold_queue WHERE log_id=? ORDER BY priority,level,node_index LIMIT 1",
+                        (log_id,)).fetchone()
+    if item is None:
+        return False
+    level, index = int(item[0]), int(item[1])
+    cached = conn.execute("SELECT text,method FROM chat_nodes WHERE log_id=? AND level=? AND node_index=?",
+                          (log_id, level, index)).fetchone()
+    if cached is not None and cached[1] == "summary":
+        conn.execute("DELETE FROM fold_queue WHERE log_id=? AND level=? AND node_index=?", (log_id, level, index))
+        return True
+    children = conn.execute("SELECT text FROM chat_nodes WHERE log_id=? AND level=? AND node_index IN (?,?) ORDER BY node_index",
+                             (log_id, level-1, index*2, index*2+1)).fetchall()
+    if len(children) != 2:
+        if level <= 1:
+            return False
+        for child_index in (index * 2, index * 2 + 1):
+            exists = conn.execute("SELECT 1 FROM chat_nodes WHERE log_id=? AND level=? AND node_index=?",
+                                  (log_id, level - 1, child_index)).fetchone()
+            if exists is None:
+                conn.execute("INSERT INTO fold_queue(log_id,level,node_index,priority) VALUES(?,?,?,3) ON CONFLICT DO NOTHING",
+                             (log_id, level - 1, child_index))
+        return True
+    texts = [str(row[0]) for row in children]
+    joined = " ".join(texts)
+    if len(joined.encode("utf-8")) <= 512:
+        result, method = joined, "concat"
+    else:
+        response = summarize(texts)
+        result = response[0] if isinstance(response, tuple) else response
+        if not isinstance(result, str) or not result.strip():
+            return False
+        result = result.strip()
+        if len(result.encode("utf-8")) > 512:
+            return False
+        method = "summary"
+    from .store import now
+    conn.execute("INSERT INTO chat_nodes VALUES (?,?,?,?,?,?) ON CONFLICT(log_id,level,node_index) DO UPDATE SET text=excluded.text,method=excluded.method,created_at=excluded.created_at",
+                 (log_id, level, index, result, method, now()))
+    conn.execute("DELETE FROM fold_queue WHERE log_id=? AND level=? AND node_index=?", (log_id, level, index))
+    return True
 
 
 def record_origin(conn: sqlite3.Connection, knowledge_id: str, version: int, log_id: str,

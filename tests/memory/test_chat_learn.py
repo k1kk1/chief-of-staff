@@ -1,0 +1,101 @@
+import json
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+from cos_memory.chat.segment import process_fold_queue, read_origins
+from cos_memory.chat.store import put_body
+from cos_memory.chat.view import ensure_schema as ensure_view_schema
+from cos_memory.learn import run_chat_learn
+from cos_memory.normalize.redact import Redactor
+from cos_memory.review.provider import FakeProvider
+from cos_memory.store.db import connect
+from cos_memory.store.migrate import ensure_schema
+
+
+class ChatLearnTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = Path(self.tmp.name) / 'chat.db'
+        with connect(self.path) as db:
+            ensure_schema(db)
+            ensure_view_schema(db)
+            db.execute("INSERT INTO projects VALUES ('p','[]','project','now')")
+            db.execute("INSERT INTO logs(log_id,agent,project,title,created_at,updated_at,total) VALUES ('log','pi','p','test','now','now',16)")
+            for seq in range(16):
+                body = ('message-%02d ' % seq) + ('x' * 490)
+                bid = put_body(db, body)
+                db.execute("INSERT INTO messages VALUES ('log',?,'user',NULL,'source',?,?,?,?)",
+                           (seq, str(seq), str(seq), bid, len(body)))
+                db.execute("INSERT INTO chat_nodes VALUES ('log',0,?,?, 'original','now')", (seq, body[:512]))
+        self.cfg = SimpleNamespace(review=SimpleNamespace(review_max_input_tokens=10000, daily_token_budget=100000), timezone='UTC')
+        self.redactor = Redactor(b'x' * 32)
+
+    def response(self, digest):
+        return json.dumps({'action':'propose_memory','proposals':[{'type':'memory','target_id':None,'scope':'p',
+            'summary':'test','candidate_text':'Stable synthetic finding.', 'evidence_refs':[digest], 'uncertainties':[]}],
+            'needs_evidence':[]})
+
+    def test_fold_wait_then_reuse_summary_and_publish_origin_without_digest(self):
+        provider = FakeProvider(self.response('chat-interval:PLACEHOLDER'))
+        first = run_chat_learn(self.path, self.cfg, provider, self.redactor, log_id='log', start_seq=0, end_seq=15)
+        self.assertEqual(first.stopped, 'waiting_fold')
+        self.assertEqual(provider.prompts, [])
+        with connect(self.path) as db:
+            calls = []
+            while process_fold_queue(db, 'log', lambda children: (calls.append(tuple(children)) or 'folded summary', 0)):
+                pass
+            self.assertTrue(calls)
+            self.assertEqual(db.execute("SELECT method FROM chat_nodes WHERE log_id='log' AND level=1 AND node_index=0").fetchone()[0], 'summary')
+            # Cached nodes are retained and used by the subsequent segment render.
+            from cos_memory.chat.segment import interval_id
+            interval = interval_id('log', 0, 15)
+            db.commit()
+        provider = FakeProvider(self.response(interval))
+        result = run_chat_learn(self.path, self.cfg, provider, self.redactor, log_id='log', start_seq=0, end_seq=15)
+        self.assertEqual(result.published, 1)
+        self.assertIn('\nlog_id: log\ninterval: [0,15]\nchat_tree:', provider.prompts[0])
+        self.assertNotIn('digest:', provider.prompts[0])
+        with connect(self.path) as db:
+            knowledge = db.execute("SELECT memory_id,version FROM memory_entries WHERE status='published'").fetchone()
+            self.assertEqual(read_origins(db, knowledge['memory_id'], knowledge['version']), [('log',0,15)])
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM digests").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM audit_metrics WHERE job_ref LIKE 'chat-job:%'").fetchone()[0], 1)
+
+    def test_invalid_response_leaves_no_knowledge_or_provenance(self):
+        with connect(self.path) as db:
+            db.execute("INSERT INTO chat_nodes VALUES ('log',4,0,'cached fold','summary','now')")
+        provider = FakeProvider('not json')
+        result = run_chat_learn(self.path, self.cfg, provider, self.redactor, log_id='log', start_seq=0, end_seq=15)
+        self.assertEqual(result.failed, 1)
+        with connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM memory_entries").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_knowledge_origins").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM digests").fetchone()[0], 0)
+
+    def test_daily_learn_budget_blocks_before_provider_call(self):
+        from cos_memory.util import now_iso
+        with connect(self.path) as db:
+            db.execute("INSERT INTO chat_nodes VALUES ('log',4,0,'cached fold','summary','now')")
+            db.execute("INSERT INTO audit_metrics(job_kind,input_tokens,output_tokens,recorded_at) VALUES ('learn',100000,0,?)", (now_iso(),))
+        provider = FakeProvider(self.response('unused'))
+        result = run_chat_learn(self.path, self.cfg, provider, self.redactor, log_id='log', start_seq=0, end_seq=15)
+        self.assertEqual(result.stopped, 'budget')
+        self.assertEqual(provider.prompts, [])
+
+    def test_existing_published_knowledge_is_not_replaced_or_duplicated(self):
+        from cos_memory.store.knowledge import add_manual
+        with connect(self.path) as db:
+            kid, version = add_manual(db, 'p', 'Stable synthetic finding.', redactor=self.redactor, author='owner')
+            db.execute("INSERT INTO chat_nodes VALUES ('log',4,0,'cached fold','summary','now')")
+        from cos_memory.chat.segment import interval_id
+        provider = FakeProvider(self.response(interval_id('log',0,15)))
+        result = run_chat_learn(self.path, self.cfg, provider, self.redactor, log_id='log', start_seq=0, end_seq=15)
+        self.assertEqual(result.duplicate, 1)
+        self.assertIn('0+16|cached fold', provider.prompts[0])
+        with connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM memory_entries WHERE memory_id=?",(kid,)).fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_knowledge_origins").fetchone()[0], 0)
