@@ -16,6 +16,11 @@ def _text(value):
     return ''
 
 
+def _utf8_limit(value, limit=4096):
+    raw=value.encode('utf-8')[:limit]
+    return raw.decode('utf-8',errors='ignore')
+
+
 def _delegate_command(value):
     if not isinstance(value,str): return False
     command=value.lower()
@@ -49,19 +54,69 @@ def _rows(agent: str, path: Path, hermes_sources=('local',)):
         try: header=json.loads(path.read_bytes().splitlines()[0])
         except (ValueError,IndexError): header={}
         cwd=header.get('cwd') if isinstance(header,dict) else None
+        pending_calls={}; call_position={}; delegate_by_uid={}
+        # Pi stores calls and results in message content blocks. Pair only by the
+        # explicit call ID; never infer a result from neighboring entries.
+        for _,uid,role,stamp,text,pos in parsed:
+            item=raw_records.get(uid,{})
+            message=item.get('message') if isinstance(item.get('message'),dict) else {}
+            content=message.get('content')
+            if role!='assistant' or not isinstance(content,list): continue
+            for block in content:
+                if not isinstance(block,dict) or block.get('type')!='toolCall': continue
+                call_id=block.get('id') or block.get('toolCallId')
+                args=block.get('arguments')
+                command=args.get('command') if isinstance(args,dict) else None
+                if _delegate_command(command):
+                    delegate_by_uid.setdefault(uid,[]).append(command)
+                    continue
+                if not isinstance(call_id,str) or not call_id: continue
+                call={'id':call_id,'name':str(block.get('name') or 'tool'),'input':args}
+                pending_calls[call_id]=call; call_position[call_id]=(uid,stamp,pos)
+        for _,uid,role,stamp,text,pos in parsed:
+            item=raw_records.get(uid,{})
+            message=item.get('message') if isinstance(item.get('message'),dict) else {}
+            content=message.get('content')
+            if role!='user' or not isinstance(content,list): continue
+            for block in content:
+                if not isinstance(block,dict) or block.get('type')!='toolResult': continue
+                call_id=block.get('toolCallId') or block.get('toolCallID')
+                if isinstance(call_id,str) and call_id in pending_calls:
+                    pending_calls[call_id]['result']=_utf8_limit(_text(block.get('content')))
+        tool_rows=[]
+        for call_id,call in pending_calls.items():
+            uid,stamp,pos=call_position[call_id]
+            call['input']=_utf8_limit(json.dumps(call['input'],ensure_ascii=False,separators=(',',':')) if not isinstance(call['input'],str) else call['input'])
+            call.setdefault('result','')
+            tool_rows.append((pos,uid,stamp,call))
+        tool_by_uid={}
+        for pos,uid,stamp,call in tool_rows: tool_by_uid.setdefault(uid,[]).append(call)
+        explicit_returns={}
+        for _,uid,role,stamp,text,pos in parsed:
+            item=raw_records.get(uid,{})
+            reference=item.get('cos_memory_ref') or item.get('sender_session_id')
+            if isinstance(reference,dict) and reference.get('type')=='return':
+                explicit_returns[uid]=reference
+            elif isinstance(item.get('sender_session_id'),str):
+                explicit_returns[uid]={'type':'return','sender_session_id':item['sender_session_id'],'sender_agent':item.get('sender_agent')}
         for session,uid,role,stamp,text,pos in parsed:
             item=raw_records.get(uid,{})
-            content=(item.get('message') or {}).get('content')
-            calls=[]
-            if role=='assistant' and isinstance(content,list):
-                for block in content:
-                    if isinstance(block,dict) and block.get('type')=='toolCall':
-                        args=block.get('arguments') if isinstance(block.get('arguments'),dict) else {}
-                        command=args.get('command')
-                        if _delegate_command(command): calls.append(command)
-            kind='delegate' if calls else ('user' if role=='user' else 'talk')
-            body='\n'.join([text,*calls]) if calls else text
-            if body.strip(): yield uid,kind,_iso(stamp),body,pos,session,None,cwd
+            if uid in tool_by_uid:
+                calls=tool_by_uid[uid]
+                body=json.dumps({'calls':calls},ensure_ascii=False,separators=(',',':'))
+                yield 'tool:'+','.join(call['id'] for call in calls),'tool',_iso(stamp),body,pos,session,None,cwd
+                continue
+            if uid in delegate_by_uid:
+                body='\n'.join([text,*delegate_by_uid[uid]])
+                yield uid,'delegate',_iso(stamp),body,pos,session,None,cwd
+                continue
+            if role=='user':
+                msg=item.get('message') if isinstance(item.get('message'),dict) else {}
+                blocks=msg.get('content') if isinstance(msg.get('content'),list) else []
+                if any(isinstance(b,dict) and b.get('type')=='toolResult' for b in blocks): continue
+            ref=explicit_returns.get(uid)
+            kind='return' if ref else ('user' if role=='user' else 'talk')
+            if text.strip(): yield uid,kind,_iso(stamp),text,pos,session,ref,cwd
         return
     raw_lines=path.read_bytes().splitlines()
     file_session=path.stem; file_cwd=None
