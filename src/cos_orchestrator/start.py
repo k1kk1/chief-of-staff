@@ -12,15 +12,22 @@ import json
 import os
 from pathlib import Path
 import re
+import selectors
+import shutil
 import subprocess
 import sys
-from typing import Mapping
+import time
+from dataclasses import dataclass
+from typing import Callable, Mapping
 
 from cos_command.hosts import KNOWN, HostError, LaunchFailed, LaunchRequest, Receipt
 from cos_command.hosts.orca import OrcaAdapter
 from cos_memory.config import resolve_paths as memory_paths
-from cos_memory.hook_install import (InstallError, install as install_memory_hook,
-                                    install_mcp, status as memory_hook_status, status_mcp)
+from cos_memory.hook_install import (CODEX_CONTEXT_LIMIT, CODEX_SESSION_MATCHERS,
+                                    InstallError, codex_hook_settings, install as install_memory_hook,
+                                    install_codex_mcp, install_mcp, status as memory_hook_status,
+                                    status_codex_mcp, status_mcp, validate_codex_hooks,
+                                    validate_codex_mcp)
 
 from . import config, projects
 from .function_launch import launch_choice
@@ -121,6 +128,8 @@ def managed_entry_prompt(agent: str, scope: str, project: str | None) -> str:
                 "個人global設定は変更していません。")
     if agent == "pi":
         setup = "Pi project extension が各API requestにviewを注入します。"
+    elif agent == "codex":
+        setup = "Codex project hooks がstartup/resume/compact/clear と各promptへview/deltaを注入します。"
     else:
         setup = "Claude project hook が起動・resume・compact・各promptへview/deltaを注入します。"
     return (f"COS Memory入口はこの作業folderのproject設定から読み込む。{setup} "
@@ -137,13 +146,142 @@ def memory_project_id(project: projects.Project | None, env: Mapping[str, str] |
     return projects.in_memory(project, allowed) or project.slug
 
 
+@dataclass(frozen=True)
+class MemoryEntryStatus:
+    configured: bool = False
+    enabled: bool = False
+    trust_pending: bool = False
+
+
+def _codex_probe(workdir: Path, expected_command: str, *, timeout: float = 5.0) -> bool:
+    """Read-only app-server hooks/list probe; it never starts a Codex turn or executes hooks."""
+    executable = shutil.which("codex")
+    if not executable:
+        return False
+    cwd = workdir.resolve()
+    try:
+        process = subprocess.Popen(
+            [executable, "app-server", "--listen", "stdio://"], cwd=cwd,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            bufsize=0,
+        )
+    except OSError:
+        return False
+    if process.stdin is None or process.stdout is None:
+        process.kill()
+        return False
+    selector = selectors.DefaultSelector()
+    selector.register(process.stdout, selectors.EVENT_READ)
+    buffer = bytearray()
+    notifications: list[dict] = []
+
+    def send(message: dict) -> None:
+        process.stdin.write((json.dumps(message, separators=(",", ":")) + "\n").encode())
+        process.stdin.flush()
+
+    def response(request_id: int) -> dict | None:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            while b"\n" in buffer:
+                line, _, remaining = buffer.partition(b"\n")
+                buffer[:] = remaining
+                try:
+                    message = json.loads(line)
+                except (ValueError, UnicodeError):
+                    continue
+                if not isinstance(message, dict):
+                    continue
+                method = message.get("method")
+                if isinstance(method, str) and method.lower().endswith("configwarning"):
+                    notifications.append(message)
+                if message.get("id") == request_id:
+                    return message
+            remaining = deadline - time.monotonic()
+            if not selector.select(max(0.0, remaining)):
+                return None
+            chunk = os.read(process.stdout.fileno(), 65536)
+            if not chunk:
+                return None
+            buffer.extend(chunk)
+        return None
+
+    try:
+        send({"method": "initialize", "id": 1,
+              "params": {"clientInfo": {"name": "cos-memory-trust-probe", "version": "1"}}})
+        initialized = response(1)
+        if not initialized or "error" in initialized:
+            return False
+        send({"method": "initialized", "params": {}})
+        send({"method": "hooks/list", "id": 2, "params": {"cwds": [str(cwd)]}})
+        result = response(2)
+        if not result or "error" in result or notifications:
+            return False
+        data = (result.get("result") or {}).get("data")
+        entries = [item for item in data if isinstance(item, dict) and item.get("cwd") == str(cwd)] \
+            if isinstance(data, list) else []
+        if len(entries) != 1:
+            return False
+        entry = entries[0]
+        if entry.get("errors") or entry.get("warnings"):
+            return False
+        hooks = entry.get("hooks")
+        if not isinstance(hooks, list):
+            return False
+        requirements = [("sessionStart", matcher) for matcher in CODEX_SESSION_MATCHERS]
+        requirements.append(("userPromptSubmit", None))
+        for event, matcher in requirements:
+            matches = [hook for hook in hooks if isinstance(hook, dict)
+                       and hook.get("eventName") == event and hook.get("matcher") == matcher
+                       and hook.get("source") == "project"
+                       and hook.get("sourcePath") == str(cwd / ".codex/hooks.json")
+                       and hook.get("enabled") is True
+                       and hook.get("trustStatus") in ("trusted", "managed")
+                       and hook.get("additionalContextLimit") == CODEX_CONTEXT_LIMIT
+                       and hook.get("handlerType") == "command"
+                       and hook.get("command") == expected_command]
+            if len(matches) != 1:
+                return False
+        return True
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, BrokenPipeError,
+            subprocess.SubprocessError):
+        return False
+    finally:
+        selector.close()
+        try:
+            process.stdin.close()
+        except OSError:
+            pass
+        try:
+            if process.poll() is None:
+                process.terminate()
+            process.wait(timeout=1)
+        except (OSError, subprocess.TimeoutExpired):
+            try:
+                process.kill()
+                process.wait()
+            except OSError:
+                pass
+
+
+def codex_trust_guidance(*, print_mode: bool = False) -> str:
+    if print_mode:
+        return ("Codex trust status was not checked by --print; the legacy index entry is retained. "
+                "Only a normal `cos start` performs the read-only app-server check. If needed, trust this COS "
+                "workfolder, review/approve its hooks with `/hooks` and approve the `cos-memory` MCP server, "
+                "then run `cos start` again.")
+    return ("Codex Memory hook trust is not confirmed; the legacy index entry is retained. "
+            "In Codex, trust this COS workfolder, review/approve the project hooks with `/hooks`, "
+            "and approve the `cos-memory` MCP server if prompted, then run `cos start` again. "
+            "The check does not execute hooks.")
+
+
 def managed_memory_config(workdir: Path, agent: str, *, project: str | None,
                           memory_project: str | None = None, install: bool,
-                          env: Mapping[str, str] | None = None) -> bool:
+                          env: Mapping[str, str] | None = None, probe_trust: bool = False,
+                          trust_probe: Callable[[Path, str], bool] | None = None) -> MemoryEntryStatus:
     """Install or inspect only this COS workfolder's project-level agent settings."""
-    if agent not in ("pi", "claude", "claude_code"):
-        return False
-    kind = "claude" if agent in ("claude", "claude_code") else "pi"
+    if agent not in ("pi", "claude", "claude_code", "codex"):
+        return MemoryEntryStatus()
     scope = "project" if project else "full"
     memory_home = memory_paths(None if env is None else dict(env)).home
     command = sys.executable
@@ -152,6 +290,29 @@ def managed_memory_config(workdir: Path, agent: str, *, project: str | None,
         mcp_args += ["--project", memory_project or project]
     cos_home = config.cos_home(env)
     mcp_env = {"COS_MEMORY_HOME": str(memory_home), "COS_HOME": str(cos_home)}
+
+    if agent == "codex":
+        hook_command = ["env", f"COS_MEMORY_HOME={memory_home}", f"COS_HOME={cos_home}", command, "-m",
+                        "cos_memory.chat.entry", "--hook", "--agent", "codex", "--memory-scope", scope]
+        if project:
+            hook_command += ["--memory-project", memory_project or project]
+        expected_hook_command = codex_hook_settings(hook_command)["SessionStart"][0]["hooks"][0]["command"]
+        if install:
+            validate_codex_mcp(workdir, command=command, args=mcp_args, env=mcp_env)
+            validate_codex_hooks(workdir, hook_command=hook_command)
+            install_codex_mcp(workdir, command=command, args=mcp_args, env=mcp_env)
+            install_memory_hook("codex", home=workdir, project_dir=workdir, hook_command=hook_command)
+        configured = (status_codex_mcp(workdir, command=command, args=mcp_args, env=mcp_env)
+                      and memory_hook_status("codex", home=workdir, project_dir=workdir,
+                                             hook_command=hook_command))
+        if not configured:
+            return MemoryEntryStatus()
+        if not probe_trust:
+            return MemoryEntryStatus(configured=True, trust_pending=True)
+        ready = (trust_probe or _codex_probe)(workdir, expected_hook_command)
+        return MemoryEntryStatus(configured=True, enabled=bool(ready), trust_pending=not bool(ready))
+
+    kind = "claude" if agent in ("claude", "claude_code") else "pi"
     mcp_path = ".mcp.json" if kind == "claude" else ".pi/mcp.json"
     if install:
         install_mcp(workdir, command=command, args=mcp_args, env=mcp_env, mcp_path=mcp_path)
@@ -166,23 +327,30 @@ def managed_memory_config(workdir: Path, agent: str, *, project: str | None,
             asset = Path(__file__).resolve().parents[1] / "cos_memory" / "chat" / "cos-memory.ts"
             install_memory_hook(kind, home=workdir, project_dir=workdir, pi_asset=asset)
     if not status_mcp(workdir, command=command, args=mcp_args, env=mcp_env, mcp_path=mcp_path):
-        return False
+        return MemoryEntryStatus()
     if kind == "claude":
-        return memory_hook_status(kind, home=workdir, project_dir=workdir)
-    asset = Path(__file__).resolve().parents[1] / "cos_memory" / "chat" / "cos-memory.ts"
-    return memory_hook_status(kind, home=workdir, project_dir=workdir, pi_asset=asset)
+        enabled = memory_hook_status(kind, home=workdir, project_dir=workdir)
+    else:
+        asset = Path(__file__).resolve().parents[1] / "cos_memory" / "chat" / "cos-memory.ts"
+        enabled = memory_hook_status(kind, home=workdir, project_dir=workdir, pi_asset=asset)
+    return MemoryEntryStatus(configured=enabled, enabled=enabled)
 
 
 def target(home: Path, project: projects.Project | None, open_sessions: dict[str, dict] | None,
            env: Mapping[str, str] | None = None, *, managed_entry: bool = False,
+           trust_pending: bool = False, print_mode: bool = False,
            agent: str = "pi") -> tuple[str, Path, str]:
     """Tab title, working directory and entry prompt for global or project orchestrator."""
     if project:
         entry = (managed_entry_prompt(agent, "project", project.slug) if managed_entry
                  else entry_prompt(projects.tree_index(project, env)))
         prompt = projects.scope_prompt(home, project, env) + "\n\n" + entry
+        if trust_pending and agent == "codex":
+            prompt += "\n\n" + codex_trust_guidance(print_mode=print_mode)
         return project_title(project.slug), projects.workspace_dir(home, project.slug), prompt
     entry = (managed_entry_prompt(agent, "full", None) if managed_entry else entry_prompt(index_path(env)))
+    if trust_pending and agent == "codex":
+        entry += "\n\n" + codex_trust_guidance(print_mode=print_mode)
     return GLOBAL_TITLE, home, entry + "\n\n" + projects.overview(home, open_sessions, project_title, env=env)
 
 
@@ -278,7 +446,8 @@ def route(home: Path, cwd: Path, *, ask=None, register: bool = False, slug: str 
     return project.slug
 
 
-def main(argv: list[str] | None = None, *, prog: str = "cos_orchestrator start") -> int:
+def main(argv: list[str] | None = None, *, prog: str = "cos_orchestrator start",
+         trust_probe: Callable[[Path, str], bool] | None = None) -> int:
     parser = argparse.ArgumentParser(prog=prog,
                                      description="Start the global orchestrator in ~/.cos, or a project one in "
                                                  "~/.cos/projects/<slug>/ with --project")
@@ -309,11 +478,16 @@ def main(argv: list[str] | None = None, *, prog: str = "cos_orchestrator start")
     adapter = OrcaAdapter()
     if args.print:
         try:
-            enabled = managed_memory_config(workdir, choice["agent"], project=slug,
-                                            memory_project=memory_project_id(project), install=False)
+            memory_status = managed_memory_config(workdir, choice["agent"], project=slug,
+                                                  memory_project=memory_project_id(project), install=False,
+                                                  probe_trust=False, trust_probe=trust_probe)
         except (InstallError, OSError, ValueError):
-            enabled = False
-        title, workdir, prompt = target(home, project, open_sessions, managed_entry=enabled,
+            memory_status = MemoryEntryStatus()
+        if memory_status.trust_pending:
+            print(f"{prog}: {codex_trust_guidance(print_mode=True)}", file=sys.stderr)
+        title, workdir, prompt = target(home, project, open_sessions,
+                                        managed_entry=memory_status.enabled,
+                                        trust_pending=memory_status.trust_pending, print_mode=True,
                                         agent=choice["agent"])
         request = LaunchRequest(agent=choice["agent"], prompt=prompt, options=tuple(config.launch_options(choice)[2:]),
                                 worktree=args.worktree or f"path:{workdir.resolve()}", cwd=None)
@@ -331,13 +505,19 @@ def main(argv: list[str] | None = None, *, prog: str = "cos_orchestrator start")
             print(f"start: {exc}; nothing was started", file=sys.stderr)
             return 1
     try:
-        enabled = managed_memory_config(workdir, choice["agent"], project=slug,
-                                        memory_project=memory_project_id(project), install=True)
+        memory_status = managed_memory_config(workdir, choice["agent"], project=slug,
+                                              memory_project=memory_project_id(project), install=True,
+                                              probe_trust=True, trust_probe=trust_probe)
     except (InstallError, OSError, ValueError) as exc:
-        enabled = False
+        memory_status = MemoryEntryStatus()
         print(f"start: project memory settings were not installed ({type(exc).__name__}); using legacy index entry",
               file=sys.stderr)
-    title, workdir, prompt = target(home, project, open_sessions, managed_entry=enabled, agent=choice["agent"])
+    if memory_status.trust_pending:
+        print(f"start: {codex_trust_guidance()}", file=sys.stderr)
+    title, workdir, prompt = target(home, project, open_sessions,
+                                    managed_entry=memory_status.enabled,
+                                    trust_pending=memory_status.trust_pending,
+                                    agent=choice["agent"])
     request = LaunchRequest(agent=choice["agent"], prompt=prompt, options=tuple(config.launch_options(choice)[2:]),
                             worktree=args.worktree or f"path:{workdir.resolve()}", cwd=workdir if workdir.is_dir() else None)
     try:
