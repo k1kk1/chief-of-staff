@@ -271,7 +271,7 @@ def _extract_native_triage_candidates(conn: sqlite3.Connection, log_id: str, pro
             continue
         covered = [row for row in rows if row["byte_end"] > first["byte_start"] and row["byte_start"] < last["byte_end"]]
         if not covered:
-            errors.append("triage_segment_has_no_chat_messages")
+            # Decisions without corresponding ingested chat messages are not learn candidates.
             continue
         generations = {int(row[0]) for row in conn.execute(
             "SELECT DISTINCT generation FROM events WHERE session_id=? AND source_id=? AND byte_end>? AND byte_start<?",
@@ -295,16 +295,15 @@ def _extract_native_triage_candidates(conn: sqlite3.Connection, log_id: str, pro
         candidates.append({"candidate_id":candidate_id,"log_id":log_id,"agent":agent,"source_id":source_id,
                            "generation":generation,"start_seq":start,"end_seq":end,
                            "message_ids":ids,"message_ids_hash":digest})
-    if errors:
-        conn.execute("DELETE FROM chat_triage_candidates WHERE log_id=?", (log_id,))
-        return [], errors
+    # A missing mapping/offset invalidates only that decision. Retain complete
+    # candidates found in this pass while pruning stale rows for the log.
     keep = [candidate["candidate_id"] for candidate in candidates]
     if keep:
         marks = ",".join("?" for _ in keep)
         conn.execute(f"DELETE FROM chat_triage_candidates WHERE log_id=? AND candidate_id NOT IN ({marks})", (log_id,*keep))
     else:
         conn.execute("DELETE FROM chat_triage_candidates WHERE log_id=?", (log_id,))
-    return candidates, []
+    return candidates, errors
 
 
 def extract_triage_candidates(conn: sqlite3.Connection, log_id: str, projects) -> tuple[list[dict], list[str]]:
