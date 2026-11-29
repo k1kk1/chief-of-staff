@@ -27,6 +27,19 @@ def _clean(text: str) -> str:
     return " ".join(text.split())
 
 
+def _render_output(log_id: str, total: int, lines: str) -> tuple[str,int]:
+    """Render and count the complete wrapper, including its self-reported byte count."""
+    byte_count=0
+    for _ in range(16):
+        header=f'<memory log="{log_id}" T={total} bytes={byte_count}>\n'
+        output=header+lines+"\n</memory>"
+        actual=len(output.encode("utf-8"))
+        if actual==byte_count:
+            return output,actual
+        byte_count=actual
+    raise RuntimeError("view byte-count header did not converge")
+
+
 def _leaf(body: str) -> str:
     body = _clean(body)
     raw = body.encode("utf-8")
@@ -71,14 +84,33 @@ def build_view(conn: sqlite3.Connection, log_id: str, budget: int, *, lower: int
     ensure_schema(conn)
     _ensure_leaves(conn, log_id)
     total = conn.execute("SELECT COUNT(*) FROM messages WHERE log_id=?", (log_id,)).fetchone()[0]
+    # Reject an impossible budget before any summary provider can be called.
+    minimum_cover=[]
+    start=0
+    remaining=total
+    while remaining:
+        level=remaining.bit_length()-1
+        while start % (1<<level):
+            level-=1
+        count=1<<level
+        minimum_cover.append((level,start//count))
+        start+=count; remaining-=count
+    minimum_lines=[f"{index*(1<<level)}+{1<<level}|未要約" for level,index in minimum_cover]
+    _,minimum_bytes=_render_output(log_id,total,"\n".join(minimum_lines))
+    if budget < minimum_bytes:
+        raise ValueError(f"view budget is too small; minimum is {minimum_bytes} UTF-8 bytes")
     # Build a gap-free cover from immutable cached nodes, folding the due-eldest pair.
     cover = [(0, i) for i in range(total)]
     def text(level, idx):
         row = conn.execute("SELECT text FROM chat_nodes WHERE log_id=? AND level=? AND node_index=?", (log_id, level, idx)).fetchone()
         return row[0] if row else None
+    def render(items, values=None):
+        values=values if values is not None else [text(l,i) or "" for l,i in items]
+        lines="\n".join(f"{i*(1<<l)}+{1<<l}|{value}" for (l,i),value in zip(items,values))
+        return _render_output(log_id,total,lines)
     def size(items):
-        return sum(len(f"{i * (1 << l)}+{1 << l}|{text(l, i) or ''}\n".encode()) for l, i in items)
-    target = lower if lower is not None else max(1, budget // 2)
+        return render(items)[1]
+    target = min(lower if lower is not None else max(1,budget//2),budget)
     summary_warnings = set()
     while size(cover) > budget:
         candidates = []
@@ -162,17 +194,13 @@ def build_view(conn: sqlite3.Connection, log_id: str, budget: int, *, lower: int
             break
     from .store import now
     import json
-    display = [text(l,i) or '[未要約]' for l,i in cover]
-    def render_lines():
-        return "\n".join(f"{i*(1<<l)}+{1<<l}|{value}" for (l,i),value in zip(cover,display))
-    rendered = render_lines()
-    # A tiny budget may be smaller than an unabridged single leaf. Preserve its
-    # true interval and reduce only the displayed text; never invent coverage.
-    if len(rendered.encode()) > budget:
-        display = ['未要約' if value != '未要約' else value for value in display]
-        rendered = render_lines()
-    byte_count = len(rendered.encode())
-    header = f'<memory log="{log_id}" T={total} bytes={byte_count}>\n'
-    output = header + rendered + "\n</memory>"
+    display=[text(l,i) or '[未要約]' for l,i in cover]
+    output,byte_count=render(cover,display)
+    # Abbreviate text only; never alter or invent covered message ranges.
+    if byte_count>budget:
+        display=['未要約' for _ in cover]
+        output,byte_count=render(cover,display)
+    if byte_count>budget:
+        raise ValueError(f"view budget is too small for a complete cover; minimum is {minimum_bytes} UTF-8 bytes")
     conn.execute("INSERT INTO chat_views VALUES (?,?,?,?,?) ON CONFLICT(log_id,budget) DO UPDATE SET total=excluded.total,nodes=excluded.nodes,created_at=excluded.created_at", (log_id,budget,total,json.dumps(cover),now()))
     return {"log_id":log_id,"total":total,"bytes":byte_count,"nodes":cover,"text":output,"summary_warnings":sorted(summary_warnings)}

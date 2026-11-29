@@ -31,6 +31,7 @@ class ChatViewTests(unittest.TestCase):
         self.db.execute("DROP TABLE message_bodies")
         view = build_view(self.db, 'session:pi:test', 4096)
         self.assertLessEqual(view['bytes'], 4096)
+        self.assertEqual(view['bytes'],len(view['text'].encode('utf-8')))
         covered = []
         for level, index in view['nodes']:
             covered.extend(range(index * 2**level, (index+1) * 2**level))
@@ -38,10 +39,37 @@ class ChatViewTests(unittest.TestCase):
 
     def test_single_long_message_small_budget_keeps_real_range(self):
         self.add('x' * 500)
-        view = build_view(self.db, 'session:pi:test', 13)
+        with self.assertRaisesRegex(ValueError, 'minimum is .* UTF-8 bytes'):
+            build_view(self.db, 'session:pi:test', 1)
+        view = build_view(self.db, 'session:pi:test', 128)
         self.assertEqual(view['nodes'], [(0, 0)])
-        self.assertIn('0+1|未要約', view['text'])
-        self.assertLessEqual(view['bytes'], 13)
+        self.assertIn('0+1|', view['text'])
+        self.assertEqual(view['bytes'], len(view['text'].encode('utf-8')))
+        self.assertLessEqual(view['bytes'], 128)
+
+    def test_complete_output_budget_for_japanese_and_empty_log(self):
+        for body in ('日本語の短い会話です。', '二つ目の発言です。', '三つ目の発言です。'):
+            self.add(body)
+        roomy=build_view(self.db,'session:pi:test',4096)
+        exact=len(roomy['text'].encode('utf-8'))
+        boundary=build_view(self.db,'session:pi:test',exact)
+        self.assertEqual(boundary['bytes'],exact)
+        self.assertEqual(boundary['bytes'],len(boundary['text'].encode('utf-8')))
+        self.assertIn(f"bytes={boundary['bytes']}>",boundary['text'])
+        self.assertLessEqual(boundary['bytes'],exact)
+        covered=[]
+        for level,index in boundary['nodes']:
+            covered.extend(range(index*2**level,(index+1)*2**level))
+        self.assertEqual(covered,[0,1,2])
+
+        now=store.now()
+        self.db.execute("INSERT INTO logs(log_id,agent,created_at,updated_at,total) VALUES ('session:pi:empty','pi',?,?,0)",(now,now))
+        empty=build_view(self.db,'session:pi:empty',256)
+        self.assertEqual(empty['nodes'],[])
+        self.assertEqual(empty['bytes'],len(empty['text'].encode('utf-8')))
+        self.assertLessEqual(empty['bytes'],256)
+        with self.assertRaises(ValueError):
+            build_view(self.db,'session:pi:empty',1)
 
     def test_under_budget_does_not_call_summarizer(self):
         self.add('short one')
