@@ -41,7 +41,7 @@ def resolve_candidates(conn):
                              (candidate,source_log,source_seq,ref_type))
 
 
-def reconcile_task_workspaces(conn, root: Path) -> int:
+def reconcile_task_workspaces(conn, root: Path, redactor=None) -> int:
     """Use launch receipts + matching worker cwd + a unique nearest delegate leaf.
 
     A link is made only when the launched native session ID identifies one log, its cwd
@@ -57,6 +57,7 @@ def reconcile_task_workspaces(conn, root: Path) -> int:
         try: meta=json.loads(index.read_text(encoding='utf8'))
         except (OSError,ValueError): continue
         if not isinstance(meta,dict) or meta.get('task_id')!=workspace.name: continue
+        returns=task/'returns'
         for receipt_path in launches.glob('*.json'):
             if receipt_path.is_symlink(): continue
             try: receipt=json.loads(receipt_path.read_text(encoding='utf8'))
@@ -94,6 +95,29 @@ def reconcile_task_workspaces(conn, root: Path) -> int:
                 first=conn.execute('SELECT seq FROM messages WHERE log_id=? ORDER BY seq LIMIT 1',(worker,)).fetchone()
                 if first is not None:
                     attach(conn,worker,first[0],target_log=None,ref_type='delegate',candidate=f'{workspace.resolve()}#{session}')
+            if returns.is_dir() and not returns.is_symlink():
+                return_path=returns/f'{session}.json'
+                if return_path.is_file() and not return_path.is_symlink():
+                    try: returned=json.loads(return_path.read_text(encoding='utf8'))
+                    except (OSError,ValueError): returned={}
+                    if (isinstance(returned,dict) and returned.get('session_id')==session
+                            and returned.get('verified') is False and isinstance(returned.get('report'),str)
+                            and returned['report'].strip()):
+                        safe_report=redactor.redact_text(returned['report'])[0] if redactor else returned['report']
+                        leaves=conn.execute("SELECT m.log_id,m.seq FROM messages m JOIN message_bodies b USING(body_id) WHERE m.kind='return' AND b.body=?",(safe_report,)).fetchall()
+                        if worker and len(leaves)==1:
+                            source_log,source_seq=leaves[0]
+                            attach(conn,source_log,source_seq,target_log=worker,ref_type='return')
+                            first=conn.execute('SELECT seq FROM messages WHERE log_id=? ORDER BY seq LIMIT 1',(worker,)).fetchone()
+                            if first is not None:
+                                conn.execute("DELETE FROM refs WHERE source_log_id=? AND source_seq=? AND target_log_id IS NULL AND ref_type='return'",(worker,first[0]))
+                            linked+=1
+                        elif worker:
+                            conn.execute("DELETE FROM refs WHERE target_log_id=? AND ref_type='return'",(worker,))
+                            first=conn.execute('SELECT seq FROM messages WHERE log_id=? ORDER BY seq LIMIT 1',(worker,)).fetchone()
+                            if first is not None:
+                                worker_session=worker.rsplit(':',1)[-1]
+                                attach(conn,worker,first[0],target_log=None,ref_type='return',candidate=f'session:{worker_session}')
     return linked
 
 

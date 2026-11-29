@@ -455,10 +455,11 @@ def cmd_chat_sync(args: argparse.Namespace) -> int:
             try:
                 from .chat.store import ensure_schema as ensure_chat_schema
                 ensure_chat_schema(conn)
-                results=sync(conn,sources,_redactor(paths),time_budget_seconds=2.0,
+                redactor=_redactor(paths)
+                results=sync(conn,sources,redactor,time_budget_seconds=2.0,
                              hermes_sources=cfg.conversation.hermes_sources)
                 from .chat.links import default_workspace_root,reconcile_task_workspaces
-                reconcile_task_workspaces(conn,default_workspace_root())
+                reconcile_task_workspaces(conn,default_workspace_root(),redactor)
                 conn.commit()
             except BaseException:
                 conn.rollback()
