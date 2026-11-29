@@ -30,10 +30,12 @@ def install(directory: Path) -> Path:
                 project_trusted = os.environ.get("COS_FAKE_CODEX_PROJECT_TRUST") == "true"
                 hook_trust = os.environ.get("COS_FAKE_CODEX_HOOK_TRUST", "untrusted")
                 hooks = []
-                config = cwd / ".codex" / "hooks.json"
-                if project_trusted and config.is_file():
+                event_names = {"SessionStart": "sessionStart", "UserPromptSubmit": "userPromptSubmit"}
+
+                def add_hooks(config, source, trust):
+                    if not config.is_file():
+                        return
                     data = json.loads(config.read_text(encoding="utf-8"))
-                    event_names = {"SessionStart": "sessionStart", "UserPromptSubmit": "userPromptSubmit"}
                     for event, groups in data.get("hooks", {}).items():
                         for group in groups:
                             for handler in group.get("hooks", []):
@@ -46,11 +48,17 @@ def install(directory: Path) -> Path:
                                     "command": handler.get("command"),
                                     "async": handler.get("async", False),
                                     "additionalContextLimit": handler.get("additionalContextLimit"),
-                                    "source": "project",
+                                    "source": source,
                                     "sourcePath": str(config.resolve()),
                                     "enabled": True,
-                                    "trustStatus": hook_trust,
+                                    "trustStatus": trust,
                                 })
+
+                codex_home = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex"))
+                add_hooks(codex_home / "hooks.json", "user", "trusted")
+                config = cwd / ".codex" / "hooks.json"
+                if project_trusted:
+                    add_hooks(config, "project", hook_trust)
                 errors = ([{"path": str(config), "message": "synthetic error"}]
                           if os.environ.get("COS_FAKE_CODEX_ERRORS") == "true" else [])
                 warnings = (["synthetic warning"]

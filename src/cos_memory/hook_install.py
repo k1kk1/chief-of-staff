@@ -30,8 +30,6 @@ class ConcurrentUpdateError(InstallError):
 def _target(agent: str, home: Path, project_dir: str | Path | None) -> tuple[Path, Path]:
     if agent not in ("claude", "pi", "codex"):
         raise InstallError(f"unsupported agent: {agent}")
-    if agent == "codex" and project_dir is None:
-        raise InstallError("Codex hooks are supported only in a COS-owned project directory")
     # 選択されたHOME/project directory自体を信頼境界とし、上位のsymlinkは実体化して受け入れる。
     selected = Path(project_dir).expanduser() if project_dir is not None else home.expanduser()
     try:
@@ -328,6 +326,19 @@ def _is_scope_mcp(value: Any) -> bool:
             and "cos_memory.chat.scope_mcp" in value["args"])
 
 
+def _is_codex_scope_mcp(value: Any) -> bool:
+    if not _is_scope_mcp(value) or not isinstance(value.get("command"), str) or not value["command"]:
+        return False
+    args = value["args"]
+    valid_args = (args == ["-m", "cos_memory.chat.scope_mcp", "--scope", "full"]
+                  or (len(args) == 6
+                      and args[:4] == ["-m", "cos_memory.chat.scope_mcp", "--scope", "project"]
+                      and args[4] == "--project" and isinstance(args[5], str) and bool(args[5])))
+    env = value.get("env", {})
+    return valid_args and isinstance(env, dict) and all(isinstance(k, str) and isinstance(v, str)
+                                                        for k, v in env.items())
+
+
 def install_mcp(project_dir: str | Path, *, command: str, args: list[str],
                 env: dict[str, str] | None = None, name: str = "cos-memory",
                 mcp_path: str = ".mcp.json") -> Path:
@@ -412,23 +423,29 @@ def _toml_string(value: str) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
-def validate_codex_hooks(project_dir: str | Path, *, hook_command: list[str]) -> bool:
-    """Validate an existing hooks document before another project file is written."""
-    path, base = _target("codex", Path("/"), project_dir)
+def validate_codex_hooks(project_dir: str | Path | None = None, *, home: str | Path | None = None,
+                         hook_command: list[str]) -> bool:
+    """Validate an existing user or project hooks document before another file is written."""
+    path, base = _target("codex", Path(home or Path.home()), project_dir)
     try:
         with _locked_target(path, base, create=False) as (parent_fd, filename):
             data, _, _ = _load(path, parent_fd, filename)
     except FileNotFoundError:
         return False
     _merge_codex_hooks(data.get("hooks", {}), codex_hook_settings(hook_command), path)
-    return status("codex", home=base, project_dir=base, hook_command=hook_command)
+    return status("codex", home=base, project_dir=project_dir, hook_command=hook_command)
 
 
-def validate_codex_mcp(project_dir: str | Path, *, command: str, args: list[str],
-                       env: dict[str, str], name: str = "cos-memory") -> bool:
-    """Refuse malformed or colliding project TOML before changing hooks.json."""
-    base = _scope_directory(project_dir)
-    path = base / ".codex/config.toml"
+def _codex_mcp_target(project_dir: str | Path | None, home: str | Path | None) -> tuple[Path, Path]:
+    _, base = _target("codex", Path(home or Path.home()), project_dir)
+    return base / ".codex" / "config.toml", base
+
+
+def validate_codex_mcp(project_dir: str | Path | None = None, *, home: str | Path | None = None,
+                       command: str, args: list[str], env: dict[str, str],
+                       name: str = "cos-memory") -> bool:
+    """Refuse malformed or colliding Codex TOML before changing hooks.json."""
+    path, base = _codex_mcp_target(project_dir, home)
     try:
         with _locked_target(path, base, create=False) as (parent_fd, filename):
             raw, _ = _read_current(parent_fd, filename, path)
@@ -444,18 +461,18 @@ def validate_codex_mcp(project_dir: str | Path, *, command: str, args: list[str]
         raise InstallError(f"unexpected Codex mcp_servers schema: {path}")
     current = servers.get(name)
     expected = {"command": command, "args": list(args), "env": dict(env)}
-    if current is not None and current != expected:
+    if current is not None and current != expected and not _is_codex_scope_mcp(current):
         raise InstallError(f"Codex MCP server name is already in use: {name}")
     if current is None and re.search(r"(?m)^\s*mcp_servers\s*=", original):
         raise InstallError(f"cannot safely merge inline Codex mcp_servers table: {path}")
-    return current == expected
+    return current == expected or _is_codex_scope_mcp(current)
 
 
-def install_codex_mcp(project_dir: str | Path, *, command: str, args: list[str],
-                      env: dict[str, str], name: str = "cos-memory") -> Path:
-    """Install the verified project-local Codex stdio MCP table without rewriting user TOML."""
-    base = _scope_directory(project_dir)
-    path = base / ".codex/config.toml"
+def install_codex_mcp(project_dir: str | Path | None = None, *, home: str | Path | None = None,
+                      command: str, args: list[str], env: dict[str, str],
+                      name: str = "cos-memory", managed: bool = False) -> Path:
+    """Install a Codex stdio MCP table by appending TOML; optionally mark it for reversible removal."""
+    path, base = _codex_mcp_target(project_dir, home)
     expected = {"command": command, "args": list(args), "env": dict(env)}
     with _locked_target(path, base, create=True) as (parent_fd, filename):
         raw, info = _read_current(parent_fd, filename, path)
@@ -469,13 +486,14 @@ def install_codex_mcp(project_dir: str | Path, *, command: str, args: list[str],
         if not isinstance(servers, dict):
             raise InstallError(f"unexpected Codex mcp_servers schema: {path}")
         current = servers.get(name)
-        if current == expected:
+        if current == expected or _is_codex_scope_mcp(current):
             return path
         if current is not None:
             raise InstallError(f"Codex MCP server name is already in use: {name}")
         if re.search(r"(?m)^\s*mcp_servers\s*=", original):
             raise InstallError(f"cannot safely merge inline Codex mcp_servers table: {path}")
-        lines = [f"[mcp_servers.{_toml_string(name)}]", f"command = {_toml_string(command)}"]
+        header = f"[mcp_servers.{_toml_string(name)}]" + (f" # {MARKER}" if managed else "")
+        lines = [header, f"command = {_toml_string(command)}"]
         lines.append("args = [" + ", ".join(_toml_string(arg) for arg in args) + "]")
         env_items = ", ".join(f"{_toml_string(key)} = {_toml_string(value)}"
                                for key, value in sorted(env.items()))
@@ -487,10 +505,10 @@ def install_codex_mcp(project_dir: str | Path, *, command: str, args: list[str],
     return path
 
 
-def status_codex_mcp(project_dir: str | Path, *, command: str, args: list[str],
-                     env: dict[str, str], name: str = "cos-memory") -> bool:
-    base = _scope_directory(project_dir)
-    path = base / ".codex/config.toml"
+def status_codex_mcp(project_dir: str | Path | None = None, *, home: str | Path | None = None,
+                     command: str, args: list[str], env: dict[str, str],
+                     name: str = "cos-memory") -> bool:
+    path, base = _codex_mcp_target(project_dir, home)
     try:
         with _locked_target(path, base, create=False) as (parent_fd, filename):
             raw, _ = _read_current(parent_fd, filename, path)
@@ -504,7 +522,43 @@ def status_codex_mcp(project_dir: str | Path, *, command: str, args: list[str],
         raise InstallError(f"invalid Codex TOML settings: {path}") from exc
     servers = parsed.get("mcp_servers", {})
     expected = {"command": command, "args": list(args), "env": dict(env)}
-    return isinstance(servers, dict) and servers.get(name) == expected
+    current = servers.get(name) if isinstance(servers, dict) else None
+    return current == expected or _is_codex_scope_mcp(current)
+
+
+def uninstall_codex_mcp(project_dir: str | Path | None = None, *, home: str | Path | None = None,
+                        command: str, args: list[str], env: dict[str, str],
+                        name: str = "cos-memory") -> bool:
+    """Remove only an exact COS-marked MCP table; preserve user-owned or edited TOML sections."""
+    path, base = _codex_mcp_target(project_dir, home)
+    header = f"[mcp_servers.{_toml_string(name)}] # {MARKER}"
+    expected = {"command": command, "args": list(args), "env": dict(env)}
+    try:
+        with _locked_target(path, base, create=False) as (parent_fd, filename):
+            raw, info = _read_current(parent_fd, filename, path)
+            if raw is None:
+                return False
+            try:
+                original = raw.decode("utf-8")
+                parsed = tomllib.loads(original)
+            except (tomllib.TOMLDecodeError, UnicodeError) as exc:
+                raise InstallError(f"invalid Codex TOML settings: {path}") from exc
+            servers = parsed.get("mcp_servers", {})
+            if not isinstance(servers, dict) or servers.get(name) != expected:
+                return False
+            lines = original.splitlines(keepends=True)
+            start = next((i for i, line in enumerate(lines) if line.rstrip("\r\n") == header), None)
+            if start is None:
+                return False
+            table_header = re.compile(r"^\s*\[\[?.+?\]\]?\s*(?:#.*)?(?:\r?\n)?$")
+            end = next((i for i in range(start + 1, len(lines)) if table_header.match(lines[i])), len(lines))
+            mode = info.st_mode & 0o7777 if info else 0o600
+            snapshot = (raw, _fingerprint(info) if info is not None else None)
+            updated = "".join(lines[:start] + lines[end:])
+            _atomic_raw(path, parent_fd, filename, updated.encode("utf-8"), mode, snapshot)
+        return True
+    except FileNotFoundError:
+        return False
 
 
 def status(agent: str, *, home: str | Path | None = None, project_dir: str | Path | None = None,

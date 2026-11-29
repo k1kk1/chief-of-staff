@@ -23,6 +23,7 @@ from typing import Callable, Mapping
 from cos_command.hosts import KNOWN, HostError, LaunchFailed, LaunchRequest, Receipt
 from cos_command.hosts.orca import OrcaAdapter
 from cos_memory.config import resolve_paths as memory_paths
+from cos_memory.chat.entry import _mcp_call, _render_map
 from cos_memory.hook_install import (CODEX_CONTEXT_LIMIT, CODEX_SESSION_MATCHERS,
                                     InstallError, codex_hook_settings, install as install_memory_hook,
                                     install_codex_mcp, install_mcp, status as memory_hook_status,
@@ -120,6 +121,51 @@ def ensure_orca_folder(directory: Path, orca: str = "orca") -> None:
 
 def project_title(slug: str) -> str:
     return PROJECT_TITLE.format(project=slug)
+
+
+def memory_startup_fallback(scope: str, project: str | None, *, env: Mapping[str, str] | None = None,
+                            print_mode: bool = False, run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+                            mcp_call=None) -> str:
+    """Build an ephemeral prompt snapshot for Codex/Hermes when native hooks cannot supply context."""
+    role = "project" if project else "global"
+    if print_mode:
+        return ("COS Memory hook/prompt fallback: --print は実DBを読まず、通常起動で同期後に設定済みの"
+                "view/mapだけをpromptへ一時的に含める（会話・mapファイルは変更しない）。")
+    try:
+        cfg = config.load(config.config_path(env))
+        policy = config.memory_entry_policy(cfg, role)
+        paths = memory_paths(None if env is None else dict(env))
+        cli_env = {**(os.environ if env is None else env), "COS_MEMORY_HOME": str(paths.home)}
+        run([sys.executable, "-m", "cos_memory", "chat", "sync"], check=True,
+            text=True, capture_output=True, env=cli_env)
+        call = mcp_call or (lambda name, args: _mcp_call(
+            "", name, args, memory_scope=scope, memory_project=project, memory_home=str(paths.home)))
+        need_logs = bool(policy["view"] or (policy["map"] and policy["map_limit"]))
+        limit = min(int(policy["map_limit"]), 20) if policy["map"] and policy["map_limit"] else 20
+        logs = call("memory_logs", {"limit": limit}) if need_logs else []
+        if isinstance(logs, dict):
+            logs = logs.get("logs", logs.get("items", []))
+        logs = [item for item in logs if isinstance(item, dict)] if isinstance(logs, list) else []
+        sections = ["COS Memory prompt fallback（この入口はprompt内のみ・非永続）"]
+        if policy["map"]:
+            map_text = _render_map(logs, int(policy["map_limit"]))
+            if map_text:
+                sections.append(map_text)
+        if policy["view"]:
+            latest = next((item for item in logs if isinstance(item.get("total"), int) and item["total"] > 0), None)
+            if latest and isinstance(latest.get("log_id"), str):
+                value = call("memory_view", {"log": latest["log_id"], "budget": 9_000})
+                if isinstance(value, dict) and "content" in value:
+                    value = value["content"]
+                if isinstance(value, dict):
+                    value = value.get("text", "")
+                if isinstance(value, str) and value and not value.startswith('{"error"'):
+                    sections.append(value[:9_000])
+        sections.append("memory_view / memory_logs / memory_search / memory_zoom で範囲内の記憶を確認する。")
+        return "\n\n".join(sections)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, TypeError):
+        return ("COS Memory prompt fallback: ローカル記憶を取得できなかった。会話・設定を変更せず、"
+                "利用可能な memory_view / memory_logs / memory_search / memory_zoom を使う。")
 
 
 def managed_entry_prompt(agent: str, scope: str, project: str | None) -> str:
@@ -291,9 +337,11 @@ def managed_memory_config(workdir: Path, agent: str, *, project: str | None,
     cos_home = config.cos_home(env)
     mcp_env = {"COS_MEMORY_HOME": str(memory_home), "COS_HOME": str(cos_home)}
 
+    role = "project" if project else "global"
     if agent == "codex":
         hook_command = ["env", f"COS_MEMORY_HOME={memory_home}", f"COS_HOME={cos_home}", command, "-m",
-                        "cos_memory.chat.entry", "--hook", "--agent", "codex", "--memory-scope", scope]
+                        "cos_memory.chat.entry", "--hook", "--agent", "codex", "--entry-role", role,
+                        "--memory-scope", scope]
         if project:
             hook_command += ["--memory-project", memory_project or project]
         expected_hook_command = codex_hook_settings(hook_command)["SessionStart"][0]["hooks"][0]["command"]
@@ -317,8 +365,8 @@ def managed_memory_config(workdir: Path, agent: str, *, project: str | None,
     if install:
         install_mcp(workdir, command=command, args=mcp_args, env=mcp_env, mcp_path=mcp_path)
         if kind == "claude":
-            hook_command = ["env", f"COS_MEMORY_HOME={memory_home}", command, "-m",
-                            "cos_memory.chat.entry", "--hook", "--agent", "claude_code",
+            hook_command = ["env", f"COS_MEMORY_HOME={memory_home}", f"COS_HOME={cos_home}", command, "-m",
+                            "cos_memory.chat.entry", "--hook", "--agent", "claude_code", "--entry-role", role,
                             "--memory-scope", scope]
             if project:
                 hook_command += ["--memory-project", memory_project or project]
@@ -489,6 +537,9 @@ def main(argv: list[str] | None = None, *, prog: str = "cos_orchestrator start",
                                         managed_entry=memory_status.enabled,
                                         trust_pending=memory_status.trust_pending, print_mode=True,
                                         agent=choice["agent"])
+        if choice["agent"] in ("codex", "hermes") and not memory_status.enabled:
+            prompt += "\n\n" + memory_startup_fallback(
+                "project" if project else "full", memory_project_id(project), print_mode=True)
         request = LaunchRequest(agent=choice["agent"], prompt=prompt, options=tuple(config.launch_options(choice)[2:]),
                                 worktree=args.worktree or f"path:{workdir.resolve()}", cwd=None)
         print(json.dumps({"title": title, "workdir": str(workdir), "argv": adapter.launch_argv(request)},
@@ -518,6 +569,9 @@ def main(argv: list[str] | None = None, *, prog: str = "cos_orchestrator start",
                                     managed_entry=memory_status.enabled,
                                     trust_pending=memory_status.trust_pending,
                                     agent=choice["agent"])
+    if choice["agent"] in ("codex", "hermes") and not memory_status.enabled:
+        prompt += "\n\n" + memory_startup_fallback(
+            "project" if project else "full", memory_project_id(project), env=os.environ)
     request = LaunchRequest(agent=choice["agent"], prompt=prompt, options=tuple(config.launch_options(choice)[2:]),
                             worktree=args.worktree or f"path:{workdir.resolve()}", cwd=workdir if workdir.is_dir() else None)
     try:
