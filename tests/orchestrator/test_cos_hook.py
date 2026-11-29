@@ -5,11 +5,13 @@ import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from cos_command import dispatcher
+from tests.orchestrator.fake_codex import install as install_fake_codex
 
 
 class CosHookCliTests(unittest.TestCase):
@@ -89,13 +91,67 @@ class CosHookCliTests(unittest.TestCase):
         result = json.loads(output.getvalue())
         self.assertEqual(result["hookSpecificOutput"]["additionalContext"], "synthetic context")
 
-    def test_codex_global_scope_is_rejected_without_settings_changes(self):
-        code, _, err = self.run_cos("hook", "install", "codex")
-        self.assertEqual(code, 2)
-        self.assertIn("COS-owned project directory", err)
-        self.assertFalse((self.home / ".codex").exists())
-        self.assertFalse((self.home / ".claude").exists())
-        self.assertFalse((self.home / ".pi").exists())
+    def test_codex_global_hooks_mcp_status_uninstall_and_app_server_list(self):
+        codex_home = self.home / ".codex"
+        codex_home.mkdir()
+        config = codex_home / "config.toml"
+        original = '# global config\nmodel = "keep"\n[mcp_servers.user]\ncommand = "stay"\nargs = []\n'
+        config.write_text(original, encoding="utf-8")
+        hooks_file = codex_home / "hooks.json"
+        original_hooks = {"hooks": {"OtherEvent": [{"hooks": []}]}, "preserve": "user value"}
+        hooks_file.write_text(json.dumps(original_hooks), encoding="utf-8")
+        code, output, err = self.run_cos("hook", "install", "codex")
+        self.assertEqual(code, 0, err)
+        self.assertIn("/hooks", output)
+        self.assertTrue(hooks_file.is_file())
+        hooks = json.loads(hooks_file.read_text())
+        self.assertEqual(hooks["preserve"], "user value")
+        self.assertEqual(hooks["hooks"]["OtherEvent"], [{"hooks": []}])
+        self.assertTrue(hooks["hooks"]["SessionStart"])
+        self.assertIn("# " + "cos-memory-managed-hook-v1", config.read_text())
+        self.assertTrue(config.read_text().startswith(original))
+        status_code, status_output, status_err = self.run_cos("hook", "status", "codex")
+        self.assertEqual(status_code, 0, status_err)
+        self.assertIn("installed=yes mcp=yes", status_output)
+        self.assertIn("/hooks", status_output)
+        project_code, _, project_err = self.run_cos("hook", "install", "codex", "--project-dir",
+                                                     str(self.project))
+        self.assertEqual(project_code, 0, project_err)
+        project_hooks = self.project / ".codex/hooks.json"
+        self.assertTrue(project_hooks.is_file())
+
+        fake_bin = self.root / "fake-bin"
+        executable = install_fake_codex(fake_bin)
+        env = {**os.environ, "HOME": str(self.home), "CODEX_HOME": str(codex_home),
+               "COS_FAKE_CODEX_PROJECT_TRUST": "true", "COS_FAKE_CODEX_HOOK_TRUST": "trusted"}
+        request = {"method": "hooks/list", "id": 2, "params": {"cwds": [str(self.project)]}}
+        process = subprocess.run([str(executable), "app-server", "--listen", "stdio://"], cwd=self.project,
+                                 env=env, input=json.dumps({"method": "initialize", "id": 1}) + "\n" +
+                                 json.dumps({"method": "initialized", "params": {}}) + "\n" +
+                                 json.dumps(request) + "\n", text=True, capture_output=True, check=True)
+        reply = next(json.loads(line) for line in process.stdout.splitlines()
+                     if json.loads(line).get("id") == 2)
+        listed = reply["result"]["data"][0]["hooks"]
+        self.assertEqual(len(listed), 10)
+        user_hooks = [item for item in listed if item["source"] == "user"]
+        project_hooks_listed = [item for item in listed if item["source"] == "project"]
+        self.assertEqual(len(user_hooks), 5)
+        self.assertEqual(len(project_hooks_listed), 5)
+        self.assertTrue(all(item["sourcePath"] == str(hooks_file.resolve()) for item in user_hooks))
+        self.assertTrue(all(item["sourcePath"] == str(project_hooks.resolve()) for item in project_hooks_listed))
+
+        project_uninstall, _, project_uninstall_err = self.run_cos(
+            "hook", "uninstall", "codex", "--project-dir", str(self.project))
+        self.assertEqual(project_uninstall, 0, project_uninstall_err)
+        self.assertEqual(json.loads(project_hooks.read_text()), {})
+        code, output, err = self.run_cos("hook", "uninstall", "codex")
+        self.assertEqual(code, 0, err)
+        self.assertIn("removed=yes", output)
+        self.assertEqual(json.loads(hooks_file.read_text()), original_hooks)
+        remaining = config.read_text(encoding="utf-8")
+        self.assertIn('model = "keep"', remaining)
+        self.assertIn('[mcp_servers.user]', remaining)
+        self.assertNotIn("cos-memory-managed-hook-v1", remaining)
 
     def test_codex_project_hook_uses_codex_worker_entry_and_status_finds_it(self):
         code, _, err = self.run_cos("hook", "install", "codex", "--project-dir", str(self.project))
