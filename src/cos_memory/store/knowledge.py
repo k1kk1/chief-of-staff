@@ -243,7 +243,8 @@ def add_manual(conn, project_id: str, text: str, *, redactor, author: str, note:
 def publish_chat_candidate(conn: sqlite3.Connection, *, proposal, project_id: str, log_id: str,
                            start_seq: int, end_seq: int, redactor, provider=None, model=None,
                            effort=None, expected_base_version: int | None = None,
-                           at: str | None = None) -> tuple[str, str | None, int | None]:
+                           at: str | None = None, candidate_id: str | None = None,
+                           message_ids: tuple[str, ...] | list[str] | None = None) -> tuple[str, str | None, int | None]:
     """Publish any validated chat proposal inside the caller's transaction, without a digest FK."""
     if not conn.in_transaction:
         raise RuntimeError("chat candidate publication requires the enclosing learn transaction")
@@ -282,7 +283,8 @@ def publish_chat_candidate(conn: sqlite3.Connection, *, proposal, project_id: st
                                (project_id, hashlib.sha256(text.encode()).hexdigest())).fetchone()
             if row:
                 return "duplicate", row[0], int(row[1])
-            kid = "skill-chat:" + hashlib.sha256(f"{log_id}|{start_seq}|{end_seq}|{text}".encode()).hexdigest()[:16]
+            identity = candidate_id if candidate_id is not None else f"{log_id}|{start_seq}|{end_seq}"
+            kid = "skill-chat:" + hashlib.sha256(f"{identity}|{text}".encode()).hexdigest()[:16]
             if conn.execute("SELECT 1 FROM knowledge_tombstones WHERE knowledge_id=? UNION SELECT 1 FROM knowledge_exclusions WHERE knowledge_id=?", (kid,kid)).fetchone():
                 raise InvalidProposal("skill is deleted or excluded")
             current = None
@@ -305,5 +307,15 @@ def publish_chat_candidate(conn: sqlite3.Connection, *, proposal, project_id: st
         version = _publish_version(conn, kind=kind, target=kid, scope=project_id, text=text,
                                    summary=proposal.summary, current=current, actor="auto", at=at,
                                    provider=provider, model=model, effort=effort)
-    record_origin(conn, kid, version, log_id, start_seq, end_seq)
+    if candidate_id is None:
+        record_origin(conn, kid, version, log_id, start_seq, end_seq)
+    else:
+        # Candidate sources can be non-contiguous; preserve exact identities, never
+        # manufacture a covering interval in the legacy origin table.
+        encoded = json.dumps(list(message_ids or ()), ensure_ascii=False, separators=(",", ":"))
+        digest = hashlib.sha256(encoded.encode()).hexdigest()
+        conn.execute("""INSERT OR IGNORE INTO chat_origin_history
+            (knowledge_id,version,log_id,start_seq,end_seq,reason,message_ids_json,message_ids_hash,recorded_at)
+            VALUES (?,?,?,?,?,'candidate',?,?,?)""",
+            (kid, version, log_id, start_seq, end_seq, encoded, digest, at))
     return "approved", kid, version

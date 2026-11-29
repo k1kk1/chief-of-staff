@@ -1,0 +1,75 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+from cos_memory.learn import run_chat_candidate_learn
+from cos_memory.normalize.redact import Redactor
+from cos_memory.review.provider import FakeProvider
+from cos_memory.store.db import connect
+from cos_memory.store.migrate import ensure_schema
+
+
+class ChatCandidateLearnTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = Path(self.tmp.name) / "synthetic.db"
+        with connect(self.path) as db:
+            ensure_schema(db)
+            db.execute("INSERT INTO projects VALUES ('p','[]','project','now')")
+            db.execute("INSERT INTO logs(log_id,agent,project,title,created_at,updated_at,total) VALUES ('log','pi','p','fixture','now','now',4)")
+        self.cfg = SimpleNamespace(review=SimpleNamespace(review_max_input_tokens=10000, daily_token_budget=100000), timezone="UTC")
+        self.redactor = Redactor(b"x" * 32)
+        self.candidate_id = "chat-candidate:synthetic"
+
+    def response(self):
+        return json.dumps({"action":"propose_memory", "proposals":[{"type":"memory", "target_id":None,
+            "scope":"p", "summary":"fact", "candidate_text":"Synthetic exact-source fact.",
+            "evidence_refs":[self.candidate_id], "uncertainties":[]}], "needs_evidence":[]})
+
+    def run_candidate(self, provider):
+        return run_chat_candidate_learn(self.path, self.cfg, provider, self.redactor,
+            candidate_id=self.candidate_id, log_id="log", message_ids=["source-a", "source-c"],
+            start_seq=0, end_seq=2, rendered_view="only candidate messages")
+
+    def test_noncontiguous_identities_publish_atomically_without_false_range_and_retry_is_idempotent(self):
+        provider = FakeProvider(self.response())
+        self.assertEqual(self.run_candidate(provider).published, 1)
+        self.assertIn("candidate_id: " + self.candidate_id, provider.prompts[0])
+        self.assertIn("only candidate messages", provider.prompts[0])
+        with connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_learn_jobs").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_learn_proposals").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_knowledge_origins").fetchone()[0], 0)
+            origin = db.execute("SELECT log_id,start_seq,end_seq,message_ids_json FROM chat_origin_history").fetchone()
+            self.assertEqual(tuple(origin), ("log", 0, 2, '["source-a","source-c"]'))
+        self.assertEqual(self.run_candidate(FakeProvider(self.response())).stopped, "idle")
+
+    def test_publication_failure_rolls_back_then_recovers_and_preserves_existing_origins(self):
+        with connect(self.path) as db:
+            db.execute("INSERT INTO chat_knowledge_origins VALUES ('existing',1,'other-log',4,5)")
+            db.execute("CREATE TRIGGER fail_candidate_origin BEFORE INSERT ON chat_origin_history BEGIN SELECT RAISE(ABORT,'synthetic failure'); END")
+        failed = self.run_candidate(FakeProvider(self.response()))
+        self.assertEqual(failed.failed, 1)
+        with connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM memory_entries").fetchone()[0], 0)
+            self.assertEqual(tuple(db.execute("SELECT knowledge_id,version,log_id,start_seq,end_seq FROM chat_knowledge_origins").fetchone()),
+                             ('existing',1,'other-log',4,5))
+            db.execute("DROP TRIGGER fail_candidate_origin")
+        recovered = self.run_candidate(FakeProvider(self.response()))
+        self.assertEqual(recovered.published, 1)
+        with connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_origin_history").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_knowledge_origins").fetchone()[0], 1)
+
+    def test_rendered_view_limit_is_enforced_before_provider(self):
+        with self.assertRaises(ValueError):
+            run_chat_candidate_learn(self.path, self.cfg, FakeProvider(self.response()), self.redactor,
+                candidate_id=self.candidate_id, log_id="log", message_ids=["a"], start_seq=0, end_seq=0,
+                rendered_view="x" * 4001)
+
+
+if __name__ == "__main__":
+    unittest.main()

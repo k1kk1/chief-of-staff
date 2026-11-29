@@ -234,6 +234,78 @@ def run_chat_learn(db_path: Path | str, cfg: Config, provider: Provider, redacto
     return report
 
 
+def run_chat_candidate_learn(db_path: Path | str, cfg: Config, provider: Provider, redactor, *,
+                            candidate_id: str, log_id: str, message_ids: list[str] | tuple[str, ...],
+                            start_seq: int, end_seq: int, rendered_view: str) -> LearnReport:
+    """Learn from an already rendered, exact triage candidate (caller owns rendering)."""
+    from .chat.segment import MAX_SEGMENT_CHARS, ensure_schema
+    if (not isinstance(candidate_id, str) or not candidate_id or not isinstance(message_ids, (list, tuple))
+            or not message_ids or any(not isinstance(item, str) or not item for item in message_ids)
+            or len(set(message_ids)) != len(message_ids) or not isinstance(rendered_view, str)
+            or len(rendered_view) > MAX_SEGMENT_CHARS or start_seq < 0 or end_seq < start_seq):
+        raise ValueError("invalid chat candidate")
+    report = LearnReport()
+    job_key = "candidate-job:" + sha256_hex(candidate_id)
+    with closing(connect(db_path, create=False)) as conn:
+        ensure_schema(conn)
+        project = conn.execute("SELECT project FROM logs WHERE log_id=?", (log_id,)).fetchone()
+        if project is None or not project[0]:
+            report.failed, report.stopped = 1, "invalid_project"
+            return report
+        conn.execute("INSERT OR IGNORE INTO chat_learn_jobs(log_id,start_seq,end_seq,state,created_at) VALUES(?,0,0,'queued',?)",
+                     (job_key, now_iso()))
+        job_id = conn.execute("SELECT job_id FROM chat_learn_jobs WHERE log_id=? AND start_seq=0 AND end_seq=0", (job_key,)).fetchone()[0]
+        if conn.execute("SELECT state FROM chat_learn_jobs WHERE job_id=?", (job_id,)).fetchone()[0] == "completed":
+            report.stopped = "idle"
+            return report
+        input_text = f"project_id: {project[0]}\ncandidate_id: {candidate_id}\nmessage_ids: {json.dumps(list(message_ids),ensure_ascii=False)}\nchat_view:\n{rendered_view}\n"
+        if estimate_tokens(input_text) > cfg.review.review_max_input_tokens:
+            report.failed, report.stopped = 1, "input_limit"
+            return report
+        input_text = revoked_section(conn, project[0], input_text, cfg.review.review_max_input_tokens)
+        input_text = published_section(conn, project[0], input_text, cfg.review.review_max_input_tokens)
+    with closing(connect(db_path, create=False)) as conn:
+        if tokens_used_today(conn, cfg.timezone) >= cfg.review.daily_token_budget:
+            report.stopped = "budget"
+            return report
+    measured = _Measured(provider)
+    try:
+        result = validate_response(strip_code_fence(measured.complete(input_text)), digest_id=candidate_id,
+                                   project_id=project[0], input_text=input_text,
+                                   max_input_tokens=cfg.review.review_max_input_tokens)
+        for proposal in result.proposals:
+            if proposal.type == "memory" and proposal.target_id is not None:
+                raise InvalidReviewResponse("unsupported_proposal")
+            if proposal.type in ("skill_new", "skill_patch"):
+                _validate_skill_candidate(proposal.candidate_text)
+        with closing(connect(db_path, create=False)) as conn, write_transaction(conn):
+            conn.execute("UPDATE chat_learn_jobs SET state='completed',result=? WHERE job_id=?", (result.action, job_id))
+            for proposal in result.proposals:
+                proposal_id = "chat-proposal:" + sha256_hex(f"{candidate_id}|{proposal.type}|{proposal.target_id or ''}|{proposal.candidate_text}")[:16]
+                from .store.knowledge import publish_chat_candidate
+                status, kid, version = publish_chat_candidate(
+                    conn, proposal=proposal, project_id=project[0], log_id=log_id, start_seq=start_seq, end_seq=end_seq,
+                    redactor=redactor, provider=measured.origin()[0], model=measured.origin()[1], effort=measured.origin()[2],
+                    candidate_id=candidate_id, message_ids=message_ids)
+                conn.execute("INSERT OR IGNORE INTO chat_learn_proposals VALUES (?,?,?,?,?,?,?,?,?)",
+                             (proposal_id,job_id,kid,version,project[0],proposal.summary,proposal.candidate_text,status,now_iso()))
+                report.published += status == "approved"
+                report.duplicate += status == "duplicate"
+                report.failed += status not in ("approved", "duplicate")
+            report.processed = 1
+            report.no_learn = int(not result.proposals)
+            report.input_tokens, report.output_tokens, report.elapsed_ms = measured.input_tokens, measured.output_tokens, measured.elapsed_ms
+            _record_conn(conn, "learn", f"candidate:{candidate_id}", measured.input_tokens, measured.output_tokens, 0, measured.elapsed_ms)
+        report.stopped = "limit"
+    except Exception as exc:
+        report.failed = 1
+        report.failures[type(exc).__name__] = 1
+        report.stopped = "provider_error" if isinstance(exc, ProviderError) else "validation_error"
+        with closing(connect(db_path, create=False)) as conn, write_transaction(conn):
+            conn.execute("UPDATE chat_learn_jobs SET state='failed',result=? WHERE job_id=?", (type(exc).__name__,job_id))
+    return report
+
+
 def _record_conn(conn, kind: str, ref: str, inp: int, out: int, retries: int, elapsed_ms: int) -> None:
     conn.execute("""INSERT INTO audit_metrics(job_kind,job_ref,input_tokens,output_tokens,retries,elapsed_ms,cpu_ms,recorded_at)
         VALUES (?,?,?,?,?,?,NULL,?)""", (kind, ref, inp, out, retries, elapsed_ms, now_iso()))
