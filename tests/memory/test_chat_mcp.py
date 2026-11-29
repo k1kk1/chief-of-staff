@@ -11,11 +11,14 @@ class ChatMCPTests(unittest.TestCase):
     def setUp(self):
         self.db = sqlite3.connect(':memory:')
         store.ensure_schema(self.db)
+        from cos_memory.chat.view import ensure_schema as ensure_view_schema
+        ensure_view_schema(self.db)
         self.db.executescript('''CREATE TABLE knowledge_origins(knowledge_id TEXT,version INTEGER,origin TEXT,created_at TEXT);''')
         for log, project in [('own', 'p1'), ('worker', 'p1'), ('outside', 'p2')]:
             self.db.execute('INSERT INTO logs(log_id,agent,project,title,cwd,created_at,updated_at,total) VALUES(?,?,?, ?,NULL,?,?,1)', (log,'pi',project,log,'2025-01-01T00:00:00','2025-01-01T00:00:00'))
             body = store.put_body(self.db, f'hello {log}')
             self.db.execute('INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?)',(log,0,'talk','2025-01-01T00:00:00','src','0','uid-'+log,body,len(log)+6))
+            self.db.execute('INSERT INTO chat_nodes VALUES(?,?,?,?,?,?)',(log,0,0,f'saved leaf {log}','original','now'))
         self.db.execute("INSERT INTO refs VALUES('own',0,'worker','linked','delegate',NULL)")
         self.db.execute("INSERT INTO refs VALUES('own',0,'outside','linked','delegate',NULL)")
         self.db.execute("INSERT INTO refs VALUES('own',0,NULL,'unlinked','return','unknown-session')")
@@ -27,12 +30,13 @@ class ChatMCPTests(unittest.TestCase):
         long_body = store.put_body(self.db, 'x' * 25010)
         self.db.execute('INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?)',('own',1,'talk','2025-01-01T00:00:01','src','1','uid-own-long',long_body,25010))
         self.db.execute("UPDATE logs SET total=2 WHERE log_id='own'")
+        self.db.execute("INSERT INTO chat_nodes VALUES('own',0,1,'final saved leaf','original','now')")
         self.db.commit()
         self.server = MemoryMCP(self.db, own_log='own', scope='project', project='p1')
 
     def test_stdio_initialize_tools_and_six_tools(self):
         early_branch = self.server.call('memory_zoom', {'log':'own','id':0,'n':2})
-        self.assertEqual(early_branch['content']['children'][0]['text'], 'hello own')
+        self.assertEqual(early_branch['content']['children'][0]['text'], 'saved leaf own')
         reqs = [
             {'jsonrpc':'2.0','id':1,'method':'initialize','params':{}},
             {'jsonrpc':'2.0','id':2,'method':'tools/list'},
@@ -66,6 +70,25 @@ class ChatMCPTests(unittest.TestCase):
         self.assertNotIn('outside', str(call_results[3]))
         outside_ref = next(ref for ref in call_results[1]['refs'] if ref['state']=='out_of_scope')
         self.assertEqual(outside_ref['target_log_id'], None)
+
+    def test_logs_and_view_do_not_read_message_bodies(self):
+        denied = [True]
+        def authorize(action, arg1, arg2, database, source):
+            if denied[0] and action == sqlite3.SQLITE_READ and arg1 == 'message_bodies':
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+        self.db.set_authorizer(authorize)
+        logs = self.server.call('memory_logs', {})
+        own = next(log for log in logs if log['log_id'] == 'own')
+        self.assertEqual(own['latest'], 'final saved leaf')
+        view = self.server.call('memory_view', {'log':'own'})
+        self.assertIn('saved leaf own', view['text'])
+        self.assertIn('final saved leaf', view['text'])
+        denied[0] = False
+        zoom = self.server.call('memory_zoom', {'log':'own','id':1,'n':1})
+        self.assertEqual(zoom['content']['text'], 'x' * 25000)
+        search = self.server.call('memory_search', {'query':'x'})
+        self.assertTrue(any('x' in result['excerpt'] for result in search))
 
     def test_out_of_scope_and_unknown_reference_are_preserved(self):
         self.assertEqual(self.server.call('memory_view',{'log':'outside'}), {'error':'範囲外'})

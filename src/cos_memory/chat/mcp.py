@@ -25,7 +25,7 @@ TOOLS = [
 
 def _build_view(conn: sqlite3.Connection, log: str, budget: int | None):
     from .view import build_view
-    return build_view(conn, log, budget or 65536)
+    return build_view(conn, log, 65536 if budget is None else budget, saved_nodes_only=True)
 
 
 def _zoom(conn: sqlite3.Connection, log: str, ident: int, n: int, page: int):
@@ -103,7 +103,9 @@ class MemoryMCP:
             except ValueError: date = row[0]
             return {"date": date}
         if name == "memory_logs":
-            sql = "SELECT l.log_id,l.agent,l.project,l.title,l.created_at,l.updated_at,l.total, (SELECT b.body FROM messages m JOIN message_bodies b USING(body_id) WHERE m.log_id=l.log_id ORDER BY m.seq DESC LIMIT 1) latest FROM logs l WHERE 1=1"
+            from .view import ensure_schema
+            ensure_schema(self.conn)
+            sql = "SELECT l.log_id,l.agent,l.project,l.title,l.created_at,l.updated_at,l.total, (SELECT n.text FROM chat_nodes n WHERE n.log_id=l.log_id AND n.level=0 ORDER BY n.node_index DESC LIMIT 1) latest FROM logs l WHERE 1=1"
             params = []
             if self.scope != "full": sql += " AND (l.log_id=? OR (? IS NOT NULL AND l.project=?))"; params += [self.own_log, self.project, self.project]
             for key, column in (("project", "project"), ("agent", "agent")):
