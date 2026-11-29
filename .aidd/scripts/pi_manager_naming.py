@@ -97,11 +97,13 @@ def main() -> int:
     parser.add_argument("action", choices=("prepare", "rename"))
     parser.add_argument("prompt")
     parser.add_argument("--title")
+    parser.add_argument("--model-label", default="")
     args = parser.parse_args()
     if args.action == "prepare":
         listing = subprocess.run(["orca", "agent", "list", "--json"], check=True, text=True, capture_output=True)
         number = next_number(listing.stdout)
-        print(f"{number}\t{_PREFIX}{number} | {make_title(args.prompt)}")
+        suffix = f" ({args.model_label})" if args.model_label else ""
+        print(f"{number}\t{_PREFIX}{number} | {make_title(args.prompt)}{suffix}")
         return 0
     try:
         if not args.title:
