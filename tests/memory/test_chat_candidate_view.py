@@ -117,6 +117,44 @@ class CandidateViewTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_candidate_view(self.db,self.candidate(),budget=4001)
 
+    def _four_message_candidate(self):
+        import hashlib, json
+        body_id = put_body(self.db, "D" * 600)
+        self.db.execute("INSERT INTO messages VALUES ('l',4,'user',NULL,'a','4','m4',?,1)", (body_id,))
+        ids = ["m0", "m1", "m3", "m4"]
+        encoded = json.dumps(ids, separators=(",", ":"))
+        digest = hashlib.sha256(encoded.encode()).hexdigest()
+        self.db.execute("UPDATE chat_triage_candidates SET message_ids_json=?,message_ids_hash=? WHERE candidate_id='cand'", (encoded, digest))
+        self.db.commit()
+        return {**self.candidate(), "message_ids": ids}
+
+    def test_successful_folds_charge_actual_usage_across_repeated_calls(self):
+        from datetime import date
+        candidate = self._four_message_candidate()
+        calls = []
+        def summarize(children):
+            calls.append(children)
+            return (f"summary-{len(calls)}", 10 if len(calls) == 1 else 20)
+        build_candidate_view(self.db, candidate, budget=300, summarize=summarize,
+                             reserve_tokens=lambda children: 1, daily_token_limit=100)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?",
+                                        (date.today().isoformat(),)).fetchone()[0], 30)
+
+    def test_provider_not_invoked_releases_reservation(self):
+        from datetime import date
+        from cos_memory.chat.view import SummaryNotInvoked
+        calls = []
+        def unavailable(children):
+            calls.append(children)
+            raise SummaryNotInvoked()
+        result = build_candidate_view(self.db, self.candidate(), budget=300, summarize=unavailable,
+                                      reserve_tokens=lambda children: 1, daily_token_limit=100)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?",
+                                        (date.today().isoformat(),)).fetchone()[0], 0)
+        self.assertIn("summary_provider_unavailable", result["warnings"])
+
     def test_shared_daily_budget_exhaustion_prevents_provider_call(self):
         from cos_memory.chat.view import ensure_schema as ensure_view_schema
         ensure_view_schema(self.db)

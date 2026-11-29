@@ -137,14 +137,25 @@ def build_candidate_view(conn: sqlite3.Connection, candidate: dict, *, budget: i
                     reserve = daily_token_limit + 1
                 if isinstance(reserve,int) and not isinstance(reserve,bool) and 0 <= reserve <= remaining:
                     conn.execute("INSERT INTO chat_summary_usage VALUES (?,?) ON CONFLICT(usage_date) DO UPDATE SET tokens=tokens+excluded.tokens",(today,remaining)); conn.commit()
+                    release_reservation = False
                     try:
                         summary, tokens = summarize(children)
-                    except Exception:
-                        warnings.add("summary_provider_failed")
+                    except Exception as exc:
+                        from .view import SummaryNotInvoked
+                        if isinstance(exc, SummaryNotInvoked):
+                            release_reservation = True
+                            conn.execute("UPDATE chat_summary_usage SET tokens=tokens-? WHERE usage_date=?", (remaining, today))
+                            warnings.add("summary_provider_unavailable")
+                        else:
+                            warnings.add("summary_provider_failed")
                         summary, tokens = None, -1
                     actual = tokens if isinstance(tokens,int) and not isinstance(tokens,bool) and tokens > 0 else remaining
                     if actual > remaining: warnings.add("actual_summary_usage_exceeded_budget")
-                    conn.execute("UPDATE chat_summary_usage SET tokens=tokens+? WHERE usage_date=?",(max(remaining,actual)-remaining,today))
+                    # The entire remaining allowance was reserved before the call.
+                    # On success, retain only billed usage; unknown usage and failures
+                    # conservatively keep that reservation (except an uninvoked provider).
+                    if not release_reservation:
+                        conn.execute("UPDATE chat_summary_usage SET tokens=tokens+? WHERE usage_date=?",(actual-remaining,today))
                     if summary and actual <= remaining:
                         result, method = _leaf(summary), "summary"
                 else:
