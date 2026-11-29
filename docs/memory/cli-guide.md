@@ -2,6 +2,18 @@
 
 README から移した `cos-memory` の詳しい使い方。導入後は `cos <command>`（`cos launch` 以外は `cos-memory <command>` と同じ）で実行する。開発中のリポジトリでは `PYTHONPATH=src python3 -m cos_memory <command>` でも同じ。概要はリポジトリ直下の [README](../../README.md) を参照する。
 
+## セッションログを chat に同期する
+
+`cos chat sync` は、設定済みの Codex・Claude Code のログ、`~/.pi/agent/sessions/` の Pi JSONL、設定した Hermes DB（既定の source は `local`）を発見し、秘匿化して session 別の chat log に冪等に取り込みます。初回は `cos init` 後、必要に応じて `~/.cos-memory/config.toml` の `sources` と `[conversation]` を設定して実行します。
+
+```sh
+cos chat sync
+```
+
+- `cos chat sync --help` に追加オプションはありません。同期は概ね2秒の処理予算で区切り、未処理分は次回に回します（入力ファイル全体の読込・解析時間を含む厳密な wall-clock 上限ではありません）。同一メッセージの再取込は重複しません。
+- `Task Workspace` の起動記録と返却記録は、session ID・作業ディレクトリ・返却本文が一意に対応するときだけ delegate / return の参照を結びます。曖昧・不足時は未結合で保持します。
+- これはログ取込・本文保存・参照付けの機能です。会話ツリー表示などの後続機能は含みません。各形式は合成データで確認しており、実ログでは未検証です。
+
 ## Pi の会話を登録して同期する
 
 Pi session は自動探索されません。取り込む JSONL session と会話先を明示して登録します。
