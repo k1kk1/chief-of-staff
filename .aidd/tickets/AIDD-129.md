@@ -1,6 +1,6 @@
 # AIDD-129：会話の道具結果を学習入力に含める
 
-- Status：IN_PROGRESS / Type：bugfix / 重さ：normal
+- Status：DONE / Type：bugfix / 重さ：normal
 - 目的：4,000字の学習入力に余裕があるとき、発言を一律400 byteへ切り詰めず、仕様の道具結果を活用する。
 - 受け入れ条件：
   1. 合成候補で4,000字以内に収まるuser・talk・toolの内容は、各4KBの取込上限内で欠落なく学習viewへ入る。
@@ -15,3 +15,4 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-30 | 起票 → IN_PROGRESS | Manager | 合成foldと複製DBの件数・字数を定量確認 |
+| 2026-11-30 | IN_PROGRESS → DONE | Manager | 独立レビュー・全1322件成功。複製learnは5件処理しfold待ちなし。巨大候補の処理分割は133へ |
