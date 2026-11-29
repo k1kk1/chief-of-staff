@@ -47,9 +47,9 @@ class SchemaTest(unittest.TestCase):
         conn = db.connect(self.tmp / "x.sqlite3")
         self.addCleanup(conn.close)
         self.assertIsNone(migrate.current_version(conn))
-        self.assertEqual(migrate.ensure_schema(conn), (11, "created"))
-        self.assertEqual(migrate.ensure_schema(conn), (11, "current"))
-        self.assertEqual(migrate.current_version(conn), 11)
+        self.assertEqual(migrate.ensure_schema(conn), (12, "created"))
+        self.assertEqual(migrate.ensure_schema(conn), (12, "current"))
+        self.assertEqual(migrate.current_version(conn), 12)
         self.assertIn("lease_token", {row[1] for row in conn.execute("PRAGMA table_info(review_jobs)")})
         self.assertIn("triage_decisions", {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")})
 
@@ -60,21 +60,21 @@ class SchemaTest(unittest.TestCase):
         self.assertNotIn("lease_token", {row[1] for row in conn.execute("PRAGMA table_info(review_jobs)")})
         self.assertEqual(migrate.ensure_schema(conn, target=2), (2, "migrated"))
         self.assertIn("lease_token", {row[1] for row in conn.execute("PRAGMA table_info(review_jobs)")})
-        self.assertEqual(migrate.ensure_schema(conn), (11, "migrated"))
+        self.assertEqual(migrate.ensure_schema(conn), (12, "migrated"))
 
     def test_schema_v2_migration_preserves_existing_rows(self):
         conn = db.connect(self.tmp / "v2-preserve.sqlite3")
         self.addCleanup(conn.close)
         migrate.ensure_schema(conn, target=2)
         conn.execute("INSERT INTO projects VALUES ('keep','[]','project','now')")
-        self.assertEqual(migrate.ensure_schema(conn), (11, "migrated"))
+        self.assertEqual(migrate.ensure_schema(conn), (12, "migrated"))
         self.assertEqual(conn.execute("SELECT project_id FROM projects").fetchone()[0], "keep")
         self.assertEqual(conn.execute("SELECT count(*) FROM triage_decisions").fetchone()[0], 0)
 
     def test_newer_database_is_refused(self):
         conn = fresh(self.tmp)
         self.addCleanup(conn.close)
-        conn.execute("UPDATE meta SET value = '12' WHERE key = 'schema_version'")
+        conn.execute("UPDATE meta SET value = '13' WHERE key = 'schema_version'")
         with self.assertRaises(SchemaError):
             migrate.ensure_schema(conn)
 

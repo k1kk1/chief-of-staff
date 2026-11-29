@@ -122,7 +122,8 @@ class DispatcherTests(unittest.TestCase):
 
     def test_memory_command_help_names_the_command_once(self):
         for words, usage in ((["init"], "usage: cos init "), (["knowledge", "revoke"], "usage: cos knowledge revoke "),
-                             (["hook"], "usage: cos hook "), (["schedule", "install"], "usage: cos schedule install ")):
+                             (["hook"], "usage: cos hook "), (["schedule", "install"], "usage: cos schedule install "),
+                             (["chat", "sync"], "usage: cos chat sync ")):
             out = io.StringIO()
             with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
                 dispatcher.main([*words, "--help"])
