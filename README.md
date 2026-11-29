@@ -13,8 +13,10 @@
 
 - macOS（毎朝の自動実行は launchd を使用）
 - Python 3.11 以上（標準ライブラリだけで動作）
-- Orca（オーケストレーターと作業エージェントのセッションを開く）
-- 使う AI エージェントのいずれか1つ以上：Pi・Codex・Claude Code
+- 使う AI エージェントのいずれか1つ以上：Claude Code・Codex・Pi・Hermes（対応エージェント）
+- セッションを開く道具のいずれか1つ：Orca・herdr・ターミナル（`cos start --host here`）（対応ツール）
+- 上記以外のエージェント・道具：拡張で足す ベストエフォート（本体の保証外）
+- 機能ごとの対応状況（今・予定・未検証）：[`docs/orchestrator/cos-scope-and-packs.md`](docs/orchestrator/cos-scope-and-packs.md) §14
 
 ## 導入
 

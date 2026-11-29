@@ -1,0 +1,292 @@
+"""Interval-based learn input from the shared chat tree (never from legacy ct_*)."""
+from __future__ import annotations
+
+import hashlib
+import sqlite3
+
+MAX_SEGMENT_CHARS = 4000
+
+
+def ensure_schema(conn: sqlite3.Connection) -> None:
+    conn.execute("""CREATE TABLE IF NOT EXISTS fold_queue (
+        log_id TEXT NOT NULL, level INTEGER NOT NULL, node_index INTEGER NOT NULL,
+        priority INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
+        next_attempt_at TEXT, failure_reason TEXT,
+        PRIMARY KEY(log_id,level,node_index))""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS chat_learn_jobs (
+        job_id INTEGER PRIMARY KEY, log_id TEXT NOT NULL, start_seq INTEGER NOT NULL,
+        end_seq INTEGER NOT NULL, state TEXT NOT NULL, result TEXT, created_at TEXT NOT NULL,
+        UNIQUE(log_id,start_seq,end_seq), CHECK(start_seq <= end_seq))""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS chat_learn_proposals (
+        proposal_id TEXT PRIMARY KEY, job_id INTEGER NOT NULL REFERENCES chat_learn_jobs(job_id),
+        knowledge_id TEXT, version INTEGER, scope TEXT NOT NULL, summary TEXT NOT NULL,
+        candidate_text TEXT NOT NULL, state TEXT NOT NULL, created_at TEXT NOT NULL)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS chat_knowledge_origins (
+        knowledge_id TEXT NOT NULL, version INTEGER NOT NULL, log_id TEXT NOT NULL,
+        start_seq INTEGER NOT NULL, end_seq INTEGER NOT NULL,
+        PRIMARY KEY(knowledge_id,version,log_id,start_seq,end_seq),
+        CHECK(start_seq <= end_seq))""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS chat_origin_history (
+        history_id INTEGER PRIMARY KEY, knowledge_id TEXT NOT NULL, version INTEGER NOT NULL,
+        log_id TEXT NOT NULL, start_seq INTEGER NOT NULL, end_seq INTEGER NOT NULL,
+        reason TEXT NOT NULL, message_ids_json TEXT NOT NULL, message_ids_hash TEXT NOT NULL,
+        recorded_at TEXT NOT NULL,
+        UNIQUE(knowledge_id,version,log_id,start_seq,end_seq,reason,message_ids_hash))""")
+
+
+def interval_id(log_id: str, start_seq: int, end_seq: int) -> str:
+    if start_seq < 0 or end_seq < start_seq:
+        raise ValueError("invalid inclusive sequence interval")
+    return "chat-interval:" + hashlib.sha256(f"{log_id}|{start_seq}|{end_seq}".encode()).hexdigest()[:16]
+
+
+def render_segment(conn: sqlite3.Connection, log_id: str, start_seq: int, end_seq: int,
+                   *, max_chars: int = MAX_SEGMENT_CHARS) -> str | None:
+    """Return a complete inclusive interval cover, or queue missing folded nodes and return None."""
+    if start_seq < 0 or end_seq < start_seq or max_chars <= 0:
+        raise ValueError("invalid interval or character budget")
+    rows = conn.execute("SELECT seq FROM messages WHERE log_id=? AND seq BETWEEN ? AND ? ORDER BY seq",
+                        (log_id, start_seq, end_seq)).fetchall()
+    if [int(r[0]) for r in rows] != list(range(start_seq, end_seq + 1)):
+        raise ValueError("interval is not fully present")
+    ensure_schema(conn)
+    # Greedily select the largest aligned cached node wholly inside the interval.
+    result: list[tuple[int, str]] = []
+    pos = start_seq
+    while pos <= end_seq:
+        selected = None
+        max_level = (end_seq - pos + 1).bit_length() - 1
+        for level in range(max_level, -1, -1):
+            width = 1 << level
+            if pos % width:
+                continue
+            index = pos // width
+            row = conn.execute("SELECT text,method FROM chat_nodes WHERE log_id=? AND level=? AND node_index=?",
+                               (log_id, level, index)).fetchone()
+            if row is None or row[1] == "provisional":
+                # A real lower-level cover may fit the learn budget; only queue the fold
+                # if the complete interval cannot be rendered from cached descendants.
+                if level == 0:
+                    raise ValueError(f"missing leaf at seq {pos}")
+                continue
+            selected = (width, row[0])
+            break
+        if selected is None:
+            raise ValueError("cannot cover interval")
+        width, text = selected
+        result.append((pos, f"{pos}+{width}|{text}"))
+        pos += width
+    rendered = "\n".join(line for _, line in result)
+    if len(rendered) > max_chars:
+        # Queue a real parent only when its full aligned range is inside [a,b].
+        for pos, _ in result:
+            row = conn.execute("SELECT level,node_index FROM chat_nodes WHERE log_id=? AND level=0 AND node_index=?",
+                               (log_id, pos)).fetchone()
+            if row is None:
+                continue
+            level, index = 0, pos
+            while (index % 2 == 0 and pos + (2 << level) - 1 <= end_seq):
+                level += 1
+                index //= 2
+            if level:
+                conn.execute("INSERT INTO fold_queue(log_id,level,node_index,priority) VALUES(?,?,?,3) ON CONFLICT DO NOTHING",
+                             (log_id, level, index))
+        return None
+    return rendered
+
+
+def triage_intervals(conn: sqlite3.Connection, log_id: str, projects) -> tuple[list[tuple[int, int]], list[str]]:
+    """Map existing triage segments to exact chat sequence ranges without constructing digests."""
+    from datetime import datetime, timezone, timedelta
+    from ..compress.digest import process_session_events
+    from ..store.digests import session_decisions
+    log = conn.execute("SELECT agent,title,project FROM logs WHERE log_id=?", (log_id,)).fetchone()
+    if log is None:
+        return [], ["chat_log_missing"]
+    if log["agent"] in ("pi", "hermes"):
+        rows = conn.execute("""SELECT m.seq,m.kind,m.occurred_at,n.text,n.node_index FROM messages m
+            LEFT JOIN chat_nodes n ON n.log_id=m.log_id AND n.level=0 AND n.node_index=m.seq
+            WHERE m.log_id=? ORDER BY m.seq""", (log_id,)).fetchall()
+        if any(row["node_index"] is None for row in rows):
+            return [], ["chat_leaf_missing"]
+        # Handoff text has no structured call/result outcome in the saved tree; treat it
+        # as assistant text rather than inventing a tool result or success/failure.
+        kind_map = {"user":"user_message", "talk":"assistant_message",
+                    "delegate":"assistant_message", "return":"assistant_message"}
+        if any(row["kind"] not in kind_map for row in rows):
+            return [], ["chat_message_kind_unmapped"]
+        events = []
+        for row in rows:
+            kind = kind_map[row["kind"]]
+            events.append({"event_id": f"chat:{row['seq']}", "kind": kind,
+                           "payload": {"text": row["text"]}, "seq": int(row["seq"]),
+                           "occurred_at": row["occurred_at"]})
+        latest = max((row["occurred_at"] for row in rows if row["occurred_at"]), default=None)
+        close_unfinished = False
+        if latest:
+            try:
+                stamp = datetime.fromisoformat(latest.replace("Z", "+00:00"))
+                close_unfinished = stamp <= datetime.now(timezone.utc) - timedelta(minutes=30)
+            except ValueError:
+                pass
+        decisions = process_session_events(events, agent_kind=log["agent"],
+                                           session_project_id=log["project"],
+                                           resolve_project=lambda _: log["project"],
+                                           close_unfinished=close_unfinished)
+        return sorted((int(d["events"][0]["seq"]), int(d["events"][-1]["seq"]))
+                      for d in decisions if d["candidate"]), []
+    if log["agent"] not in ("codex", "claude_code"):
+        return [], ["triage_segment_contract_unavailable"]
+    native_prefix = f"session:{log['agent']}:"
+    native_id = log_id[len(native_prefix):] if log_id.startswith(native_prefix) else log_id
+    session = conn.execute("SELECT session_id,project_id FROM sessions WHERE agent_kind=? AND native_session_id=?",
+                           (log["agent"], native_id)).fetchone()
+    if session is None or session["project_id"] != log["project"]:
+        return [], ["triage_session_unavailable"]
+    errors: list[str] = []
+    if log["agent"] == "codex":
+        boundary_rows = conn.execute("SELECT kind,occurred_at,source_id,generation,byte_start FROM events WHERE session_id=? ORDER BY source_id,generation,byte_start,event_id",
+                                     (session["session_id"],)).fetchall()
+        if not boundary_rows:
+            return [], ["codex_source_events_unavailable"]
+        has_start = any(row["kind"] == "turn_start" for row in boundary_rows)
+        has_end = any(row["kind"] == "turn_end" for row in boundary_rows)
+        latest = max((row["occurred_at"] for row in boundary_rows if row["occurred_at"]), default=None)
+        timed_out = False
+        if latest:
+            try:
+                stamp = datetime.fromisoformat(latest.replace("Z", "+00:00"))
+                timed_out = stamp <= datetime.now(timezone.utc) - timedelta(minutes=30)
+            except ValueError:
+                pass
+        if not has_start or not has_end:
+            return [], ["codex_turn_boundaries_missing"]
+        open_by_stream = {}
+        for event in boundary_rows:
+            key = (event["source_id"], event["generation"])
+            opened = open_by_stream.get(key, 0)
+            if event["kind"] == "turn_start":
+                opened += 1
+            elif event["kind"] == "turn_end" and opened:
+                opened -= 1
+            open_by_stream[key] = opened
+        if not timed_out and any(open_by_stream.values()):
+            errors.append("codex_turn_boundary_unclosed")
+    intervals: list[tuple[int, int]] = []
+    sources = conn.execute("SELECT source_id,path FROM log_sources WHERE session_id=?", (session["session_id"],)).fetchall()
+    from pathlib import Path
+    canonical = lambda value: str(Path(value).expanduser().resolve())
+    source_paths = {row["source_id"]: canonical(row["path"]) for row in sources}
+    chat_sources = {canonical(row["source_path"]): row["source_id"] for row in conn.execute(
+        "SELECT source_path,source_id FROM chat_sources WHERE log_id=?", (log_id,))}
+    for decision_session, decision in session_decisions(conn, projects):
+        if decision_session["session_id"] != session["session_id"] or not decision["candidate"]:
+            continue
+        segment = decision["events"]
+        first, last = segment[0], segment[-1]
+        paths = {source_paths.get(event["source_id"]) for event in segment}
+        if len(paths) != 1 or None in paths:
+            errors.append("triage_stream_unmappable")
+            continue
+        chat_source_id = chat_sources.get(next(iter(paths)))
+        if chat_source_id is None:
+            errors.append("triage_source_missing_from_chat_log")
+            continue
+        rows = conn.execute("""SELECT m.seq,o.byte_start,o.byte_end,m.source_id FROM messages m
+            LEFT JOIN chat_message_offsets o ON o.log_id=m.log_id AND o.source_id=m.source_id AND o.source_uid=m.source_uid
+            WHERE m.log_id=? AND m.source_id=? ORDER BY o.byte_start,m.seq""",
+            (log_id, chat_source_id)).fetchall()
+        if any(row["byte_start"] is None or row["byte_end"] is None for row in rows):
+            errors.append("chat_source_offsets_missing")
+            continue
+        covered = [row for row in rows if row["byte_end"] > first["byte_start"]
+                   and row["byte_start"] < last["byte_end"]]
+        if not covered:
+            errors.append("triage_segment_has_no_chat_messages")
+            continue
+        start, end = min(row["seq"] for row in covered), max(row["seq"] for row in covered)
+        mixed = conn.execute("SELECT 1 FROM messages WHERE log_id=? AND seq BETWEEN ? AND ? AND source_id<>? LIMIT 1",
+                             (log_id, start, end, chat_source_id)).fetchone()
+        if mixed:
+            errors.append("triage_segments_interleave_chat_sources")
+            continue
+        intervals.append((int(start), int(end)))
+    intervals.sort()
+    for previous, current in zip(intervals, intervals[1:]):
+        if current[0] <= previous[1]:
+            errors.append("triage_intervals_overlap")
+            intervals = []
+            break
+    return intervals, errors
+
+
+def process_fold_queue(conn: sqlite3.Connection, log_id: str, summarize) -> bool:
+    """Fold one queued node using cached summaries where present; return whether progress occurred."""
+    ensure_schema(conn)
+    item = conn.execute("SELECT level,node_index FROM fold_queue WHERE log_id=? ORDER BY priority,level,node_index LIMIT 1",
+                        (log_id,)).fetchone()
+    if item is None:
+        return False
+    level, index = int(item[0]), int(item[1])
+    cached = conn.execute("SELECT text,method FROM chat_nodes WHERE log_id=? AND level=? AND node_index=?",
+                          (log_id, level, index)).fetchone()
+    if cached is not None and cached[1] in ("summary", "concat"):
+        conn.execute("DELETE FROM fold_queue WHERE log_id=? AND level=? AND node_index=?", (log_id, level, index))
+        return True
+    if cached is not None and cached[1] == "provisional":
+        conn.execute("UPDATE fold_queue SET attempts=attempts+1,failure_reason='summary_unavailable' WHERE log_id=? AND level=? AND node_index=?",
+                     (log_id, level, index))
+        return False
+    children = conn.execute("SELECT text FROM chat_nodes WHERE log_id=? AND level=? AND node_index IN (?,?) ORDER BY node_index",
+                             (log_id, level-1, index*2, index*2+1)).fetchall()
+    if len(children) != 2:
+        if level <= 1:
+            return False
+        for child_index in (index * 2, index * 2 + 1):
+            exists = conn.execute("SELECT 1 FROM chat_nodes WHERE log_id=? AND level=? AND node_index=?",
+                                  (log_id, level - 1, child_index)).fetchone()
+            if exists is None:
+                conn.execute("INSERT INTO fold_queue(log_id,level,node_index,priority) VALUES(?,?,?,3) ON CONFLICT DO NOTHING",
+                             (log_id, level - 1, child_index))
+        return True
+    texts = [str(row[0]) for row in children]
+    joined = " ".join(texts)
+    if len(joined.encode("utf-8")) <= 512:
+        result, method = joined, "concat"
+    else:
+        try:
+            response = summarize(texts)
+        except Exception as exc:
+            conn.execute("UPDATE fold_queue SET attempts=attempts+1,failure_reason=? WHERE log_id=? AND level=? AND node_index=?",
+                         (type(exc).__name__, log_id, level, index))
+            return False
+        result = response[0] if isinstance(response, tuple) else response
+        if not isinstance(result, str) or not result.strip():
+            conn.execute("UPDATE fold_queue SET attempts=attempts+1,failure_reason='invalid_summary' WHERE log_id=? AND level=? AND node_index=?",
+                         (log_id, level, index))
+            return False
+        result = result.strip()
+        if len(result.encode("utf-8")) > 512:
+            return False
+        method = "summary"
+    from .store import now
+    conn.execute("INSERT INTO chat_nodes VALUES (?,?,?,?,?,?) ON CONFLICT(log_id,level,node_index) DO UPDATE SET text=excluded.text,method=excluded.method,created_at=excluded.created_at",
+                 (log_id, level, index, result, method, now()))
+    conn.execute("DELETE FROM fold_queue WHERE log_id=? AND level=? AND node_index=?", (log_id, level, index))
+    return True
+
+
+def record_origin(conn: sqlite3.Connection, knowledge_id: str, version: int, log_id: str,
+                  start_seq: int, end_seq: int) -> None:
+    if start_seq < 0 or end_seq < start_seq:
+        raise ValueError("invalid inclusive sequence interval")
+    ensure_schema(conn)
+    conn.execute("INSERT OR IGNORE INTO chat_knowledge_origins VALUES (?,?,?,?,?)",
+                 (knowledge_id, version, log_id, start_seq, end_seq))
+
+
+def read_origins(conn: sqlite3.Connection, knowledge_id: str, version: int) -> list[tuple[str, int, int]]:
+    ensure_schema(conn)
+    return [tuple(row) for row in conn.execute(
+        "SELECT log_id,start_seq,end_seq FROM chat_knowledge_origins WHERE knowledge_id=? AND version=? ORDER BY log_id,start_seq,end_seq",
+        (knowledge_id, version))]
