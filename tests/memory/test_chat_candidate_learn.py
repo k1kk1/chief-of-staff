@@ -5,6 +5,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from cos_memory.learn import run_chat_candidate_learn
+from cos_memory.chat.segment import ensure_schema as ensure_chat_schema
+from cos_memory.chat.store import put_body
 from cos_memory.normalize.redact import Redactor
 from cos_memory.review.provider import FakeProvider
 from cos_memory.store.db import connect
@@ -18,8 +20,19 @@ class ChatCandidateLearnTests(unittest.TestCase):
         self.path = Path(self.tmp.name) / "synthetic.db"
         with connect(self.path) as db:
             ensure_schema(db)
+            ensure_chat_schema(db)
             db.execute("INSERT INTO projects VALUES ('p','[]','project','now')")
             db.execute("INSERT INTO logs(log_id,agent,project,title,created_at,updated_at,total) VALUES ('log','pi','p','fixture','now','now',4)")
+            identities = ["source-a", "source-b", "source-c"]
+            for seq, identity in enumerate(identities):
+                body_id = put_body(db, f"message {seq}")
+                db.execute("INSERT INTO messages VALUES ('log',?,'user',NULL,'source',?,?,?,?)",
+                           (seq, str(seq), identity, body_id, len(f"message {seq}")))
+            encoded = json.dumps(identities, separators=(",", ":"))
+            from cos_memory.util import sha256_hex
+            self.message_ids_hash = sha256_hex(encoded)
+            db.execute("INSERT INTO chat_triage_candidates VALUES (?,?,?,?,?,?,?,?,?)",
+                       ("chat-candidate:synthetic", "log", "pi", "source", 0, 0, 2, encoded, self.message_ids_hash))
         self.cfg = SimpleNamespace(review=SimpleNamespace(review_max_input_tokens=10000, daily_token_budget=100000), timezone="UTC")
         self.redactor = Redactor(b"x" * 32)
         self.candidate_id = "chat-candidate:synthetic"
@@ -31,8 +44,9 @@ class ChatCandidateLearnTests(unittest.TestCase):
 
     def run_candidate(self, provider):
         return run_chat_candidate_learn(self.path, self.cfg, provider, self.redactor,
-            candidate_id=self.candidate_id, log_id="log", message_ids=["source-a", "source-c"],
-            start_seq=0, end_seq=2, rendered_view="only candidate messages")
+            candidate_id=self.candidate_id, log_id="log", message_ids=["source-a", "source-b", "source-c"],
+            start_seq=0, end_seq=2, rendered_view="only candidate messages",
+            view_candidate_id=self.candidate_id, view_message_ids_hash=self.message_ids_hash)
 
     def test_noncontiguous_identities_publish_atomically_without_false_range_and_retry_is_idempotent(self):
         provider = FakeProvider(self.response())
@@ -44,7 +58,7 @@ class ChatCandidateLearnTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_learn_proposals").fetchone()[0], 1)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_knowledge_origins").fetchone()[0], 0)
             origin = db.execute("SELECT log_id,start_seq,end_seq,message_ids_json FROM chat_origin_history").fetchone()
-            self.assertEqual(tuple(origin), ("log", 0, 2, '["source-a","source-c"]'))
+            self.assertEqual(tuple(origin), ("log", 0, 2, '["source-a","source-b","source-c"]'))
         self.assertEqual(self.run_candidate(FakeProvider(self.response())).stopped, "idle")
 
     def test_publication_failure_rolls_back_then_recovers_and_preserves_existing_origins(self):
@@ -64,11 +78,29 @@ class ChatCandidateLearnTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_origin_history").fetchone()[0], 1)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_knowledge_origins").fetchone()[0], 1)
 
+    def test_candidate_mismatch_is_rejected_before_provider_or_persistence(self):
+        provider = FakeProvider(self.response())
+        with self.assertRaises(ValueError):
+            run_chat_candidate_learn(self.path, self.cfg, provider, self.redactor,
+                candidate_id=self.candidate_id, log_id="log", message_ids=["source-a", "source-c"],
+                start_seq=0, end_seq=2, rendered_view="swapped candidate view",
+                view_candidate_id="chat-candidate:other", view_message_ids_hash=self.message_ids_hash)
+        self.assertEqual(provider.prompts, [])
+        result = run_chat_candidate_learn(self.path, self.cfg, provider, self.redactor,
+            candidate_id=self.candidate_id, log_id="log", message_ids=["source-a", "source-c"],
+            start_seq=0, end_seq=2, rendered_view="view of mismatched IDs",
+            view_candidate_id=self.candidate_id, view_message_ids_hash=self.message_ids_hash)
+        self.assertEqual(result.stopped, "invalid_candidate")
+        with connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_learn_jobs").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM memory_entries").fetchone()[0], 0)
+
     def test_rendered_view_limit_is_enforced_before_provider(self):
         with self.assertRaises(ValueError):
             run_chat_candidate_learn(self.path, self.cfg, FakeProvider(self.response()), self.redactor,
                 candidate_id=self.candidate_id, log_id="log", message_ids=["a"], start_seq=0, end_seq=0,
-                rendered_view="x" * 4001)
+                rendered_view="x" * 4001, view_candidate_id=self.candidate_id,
+                view_message_ids_hash=self.message_ids_hash)
 
 
 if __name__ == "__main__":

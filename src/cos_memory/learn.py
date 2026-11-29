@@ -236,21 +236,33 @@ def run_chat_learn(db_path: Path | str, cfg: Config, provider: Provider, redacto
 
 def run_chat_candidate_learn(db_path: Path | str, cfg: Config, provider: Provider, redactor, *,
                             candidate_id: str, log_id: str, message_ids: list[str] | tuple[str, ...],
-                            start_seq: int, end_seq: int, rendered_view: str) -> LearnReport:
+                            start_seq: int, end_seq: int, rendered_view: str,
+                            view_candidate_id: str, view_message_ids_hash: str) -> LearnReport:
     """Learn from an already rendered, exact triage candidate (caller owns rendering)."""
     from .chat.segment import MAX_SEGMENT_CHARS, ensure_schema
     if (not isinstance(candidate_id, str) or not candidate_id or not isinstance(message_ids, (list, tuple))
             or not message_ids or any(not isinstance(item, str) or not item for item in message_ids)
             or len(set(message_ids)) != len(message_ids) or not isinstance(rendered_view, str)
-            or len(rendered_view) > MAX_SEGMENT_CHARS or start_seq < 0 or end_seq < start_seq):
+            or len(rendered_view) > MAX_SEGMENT_CHARS or start_seq < 0 or end_seq < start_seq
+            or view_candidate_id != candidate_id):
         raise ValueError("invalid chat candidate")
     report = LearnReport()
     job_key = "candidate-job:" + sha256_hex(candidate_id)
     with closing(connect(db_path, create=False)) as conn:
         ensure_schema(conn)
         project = conn.execute("SELECT project FROM logs WHERE log_id=?", (log_id,)).fetchone()
-        if project is None or not project[0]:
-            report.failed, report.stopped = 1, "invalid_project"
+        encoded_ids = json.dumps(list(message_ids), ensure_ascii=False, separators=(",", ":"))
+        identities_hash = sha256_hex(encoded_ids)
+        candidate = conn.execute("SELECT log_id,start_seq,end_seq,message_ids_json,message_ids_hash FROM chat_triage_candidates WHERE candidate_id=?",
+                                 (candidate_id,)).fetchone()
+        current_ids = [row[0] for row in conn.execute(
+            "SELECT source_uid FROM messages WHERE log_id=? AND seq BETWEEN ? AND ? ORDER BY seq",
+            (log_id, start_seq, end_seq))]
+        if (project is None or not project[0] or candidate is None or candidate["log_id"] != log_id
+                or int(candidate["start_seq"]) != start_seq or int(candidate["end_seq"]) != end_seq
+                or candidate["message_ids_json"] != encoded_ids or candidate["message_ids_hash"] != identities_hash
+                or current_ids != list(message_ids) or view_message_ids_hash != identities_hash):
+            report.failed, report.stopped = 1, "invalid_candidate"
             return report
         conn.execute("INSERT OR IGNORE INTO chat_learn_jobs(log_id,start_seq,end_seq,state,created_at) VALUES(?,0,0,'queued',?)",
                      (job_key, now_iso()))
