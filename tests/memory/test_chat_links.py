@@ -100,6 +100,41 @@ class ChatLinksTests(unittest.TestCase):
         self.assertCountEqual([(r['target_log_id'], r['candidate']) for r in from_leaf(self.db, source, 0)],
                               [(a, a), (b, b), ('session:codex:other', None), (None, None)])
 
+    def test_legacy_null_duplicates_converge_without_merging_candidates(self):
+        from cos_memory.chat.links import attach, resolve_candidates
+        for candidate in (None, None, 'missing', 'missing', 'other', 'other'):
+            self.db.execute("INSERT INTO refs VALUES ('source',0,NULL,'unlinked','delegate',?)", (candidate,))
+        self.db.execute("INSERT INTO refs VALUES ('different',0,NULL,'unlinked','delegate','missing')")
+        attach(self.db, 'source', 0, target_log=None, ref_type='delegate', candidate='missing')
+        with patch.dict(os.environ, {'CHIEF_OF_STAFF_WORKSPACE_ROOT': str(self.root)}):
+            sync(self.db, [], self.redactor)
+            sync(self.db, [], self.redactor)
+        resolve_candidates(self.db)
+        resolve_candidates(self.db)
+        self.assertCountEqual([r['candidate'] for r in from_leaf(self.db, 'source', 0)], [None, 'missing', 'other'])
+        self.assertEqual(len(from_leaf(self.db, 'different', 0)), 1)
+        self.db.execute("INSERT INTO refs VALUES ('source',0,'missing','linked','delegate','original')")
+        self.db.execute("INSERT INTO logs(log_id,agent,title,created_at,updated_at) VALUES ('missing','codex','x','now','now')")
+        resolve_candidates(self.db)
+        self.assertCountEqual([(r['target_log_id'], r['candidate']) for r in from_leaf(self.db, 'source', 0)],
+                              [('missing', 'original'), (None, None), (None, 'other')])
+
+    def test_return_sender_ambiguity_does_not_resolve_exact_match(self):
+        from cos_memory.chat.links import attach, resolve_candidates
+        for log_id in ('session:codex:x', 'session:codex:sub:x'):
+            self.db.execute("INSERT INTO logs(log_id,agent,title,created_at,updated_at) VALUES (?,'codex','x','now','now')", (log_id,))
+        for seq, candidate in enumerate(('session:codex:x', 'x', 'session:x')):
+            attach(self.db, 'source', seq, target_log=None, ref_type='return', candidate=candidate)
+        for _ in range(2):
+            resolve_candidates(self.db)
+        for seq in range(3):
+            self.assertEqual(from_leaf(self.db, 'source', seq)[0]['state'], 'unlinked')
+        self.db.execute("DELETE FROM logs WHERE log_id='session:codex:sub:x'")
+        resolve_candidates(self.db)
+        self.assertEqual(from_leaf(self.db, 'source', 0)[0]['target_log_id'], 'session:codex:x')
+        self.assertEqual(from_leaf(self.db, 'source', 1)[0]['state'], 'unlinked')
+        self.assertEqual(from_leaf(self.db, 'source', 2)[0]['state'], 'unlinked')
+
     def test_workspace_unresolved_reconciliation_is_idempotent(self):
         from cos_memory.chat.links import reconcile_task_workspaces
         worker = self.sync_worker(self.cwd, project='project-a')
