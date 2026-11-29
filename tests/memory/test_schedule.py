@@ -263,6 +263,7 @@ class RunTest(ScheduleBase):
         (self.home / "backups" / "auto-20260110T000000Z.sqlite3").symlink_to(self.root)
         out = self.ok("schedule", "run", "--limit", "1")
         self.assertIn("learn: published=1", out)
+        self.assertGreater(self.scalar("SELECT COUNT(*) FROM logs WHERE project='proj-a'"), 0)
         autos = sorted(p.name for p in (self.home / "backups").iterdir() if schedule.AUTO_BACKUP_RE.match(p.name))
         self.assertEqual(len([n for n in autos if (self.home / "backups" / n).is_file() and not (self.home / "backups" / n).is_symlink()]), 7)
         self.assertNotIn(old[0], autos)

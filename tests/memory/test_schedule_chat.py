@@ -1,5 +1,7 @@
 """AIDD-122: 定期実行の全 session chat 同期を合成 HOME で確認する。"""
 
+import contextlib
+import io
 import json
 import os
 from unittest import mock
@@ -62,6 +64,33 @@ class ScheduleChatSyncTest(ScheduleBase):
         self.assertEqual(code, cli.EXIT_OK, err)
         self.assertEqual(sync.call_args.kwargs["projects"], load_config(
             self.home / "config.toml", require_projects=False).projects)
+
+    def test_direct_learn_sync_assigns_matching_project_and_preserves_existing_project(self):
+        from helpers import PROJECT_A
+        project_root = PROJECT_A
+        self.init(projects={"proj-a": [project_root]}, codex=True, claude=False)
+        self.provider_config()
+        self.write_config(projects={"proj-a": [str(project_root)]}, codex=True, claude=False,
+                          extra='\n[review]\nprovider = "pi"\n')
+        source = self.stage_codex("codex_fix_after_error.jsonl")
+        conn = self.db()
+        conn.execute("INSERT INTO logs(log_id,agent,project,title,cwd,created_at,updated_at) VALUES (?,?,?,?,?,?,?)",
+                     ("session:codex:existing-session", "codex", "preserved-project", "old-title",
+                      str(project_root), "now", "now"))
+        conn.commit()
+        conn.close()
+        from cos_memory.chat import ingest
+        output_buffer, error_buffer = io.StringIO(), io.StringIO()
+        with (mock.patch.object(ingest, "discover_sources", return_value=[("codex", source)]),
+              contextlib.redirect_stdout(output_buffer), contextlib.redirect_stderr(error_buffer)):
+            code = cli.main(["learn", "--limit", "1"])
+        output, err = output_buffer.getvalue(), error_buffer.getvalue()
+        self.assertEqual(code, cli.EXIT_OK, err)
+        self.assertIn("published=1", output)
+        self.assertGreater(self.scalar("SELECT COUNT(*) FROM logs WHERE project='proj-a'"), 0)
+        self.assertEqual(self.scalar("SELECT project FROM logs WHERE log_id='session:codex:existing-session'"),
+                         "preserved-project")
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM memory_entries WHERE scope='proj-a' AND status='published'"), 1)
 
     def test_successful_sync_does_not_change_learn_result(self):
         self.ready()

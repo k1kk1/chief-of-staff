@@ -789,7 +789,7 @@ def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
         ensure_chat_schema(conn)
         ensure_segment_schema(conn)
         sources = discover_sources(Path.home(), cfg)
-        sync(conn, sources, redactor, time_budget_seconds=2.0,
+        sync(conn, sources, redactor, projects=cfg.projects, time_budget_seconds=2.0,
              hermes_sources=cfg.conversation.hermes_sources)
         migrated = conn.execute("SELECT 1 FROM meta WHERE key='memory_v2_migration' AND value='1'").fetchone()
         if migrated:
