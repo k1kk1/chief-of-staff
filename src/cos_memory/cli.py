@@ -763,6 +763,22 @@ def _publish_planned_projections(paths: Paths) -> int:
                 synchronize_registered(managed_root / project_id, current, allowed_roots=allowed_roots)
             except (OSError, ValueError, sqlite3.Error) as exc:
                 print(f"projection: failed ({type(exc).__name__})")
+                # Only fixed provenance diagnostics are safe to expose; arbitrary
+                # exceptions can contain paths or source content.
+                safe_reasons = {
+                    "chat interval provenance messages missing",
+                    "historic chat provenance messages missing",
+                    "chat candidate provenance messages missing",
+                    "chat candidate provenance source or generation missing",
+                    "chat provenance project mismatch",
+                    "invalid chat interval provenance",
+                    "invalid chat provenance",
+                    "invalid chat candidate identities",
+                    "invalid historic chat identities",
+                    "published knowledge has no verified provenance",
+                }
+                if isinstance(exc, ValueError) and str(exc) in safe_reasons:
+                    print(f"projection: {exc}")
                 failed += 1
                 with write_transaction(conn):
                     conn.execute("UPDATE projections SET state='failed' WHERE project_id=? AND agent_kind='all' AND state='planned'",
