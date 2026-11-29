@@ -892,6 +892,22 @@ def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
         if provider is None:
             return LearnReport(stopped="provider_unavailable")
         summarize, reserve = _chat_summary_callbacks(cfg)
+        # One budget shared by session-view and candidate folding for this learn
+        # invocation. Count attempts (including provider failures), not successes.
+        from .chat.view import MAX_SUMMARY_CALLS_PER_LEARN, SummaryNotInvoked
+        summary_calls = 0
+        provider_summarize = summarize
+        def summarize(lines):
+            nonlocal summary_calls
+            if provider_summarize is None:
+                raise SummaryNotInvoked("summary provider unavailable")
+            if summary_calls >= MAX_SUMMARY_CALLS_PER_LEARN:
+                summarize.limit_reached = True
+                raise SummaryNotInvoked("per-learn summary call limit reached")
+            summary_calls += 1
+            provider_summarize.fallback_allowed = getattr(summarize, "fallback_allowed", False)
+            return provider_summarize(lines)
+        summarize.budget_exempt = getattr(provider_summarize, "budget_exempt", False)
         for candidate in candidates_pending[:limit]:
             try:
                 view = build_candidate_view(conn, candidate, budget=4000, summarize=summarize,
@@ -924,9 +940,13 @@ def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
         remaining = max(0, limit - min(limit, len(candidates_pending)))
         for log_id, start_seq, end_seq in pending[:remaining]:
             try:
-                build_view(conn, log_id, 4000, summarize=summarize,
-                           reserve_tokens=reserve, daily_token_limit=200_000,
-                           interval=(start_seq, end_seq))
+                view_result = build_view(conn, log_id, 4000, summarize=summarize,
+                                          reserve_tokens=reserve, daily_token_limit=200_000,
+                                          interval=(start_seq, end_seq))
+                if (getattr(summarize, "limit_reached", False)
+                        or "fold_pending" in view_result.get("summary_warnings", [])):
+                    report.stopped = "waiting_fold"
+                    break
                 conn.execute("""DELETE FROM fold_queue WHERE log_id=? AND EXISTS (
                     SELECT 1 FROM chat_nodes n WHERE n.log_id=fold_queue.log_id
                       AND n.level=fold_queue.level AND n.node_index=fold_queue.node_index
