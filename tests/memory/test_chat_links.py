@@ -85,6 +85,58 @@ class ChatLinksTests(unittest.TestCase):
         refs = from_leaf(self.db, worker, 0)
         self.assertEqual([(ref['state'], ref['target_log_id']) for ref in refs], [('unlinked', None)])
 
+    def test_current_cos_tasks_root_links_task_markdown_workdir_and_return(self):
+        cos_home = self.base / 'cos-home'
+        task_dir = cos_home / 'tasks' / 't1'
+        returns = task_dir / 'returns'
+        returns.mkdir(parents=True)
+        workdir = self.base / 'project-worktree'
+        workdir.mkdir()
+        report = 'Synthetic return body.'
+        (task_dir / 'task.md').write_text(
+            f'作業フォルダ: {workdir}\n委任: ~/.cos/tasks/t1\n')
+        (returns / '20261129-return.md').write_text(report)
+        self.db.execute("INSERT INTO logs(log_id,agent,title,cwd,created_at,updated_at) VALUES ('session:claude_code:manager','claude_code','manager',NULL,'now','now')")
+        self.db.execute("INSERT INTO logs(log_id,agent,title,cwd,created_at,updated_at) VALUES ('session:codex:worker-new','codex','worker',?,'now','now')", (str(workdir),))
+        delegate_body = put_body(self.db, f'作業フォルダ: {workdir}\n委任: ~/.cos/tasks/t1')
+        return_body = put_body(self.db, report)
+        self.db.execute("INSERT INTO messages VALUES ('session:claude_code:manager',0,'delegate','2026-01-01T00:00:02+00:00','synthetic','1','d1',?,20)", (delegate_body,))
+        self.db.execute("INSERT INTO messages VALUES ('session:claude_code:manager',1,'return','2026-01-01T00:00:04+00:00','synthetic','2','r1',?,20)", (return_body,))
+        with patch.dict(os.environ, {'HOME': str(self.base), 'COS_HOME': str(cos_home), 'XDG_DATA_HOME': str(self.base / 'data'), 'CHIEF_OF_STAFF_WORKSPACE_ROOT': ''}, clear=False):
+            from cos_memory.chat.links import default_workspace_roots
+            roots = default_workspace_roots()
+            self.assertEqual(roots[0], cos_home / 'tasks')
+            self.assertEqual(roots[1], self.base / 'data' / 'chief-of-staff' / 'workspaces')
+            sync(self.db, [], self.redactor)
+            sync(self.db, [], self.redactor)
+        self.assertEqual(from_leaf(self.db, 'session:claude_code:manager', 0)[0]['target_log_id'], 'session:codex:worker-new')
+        self.assertEqual(from_leaf(self.db, 'session:claude_code:manager', 1)[0]['target_log_id'], 'session:codex:worker-new')
+
+    def test_legacy_non_object_launch_receipt_is_skipped(self):
+        (self.task / 'launches' / 'worker-1.json').write_text('[]')
+        self.add_delegate()
+        self.sync_worker(self.cwd, project='project-a')
+        self.assertEqual(from_leaf(self.db, 'session:claude_code:manager', 0), [])
+
+    def test_confirmed_return_link_is_not_replaced_by_an_identical_report_match(self):
+        from cos_memory.chat.store import put_body
+        from cos_memory.chat.links import reconcile_task_workspaces
+        # Existing legacy task receipt format, with a report that matches the return leaf.
+        task_id = self.workspace / 'task'
+        (task_id / 'returns').mkdir(parents=True, exist_ok=True)
+        (task_id / 'index.yaml').write_text(json.dumps({'task_id': self.workspace.name}))
+        report = 'Confirmed report.'
+        (task_id / 'returns' / 'worker-1.json').write_text(json.dumps({'session_id':'worker-1','verified':False,'report':report}))
+        repo = self.workspace / 'repo' / 'project-a' / 'worktree'
+        repo.mkdir(parents=True, exist_ok=True)
+        self.db.execute("INSERT INTO logs(log_id,agent,title,cwd,created_at,updated_at) VALUES ('session:codex:worker-1','codex','worker',?,'now','now')", (str(repo),))
+        self.db.execute("INSERT INTO logs(log_id,agent,title,created_at,updated_at) VALUES ('session:claude_code:manager','claude_code','manager','now','now')")
+        body = put_body(self.db, report)
+        self.db.execute("INSERT INTO messages VALUES ('session:claude_code:manager',0,'return','2026-01-01T00:00:04+00:00','synthetic','1','r1',?,20)", (body,))
+        self.db.execute("INSERT INTO refs VALUES ('session:claude_code:manager',0,'session:codex:known','linked','return',NULL)")
+        reconcile_task_workspaces(self.db, self.root, self.redactor)
+        self.assertEqual(from_leaf(self.db, 'session:claude_code:manager', 0)[0]['target_log_id'], 'session:codex:known')
+
     def test_confirmed_link_is_not_replaced_by_workspace_reconciliation(self):
         self.add_delegate()
         self.db.execute("INSERT INTO logs(log_id,agent,title,created_at,updated_at) VALUES ('session:codex:known','codex','known','now','now')")

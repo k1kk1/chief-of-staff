@@ -6,13 +6,20 @@ from datetime import datetime
 from pathlib import Path
 
 
-def default_workspace_root(environ=None) -> Path:
+def default_workspace_roots(environ=None) -> list[Path]:
     env=os.environ if environ is None else environ
     override=env.get('CHIEF_OF_STAFF_WORKSPACE_ROOT')
-    if override: return Path(override).expanduser()
+    if override: return [Path(override).expanduser()]
     home=Path(env.get('HOME',str(Path.home()))).expanduser()
+    cos_home=Path(env.get('COS_HOME',str(home/'.cos'))).expanduser()
     base=Path(env.get('XDG_DATA_HOME',str(home/'.local/share'))).expanduser()
-    return base/'chief-of-staff'/'workspaces'
+    # New COS task directories are authoritative; retain read-only discovery of old workspaces.
+    return [cos_home/'tasks',base/'chief-of-staff'/'workspaces']
+
+
+def default_workspace_root(environ=None) -> Path:
+    """Return the current COS task directory root."""
+    return default_workspace_roots(environ)[0]
 
 
 def attach(conn, source_log: str, source_seq: int, *, target_log: str | None, ref_type: str, candidate: str | None = None):
@@ -41,6 +48,66 @@ def resolve_candidates(conn):
                              (candidate,source_log,source_seq,ref_type))
 
 
+def _reconcile_cos_tasks(conn, root: Path, redactor=None) -> int:
+    """Resolve current ~/.cos/tasks/<task> entries from task.md and cwd metadata."""
+    root=Path(root).expanduser()
+    if not root.is_dir() or root.is_symlink(): return 0
+    linked=0
+    for task_dir in root.iterdir():
+        task_file=task_dir/'task.md'; returns=task_dir/'returns'
+        if task_dir.is_symlink() or task_file.is_symlink() or not task_file.is_file(): continue
+        try: text=task_file.read_text(encoding='utf8')
+        except OSError: continue
+        workdir=None
+        for line in text.splitlines():
+            line=line.strip().lstrip('-* ').strip()
+            if line.startswith('作業フォルダ:'):
+                value=line.split(':',1)[1].strip()
+                candidate=Path(value).expanduser()
+                if candidate.is_absolute():
+                    try: workdir=candidate.resolve()
+                    except (OSError,RuntimeError): workdir=None
+                break
+        if workdir is None: continue
+        workers=[]
+        for log_id,cwd in conn.execute('SELECT log_id,cwd FROM logs').fetchall():
+            if not isinstance(cwd,str): continue
+            try:
+                cwd_path=Path(cwd).resolve()
+                if cwd_path==workdir or cwd_path.is_relative_to(workdir): workers.append(log_id)
+            except OSError: continue
+        delegates=conn.execute("SELECT m.log_id,m.seq,b.body FROM messages m JOIN message_bodies b USING(body_id) WHERE m.kind='delegate'").fetchall()
+        delegate_candidates=[]
+        for row in delegates:
+            for line in row['body'].splitlines():
+                if not line.strip().startswith('作業フォルダ:'): continue
+                value=Path(line.split(':',1)[1].strip()).expanduser()
+                try: same_workdir=value.is_absolute() and value.resolve()==workdir
+                except (OSError,RuntimeError): same_workdir=False
+                if same_workdir:
+                    delegate_candidates.append((row['log_id'],row['seq']))
+                    break
+        if len(workers)==1 and len(delegate_candidates)==1:
+            source_log,source_seq=delegate_candidates[0]; worker=workers[0]
+            confirmed=conn.execute("SELECT target_log_id FROM refs WHERE source_log_id=? AND source_seq=? AND ref_type='delegate' AND state='linked'",(source_log,source_seq)).fetchone()
+            if confirmed is None or confirmed[0]==worker:
+                attach(conn,source_log,source_seq,target_log=worker,ref_type='delegate'); linked+=1
+        if not returns.is_dir() or returns.is_symlink() or len(workers)!=1: continue
+        for returned_path in returns.iterdir():
+            if returned_path.is_symlink() or not returned_path.is_file() or returned_path.suffix!='.md': continue
+            try: body=returned_path.read_text(encoding='utf8')
+            except OSError: continue
+            safe=redactor.redact_text(body)[0] if redactor else body
+            leaves=conn.execute("SELECT m.log_id,m.seq FROM messages m JOIN message_bodies b USING(body_id) WHERE m.kind='return' AND b.body=?",(safe,)).fetchall()
+            if len(leaves)!=1: continue
+            source_log,source_seq=leaves[0]
+            confirmed=conn.execute("SELECT target_log_id FROM refs WHERE source_log_id=? AND source_seq=? AND ref_type='return' AND state='linked'",(source_log,source_seq)).fetchone()
+            worker=workers[0]
+            if confirmed is None or confirmed[0]==worker:
+                attach(conn,source_log,source_seq,target_log=worker,ref_type='return'); linked+=1
+    return linked
+
+
 def reconcile_task_workspaces(conn, root: Path, redactor=None) -> int:
     """Use launch receipts + matching worker cwd + a unique nearest delegate leaf.
 
@@ -50,7 +117,7 @@ def reconcile_task_workspaces(conn, root: Path, redactor=None) -> int:
     """
     root=Path(root).expanduser()
     if not root.is_dir() or root.is_symlink(): return 0
-    linked=0
+    linked=_reconcile_cos_tasks(conn,root,redactor)
     for workspace in root.iterdir():
         task=workspace/'task'; index=task/'index.yaml'; launches=task/'launches'
         if workspace.is_symlink() or task.is_symlink() or index.is_symlink() or launches.is_symlink() or not index.is_file() or not launches.is_dir(): continue
@@ -62,6 +129,7 @@ def reconcile_task_workspaces(conn, root: Path, redactor=None) -> int:
             if receipt_path.is_symlink(): continue
             try: receipt=json.loads(receipt_path.read_text(encoding='utf8'))
             except (OSError,ValueError): continue
+            if not isinstance(receipt,dict): continue
             session=receipt.get('session_id')
             if not isinstance(session,str) or receipt_path.stem!=session: continue
             worker_rows=conn.execute('SELECT log_id,cwd FROM logs').fetchall()
@@ -118,11 +186,13 @@ def reconcile_task_workspaces(conn, root: Path, redactor=None) -> int:
                         leaves=conn.execute("SELECT m.log_id,m.seq FROM messages m JOIN message_bodies b USING(body_id) WHERE m.kind='return' AND b.body=?",(safe_report,)).fetchall()
                         if worker and len(leaves)==1:
                             source_log,source_seq=leaves[0]
-                            attach(conn,source_log,source_seq,target_log=worker,ref_type='return')
-                            first=conn.execute('SELECT seq FROM messages WHERE log_id=? ORDER BY seq LIMIT 1',(worker,)).fetchone()
-                            if first is not None:
-                                conn.execute("DELETE FROM refs WHERE source_log_id=? AND source_seq=? AND target_log_id IS NULL AND ref_type='return'",(worker,first[0]))
-                            linked+=1
+                            confirmed=conn.execute("SELECT target_log_id FROM refs WHERE source_log_id=? AND source_seq=? AND ref_type='return' AND state='linked'",(source_log,source_seq)).fetchone()
+                            if confirmed is None or confirmed[0]==worker:
+                                attach(conn,source_log,source_seq,target_log=worker,ref_type='return')
+                                first=conn.execute('SELECT seq FROM messages WHERE log_id=? ORDER BY seq LIMIT 1',(worker,)).fetchone()
+                                if first is not None:
+                                    conn.execute("DELETE FROM refs WHERE source_log_id=? AND source_seq=? AND target_log_id IS NULL AND ref_type='return'",(worker,first[0]))
+                                linked+=1
                         elif worker:
                             worker_session=worker.rsplit(':',1)[-1]
                             if leaves:
