@@ -119,7 +119,7 @@ def triage_intervals(conn: sqlite3.Connection, log_id: str, projects) -> tuple[l
             return [], ["chat_leaf_missing"]
         # Handoff text has no structured call/result outcome in the saved tree; treat it
         # as assistant text rather than inventing a tool result or success/failure.
-        kind_map = {"user":"user_message", "talk":"assistant_message",
+        kind_map = {"user":"user_message", "talk":"assistant_message", "tool":"assistant_message",
                     "delegate":"assistant_message", "return":"assistant_message"}
         if any(row["kind"] not in kind_map for row in rows):
             return [], ["chat_message_kind_unmapped"]

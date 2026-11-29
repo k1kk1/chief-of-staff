@@ -50,6 +50,23 @@ class ChatSegmentTests(unittest.TestCase):
         self.db.execute("INSERT INTO chat_nodes VALUES ('l',0,4,'Please remember this appended synthetic decision.','original','now')")
         self.assertEqual(triage_intervals(self.db, 'l', [])[0], [(0,1),(2,3),(4,4)])
 
+    def test_tool_and_return_kinds_stay_inside_pi_learning_turn(self):
+        from cos_memory.chat.segment import triage_intervals
+        kinds = ('user','tool','return','talk')
+        texts = ('Please remember this synthetic tool decision.',
+                 '{"calls":[{"name":"synthetic","result":"success"}]}',
+                 'Synthetic worker return record.', 'The work is complete.')
+        for seq,(kind,text) in enumerate(zip(kinds,texts)):
+            self.db.execute("UPDATE messages SET kind=?,occurred_at='2026-01-01T00:00:00Z',source_id='one-source',source_uid=? WHERE log_id='l' AND seq=?",
+                            (kind,f'pi-{seq}',seq))
+            self.db.execute("UPDATE chat_nodes SET text=? WHERE log_id='l' AND level=0 AND node_index=?", (text,seq))
+        intervals, errors = triage_intervals(self.db,'l',[])
+        self.assertEqual(errors, [])
+        self.assertEqual(intervals, [(0,3)])
+        # Unknown kinds still fail closed rather than being treated as assistant text.
+        self.db.execute("UPDATE messages SET kind='unknown' WHERE log_id='l' AND seq=2")
+        self.assertEqual(triage_intervals(self.db,'l',[]), ([],['chat_message_kind_unmapped']))
+
     def test_codex_intervals_map_triage_byte_boundaries_to_chat_sequences(self):
         from types import SimpleNamespace
         from cos_memory.chat.segment import triage_intervals
