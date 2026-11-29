@@ -1,6 +1,7 @@
 """Synthetic memory-entry tests; no real HOME, database, agent, or model is used."""
 import io
 import json
+import os
 import sqlite3
 import subprocess
 import unittest
@@ -15,6 +16,15 @@ from cos_memory.chat.entry import (claude_settings, get_context, hook_mode, hook
 
 
 class MemoryEntryTest(unittest.TestCase):
+    def setUp(self):
+        self._home = TemporaryDirectory()
+        self.addCleanup(self._home.cleanup)
+        home = Path(self._home.name)
+        self._env = patch.dict(os.environ, {"HOME": str(home), "COS_HOME": str(home / ".cos"),
+                                            "COS_MEMORY_HOME": str(home / ".memory")})
+        self._env.start()
+        self.addCleanup(self._env.stop)
+
     def test_codex_session_and_prompt_hook_outputs_use_additional_context_wire_shape(self):
         for event_name in ("SessionStart", "UserPromptSubmit"):
             with self.subTest(event=event_name):
@@ -257,6 +267,51 @@ class MemoryEntryTest(unittest.TestCase):
             lock_path = entry.cursor_path("concurrent", home=root).with_suffix(".lock")
             self.assertEqual(lock_path.stat().st_mode & 0o777, 0o600)
 
+
+    def test_role_policy_disables_worker_delta_after_sync(self):
+        calls = []
+        def run(command, **kwargs):
+            calls.append(command)
+            return subprocess.CompletedProcess(command, 0, "", "")
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            with patch("cos_memory.chat.entry.entry_policy", return_value={
+                    "view": True, "map": False, "delta": False, "map_limit": 20}):
+                output = get_context({"agent": "pi", "session": "worker", "mode": "delta",
+                                      "entry_role": "worker"}, run=run,
+                                     state_home=root, database=root / "memory.sqlite")
+        self.assertEqual(output, "")
+        self.assertEqual(len(calls), 1)
+        self.assertIn("sync", calls[0])
+
+    def test_resume_map_honors_view_toggle_and_limit_without_persisting_map(self):
+        calls = []
+        def run(command, **kwargs):
+            calls.append(command)
+            return subprocess.CompletedProcess(command, 0, "unused view", "")
+        logs = [
+            {"log_id": "log-new", "agent": "codex", "title": "Latest", "updated_at": "2026-11-28", "total": 7},
+            {"log_id": "log-old", "agent": "pi", "title": "Older", "updated_at": "2026-11-27", "total": 3},
+        ]
+        mcp_calls = []
+        def mcp(own, name, args):
+            mcp_calls.append((own, name, args))
+            return logs
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            with patch("cos_memory.chat.entry.entry_policy", return_value={
+                    "view": False, "map": True, "delta": False, "map_limit": 1}):
+                output = get_context({"agent": "pi", "session": "resume", "hook_event_name": "SessionStart",
+                                      "source": "resume", "mode": "refresh", "entry_role": "project"},
+                                     run=run, mcp_call=mcp, state_home=root,
+                                     database=root / "memory.sqlite")
+            self.assertFalse(list(root.rglob("*.map")))
+        self.assertIn("<conversation map count=1>", output)
+        self.assertIn("log-new | codex | Latest | updated=2026-11-28 | T=7", output)
+        self.assertNotIn("log-old", output)
+        self.assertNotIn("unused view", output)
+        self.assertFalse(any(command[-2:] == ["chat", "view"] for command in calls))
+        self.assertEqual(len(mcp_calls), 1)
 
     def test_claude_event_modes_and_precompact_instruction(self):
         self.assertEqual(hook_mode({"hook_event_name": "SessionStart", "source": "startup"}), "full")

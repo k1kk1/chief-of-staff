@@ -1286,8 +1286,9 @@ def _hook_asset() -> Path:
     return Path(__file__).resolve().parent / "chat" / "cos-memory.ts"
 
 
-def _hook_install_command() -> list[str]:
-    return [sys.executable, "-m", "cos_memory.chat.entry", "--hook", "--agent", "claude_code"]
+def _hook_install_command(agent: str = "claude_code") -> list[str]:
+    return [sys.executable, "-m", "cos_memory.chat.entry", "--hook", "--agent", agent,
+            "--entry-role", "worker"]
 
 
 def cmd_hook_install(args: argparse.Namespace) -> int:
@@ -1299,8 +1300,9 @@ def cmd_hook_install(args: argparse.Namespace) -> int:
         return EXIT_OK
     from . import hook_install
     try:
+        entry_agent = "codex" if args.agent == "codex" else "claude_code"
         path = hook_install.install(args.agent, project_dir=args.project_dir,
-                                    pi_asset=_hook_asset(), hook_command=_hook_install_command())
+                                    pi_asset=_hook_asset(), hook_command=_hook_install_command(entry_agent))
     except hook_install.InstallError as exc:
         raise ConfigError(str(exc)) from None
     print(f"hook install: agent={args.agent} path={path}")
@@ -1311,6 +1313,10 @@ def cmd_hook_status(args: argparse.Namespace) -> int:
     from . import hook_install
     try:
         installed = hook_install.status(args.agent, project_dir=args.project_dir, pi_asset=_hook_asset())
+        if not installed and args.agent in ("claude", "codex"):
+            entry_agent = "codex" if args.agent == "codex" else "claude_code"
+            installed = hook_install.status(args.agent, project_dir=args.project_dir, pi_asset=_hook_asset(),
+                                            hook_command=_hook_install_command(entry_agent))
     except hook_install.InstallError as exc:
         raise ConfigError(str(exc)) from None
     print(f"hook status: agent={args.agent} installed={'yes' if installed else 'no'}")

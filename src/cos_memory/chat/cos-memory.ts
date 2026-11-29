@@ -5,10 +5,19 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 
 const MEMORY_RULES = "記憶：<memory> は今の会話の一覧。必要な情報は memory_zoom で原文を開き、他の会話は memory_search / memory_logs で探す。";
-
 const MEMORY_MARKER = "[COS Memory view]";
 
-function memoryScope(): { memory_scope?: string; memory_project?: string; memory_home?: string } {
+type EntryRole = "global" | "project" | "worker";
+type EntryPolicy = { view: boolean; map: boolean; delta: boolean; map_limit: number };
+const DEFAULTS: Record<EntryRole, EntryPolicy> = {
+  global: { view: true, map: true, delta: true, map_limit: 20 },
+  project: { view: true, map: true, delta: true, map_limit: 20 },
+  worker: { view: true, map: false, delta: false, map_limit: 20 },
+};
+
+type MemoryScope = { memory_scope?: string; memory_project?: string; memory_home?: string; cos_home?: string; entry_role: EntryRole };
+
+function memoryScope(): MemoryScope {
   const cwd = resolve(process.cwd());
   let memoryHome: string | undefined;
   let cosHome: string | undefined;
@@ -31,14 +40,14 @@ function memoryScope(): { memory_scope?: string; memory_project?: string; memory
   } catch { /* a trusted project without a COS MCP entry uses the normal CLI default */ }
   let home = resolve(process.env.COS_HOME || cosHome || join(homedir(), ".cos"));
   try { home = realpathSync(home); } catch { /* a missing COS_HOME is not a COS work folder */ }
-  const extra = memoryHome ? { memory_home: memoryHome } : {};
-  if (cwd === home) return { memory_scope: "full", ...extra };
+  const extra = { ...(memoryHome ? { memory_home: memoryHome } : {}), cos_home: home };
+  if (cwd === home) return { memory_scope: "full", entry_role: "global", ...extra };
   if (dirname(cwd) === resolve(home, "projects"))
-    return { memory_scope: "project", memory_project: memoryProject || basename(cwd), ...extra };
-  return extra;
+    return { memory_scope: "project", memory_project: memoryProject || basename(cwd), entry_role: "project", ...extra };
+  return { entry_role: "worker", ...extra };
 }
 
-/** Replace the prior view and project only the active run after its latest user message. */
+/** Remove only the prior ephemeral COS message, retaining the active run's user/tool messages. */
 export function projectContext(messages: AgentMessage[], view: string): AgentMessage[] {
   const withoutOldView = messages.filter((message) =>
     !(message.role === "user" && typeof message.content === "string" && message.content.startsWith(MEMORY_MARKER)));
@@ -50,23 +59,64 @@ export function projectContext(messages: AgentMessage[], view: string): AgentMes
   return view ? [{ role: "user", content: `${MEMORY_MARKER}\n${view}` }, ...currentRun] : currentRun;
 }
 
+function fallbackPolicy(role: EntryRole): EntryPolicy { return { ...DEFAULTS[role] }; }
+
 export default function (pi: ExtensionAPI) {
   let mcpRegistered = false;
+  let lifecycle: "startup" | "resume" | "compact" | undefined = "startup";
+  let preparedContext = "";
+  let policy = fallbackPolicy("worker");
+  let role: EntryRole = "worker";
+  let scope: MemoryScope = { entry_role: role };
+
+  const execPython = (args: string[], options: { cwd?: string; timeout?: number; maxBuffer?: number }) => {
+    const env = [
+      ...(scope.cos_home ? [`COS_HOME=${scope.cos_home}`] : []),
+      ...(scope.memory_home ? [`COS_MEMORY_HOME=${scope.memory_home}`] : []),
+    ];
+    return env.length
+      ? pi.exec("env", [...env, "python3", ...args], options)
+      : pi.exec("python3", args, options);
+  };
+
   const registerMcp = (ctx: { sessionManager: { getSessionId(): string } }) => {
     if (mcpRegistered) return;
     const log = `session:pi:${ctx.sessionManager.getSessionId()}`;
+    const args = scope.memory_scope === "project" && scope.memory_project
+      ? ["-m", "cos_memory.chat.scope_mcp", "--scope", "project", "--project", scope.memory_project]
+      : scope.memory_scope === "full"
+        ? ["-m", "cos_memory.chat.scope_mcp", "--scope", "full"]
+        : ["-m", "cos_memory", "chat", "mcp", "--log", log];
     pi.registerMcpServer("cos-memory", {
-      command: "python3",
-      args: ["-m", "cos_memory", "chat", "mcp", "--log", log],
-      cwd: process.cwd(),
+      command: "python3", args, cwd: process.cwd(),
+      env: { ...(scope.cos_home ? { COS_HOME: scope.cos_home } : {}),
+        ...(scope.memory_home ? { COS_MEMORY_HOME: scope.memory_home } : {}) },
     });
     mcpRegistered = true;
   };
 
-  const readView = async (ctx: { sessionManager: { getSessionId(): string } }): Promise<string> => {
+  const readPolicy = async (): Promise<EntryPolicy> => {
+    const result = await execPython(["-m", "cos_memory.chat.entry", "--policy", "--entry-role", role], {
+      cwd: process.cwd(), timeout: 5_000, maxBuffer: 16 * 1024,
+    });
+    if (result.code !== 0) return fallbackPolicy(role);
+    try {
+      const value = JSON.parse(result.stdout) as Partial<EntryPolicy>;
+      return {
+        view: typeof value.view === "boolean" ? value.view : DEFAULTS[role].view,
+        map: typeof value.map === "boolean" ? value.map : DEFAULTS[role].map,
+        delta: typeof value.delta === "boolean" ? value.delta : DEFAULTS[role].delta,
+        map_limit: typeof value.map_limit === "number" ? Math.max(0, Math.min(20, Math.trunc(value.map_limit))) : DEFAULTS[role].map_limit,
+      };
+    } catch { return fallbackPolicy(role); }
+  };
+
+  const readEntry = async (ctx: { sessionManager: { getSessionId(): string } }, mode: "full" | "delta" | "refresh",
+                          phase?: "startup" | "resume" | "compact"): Promise<string> => {
     const session = ctx.sessionManager.getSessionId();
-    const event = JSON.stringify({ session_id: session, agent: "pi", mode: "full", ...memoryScope() });
-    const result = await pi.exec("python3", ["-m", "cos_memory.chat.entry", "--event", event], {
+    const event = JSON.stringify({ session_id: session, agent: "pi", mode, ...scope,
+      ...(phase ? { entry_phase: phase } : {}) });
+    const result = await execPython(["-m", "cos_memory.chat.entry", "--event", event], {
       cwd: process.cwd(), timeout: 10_000, maxBuffer: 256 * 1024,
     });
     if (result.code !== 0) return "";
@@ -78,21 +128,50 @@ export default function (pi: ExtensionAPI) {
     } catch { return ""; }
   };
 
-  pi.on("before_agent_start", (event) => ({
-    systemPrompt: `${event.systemPrompt}\n\n${MEMORY_RULES}`,
-  }));
-
-  pi.on("context", async (event, ctx) => {
-    const view = await readView(ctx);
-    return { messages: projectContext(event.messages, view) };
+  pi.on("session_start", async (event) => {
+    scope = memoryScope();
+    role = scope.entry_role;
+    policy = await readPolicy();
+    lifecycle = event.reason === "resume" || event.reason === "fork" ? "resume" : "startup";
+    preparedContext = "";
+    mcpRegistered = false;
   });
 
-  // The view bounds model input; preserve Pi's normal compaction behavior when it is needed.
-  pi.on("session_before_compact", () => ({ cancel: true }));
+  pi.on("before_agent_start", async (_event, ctx) => {
+    if (!lifecycle) return { systemPrompt: `${_event.systemPrompt}\n\n${MEMORY_RULES}` };
+    const phase = lifecycle;
+    lifecycle = undefined;
+    const mode = phase === "startup" ? "full" : "refresh";
+    preparedContext = await readEntry(ctx, mode, phase);
+    return { systemPrompt: `${_event.systemPrompt}\n\n${MEMORY_RULES}` };
+  });
+
+  pi.on("context", async (event, ctx) => {
+    // Keep the existing user/tool projection. Startup view/map is fetched before the run;
+    // subsequent work-agent turns remain untouched unless delta is explicitly enabled.
+    if (preparedContext) {
+      const content = preparedContext;
+      preparedContext = "";
+      return { messages: projectContext(event.messages, content) };
+    }
+    if (!policy.delta) return { messages: event.messages };
+    const delta = await readEntry(ctx, "delta");
+    return { messages: projectContext(event.messages, delta) };
+  });
+
+  // Let Pi perform its native compaction. Refresh view/map before its next context request.
+  pi.on("session_compact", async (_event, ctx) => {
+    lifecycle = undefined;
+    preparedContext = await readEntry(ctx, "refresh", "compact");
+  });
+  pi.on("session_compact_failed", async (_event, ctx) => {
+    lifecycle = undefined;
+    preparedContext = await readEntry(ctx, "refresh", "compact");
+  });
 
   // Import is idempotent; settling makes completed turns available to other sessions.
   pi.on("agent_settled", async (_event, ctx) => {
-    const result = await pi.exec("python3", ["-m", "cos_memory", "chat", "sync"], { timeout: 10_000 });
+    const result = await execPython(["-m", "cos_memory", "chat", "sync"], { timeout: 10_000 });
     if (result.code === 0) registerMcp(ctx);
   });
 }
