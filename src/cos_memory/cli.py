@@ -730,8 +730,96 @@ def _publish_planned_projections(paths: Paths) -> int:
     return failed
 
 
+def _chat_summary_callbacks(cfg):
+    state = {"resolved": False, "provider": None}
+    def summarize(lines):
+        if not state["resolved"]:
+            from .review.provider import make_provider
+            selected = select_function("ct_summary", cfg)
+            state["provider"] = make_provider(selected.provider, model=selected.model,
+                                               effort=selected.effort, purpose="conversation_summary")
+            state["resolved"] = True
+        provider = state["provider"]
+        if provider is None:
+            from .chat.view import SummaryNotInvoked
+            raise SummaryNotInvoked("summary provider unavailable")
+        prompt = ("Summarize these adjacent conversation lines in Japanese or their original language. "
+                  "Preserve useful facts, be concise, and keep the result within 512 UTF-8 bytes.\n" + "\n".join(lines))
+        response = provider.complete(prompt)
+        usage = getattr(provider, "last_usage", None)
+        return (response, sum(usage)) if isinstance(usage, tuple) and len(usage) == 2 else (response, None)
+    def reserve(lines):
+        prompt = ("Summarize these adjacent conversation lines in Japanese or their original language. "
+                  "Preserve useful facts, be concise, and keep the result within 512 UTF-8 bytes.\n" + "\n".join(lines))
+        return len(prompt.encode("utf-8")) + 512
+    return summarize, reserve
+
+
+def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
+    from .chat.ingest import discover_sources, sync
+    from .chat.segment import ensure_schema as ensure_segment_schema
+    from .chat.store import ensure_schema as ensure_chat_schema
+    from .chat.view import build_view
+    from .learn import LearnReport, run_learn
+    conn = _open_db(paths)
+    try:
+        ensure_chat_schema(conn)
+        ensure_segment_schema(conn)
+        sources = discover_sources(Path.home(), cfg)
+        sync(conn, sources, redactor, time_budget_seconds=2.0,
+             hermes_sources=cfg.conversation.hermes_sources)
+        conn.commit()
+        projects = tuple(project.id for project in cfg.projects)
+        if not projects:
+            return None
+        placeholders = ",".join("?" for _ in projects)
+        has_chat_logs = conn.execute(
+            f"SELECT 1 FROM logs WHERE project IN ({placeholders}) AND total>0 LIMIT 1", projects).fetchone()
+        logs = conn.execute(
+            f"""SELECT l.log_id,l.total FROM logs l WHERE l.project IN ({placeholders}) AND l.total>0
+                AND NOT EXISTS (SELECT 1 FROM chat_learn_jobs j WHERE j.log_id=l.log_id
+                                AND j.start_seq=0 AND j.end_seq=l.total-1 AND j.state='completed')
+                ORDER BY l.updated_at,l.log_id LIMIT ?""", (*projects, limit)).fetchall()
+        if not logs:
+            if has_chat_logs:
+                return LearnReport(stopped="idle")
+            return None
+        if provider is None:
+            return LearnReport(stopped="provider_unavailable")
+        summarize, reserve = _chat_summary_callbacks(cfg)
+        report = LearnReport(stopped="limit")
+        for row in logs:
+            try:
+                build_view(conn, row["log_id"], 4000, summarize=summarize,
+                           reserve_tokens=reserve, daily_token_limit=200_000)
+                conn.execute("""DELETE FROM fold_queue WHERE log_id=? AND EXISTS (
+                    SELECT 1 FROM chat_nodes n WHERE n.log_id=fold_queue.log_id
+                      AND n.level=fold_queue.level AND n.node_index=fold_queue.node_index
+                      AND n.method IN ('summary','concat'))""", (row["log_id"],))
+                conn.commit()
+                item = run_learn(paths.db, cfg, provider, redactor,
+                                 chat_interval=(row["log_id"], 0, int(row["total"])-1))
+            except ValueError as exc:
+                conn.rollback()
+                report.failed += 1
+                report.failures[type(exc).__name__] = report.failures.get(type(exc).__name__, 0) + 1
+                report.stopped = "validation_error"
+                continue
+            for field in ("published", "no_learn", "failed", "duplicate", "processed", "input_tokens", "output_tokens", "elapsed_ms"):
+                setattr(report, field, getattr(report, field) + getattr(item, field))
+            for kind, count in item.failures.items():
+                report.failures[kind] = report.failures.get(kind, 0) + count
+            if item.stopped not in ("limit", "idle"):
+                report.stopped = item.stopped
+                if item.stopped in ("budget", "provider_error", "waiting_fold"):
+                    break
+        return report
+    finally:
+        conn.close()
+
+
 def cmd_learn(args: argparse.Namespace) -> int:
-    """discover → ingest → triage → Provider（Pi）→ 検証 → 公開。provider が none なら Provider は作らない。"""
+    """chat tree intervals → Provider → validation → shared knowledge publication (legacy digest fallback)."""
     from .learn import run_learn
     from .review.provider import make_provider
     paths = resolve_paths()
@@ -750,27 +838,36 @@ def cmd_learn(args: argparse.Namespace) -> int:
             model, effort = resolve_selection(provider_name, model, effort)
         except ValueError as exc:
             raise ConfigError(str(exc)) from None
-    with WriterLock(paths.lock):
-        conn = _open_db(paths)
+    provider = None
+    if provider_name != "none":
         try:
-            found = discover(conn, cfg)
-            reingest_stale(conn, cfg, redactor)
-            ingested = run_ingest(conn, cfg, redactor)
-            triaged = triage_events(conn, cfg.projects)
-        finally:
-            conn.close()
-        _print_kv("ingest", _ingest_fields(ingested))
-        _print_kv("triage", triaged)
-        code = EXIT_ERROR if (found.errors or ingested.errors) else EXIT_OK
-        if provider_name == "none":
+            provider = make_provider(provider_name, model=model, effort=effort)
+        except ValueError as exc:
+            raise ConfigError(str(exc)) from None
+    with WriterLock(paths.lock):
+        report = None if getattr(args, "legacy_digest", False) else _run_chat_learn_cli(
+            paths, cfg, provider, redactor, args.limit)
+        if report is None:
+            conn = _open_db(paths)
+            try:
+                found = discover(conn, cfg)
+                reingest_stale(conn, cfg, redactor)
+                ingested = run_ingest(conn, cfg, redactor)
+                triaged = triage_events(conn, cfg.projects)
+            finally:
+                conn.close()
+            _print_kv("ingest", _ingest_fields(ingested))
+            _print_kv("triage", triaged)
+            code = EXIT_ERROR if (found.errors or ingested.errors) else EXIT_OK
+            if provider is not None:
+                report = run_learn(paths.db, cfg, provider, redactor, limit=args.limit)
+        else:
+            print("chat learn: session intervals processed")
+            code = EXIT_OK
+        if provider is None:
             print("learn: review.provider = none のため実行役は起動しない")
             fields: dict = {"provider": "none"}
         else:
-            try:
-                provider = make_provider(provider_name, model=model, effort=effort)
-            except ValueError as exc:
-                raise ConfigError(str(exc)) from None
-            report = run_learn(paths.db, cfg, provider, redactor, limit=args.limit)
             projection_errors = _publish_planned_projections(paths)
             fields = {"published": report.published, "no_learn": report.no_learn, "failed": report.failed,
                       "duplicate": report.duplicate, "processed": report.processed, "tokens": report.input_tokens + report.output_tokens,
@@ -779,15 +876,14 @@ def cmd_learn(args: argparse.Namespace) -> int:
                       "projections_failed": projection_errors}
             if report.failures:
                 print("learn: 失敗の種別 " + " ".join(f"{k}={v}" for k, v in sorted(report.failures.items())))
-            if report.stopped == "usage_limit":
-                print(f"learn: {provider.name} の利用上限に達したため停止 この job は失敗に数えない"
-                      " 上限の解除後に learn を再実行すると続きから再開する")
-                code = EXIT_BUDGET
+            if report.stopped in ("budget", "provider_unavailable"):
+                print("learn: 日次トークン上限または実行役の未設定により停止")
+                if report.stopped == "budget":
+                    code = EXIT_BUDGET
             if report.stopped == "provider_error":
-                print(f"learn: {provider.name} の失敗が続いたため停止 失敗した job は隔離せず 間隔を空けて再試行する")
                 code = EXIT_ERROR
-            if report.stopped == "budget":
-                print("learn: 日次トークン上限（review.daily_token_budget）に達したため停止")
+            if report.stopped == "usage_limit":
+                print(f"learn: {provider.name} の利用上限に達したため停止 この job は失敗に数えない 上限の解除後に learn を再実行すると続きから再開する")
                 code = EXIT_BUDGET
     _print_kv("learn", fields)
     write_run_log(paths, cfg.timezone, "learn", fields, code)
@@ -1404,11 +1500,12 @@ def build_parser(*, prog: str = "cos_memory", command_names: dict[str, str] | No
     p = sub.add_parser("triage", help="保存済み safe events から digest と judge job を作る（LLM は呼ばない）")
     p.set_defaults(func=cmd_triage)
 
-    p = sub.add_parser("learn", help="取込 → triage → 実行役（Pi / Codex / Claude / Apple FM）→ 検証 → 公開 を1回実行する（既定は5件まで）")
+    p = sub.add_parser("learn", help="会話木の区間 → 実行役 → 検証 → 知識公開（旧digest/jobは互換fallback）")
     p.add_argument("--limit", type=_positive_int, default=5, metavar="N", help="1 回で処理する job の上限（既定 5）")
     p.add_argument("--provider", choices=PROVIDER_CHOICES, help="この 1 回だけ使う実行役（省略時は review.provider）")
     p.add_argument("--model", metavar="MODEL", help="この 1 回だけ使うモデル（省略時は設定または実行役の既定）")
     p.add_argument("--effort", metavar="EFFORT", help="この 1 回だけ使う effort（省略時は設定または実行役の既定）")
+    p.add_argument("--legacy-digest", action="store_true", help="旧digest/job経路を明示的に使う（互換確認用）")
     p.set_defaults(func=cmd_learn)
 
     skill_parser = sub.add_parser("skills", help="公開スキルの標準読込先への明示セットアップ")

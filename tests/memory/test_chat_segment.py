@@ -41,9 +41,11 @@ class ChatSegmentTests(unittest.TestCase):
         db.row_factory = sqlite3.Row
         ensure_schema(db, target=13)
         db.execute("INSERT INTO ct_conversations VALUES ('legacy','unchanged')")
+        db.execute("INSERT INTO log_sources(source_id,agent_kind,path) VALUES ('legacy-source','codex','/synthetic/legacy.log')")
         db.commit()
         ensure_schema(db, target=14)
         self.assertEqual(db.execute("SELECT created_at FROM ct_conversations WHERE conv_id='legacy'").fetchone()[0], 'unchanged')
         names = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        self.assertTrue({'fold_queue','chat_knowledge_origins'} <= names)
+        self.assertTrue({'fold_queue','chat_knowledge_origins','chat_learn_jobs','chat_learn_proposals','chat_sources'} <= names)
+        self.assertEqual(db.execute("SELECT path FROM log_sources WHERE source_id='legacy-source'").fetchone()[0], '/synthetic/legacy.log')
         db.close()

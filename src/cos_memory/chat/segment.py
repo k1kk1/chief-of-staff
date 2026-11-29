@@ -103,9 +103,13 @@ def process_fold_queue(conn: sqlite3.Connection, log_id: str, summarize) -> bool
     level, index = int(item[0]), int(item[1])
     cached = conn.execute("SELECT text,method FROM chat_nodes WHERE log_id=? AND level=? AND node_index=?",
                           (log_id, level, index)).fetchone()
-    if cached is not None and cached[1] == "summary":
+    if cached is not None and cached[1] in ("summary", "concat"):
         conn.execute("DELETE FROM fold_queue WHERE log_id=? AND level=? AND node_index=?", (log_id, level, index))
         return True
+    if cached is not None and cached[1] == "provisional":
+        conn.execute("UPDATE fold_queue SET attempts=attempts+1,failure_reason='summary_unavailable' WHERE log_id=? AND level=? AND node_index=?",
+                     (log_id, level, index))
+        return False
     children = conn.execute("SELECT text FROM chat_nodes WHERE log_id=? AND level=? AND node_index IN (?,?) ORDER BY node_index",
                              (log_id, level-1, index*2, index*2+1)).fetchall()
     if len(children) != 2:
@@ -123,9 +127,16 @@ def process_fold_queue(conn: sqlite3.Connection, log_id: str, summarize) -> bool
     if len(joined.encode("utf-8")) <= 512:
         result, method = joined, "concat"
     else:
-        response = summarize(texts)
+        try:
+            response = summarize(texts)
+        except Exception as exc:
+            conn.execute("UPDATE fold_queue SET attempts=attempts+1,failure_reason=? WHERE log_id=? AND level=? AND node_index=?",
+                         (type(exc).__name__, log_id, level, index))
+            return False
         result = response[0] if isinstance(response, tuple) else response
         if not isinstance(result, str) or not result.strip():
+            conn.execute("UPDATE fold_queue SET attempts=attempts+1,failure_reason='invalid_summary' WHERE log_id=? AND level=? AND node_index=?",
+                         (log_id, level, index))
             return False
         result = result.strip()
         if len(result.encode("utf-8")) > 512:

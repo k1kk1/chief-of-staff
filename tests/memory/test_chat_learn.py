@@ -65,6 +65,43 @@ class ChatLearnTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT COUNT(*) FROM digests").fetchone()[0], 0)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM audit_metrics WHERE job_ref LIKE 'chat-job:%'").fetchone()[0], 1)
 
+    def test_new_skill_is_published_with_chat_origin(self):
+        from cos_memory.chat.segment import interval_id
+        candidate = "---\nname: quick-steps\ndescription: Reusable steps\n---\n\n# Steps\n\nDo the thing.\n"
+        interval = interval_id('log', 0, 15)
+        response = json.dumps({'action':'propose_skill','proposals':[{'type':'skill_new','target_id':None,'scope':'p',
+            'summary':'quick-steps','candidate_text':candidate,'evidence_refs':[interval],'uncertainties':[]}],
+            'needs_evidence':[]})
+        with connect(self.path) as db:
+            db.execute("INSERT INTO chat_nodes VALUES ('log',4,0,'cached fold','summary','now')")
+        result = run_chat_learn(self.path, self.cfg, FakeProvider(response), self.redactor,
+                                log_id='log', start_seq=0, end_seq=15)
+        self.assertEqual(result.published, 1)
+        with connect(self.path) as db:
+            row = db.execute("SELECT skill_id,version FROM skill_versions WHERE status='published'").fetchone()
+            self.assertEqual(read_origins(db, row['skill_id'], row['version']), [('log',0,15)])
+            self.assertEqual(db.execute("SELECT origin FROM knowledge_origins WHERE knowledge_id=?", (row['skill_id'],)).fetchone()[0], 'auto')
+
+    def test_skill_patch_is_published_as_new_version_with_chat_origin(self):
+        from cos_memory.chat.segment import interval_id
+        candidate = "---\nname: quick-steps\ndescription: Updated reusable steps\n---\n\n# Steps\n\nDo it carefully.\n"
+        base = "---\nname: quick-steps\ndescription: Reusable steps\n---\n\n# Steps\n\nDo the thing.\n"
+        interval = interval_id('log', 0, 15)
+        response = json.dumps({'action':'propose_patch','proposals':[{'type':'skill_patch','target_id':'skill-existing','scope':'p',
+            'summary':'updated steps','candidate_text':candidate,'evidence_refs':[interval],'uncertainties':[]}],
+            'needs_evidence':[]})
+        with connect(self.path) as db:
+            db.execute("INSERT INTO chat_nodes VALUES ('log',4,0,'cached fold','summary','now')")
+            db.execute("INSERT INTO skills(skill_id,name,scope) VALUES ('skill-existing','quick-steps','p')")
+            db.execute("INSERT INTO skill_versions VALUES ('skill-existing',1,?,?, 'published','now')",
+                       (base, __import__('hashlib').sha256(base.encode()).hexdigest()))
+        result = run_chat_learn(self.path, self.cfg, FakeProvider(response), self.redactor,
+                                log_id='log', start_seq=0, end_seq=15)
+        self.assertEqual(result.published, 1)
+        with connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM skill_versions WHERE skill_id='skill-existing'").fetchone()[0], 2)
+            self.assertEqual(read_origins(db, 'skill-existing', 2), [('log',0,15)])
+
     def test_invalid_response_leaves_no_knowledge_or_provenance(self):
         with connect(self.path) as db:
             db.execute("INSERT INTO chat_nodes VALUES ('log',4,0,'cached fold','summary','now')")
@@ -75,6 +112,19 @@ class ChatLearnTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT COUNT(*) FROM memory_entries").fetchone()[0], 0)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_knowledge_origins").fetchone()[0], 0)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM digests").fetchone()[0], 0)
+
+    def test_origin_write_failure_rolls_back_publication_and_job_completion(self):
+        from cos_memory.chat.segment import interval_id
+        with connect(self.path) as db:
+            db.execute("INSERT INTO chat_nodes VALUES ('log',4,0,'cached fold','summary','now')")
+            db.execute("CREATE TRIGGER fail_chat_origin BEFORE INSERT ON chat_knowledge_origins BEGIN SELECT RAISE(ABORT,'forced'); END")
+        provider = FakeProvider(self.response(interval_id('log',0,15)))
+        result = run_chat_learn(self.path, self.cfg, provider, self.redactor, log_id='log', start_seq=0, end_seq=15)
+        self.assertEqual(result.failed, 1)
+        with connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM memory_entries").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM approvals").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT state FROM chat_learn_jobs").fetchone()[0], 'failed')
 
     def test_daily_learn_budget_blocks_before_provider_call(self):
         from cos_memory.util import now_iso

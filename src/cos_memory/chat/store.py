@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 
 DDL = (
     "CREATE TABLE IF NOT EXISTS logs (log_id TEXT PRIMARY KEY, agent TEXT NOT NULL, project TEXT, title TEXT, cwd TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, total INTEGER NOT NULL DEFAULT 0)",
-    "CREATE TABLE IF NOT EXISTS log_sources (log_id TEXT NOT NULL REFERENCES logs(log_id), source_id TEXT NOT NULL, source_path TEXT NOT NULL, fingerprint TEXT, byte_offset INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(log_id,source_id))",
+    "CREATE TABLE IF NOT EXISTS chat_sources (log_id TEXT NOT NULL REFERENCES logs(log_id), source_id TEXT NOT NULL, source_path TEXT NOT NULL, fingerprint TEXT, byte_offset INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(log_id,source_id))",
     "CREATE TABLE IF NOT EXISTS message_bodies (body_id TEXT PRIMARY KEY, body TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS messages (log_id TEXT NOT NULL REFERENCES logs(log_id), seq INTEGER NOT NULL, kind TEXT NOT NULL, occurred_at TEXT, source_id TEXT NOT NULL, source_position TEXT NOT NULL, source_uid TEXT NOT NULL, body_id TEXT NOT NULL REFERENCES message_bodies(body_id), byte_len INTEGER NOT NULL, PRIMARY KEY(log_id,seq), UNIQUE(log_id,source_id,source_uid))",
     "CREATE TABLE IF NOT EXISTS refs (source_log_id TEXT NOT NULL, source_seq INTEGER NOT NULL, target_log_id TEXT, state TEXT NOT NULL CHECK(state IN ('linked','unlinked')), ref_type TEXT NOT NULL, candidate TEXT, PRIMARY KEY(source_log_id,source_seq,target_log_id,ref_type))",

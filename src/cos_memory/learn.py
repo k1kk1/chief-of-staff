@@ -110,8 +110,7 @@ def build_input(digest_id: str, project_id: str, safe_digest: str) -> str:
 def run_chat_learn(db_path: Path | str, cfg: Config, provider: Provider, redactor, *,
                    log_id: str, start_seq: int, end_seq: int) -> LearnReport:
     """Learn one ready inclusive chat interval without creating or reading a digest row."""
-    from .chat.segment import interval_id, record_origin, render_segment
-    from .store.knowledge import add_manual
+    from .chat.segment import interval_id, render_segment
     report = LearnReport()
     interval = interval_id(log_id, start_seq, end_seq)
     with closing(connect(db_path, create=False)) as conn:
@@ -141,6 +140,22 @@ def run_chat_learn(db_path: Path | str, cfg: Config, provider: Provider, redacto
             return report
         input_text = revoked_section(conn, project_id, input_text, cfg.review.review_max_input_tokens)
         input_text = published_section(conn, project_id, input_text, cfg.review.review_max_input_tokens)
+        patch_bases = {}
+        skill_rows = conn.execute(
+            """SELECT s.skill_id,v.version,v.content FROM skills s JOIN skill_versions v USING(skill_id)
+               WHERE s.scope=? AND v.status='published' ORDER BY v.created_at DESC,s.skill_id LIMIT ?""",
+            (project_id, PUBLISHED_MAX_ITEMS)).fetchall()
+        for skill in skill_rows:
+            try:
+                context = prepare_skill_patch_context(
+                    conn, target_id=skill["skill_id"],
+                    prompt=input_text + f"\nExisting skill update target: {skill['skill_id']} v{skill['version']}",
+                    max_input_tokens=cfg.review.review_max_input_tokens)
+            except SkillPatchInputTooLarge:
+                continue
+            if context.base_version == skill["version"] and context.base_text == skill["content"]:
+                input_text = context.prompt
+                patch_bases[skill["skill_id"]] = (context.base_version, context.base_text)
     with closing(connect(db_path, create=False)) as conn:
         if tokens_used_today(conn, cfg.timezone) >= cfg.review.daily_token_budget:
             report.stopped = "budget"
@@ -150,45 +165,72 @@ def run_chat_learn(db_path: Path | str, cfg: Config, provider: Provider, redacto
         raw = measured.complete(input_text)
         result = validate_response(strip_code_fence(raw), digest_id=interval, project_id=project_id,
                                    input_text=input_text, max_input_tokens=cfg.review.review_max_input_tokens)
-        if any(p.type != "memory" for p in result.proposals):
-            raise InvalidReviewResponse("chat learn currently accepts memory proposals only")
+        for proposal in result.proposals:
+            if proposal.type == "memory" and proposal.target_id is not None:
+                raise InvalidReviewResponse("unsupported_proposal")
+            if proposal.type == "skill_new":
+                _validate_skill_candidate(proposal.candidate_text)
+            elif proposal.type == "skill_patch":
+                base = patch_bases.get(proposal.target_id)
+                if base is None:
+                    raise InvalidReviewResponse("skill_patch_base_missing")
+                _validate_skill_candidate(proposal.candidate_text)
+                from .review.skill_patch import SkillPatchContext, make_skill_patch_candidate
+                try:
+                    make_skill_patch_candidate(SkillPatchContext(proposal.target_id, base[0], base[1], ""),
+                                               proposal.candidate_text)
+                except ValueError:
+                    raise InvalidReviewResponse("invalid_skill_patch") from None
         report.processed = 1
         report.input_tokens, report.output_tokens, report.elapsed_ms = measured.input_tokens, measured.output_tokens, measured.elapsed_ms
         with closing(connect(db_path, create=False)) as conn, write_transaction(conn):
             conn.execute("UPDATE chat_learn_jobs SET state='completed',result=? WHERE job_id=?",
                          (result.action, job_id))
             for proposal in result.proposals:
-                candidate_norm = normalize_statement(proposal.candidate_text)
-                existing = next((row for row in conn.execute(
-                    "SELECT memory_id,statement FROM memory_entries WHERE scope=? AND status='published'", (project_id,))
-                    if normalize_statement(row["statement"]) == candidate_norm), None)
-                proposal_id = "chat-proposal:" + sha256_hex(f"{interval}|{proposal.candidate_text}")[:16]
+                candidate_norm = normalize_statement(proposal.candidate_text) if proposal.type == "memory" else proposal.candidate_text
+                existing = None
+                if proposal.type == "memory":
+                    existing = next((row for row in conn.execute(
+                        "SELECT memory_id,statement FROM memory_entries WHERE scope=? AND status='published'", (project_id,))
+                        if normalize_statement(row["statement"]) == candidate_norm), None)
+                proposal_id = "chat-proposal:" + sha256_hex(f"{interval}|{proposal.type}|{proposal.target_id or ''}|{proposal.candidate_text}")[:16]
                 if existing:
                     conn.execute("INSERT OR IGNORE INTO chat_learn_proposals VALUES (?,?,?,NULL,?,?,?,'duplicate',?)",
                                  (proposal_id, job_id, existing[0], project_id, proposal.summary, proposal.candidate_text, now_iso()))
                     report.duplicate += 1
                     continue
-                kid, version = add_manual(conn, project_id, proposal.candidate_text, redactor=redactor,
-                                          author="auto", note=proposal.summary, provider=measured.origin()[0],
-                                          model=measured.origin()[1], effort=measured.origin()[2])
-                conn.execute("UPDATE knowledge_origins SET origin='auto' WHERE knowledge_id=? AND version=?", (kid, version))
-                record_origin(conn, kid, version, log_id, start_seq, end_seq)
-                conn.execute("INSERT OR IGNORE INTO chat_learn_proposals VALUES (?,?,?,?,?,?,?,'published',?)",
-                             (proposal_id, job_id, kid, version, project_id, proposal.summary, proposal.candidate_text, now_iso()))
-                report.published += 1
+                from .store.knowledge import publish_chat_candidate
+                status, kid, version = publish_chat_candidate(
+                    conn, proposal=proposal, project_id=project_id, log_id=log_id,
+                    start_seq=start_seq, end_seq=end_seq, redactor=redactor,
+                    provider=measured.origin()[0], model=measured.origin()[1], effort=measured.origin()[2],
+                    expected_base_version=patch_bases.get(proposal.target_id, (None,))[0]
+                    if proposal.type == "skill_patch" else None)
+                if status == "duplicate":
+                    report.duplicate += 1
+                elif status == "approved":
+                    report.published += 1
+                else:
+                    report.failed += 1
+                    report.failures[status] = report.failures.get(status, 0) + 1
+                conn.execute("INSERT OR IGNORE INTO chat_learn_proposals VALUES (?,?,?,?,?,?,?,?,?)",
+                             (proposal_id, job_id, kid, version, project_id, proposal.summary,
+                              proposal.candidate_text, status, now_iso()))
             _record_conn(conn, "learn", f"chat-job:{job_id}", report.input_tokens, report.output_tokens,
                          0, report.elapsed_ms)
         report.no_learn = int(not result.proposals)
         report.stopped = "limit"
     except Exception as exc:
-        report.failed = 1
-        report.failures[type(exc).__name__] = 1
-        report.stopped = "provider_error" if isinstance(exc, ProviderError) else "validation_error"
+        usage_limit = isinstance(exc, ProviderUsageLimit)
+        report.failed = 0 if usage_limit else 1
+        if not usage_limit:
+            report.failures[type(exc).__name__] = 1
+        report.stopped = "usage_limit" if usage_limit else ("provider_error" if isinstance(exc, ProviderError) else "validation_error")
         with closing(connect(db_path, create=False)) as conn, write_transaction(conn):
-            conn.execute("UPDATE chat_learn_jobs SET state='failed',result=? WHERE log_id=? AND start_seq=? AND end_seq=?",
-                         (type(exc).__name__, log_id, start_seq, end_seq))
-            _record_conn(conn, "learn", f"chat-interval:{interval}:failed", measured.input_tokens,
-                         measured.output_tokens, 1, measured.elapsed_ms)
+            conn.execute("UPDATE chat_learn_jobs SET state=?,result=? WHERE log_id=? AND start_seq=? AND end_seq=?",
+                         ("queued" if usage_limit else "failed", type(exc).__name__, log_id, start_seq, end_seq))
+            _record_conn(conn, "learn", f"chat-interval:{interval}:{'usage_limit' if usage_limit else 'failed'}",
+                         measured.input_tokens, measured.output_tokens, 0 if usage_limit else 1, measured.elapsed_ms)
     return report
 
 

@@ -117,8 +117,10 @@ MIGRATIONS[13] = _add_chat_view_tables
 
 
 def _add_chat_learn_tables(conn: sqlite3.Connection) -> None:
-    from ..chat.segment import ensure_schema
-    ensure_schema(conn)
+    from ..chat.store import ensure_schema as ensure_chat_schema
+    from ..chat.segment import ensure_schema as ensure_learn_schema
+    ensure_chat_schema(conn)
+    ensure_learn_schema(conn)
 
 MIGRATIONS[14] = _add_chat_learn_tables
 

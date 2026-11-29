@@ -176,7 +176,7 @@ def ingest_file(conn,agent,path,redactor,*,project=None,deadline=None,clock=time
             conn.execute('INSERT OR IGNORE INTO logs(log_id,agent,project,title,cwd,created_at,updated_at) VALUES (?,?,?,?,?,?,?)',(log_id,agent,project,cwd,str(session),now,now))
             if cwd:
                 conn.execute('UPDATE logs SET cwd=COALESCE(cwd,?) WHERE log_id=?',(cwd,log_id))
-            conn.execute('INSERT OR IGNORE INTO log_sources(log_id,source_id,source_path,fingerprint) VALUES (?,?,?,?)',(log_id,source_id,str(file),fingerprint))
+            conn.execute('INSERT OR IGNORE INTO chat_sources(log_id,source_id,source_path,fingerprint) VALUES (?,?,?,?)',(log_id,source_id,str(file),fingerprint))
             safe=redactor.redact_text(body)[0]; body_id=store.put_body(conn,safe)
             cur=conn.execute('INSERT OR IGNORE INTO messages(log_id,seq,kind,occurred_at,source_id,source_position,source_uid,body_id,byte_len) VALUES (?,(SELECT COALESCE(MAX(seq)+1,0) FROM messages WHERE log_id=?),?,?,?,?,?,?,?)',(log_id,log_id,kind,stamp,source_id,str(pos),uid,body_id,len(safe.encode())))
             added+=cur.rowcount; totals[log_id]=True
@@ -225,7 +225,7 @@ def ingest_file(conn,agent,path,redactor,*,project=None,deadline=None,clock=time
         from .links import resolve_candidates
         resolve_candidates(conn)
         # Input with no recognized messages is not recorded as a session/source.
-        conn.execute('UPDATE log_sources SET fingerprint=? WHERE source_id=?',(fingerprint,source_id))
+        conn.execute('UPDATE chat_sources SET fingerprint=? WHERE source_id=?',(fingerprint,source_id))
         conn.execute('RELEASE chat_ingest')
     except BaseException:
         conn.execute('ROLLBACK TO chat_ingest'); conn.execute('RELEASE chat_ingest'); raise
