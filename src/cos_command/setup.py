@@ -45,8 +45,11 @@ def _migrate_legacy_memory() -> None:
             return
         raise RuntimeError(f"既存DBが未移行のため自動上書きしない: {target}")
     from cos_memory.migration_v2 import activate_staged_migration, prepare_migration
-    staged = prepare_migration(legacy_home=old_home, destination=home)
-    activate_staged_migration(staged)
+    from cos_memory.store.db import WriterLock
+    # Hold the same non-blocking lock as Memory writers through staging and cutover.
+    with WriterLock(old_home / "lock"):
+        staged = prepare_migration(legacy_home=old_home, destination=home)
+        activate_staged_migration(staged)
 
 
 def _stage_failed(name: str, code: int) -> int:

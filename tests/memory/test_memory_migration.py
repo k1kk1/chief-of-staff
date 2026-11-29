@@ -135,6 +135,91 @@ class MigrationStagingTest(unittest.TestCase):
         from cos_memory.migration_v2 import transform_database
         transform_database(staged.staging / "cos.sqlite3")
 
+    def test_wal_lifecycle_metadata_does_not_change_the_logical_database(self):
+        from cos_memory import migration_v2
+        real_copy = migration_v2._copy_sqlite
+        calls = 0
+        def copy_and_touch(source, destination):
+            nonlocal calls
+            real_copy(source, destination)
+            calls += 1
+            if calls == 1:
+                info = self.db_path.stat()
+                os.utime(self.db_path, ns=(info.st_atime_ns, info.st_mtime_ns + 1_000_000))
+                wal = Path(str(self.db_path) + "-wal")
+                if wal.exists():
+                    wal_info = wal.stat()
+                    os.utime(wal, ns=(wal_info.st_atime_ns, wal_info.st_mtime_ns + 1_000_000))
+        with mock.patch("cos_memory.migration_v2._copy_sqlite", side_effect=copy_and_touch):
+            staged = prepare_migration(legacy_home=self.old, destination=self.dest)
+        self.assertTrue(staged.staging.is_dir())
+        self.assertTrue(staged.backup.is_dir())
+
+    def test_committed_database_write_while_staging_is_rejected(self):
+        from cos_memory import migration_v2
+        real_copy = migration_v2._copy_sqlite
+        calls = 0
+        def copy_then_write(source, destination):
+            nonlocal calls
+            real_copy(source, destination)
+            calls += 1
+            if calls == 1:
+                conn = sqlite3.connect(self.db_path)
+                conn.execute("INSERT INTO memory_entries VALUES ('parallel',1,'p','parallel write','published','now')")
+                conn.commit()
+                conn.close()
+        with mock.patch("cos_memory.migration_v2._copy_sqlite", side_effect=copy_then_write):
+            with self.assertRaisesRegex(MigrationError, "database content changed"):
+                prepare_migration(legacy_home=self.old, destination=self.dest)
+        self.assertTrue(self.db_path.is_file())
+        self.assertFalse((self.root / ".cos-memory.backup").exists())
+        self.assertFalse(self.dest.exists())
+
+    def test_external_source_change_while_staging_is_rejected(self):
+        from cos_memory import migration_v2
+        real_copy = migration_v2._copy_sqlite
+        calls = 0
+        def copy_then_append(source, destination):
+            nonlocal calls
+            real_copy(source, destination)
+            calls += 1
+            if calls == 1:
+                with (self.old / "logs" / "run.log").open("a") as stream:
+                    stream.write("concurrent log entry\\n")
+        with mock.patch("cos_memory.migration_v2._copy_sqlite", side_effect=copy_then_append):
+            with self.assertRaisesRegex(MigrationError, "legacy home changed"):
+                prepare_migration(legacy_home=self.old, destination=self.dest)
+        self.assertEqual((self.old / "logs" / "run.log").read_text(), "logconcurrent log entry\\n")
+        self.assertFalse((self.root / ".cos-memory.backup").exists())
+
+    def test_database_write_after_staging_blocks_activation(self):
+        staged = prepare_migration(legacy_home=self.old, destination=self.dest)
+        conn = sqlite3.connect(self.db_path)
+        conn.execute("INSERT INTO memory_entries VALUES ('late',1,'p','late write','published','now')")
+        conn.commit()
+        conn.close()
+        with self.assertRaisesRegex(MigrationError, "legacy database changed after staging"):
+            activate_staged_migration(staged)
+        self.assertFalse(self.dest.exists())
+        self.assertTrue(staged.staging.is_dir())
+
+    def test_active_sqlite_writer_blocks_activation(self):
+        staged = prepare_migration(legacy_home=self.old, destination=self.dest)
+        self.wal_conn.execute("INSERT INTO memory_entries VALUES ('uncommitted',1,'p','pending','published','now')")
+        with self.assertRaises(sqlite3.OperationalError):
+            activate_staged_migration(staged)
+        self.assertFalse(self.dest.exists())
+        self.assertTrue(staged.staging.is_dir())
+        self.wal_conn.rollback()
+
+    def test_source_change_after_staging_blocks_activation(self):
+        staged = prepare_migration(legacy_home=self.old, destination=self.dest)
+        (self.old / "user.txt").write_text("changed after staging")
+        with self.assertRaisesRegex(MigrationError, "legacy home changed after staging"):
+            activate_staged_migration(staged)
+        self.assertFalse(self.dest.exists())
+        self.assertTrue(staged.staging.is_dir())
+
     def test_symlink_legacy_home_collision_and_existing_backup_are_refused(self):
         link = self.root / "old-link"
         link.symlink_to(self.old, target_is_directory=True)
@@ -235,6 +320,26 @@ class MigrationStagingTest(unittest.TestCase):
         self.assertTrue((target / "cos.sqlite3").is_file())
         self.assertEqual((target / "config.toml").read_text(), "orchestrator")
         self.assertEqual(resolve_paths({"COS_MEMORY_HOME": str(old)}).db.name, "companion.sqlite3")
+
+    def test_setup_holds_memory_writer_lock_through_staging_and_cutover(self):
+        from cos_command.setup import _migrate_legacy_memory
+        from cos_memory.migration_v2 import prepare_migration as real_prepare
+        from cos_memory.store.db import LockBusy, WriterLock
+        target = self.root / ".cos"
+        old = self.old
+        with (mock.patch("pathlib.Path.home", return_value=self.root),
+              mock.patch.dict(os.environ, {"HOME": str(self.root)}, clear=False),
+              mock.patch("cos_memory.migration_v2.prepare_migration") as prepare):
+            for key in ("COS_MEMORY_HOME", "AI_COMPANION_HOME", "COS_HOME"):
+                os.environ.pop(key, None)
+            def assert_lock_held(**kwargs):
+                with self.assertRaises(LockBusy):
+                    with WriterLock(old / "lock"):
+                        pass
+                return real_prepare(**kwargs)
+            prepare.side_effect = assert_lock_held
+            _migrate_legacy_memory()
+        self.assertTrue((target / "cos.sqlite3").is_file())
 
     def test_v2_triage_command_does_not_recreate_legacy_digest_jobs(self):
         from argparse import Namespace
