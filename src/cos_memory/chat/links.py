@@ -1,0 +1,129 @@
+"""Explicit cross-session references; uncertain associations remain unlinked."""
+from __future__ import annotations
+import json
+import os
+from datetime import datetime
+from pathlib import Path
+
+
+def default_workspace_root(environ=None) -> Path:
+    env=os.environ if environ is None else environ
+    override=env.get('CHIEF_OF_STAFF_WORKSPACE_ROOT')
+    if override: return Path(override).expanduser()
+    home=Path(env.get('HOME',str(Path.home()))).expanduser()
+    base=Path(env.get('XDG_DATA_HOME',str(home/'.local/share'))).expanduser()
+    return base/'chief-of-staff'/'workspaces'
+
+
+def attach(conn, source_log: str, source_seq: int, *, target_log: str | None, ref_type: str, candidate: str | None = None):
+    state='linked' if target_log else 'unlinked'
+    conn.execute('INSERT OR REPLACE INTO refs(source_log_id,source_seq,target_log_id,state,ref_type,candidate) VALUES (?,?,?,?,?,?)',
+                 (source_log,source_seq,target_log,state,ref_type,candidate))
+
+
+def from_leaf(conn, log_id: str, seq: int):
+    return [dict(r) for r in conn.execute('SELECT * FROM refs WHERE source_log_id=? AND source_seq=? ORDER BY ref_type',(log_id,seq))]
+
+
+def resolve_candidates(conn):
+    """Link pending references only when candidate is an exact existing log_id."""
+    pending=conn.execute("SELECT source_log_id,source_seq,ref_type,candidate FROM refs WHERE state='unlinked' AND candidate IS NOT NULL").fetchall()
+    for source_log,source_seq,ref_type,candidate in pending:
+        candidates=conn.execute('SELECT log_id FROM logs WHERE log_id=?',(candidate,)).fetchall()
+        if len(candidates)==1:
+            exists=conn.execute("SELECT 1 FROM refs WHERE source_log_id=? AND source_seq=? AND target_log_id=? AND ref_type=?",
+                                (source_log,source_seq,candidate,ref_type)).fetchone()
+            if exists:
+                conn.execute("DELETE FROM refs WHERE source_log_id=? AND source_seq=? AND target_log_id IS NULL AND ref_type=?",
+                             (source_log,source_seq,ref_type))
+            else:
+                conn.execute("UPDATE refs SET target_log_id=?,state='linked' WHERE source_log_id=? AND source_seq=? AND ref_type=?",
+                             (candidate,source_log,source_seq,ref_type))
+
+
+def reconcile_task_workspaces(conn, root: Path, redactor=None) -> int:
+    """Use launch receipts + matching worker cwd + a unique nearest delegate leaf.
+
+    A link is made only when the launched native session ID identifies one log, its cwd
+    is inside the exact Task Workspace, and one delegate leaf includes that absolute path.
+    Ties, missing metadata, and absent candidates stay unlinked.
+    """
+    root=Path(root).expanduser()
+    if not root.is_dir() or root.is_symlink(): return 0
+    linked=0
+    for workspace in root.iterdir():
+        task=workspace/'task'; index=task/'index.yaml'; launches=task/'launches'
+        if workspace.is_symlink() or task.is_symlink() or index.is_symlink() or launches.is_symlink() or not index.is_file() or not launches.is_dir(): continue
+        try: meta=json.loads(index.read_text(encoding='utf8'))
+        except (OSError,ValueError): continue
+        if not isinstance(meta,dict) or meta.get('task_id')!=workspace.name: continue
+        returns=task/'returns'
+        for receipt_path in launches.glob('*.json'):
+            if receipt_path.is_symlink(): continue
+            try: receipt=json.loads(receipt_path.read_text(encoding='utf8'))
+            except (OSError,ValueError): continue
+            session=receipt.get('session_id')
+            if not isinstance(session,str) or receipt_path.stem!=session: continue
+            worker_rows=conn.execute('SELECT log_id,cwd FROM logs').fetchall()
+            workers=[]
+            for log_id,cwd in worker_rows:
+                if log_id.rsplit(':',1)[-1]!=session or not isinstance(cwd,str): continue
+                if receipt.get('agent') and not log_id.startswith(f"session:{receipt['agent']}:"): continue
+                try: inside=Path(cwd).resolve().is_relative_to(workspace.resolve())
+                except OSError: inside=False
+                if inside: workers.append(log_id)
+            if len(workers)!=1: continue
+            worker=workers[0]
+            delegate_rows=conn.execute("SELECT m.log_id,m.seq,m.occurred_at,b.body FROM messages m JOIN message_bodies b USING(body_id) WHERE m.kind='delegate'").fetchall()
+            candidates=[(log_id,seq,at) for log_id,seq,at,body in delegate_rows if str(workspace.resolve()) in body]
+            launched=receipt.get('launched_at')
+            try: launched_at=datetime.fromisoformat(launched.replace('Z','+00:00'))
+            except (AttributeError,TypeError,ValueError): launched_at=None
+            timed=[]
+            if launched_at is not None:
+                for log_id,seq,at in candidates:
+                    try: delta=abs((datetime.fromisoformat(at.replace('Z','+00:00'))-launched_at).total_seconds())
+                    except (AttributeError,TypeError,ValueError): continue
+                    timed.append((delta,log_id,seq))
+            timed.sort()
+            if timed and (len(timed)==1 or timed[0][0]<timed[1][0]):
+                _,source_log,source_seq=timed[0]
+                attach(conn,source_log,source_seq,target_log=worker,ref_type='delegate')
+                linked+=1
+            elif worker:
+                # The worker log still exposes its unresolved candidate; never pick by title/cwd alone.
+                first=conn.execute('SELECT seq FROM messages WHERE log_id=? ORDER BY seq LIMIT 1',(worker,)).fetchone()
+                if first is not None:
+                    attach(conn,worker,first[0],target_log=None,ref_type='delegate',candidate=f'{workspace.resolve()}#{session}')
+            if returns.is_dir() and not returns.is_symlink():
+                return_path=returns/f'{session}.json'
+                if return_path.is_file() and not return_path.is_symlink():
+                    try: returned=json.loads(return_path.read_text(encoding='utf8'))
+                    except (OSError,ValueError): returned={}
+                    if (isinstance(returned,dict) and returned.get('session_id')==session
+                            and returned.get('verified') is False and isinstance(returned.get('report'),str)
+                            and returned['report'].strip()):
+                        safe_report=redactor.redact_text(returned['report'])[0] if redactor else returned['report']
+                        leaves=conn.execute("SELECT m.log_id,m.seq FROM messages m JOIN message_bodies b USING(body_id) WHERE m.kind='return' AND b.body=?",(safe_report,)).fetchall()
+                        if worker and len(leaves)==1:
+                            source_log,source_seq=leaves[0]
+                            attach(conn,source_log,source_seq,target_log=worker,ref_type='return')
+                            first=conn.execute('SELECT seq FROM messages WHERE log_id=? ORDER BY seq LIMIT 1',(worker,)).fetchone()
+                            if first is not None:
+                                conn.execute("DELETE FROM refs WHERE source_log_id=? AND source_seq=? AND target_log_id IS NULL AND ref_type='return'",(worker,first[0]))
+                            linked+=1
+                        elif worker:
+                            worker_session=worker.rsplit(':',1)[-1]
+                            if leaves:
+                                for source_log,source_seq in leaves:
+                                    # Candidate ambiguity cannot safely identify any old link to replace.
+                                    attach(conn,source_log,source_seq,target_log=None,ref_type='return',candidate=f'session:{worker_session}')
+                            else:
+                                first=conn.execute('SELECT seq FROM messages WHERE log_id=? ORDER BY seq LIMIT 1',(worker,)).fetchone()
+                                if first is not None:
+                                    attach(conn,worker,first[0],target_log=None,ref_type='return',candidate=f'session:{worker_session}')
+    return linked
+
+
+def to_worker(conn, log_id: str):
+    return [dict(r) for r in conn.execute('SELECT * FROM refs WHERE target_log_id=? ORDER BY source_log_id,source_seq',(log_id,))]

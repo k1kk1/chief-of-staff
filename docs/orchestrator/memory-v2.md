@@ -224,7 +224,7 @@ https://gist.github.com/VictorTaelin/91837951a5ce5b38f341ec1ba1df6449/3c190e06f3
 
 - 書くのは `cos_memory.chat` の書き込み関数だけ（取込・畳み・要約の保存）
 - 直列化は `~/.cos/lock`（既存の `lock` をそのまま 知識の書き込みと同じ錠）
-- エージェント・道具・hook は書かない 入口（Pi 拡張・hook）は `cos-memory chat turn` を呼び そのコマンドが錠を取って取り込む
+- エージェント・道具・hook は書かない 入口（Pi 拡張・hook）は `cos chat turn` を呼び そのコマンドが錠を取って取り込む
 - MCP サーバーは読み取りだけ（畳みが必要なら要求を記録し 書き手が処理）
 
 ### 6.2 データ
@@ -244,6 +244,13 @@ https://gist.github.com/VictorTaelin/91837951a5ce5b38f341ec1ba1df6449/3c190e06f3
 | `views` | log_id・予算・行の並び（(l,i) の列）・T・作成日時 最新だけ使う |
 | `fold_queue` | 畳みに要る要約の要求（log_id, l, i）・優先度・試行・次回・失敗理由 |
 | `message_bodies_fts` | `message_bodies` に付ける全文検索（FTS5） |
+
+M2-1 の後続が使う最小契約
+
+- log はセッション単位で `session:<agent>:<native-session-id>`、発言は `(log_id, seq)` の 0 始まり連番。発言は日時・安定 source ID・source position・source UID で整列し、遅着した古い発言の取込時は連番を振り直して参照の seq も追随させる。source の識別子は入力元種別と正規化パスから安定して作る
+- `message_bodies.body_id` は秘匿化済み UTF-8 本文の SHA-256。`messages.body_id` から原ログがなくても本文を取得し、同じ本文は共有する
+- `log_sources` は log と入力元を対応づける。`cos chat sync` は冪等で、時間予算内に処理できない行を残して次回に続ける。2 秒は1回の処理の目安であり、入力ファイルの読込・解析時間を含む厳密な実時間上限ではない
+- `refs` は `(source_log_id, source_seq)` から `target_log_id` への参照を持つ。確定した log ID の一致だけを `linked` とし、不明・未到着は `unlinked` と候補を保持する。逆引きは `target_log_id` で行い、曖昧な cwd・時刻・タイトルから自動リンクしない
 
 本文の表を読む処理（これ以外は読まない）
 
@@ -351,7 +358,7 @@ kind（発言の種類）
 
 共通
 
-- 入口は `cos-memory chat turn --agent <a> --session <path|id> [--budget <B>] [--mode full|delta]` を呼ぶ
+- 入口は `cos chat turn --agent <a> --session <path|id> [--budget <B>] [--mode full|delta]` を呼ぶ
 - このコマンドが 取込（錠を取る モデルなし）→ view の描画 → 出力 を1回で行う
 - 範囲（全体用・project）は cwd と `cos start` が渡す環境変数 `COS_MEMORY_SCOPE` で決める（無ければ cwd の登録 project）
 
@@ -549,7 +556,7 @@ v2
 6. `COS_MEMORY_HOME` を設定しているシェル・launchd の plist を `~/.cos` へ書き換える（launchd は再登録）
 7. `cos.sqlite3` の schema を上げる：`ct_*`・`digests` と digest 由来の job を破棄 `knowledge_origins` を変換 ログ・木の表を作る
 8. 全入力元を取り込む（Hermes の旧会話 `main` は除く）
-9. `cos status`・`cos-memory chat stats` で知識・スキルの件数と取込のセッション数を照合する
+9. `cos status`・`cos chat stats` で知識・スキルの件数と取込のセッション数を照合する
 10. 旧 `~/.cos-memory` は残さない（手順2の控えだけ） 戻すときは控えを戻し リンクを張り直す
 
 この端末での実施はチケットの完了後 オーナーの承認を得て行う（本書・チケットでは変更しない）
@@ -575,7 +582,7 @@ v2
 
 | 対象 | 置き換え |
 | --- | --- |
-| `cos-memory ct view/expand/search/ask/origin/index/build/sync/ingest/pi register` | `cos-memory chat turn/sync/stats/mcp` と MCP の道具 |
+| `cos-memory ct view/expand/search/ask/origin/index/build/sync/ingest/pi register` | `cos chat turn/sync/stats/mcp` と MCP の道具 |
 | `src/cos_memory/conversation/*`（ct の実装） | `src/cos_memory/chat/*` |
 | `ct_*` の表（`companion.sqlite3`） | `cos.sqlite3` のログ・木の表 |
 | `companion.sqlite3`・`~/.cos-memory/` | `~/.cos/cos.sqlite3`・`~/.cos/` |
@@ -622,8 +629,8 @@ Mock の E2E
 
 | 案 | 題名（利用者の操作） | 所有ファイル | 依存 |
 | --- | --- | --- | --- |
-| M2-1 | `cos-memory chat sync` で Pi・Claude Code・Codex・Hermes の全セッションが log として入る | `src/cos_memory/chat/{store,ingest,sources,links}.py`・`tests/memory/test_chat_ingest.py`・fixtures | なし（Pi の取込を含む AIDD-094 を吸収） |
-| M2-2 | `cos-memory chat view` で予算内の view が出て 畳むときだけ要約が作られる | `src/cos_memory/chat/{tree,view,fold}.py`・`tests/memory/test_chat_view.py` | M2-1 の store |
+| M2-1 | `cos chat sync` で Pi・Claude Code・Codex・Hermes の全セッションが log として入る | `src/cos_memory/chat/{store,ingest,sources,links}.py`・`tests/memory/test_chat_ingest.py`・fixtures | なし（Pi の取込を含む AIDD-094 を吸収） |
+| M2-2 | `cos chat view` で予算内の view が出て 畳むときだけ要約が作られる | `src/cos_memory/chat/{tree,view,fold}.py`・`tests/memory/test_chat_view.py` | M2-1 の store |
 | M2-3 | MCP の道具でセッションをまたいで view・zoom・date・検索ができる | `src/cos_memory/chat/mcp.py`・`tests/memory/test_chat_mcp.py` | M2-1 |
 | M2-4 | Pi・Claude Code・Codex のオーケストレーターが毎ターン view を受け取る | `src/cos_memory/chat/entry.py`・`.cos/pi/cos-memory.ts`・`src/cos_orchestrator/start.py`・`tests/orchestrator/test_memory_entry.py` | M2-2・M2-3 の CLI 契約 |
 | M2-5 | `cos setup` で `~/.cos` が普通のフォルダになり DB が `~/.cos/cos.sqlite3` 1つになる | `src/cos_command/setup.py`・`src/cos_memory/config.py`・`src/cos_memory/migrate.py`・旧 `conversation/` の削除・文書 | M2-1〜4 |

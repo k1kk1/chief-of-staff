@@ -6,7 +6,7 @@ from collections.abc import Sequence
 
 
 MEMORY_VERBS = frozenset({
-    "init", "project", "discover", "ingest", "run", "triage", "learn",
+    "init", "project", "discover", "ingest", "run", "triage", "learn", "chat",
     "skills", "knowledge", "ct", "hook", "backup", "schedule",
     "hint", "status", "judge-reject", "replay",
 })

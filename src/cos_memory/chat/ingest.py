@@ -1,0 +1,229 @@
+"""Idempotent session import from the four supported log formats."""
+from __future__ import annotations
+import hashlib, json, sqlite3, time
+from pathlib import Path
+from . import store
+from ..util import to_utc_iso
+
+
+def _iso(value):
+    return to_utc_iso(value) or str(value or '')
+
+
+def _text(value):
+    if isinstance(value,str): return value
+    if isinstance(value,list): return '\n'.join(x.get('text','') for x in value if isinstance(x,dict) and isinstance(x.get('text'),str))
+    return ''
+
+
+def _delegate_command(value):
+    if not isinstance(value,str): return False
+    command=value.lower()
+    return '--workspace' in command and ('cos delegate' in command or 'cos_orchestrator.delegate' in command or 'orca orchestration worker-start' in command)
+
+
+def _claude_message_content(value):
+    if isinstance(value,str): return value,False
+    texts=[]; delegated=False
+    for part in value if isinstance(value,list) else ():
+        if not isinstance(part,dict): continue
+        if part.get('type')=='text' and isinstance(part.get('text'),str): texts.append(part['text'])
+        elif part.get('type')=='tool_use':
+            args=part.get('input') if isinstance(part.get('input'),dict) else {}
+            command=args.get('command')
+            if _delegate_command(command): texts.append(command); delegated=True
+    return '\n'.join(texts),delegated
+
+
+def _rows(agent: str, path: Path, hermes_sources=('local',)):
+    if agent=='hermes' and path.suffix in ('.db','.sqlite','.sqlite3'):
+        yield from _sqlite_session_rows(path,hermes_sources); return
+    if agent=='pi':
+        from ..conversation.pi_jsonl import read
+        parsed,_,_=read(str(path),0,None,full=True,strict_header=True,include_empty=True)
+        raw_records={}
+        for raw in path.read_bytes().splitlines()[1:]:
+            try: item=json.loads(raw)
+            except (ValueError,UnicodeDecodeError): continue
+            if isinstance(item,dict) and isinstance(item.get('id'),str): raw_records[item['id']]=item
+        try: header=json.loads(path.read_bytes().splitlines()[0])
+        except (ValueError,IndexError): header={}
+        cwd=header.get('cwd') if isinstance(header,dict) else None
+        for session,uid,role,stamp,text,pos in parsed:
+            item=raw_records.get(uid,{})
+            content=(item.get('message') or {}).get('content')
+            calls=[]
+            if role=='assistant' and isinstance(content,list):
+                for block in content:
+                    if isinstance(block,dict) and block.get('type')=='toolCall':
+                        args=block.get('arguments') if isinstance(block.get('arguments'),dict) else {}
+                        command=args.get('command')
+                        if _delegate_command(command): calls.append(command)
+            kind='delegate' if calls else ('user' if role=='user' else 'talk')
+            body='\n'.join([text,*calls]) if calls else text
+            if body.strip(): yield uid,kind,_iso(stamp),body,pos,session,None,cwd
+        return
+    raw_lines=path.read_bytes().splitlines()
+    file_session=path.stem; file_cwd=None
+    for raw_meta in raw_lines:
+        try: meta_rec=json.loads(raw_meta)
+        except (ValueError,UnicodeDecodeError): continue
+        if isinstance(meta_rec,dict) and meta_rec.get('type')=='session_meta':
+            meta_payload=meta_rec.get('payload') if isinstance(meta_rec.get('payload'),dict) else {}
+            file_session=meta_payload.get('session_id') or meta_payload.get('id') or file_session
+            file_cwd=meta_payload.get('cwd') or file_cwd
+            break
+    for line_no,raw in enumerate(raw_lines,1):
+        try: rec=json.loads(raw)
+        except (ValueError,UnicodeDecodeError): continue
+        if not isinstance(rec,dict): continue
+        uid=rec.get('id') or rec.get('uuid'); stamp=rec.get('timestamp')
+        payload=rec.get('payload') if isinstance(rec.get('payload'),dict) else {}
+        cwd=rec.get('cwd') or payload.get('cwd') or file_cwd
+        inferred_kind=None
+        if agent=='claude_code':
+            if rec.get('type') not in ('user','assistant'): continue
+            role=rec['type']; text,inferred_delegate=_claude_message_content((rec.get('message') or {}).get('content'))
+            if inferred_delegate: inferred_kind='delegate'
+        elif agent=='codex':
+            typ=payload.get('type')
+            if rec.get('type')=='response_item' and typ in ('function_call','custom_tool_call'):
+                raw=payload.get('arguments') if typ=='function_call' else payload.get('input')
+                try: args=json.loads(raw) if isinstance(raw,str) else raw
+                except ValueError: args=None
+                command=args.get('command') if isinstance(args,dict) else None
+                if payload.get('name')!='terminal' or not _delegate_command(command): continue
+                role='assistant'; text=command; uid=payload.get('call_id') or uid or str(line_no); inferred_kind='delegate'
+            elif rec.get('type')=='response_item' and typ in ('message','user_message','assistant_message'):
+                role=payload.get('role') or ('user' if typ=='user_message' else 'assistant')
+                text=_text(payload.get('content') or payload.get('message'))
+            elif rec.get('type')=='event_msg' and typ in ('user_message','agent_message'):
+                role='user' if typ=='user_message' else 'assistant'; text=_text(payload.get('message'))
+            else: continue
+            uid=uid or payload.get('id') or str(line_no)
+        elif agent=='hermes':
+            if rec.get('role') not in ('user','assistant'): continue
+            role=rec['role']; text=_text(rec.get('content')); uid=uid or rec.get('message_uid')
+        else: continue
+        if role not in ('user','assistant') or not isinstance(uid,(str,int)) or not text.strip(): continue
+        session=rec.get('sessionId') or rec.get('session_id') or payload.get('session_id') or (payload.get('id') if rec.get('type')=='session_meta' else None) or file_session
+        reference=rec.get('cos_memory_ref') or payload.get('cos_memory_ref')
+        sender_session=rec.get('sender_session_id') or payload.get('sender_session_id')
+        if reference is None and isinstance(sender_session,str):
+            reference={'type':'return','sender_session_id':sender_session,'sender_agent':rec.get('sender_agent') or payload.get('sender_agent')}
+        kind=('delegate' if inferred_kind=='delegate' or isinstance(reference,dict) and reference.get('type')=='delegate' else 'return' if isinstance(reference,dict) and reference.get('type')=='return' else 'user' if role=='user' else 'talk')
+        yield str(uid),kind,_iso(stamp),text,line_no,str(session),reference,cwd
+
+
+def _sqlite_session_rows(path,sources):
+    from ..conversation import hdb
+    source=hdb.open_readonly(path)
+    try:
+        for msg in hdb.read_messages(source,tuple(sources),0):
+            row,_=hdb.adopt(msg.rows)
+            if row is None or row['role'] not in ('user','assistant'): continue
+            body=(row['content'] or '').strip()
+            if body: yield msg.uid,'user' if row['role']=='user' else 'talk',hdb.iso_from_timestamp(row['timestamp']),body,row['id'],msg.session_id,None,None
+    finally: source.close()
+
+
+def _resequence(conn,log_id):
+    """Use chronological order, then stable source/position keys for tied timestamps."""
+    rows=conn.execute('SELECT seq,occurred_at,source_id,source_position,source_uid FROM messages WHERE log_id=? ORDER BY CASE WHEN occurred_at IS NULL OR occurred_at=\'\' THEN 1 ELSE 0 END,occurred_at,source_id,CAST(source_position AS INTEGER),source_uid',(log_id,)).fetchall()
+    desired={row[0]:index for index,row in enumerate(rows)}
+    if all(old==new for old,new in desired.items()): return
+    offset=(max(desired,default=-1)+1+len(desired))
+    conn.execute('UPDATE messages SET seq=seq+? WHERE log_id=?',(offset,log_id))
+    conn.execute('UPDATE refs SET source_seq=source_seq+? WHERE source_log_id=?',(offset,log_id))
+    for old,new in desired.items():
+        conn.execute('UPDATE messages SET seq=? WHERE log_id=? AND seq=?',(new,log_id,old+offset))
+        conn.execute('UPDATE refs SET source_seq=? WHERE source_log_id=? AND source_seq=?',(new,log_id,old+offset))
+
+
+def get_body(conn,log_id,seq):
+    row=conn.execute('SELECT b.body FROM messages m JOIN message_bodies b USING(body_id) WHERE m.log_id=? AND m.seq=?',(log_id,seq)).fetchone()
+    return None if row is None else row[0]
+
+
+def discover_sources(home: Path,cfg):
+    found=[]
+    for src in cfg.sources:
+        if not src.enabled: continue
+        root=Path(src.root).expanduser()
+        for pattern in src.globs: found.extend((src.agent_kind,p) for p in root.glob(pattern) if p.is_file())
+    pi_root=Path(home)/'.pi/agent/sessions'
+    if pi_root.exists(): found.extend(('pi',p) for p in pi_root.rglob('*.jsonl') if p.is_file())
+    if cfg.conversation.hermes_db and Path(cfg.conversation.hermes_db).is_file(): found.append(('hermes',Path(cfg.conversation.hermes_db)))
+    unique={(agent,str(path.resolve())):(agent,path) for agent,path in found}
+    return sorted(unique.values(),key=lambda x:(x[0],str(x[1])))
+
+
+def ingest_file(conn,agent,path,redactor,*,project=None,deadline=None,clock=time.monotonic,hermes_sources=('local',)):
+    if agent not in {'pi','claude_code','codex','hermes'}: raise ValueError('unsupported agent')
+    file=Path(path).expanduser(); source_id=f'{agent}:'+hashlib.sha256(str(file.resolve()).encode()).hexdigest()[:24]
+    fingerprint=hashlib.sha256(file.read_bytes()).hexdigest(); store.ensure_schema(conn); now=store.now()
+    conn.execute('SAVEPOINT chat_ingest')
+    try: rows=list(_rows(agent,file,hermes_sources))
+    except Exception:
+        conn.execute('ROLLBACK TO chat_ingest'); conn.execute('RELEASE chat_ingest'); raise
+    added=0; totals={}; pending=0
+    try:
+        for index,(uid,kind,stamp,body,pos,session,reference,cwd) in enumerate(rows):
+            if deadline is not None and clock() >= deadline:
+                pending=len(rows)-index
+                break
+            log_id=f'session:{agent}:{session}'
+            conn.execute('INSERT OR IGNORE INTO logs(log_id,agent,project,title,cwd,created_at,updated_at) VALUES (?,?,?,?,?,?,?)',(log_id,agent,project,cwd,str(session),now,now))
+            if cwd:
+                conn.execute('UPDATE logs SET cwd=COALESCE(cwd,?) WHERE log_id=?',(cwd,log_id))
+            conn.execute('INSERT OR IGNORE INTO log_sources(log_id,source_id,source_path,fingerprint) VALUES (?,?,?,?)',(log_id,source_id,str(file),fingerprint))
+            safe=redactor.redact_text(body)[0]; body_id=store.put_body(conn,safe)
+            cur=conn.execute('INSERT OR IGNORE INTO messages(log_id,seq,kind,occurred_at,source_id,source_position,source_uid,body_id,byte_len) VALUES (?,(SELECT COALESCE(MAX(seq)+1,0) FROM messages WHERE log_id=?),?,?,?,?,?,?,?)',(log_id,log_id,kind,stamp,source_id,str(pos),uid,body_id,len(safe.encode())))
+            added+=cur.rowcount; totals[log_id]=True
+            if cur.rowcount and isinstance(reference,dict):
+                from .links import attach
+                seq=conn.execute('SELECT seq FROM messages WHERE source_id=? AND source_uid=?',(source_id,uid)).fetchone()[0]
+                target=reference.get('target_log')
+                if isinstance(target,str):
+                    exists=conn.execute('SELECT 1 FROM logs WHERE log_id=?',(target,)).fetchone()
+                    attach(conn,log_id,seq,target_log=target if exists else None,ref_type=str(reference.get('type') or 'delegate'),candidate=target if not exists else None)
+                sender=reference.get('sender_session_id')
+                if reference.get('type')=='return' and isinstance(sender,str):
+                    matches=[r[0] for r in conn.execute('SELECT log_id FROM logs').fetchall() if r[0].rsplit(':',1)[-1]==sender and (not reference.get('sender_agent') or r[0].startswith(f"session:{reference['sender_agent']}:") )]
+                    if len(matches)==1:
+                        attach(conn,log_id,seq,target_log=matches[0],ref_type='return')
+                    else:
+                        candidate=(f"session:{reference['sender_agent']}:{sender}" if reference.get('sender_agent') else sender)
+                        attach(conn,log_id,seq,target_log=None,ref_type='return',candidate=candidate)
+                origin=reference.get('origin_log'); origin_seq=reference.get('origin_seq')
+                if isinstance(origin,str) and isinstance(origin_seq,int) and not isinstance(origin_seq,bool):
+                    source_exists=conn.execute('SELECT 1 FROM messages WHERE log_id=? AND seq=?',(origin,origin_seq)).fetchone()
+                    if source_exists:
+                        attach(conn,origin,origin_seq,target_log=log_id,ref_type=str(reference.get('type') or 'delegate'))
+                    else:
+                        attach(conn,log_id,seq,target_log=None,ref_type=str(reference.get('type') or 'delegate'),candidate=f'{origin}#{origin_seq}')
+        for log_id in totals:
+            _resequence(conn,log_id)
+            count=conn.execute('SELECT COUNT(*) FROM messages WHERE log_id=?',(log_id,)).fetchone()[0]
+            conn.execute('UPDATE logs SET updated_at=?,total=? WHERE log_id=?',(now,count,log_id))
+        from .links import resolve_candidates
+        resolve_candidates(conn)
+        # Input with no recognized messages is not recorded as a session/source.
+        conn.execute('UPDATE log_sources SET fingerprint=? WHERE source_id=?',(fingerprint,source_id))
+        conn.execute('RELEASE chat_ingest')
+    except BaseException:
+        conn.execute('ROLLBACK TO chat_ingest'); conn.execute('RELEASE chat_ingest'); raise
+    ids=sorted(totals)
+    return {'log_id':ids[0] if ids else None,'log_ids':ids,'added':added,'total':sum(conn.execute('SELECT COUNT(*) FROM messages WHERE log_id=?',(i,)).fetchone()[0] for i in ids),'pending':pending}
+
+
+def sync(conn,sources,redactor,*,time_budget_seconds=2.0,clock=time.monotonic,hermes_sources=('local',)):
+    """Process source messages until budget expires; unprocessed records remain for next invocation."""
+    deadline=clock()+max(0.0,time_budget_seconds) if time_budget_seconds is not None else None
+    reports=[]
+    for agent,path in sources:
+        if deadline is not None and clock()>=deadline:
+            reports.append({'log_id':None,'log_ids':[],'added':0,'total':0,'pending':None,'deferred':str(path)})
+            continue
+        reports.append(ingest_file(conn,agent,path,redactor,deadline=deadline,clock=clock,hermes_sources=hermes_sources))
+    return reports

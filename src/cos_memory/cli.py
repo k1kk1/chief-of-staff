@@ -443,6 +443,36 @@ def cmd_ct_pi_register(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_chat_sync(args: argparse.Namespace) -> int:
+    """同期対象を発見してセッション別logへ追加する。旧ctコマンドは変更しない。"""
+    paths=resolve_paths(); _require_home(paths)
+    cfg=load_config(paths.config,require_projects=False)
+    try:
+        from .chat.ingest import discover_sources, sync
+        sources=discover_sources(Path.home(),cfg)
+        with WriterLock(paths.lock):
+            conn=_open_db(paths)
+            try:
+                from .chat.store import ensure_schema as ensure_chat_schema
+                ensure_chat_schema(conn)
+                redactor=_redactor(paths)
+                results=sync(conn,sources,redactor,time_budget_seconds=2.0,
+                             hermes_sources=cfg.conversation.hermes_sources)
+                from .chat.links import default_workspace_root,reconcile_task_workspaces
+                reconcile_task_workspaces(conn,default_workspace_root(),redactor)
+                conn.commit()
+            except BaseException:
+                conn.rollback()
+                raise
+            finally:
+                conn.close()
+    except (ValueError,OSError,sqlite3.Error) as exc:
+        print(f"chat sync: failed without committing: {type(exc).__name__}",file=sys.stderr)
+        return EXIT_ERROR
+    print("chat sync: "+" ".join(f"{r['log_id']}+{r['added']} pending={r['pending']}" for r in results))
+    return EXIT_OK
+
+
 def cmd_ct_sync(args: argparse.Namespace) -> int:
     """取込・木の生成・view・index を順に更新する。"""
     paths = resolve_paths()
@@ -1370,6 +1400,11 @@ def build_parser(*, prog: str = "cos_memory", command_names: dict[str, str] | No
     kp.add_argument("--consumer", required=True, choices=("codex", "claude_code"),
                     help="intended consumer; used to label the briefing, not to launch it")
     kp.set_defaults(func=cmd_knowledge_session)
+
+    chat_parser=sub.add_parser("chat",help="セッション別記憶を扱う")
+    chat_actions=chat_parser.add_subparsers(dest="chat_command",required=True)
+    chat_sync=chat_actions.add_parser("sync",help="発見したセッションログを冪等に取り込む")
+    chat_sync.set_defaults(func=cmd_chat_sync)
 
     p = sub.add_parser("ct", help="管理役の会話を木（連番・葉・親）で扱う（COS Memory）")
     csub = p.add_subparsers(dest="ct_command", required=True, metavar="<action>")
