@@ -13,12 +13,12 @@ class DispatcherTests(unittest.TestCase):
         for verb in sorted(dispatcher.MEMORY_VERBS):
             with self.subTest(verb=verb), patch("cos_memory.cli.main", return_value=17) as run:
                 self.assertEqual(dispatcher.main([verb, "--some-option", "value"]), 17)
-                run.assert_called_once_with([verb, "--some-option", "value"])
+                run.assert_called_once_with([verb, "--some-option", "value"], prog="cos")
 
     def test_knowledge_reject_maps_to_top_level_judge_reject(self):
         with patch("cos_memory.cli.main", return_value=4) as run:
             self.assertEqual(dispatcher.main(["knowledge", "reject", "TEST-ID"]), 4)
-        run.assert_called_once_with(["judge-reject", "TEST-ID"])
+        run.assert_called_once_with(["judge-reject", "TEST-ID"], prog="cos")
 
     def test_knowledge_reject_help_uses_public_name_without_changing_action(self):
         with patch("cos_memory.cli.main", return_value=19) as run:
@@ -82,7 +82,7 @@ class DispatcherTests(unittest.TestCase):
         for rest, expected in cases:
             with self.subTest(rest=rest), patch("cos_memory.cli.main", return_value=4) as run:
                 self.assertEqual(dispatcher.main(["launch", *rest]), 4)
-                run.assert_called_once_with(expected)
+                run.assert_called_once_with(expected, prog="cos")
 
     def test_setup_routes_to_combined_setup(self):
         with patch("cos_command.setup.main", return_value=6) as run:

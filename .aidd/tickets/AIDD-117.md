@@ -1,6 +1,6 @@
 # AIDD-117：すべての操作をcosコマンドで実行する
 
-- Status：READY / Type：feature / 重さ：normal
+- Status：IN_PROGRESS / Type：feature / 重さ：normal
 - 依存：実装中のAIDD-111完了後に着手。AIDD-114・118より先に実施し、同一ファイルを同時編集しない。
 - 目的：公開コマンドを `cos` に統一し、`cos-memory` 実行入口を廃止する。
 - 受け入れ条件：
@@ -16,3 +16,4 @@
 |---|---|---|---|
 | 2026-11-29 | 起票 → BACKLOG | Manager | AIDD-111と所有ファイルが重なるため完了待ち |
 | 2026-11-29 | BACKLOG → READY | Manager | AIDD-111をmainへ統合 |
+| 2026-11-29 | READY → IN_PROGRESS | Manager | 子worktreeで実装開始 |

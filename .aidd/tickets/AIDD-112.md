@@ -1,6 +1,6 @@
 # AIDD-112：会話全体を木でたどる
 
-- Status：READY / Type：feature / 重さ：normal
+- Status：IN_PROGRESS / Type：feature / 重さ：normal
 - 依存：AIDD-111。仕様：`docs/orchestrator/memory-v2.md` §6・§13 M2-2
 - 目的：セッション単位の二分木を使い、長い会話全体を予算内のviewでたどる。
 - 受け入れ条件：
@@ -16,3 +16,4 @@
 |---|---|---|---|
 | 2026-11-29 | 起票 → BACKLOG | Manager | v2仕様 M2-2、AIDD-111待ち |
 | 2026-11-29 | BACKLOG → READY | Manager | AIDD-111をmainへ統合 |
+| 2026-11-29 | READY → IN_PROGRESS | Manager | 子worktreeで木の中核実装を開始 |
