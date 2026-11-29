@@ -138,6 +138,52 @@ def _rows(agent: str, path: Path, hermes_sources=('local',)):
             file_cwd=meta_payload.get('cwd') or file_cwd
             break
     claude_tool_by_uid={}; claude_call_uids=set(); claude_tool_result_uids=set()
+    codex_tool_by_uid={}; codex_call_uids=set(); codex_result_uids=set()
+    if agent=='codex':
+        active_turn=None; fallback_turn=0; calls={}; call_order={}; call_turn={}; result_rows=[]
+        for line_no,raw in enumerate(raw_lines,1):
+            try: record=json.loads(raw)
+            except (ValueError,UnicodeDecodeError): continue
+            if not isinstance(record,dict): continue
+            payload=record.get('payload') if isinstance(record.get('payload'),dict) else {}
+            rec_type=record.get('type'); item_type=payload.get('type')
+            if rec_type=='turn_context' or rec_type=='event_msg' and item_type=='task_started':
+                turn=payload.get('turn_id') or payload.get('root_turn_id')
+                active_turn=str(turn) if isinstance(turn,(str,int)) else None
+            if rec_type=='event_msg' and item_type=='user_message':
+                if active_turn is None: fallback_turn+=1; active_turn=f'fallback:{fallback_turn}'
+            if rec_type=='response_item' and item_type in ('message','user_message') and payload.get('role')=='user':
+                provenance=payload.get('internal_chat_message_metadata_passthrough')
+                kinds=[entry.get('provenance',{}).get('type') for entry in provenance.get('content_item_metadata',()) if isinstance(entry,dict)] if isinstance(provenance,dict) else []
+                if 'user' in kinds and active_turn is None: fallback_turn+=1; active_turn=f'fallback:{fallback_turn}'
+            if rec_type!='response_item': continue
+            if item_type in ('function_call','custom_tool_call'):
+                call_id=payload.get('call_id')
+                if not isinstance(call_id,str) or not call_id: continue
+                raw_input=payload.get('arguments') if item_type=='function_call' else payload.get('input')
+                try: tool_input=json.loads(raw_input) if isinstance(raw_input,str) and item_type=='function_call' else raw_input
+                except ValueError: tool_input=raw_input
+                command=tool_input.get('command') if isinstance(tool_input,dict) else tool_input if isinstance(tool_input,str) else None
+                if payload.get('name')=='terminal' and _delegate_command(command): continue
+                calls[call_id]={'id':call_id,'name':str(payload.get('name') or 'tool'),'input':tool_input,'result':''}
+                call_order[call_id]=(line_no,call_id)
+                call_turn[call_id]=str(payload.get('turn_id') or active_turn or 'unknown-turn')
+            elif item_type in ('function_call_output','custom_tool_call_output'):
+                result_rows.append((payload.get('call_id'),payload.get('output')))
+        for call_id,output in result_rows:
+            if isinstance(call_id,str) and call_id in calls:
+                calls[call_id]['result']=_utf8_limit(_text(output))
+        grouped={}
+        for call_id,call in calls.items():
+            line_no,uid=call_order[call_id]
+            call['input']=_utf8_limit(json.dumps(call['input'],ensure_ascii=False,separators=(',',':')) if not isinstance(call['input'],str) else call['input'])
+            grouped.setdefault(call_turn[call_id],[]).append((line_no,uid,call))
+        for entries in grouped.values():
+            entries.sort(key=lambda entry:entry[0])
+            first_uid=entries[0][1]
+            codex_tool_by_uid[first_uid]=[entry[2] for entry in entries]
+            codex_call_uids.update(entry[1] for entry in entries)
+        codex_result_uids={str(call_id) for call_id,output in result_rows if isinstance(call_id,str) and call_id in calls}
     if agent=='claude_code':
         records=[]; turn_index=0; calls={}; call_order={}; call_turn={}; pending_results=[]
         for line_no,raw in enumerate(raw_lines,1):
@@ -198,11 +244,15 @@ def _rows(agent: str, path: Path, hermes_sources=('local',)):
             typ=payload.get('type')
             if rec.get('type')=='response_item' and typ in ('function_call','custom_tool_call'):
                 raw=payload.get('arguments') if typ=='function_call' else payload.get('input')
-                try: args=json.loads(raw) if isinstance(raw,str) else raw
+                try: args=json.loads(raw) if isinstance(raw,str) and typ=='function_call' else raw
                 except ValueError: args=None
-                command=args.get('command') if isinstance(args,dict) else None
-                if payload.get('name')!='terminal' or not _delegate_command(command): continue
-                role='assistant'; text=command; uid=payload.get('call_id') or uid or str(line_no); inferred_kind='delegate'
+                command=args.get('command') if isinstance(args,dict) else args if isinstance(args,str) else None
+                if payload.get('name')=='terminal' and _delegate_command(command):
+                    role='assistant'; text=command; uid=payload.get('call_id') or uid or str(line_no); inferred_kind='delegate'
+                else:
+                    role='assistant'; text=''; uid=payload.get('call_id') or uid or str(line_no)
+            elif rec.get('type')=='response_item' and typ in ('function_call_output','custom_tool_call_output'):
+                role='assistant'; text=''; uid=payload.get('call_id') or uid or str(line_no)
             elif rec.get('type')=='response_item' and typ in ('message','user_message','assistant_message'):
                 role=payload.get('role') or ('user' if typ=='user_message' else 'assistant')
                 text=_text(payload.get('content') or payload.get('message'))
@@ -214,6 +264,15 @@ def _rows(agent: str, path: Path, hermes_sources=('local',)):
             if rec.get('role') not in ('user','assistant'): continue
             role=rec['role']; text=_text(rec.get('content')); uid=uid or rec.get('message_uid')
         else: continue
+        if agent=='codex' and isinstance(payload.get('call_id'),str):
+            call_id=payload['call_id']
+            session=rec.get('sessionId') or rec.get('session_id') or payload.get('session_id') or file_session
+            if call_id in codex_tool_by_uid:
+                calls=codex_tool_by_uid[call_id]
+                body=json.dumps({'calls':calls},ensure_ascii=False,separators=(',',':'))
+                yield 'tool:'+','.join(call['id'] for call in calls),'tool',_iso(stamp),body,line_no,str(session),None,cwd
+                continue
+            if call_id in codex_call_uids or call_id in codex_result_uids: continue
         if agent=='claude_code' and isinstance(uid,str):
             session=rec.get('sessionId') or rec.get('session_id') or payload.get('session_id') or file_session
             if uid in claude_tool_by_uid:
