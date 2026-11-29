@@ -19,5 +19,5 @@ version = { attr = "cos_memory.__version__" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-cos_memory = ["store/schema.sql", "review/rules/*/SKILL.md"]
+cos_memory = ["store/schema.sql", "review/rules/*/SKILL.md", "chat/*.ts"]
 cos_orchestrator = ["home/*.md", "home/*.toml", "home/skills/*/SKILL.md"]

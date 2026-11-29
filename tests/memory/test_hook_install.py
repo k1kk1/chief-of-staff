@@ -1,0 +1,204 @@
+import json
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from unittest import mock
+from pathlib import Path
+
+from cos_memory import hook_install
+from cos_memory.hook_install import (ConcurrentUpdateError, InstallError, install, install_mcp,
+                                     status, status_mcp, uninstall)
+
+
+class HookInstallTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = Path(self.tmp.name) / "home"
+        self.home.mkdir()
+        self.project = Path(self.tmp.name) / "project"
+        self.project.mkdir()
+        self.asset = Path(self.tmp.name) / "cos-extension.ts"
+        self.asset.touch()
+
+    def test_claude_roundtrip_is_idempotent_and_preserves_other_settings(self):
+        path = self.project / ".claude/settings.local.json"
+        path.parent.mkdir()
+        path.write_text(json.dumps({"model": "keep", "hooks": {"Stop": [{"hooks": []}],
+            "SessionStart": [{"matcher": "x", "hooks": [{"type": "command", "command": "echo user"}]}]}}))
+        path.chmod(0o640)
+        for _ in range(2):
+            self.assertEqual(install("claude", home=self.home, project_dir=self.project), path.resolve())
+        self.assertTrue(status("claude", home=self.home, project_dir=self.project))
+        data = json.loads(path.read_text())
+        self.assertEqual(data["model"], "keep")
+        self.assertEqual(data["hooks"]["Stop"], [{"hooks": []}])
+        self.assertEqual(len(data["hooks"]["SessionStart"]), 6)
+        self.assertEqual(set(data["hooks"]), {"Stop", "SessionStart", "UserPromptSubmit", "PreCompact"})
+        for event in ("SessionStart", "UserPromptSubmit", "PreCompact"):
+            ours = [item for item in data["hooks"][event] if hook_install.MARKER in json.dumps(item)]
+            self.assertTrue(ours)
+            self.assertIn("--hook", ours[0]["hooks"][0]["command"])
+        self.assertEqual(path.stat().st_mode & 0o777, 0o640)
+        self.assertTrue(uninstall("claude", home=self.home, project_dir=self.project))
+        self.assertFalse(status("claude", home=self.home, project_dir=self.project))
+        self.assertEqual(json.loads(path.read_text()), {"model": "keep", "hooks": {"Stop": [{"hooks": []}],
+            "SessionStart": [{"matcher": "x", "hooks": [{"type": "command", "command": "echo user"}]}]}})
+
+    def test_pi_asset_required_and_roundtrip(self):
+        with self.assertRaises(InstallError):
+            install("pi", home=self.home)
+        install("pi", home=self.home, pi_asset=self.asset)
+        install("pi", home=self.home, pi_asset=self.asset)
+        path = self.home / ".pi/agent/settings.json"
+        self.assertTrue(status("pi", home=self.home, pi_asset=self.asset))
+        self.assertEqual(json.loads(path.read_text())["extensions"], [str(self.asset)])
+        self.assertTrue(uninstall("pi", home=self.home, pi_asset=self.asset))
+        self.assertFalse(status("pi", home=self.home, pi_asset=self.asset))
+
+    def test_rejects_codex_malformed_settings_and_symlink_without_mutation(self):
+        with self.assertRaises(InstallError):
+            install("codex", home=self.home)
+        target = self.project / ".claude/settings.local.json"
+        target.parent.mkdir()
+        for content in ("{bad", "[]", '{"hooks": []}'):
+            target.write_text(content)
+            with self.assertRaises(InstallError):
+                install("claude", home=self.home, project_dir=self.project)
+            self.assertEqual(target.read_text(), content)
+        actual = self.project / "actual.json"
+        actual.write_text("{}")
+        target.unlink()
+        target.symlink_to(actual)
+        with self.assertRaises(InstallError):
+            install("claude", home=self.home, project_dir=self.project)
+        self.assertEqual(actual.read_text(), "{}")
+
+    def test_failed_atomic_replace_leaves_original_settings_unchanged(self):
+        path = self.project / ".claude/settings.local.json"
+        path.parent.mkdir()
+        original = '{"model": "keep"}'
+        path.write_text(original)
+        with mock.patch("cos_memory.hook_install.os.replace", side_effect=OSError("injected failure")):
+            with self.assertRaises(OSError):
+                install("claude", home=self.home, project_dir=self.project)
+        self.assertEqual(path.read_text(), original)
+        self.assertEqual(list(path.parent.glob(".cos-hook-*")), [])
+
+    def test_symlinked_missing_parent_is_refused_in_install_status_and_uninstall(self):
+        external = Path(self.tmp.name) / "external"
+        external.mkdir()
+        (self.home / ".pi").symlink_to(external, target_is_directory=True)
+        for operation in (install, status, uninstall):
+            with self.subTest(operation=operation.__name__):
+                with self.assertRaises(InstallError):
+                    operation("pi", home=self.home, pi_asset=self.asset)
+        self.assertEqual(list(external.iterdir()), [])
+
+    def test_selected_home_symlink_is_trusted_boundary_but_descendants_are_checked(self):
+        real_home = Path(self.tmp.name) / "real-home"
+        real_home.mkdir()
+        home_link = Path(self.tmp.name) / "home-link"
+        home_link.symlink_to(real_home, target_is_directory=True)
+        install("pi", home=home_link, pi_asset=self.asset)
+        self.assertTrue(status("pi", home=home_link, pi_asset=self.asset))
+        self.assertTrue((real_home / ".pi/agent/settings.json").exists())
+
+    def test_project_scope_symlink_parent_is_refused(self):
+        external = Path(self.tmp.name) / "external-project-settings"
+        external.mkdir()
+        (self.project / ".pi").symlink_to(external, target_is_directory=True)
+        for operation in (install, status, uninstall):
+            with self.subTest(operation=operation.__name__):
+                with self.assertRaises(InstallError):
+                    operation("pi", home=self.home, project_dir=self.project, pi_asset=self.asset)
+        self.assertEqual(list(external.iterdir()), [])
+
+    def test_missing_and_existing_parent_paths_work_for_all_operations(self):
+        asset = self.asset
+        install("pi", home=self.home, pi_asset=asset)
+        self.assertTrue(status("pi", home=self.home, pi_asset=asset))
+        self.assertTrue(uninstall("pi", home=self.home, pi_asset=asset))
+        settings = self.home / ".pi/agent/settings.json"
+        self.assertFalse(status("pi", home=self.home, pi_asset=asset))
+        # Existing safe parents still support project-scoped file creation.
+        (self.project / ".pi").mkdir()
+        install("pi", home=self.home, project_dir=self.project, pi_asset=asset)
+        self.assertTrue(status("pi", home=self.home, project_dir=self.project, pi_asset=asset))
+        self.assertTrue(uninstall("pi", home=self.home, project_dir=self.project, pi_asset=asset))
+        self.assertTrue(settings.parent.is_dir())
+
+    def test_external_edit_after_load_aborts_install_and_uninstall_without_overwrite(self):
+        path = self.home / ".pi/agent/settings.json"
+        install("pi", home=self.home, pi_asset=self.asset)
+        real_load = hook_install._load
+
+        for operation in (install, uninstall):
+            with self.subTest(operation=operation.__name__):
+                changed = json.dumps({"externally": "changed", "extensions": [str(self.asset)]}) + "\n"
+
+                def load_then_external_edit(*args):
+                    result = real_load(*args)
+                    path.write_text(changed)
+                    return result
+
+                with mock.patch("cos_memory.hook_install._load", side_effect=load_then_external_edit):
+                    with self.assertRaises(ConcurrentUpdateError):
+                        operation("pi", home=self.home, pi_asset=self.asset)
+                self.assertEqual(path.read_text(), changed)
+                # Restore a valid installed document for the next operation.
+                install("pi", home=self.home, pi_asset=self.asset)
+
+    def test_concurrent_cos_installers_preserve_both_registrations(self):
+        asset_a = Path(self.tmp.name) / "a.ts"
+        asset_b = Path(self.tmp.name) / "b.ts"
+        asset_a.touch()
+        asset_b.touch()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda asset: install("pi", home=self.home, pi_asset=asset),
+                                    (asset_a, asset_b)))
+        data = json.loads(results[0].read_text())
+        self.assertEqual(set(data["extensions"]), {str(asset_a), str(asset_b)})
+
+    def test_project_mcp_merge_is_idempotent_scoped_and_preserves_other_servers(self):
+        path = self.project / ".mcp.json"
+        path.write_text(json.dumps({"mcpServers": {"user-server": {"command": "keep", "args": []}},
+                                   "other": "preserve"}), encoding="utf-8")
+        command, args = "/synthetic/python", ["-m", "cos_memory.chat.scope_mcp", "--scope", "project",
+                                                   "--project", "alpha"]
+        env = {"COS_MEMORY_HOME": "/synthetic/memory"}
+        for _ in range(2):
+            self.assertEqual(install_mcp(self.project, command=command, args=args, env=env), path.resolve())
+        self.assertTrue(status_mcp(self.project, command=command, args=args, env=env))
+        data = json.loads(path.read_text())
+        self.assertEqual(data["other"], "preserve")
+        self.assertEqual(data["mcpServers"]["user-server"], {"command": "keep", "args": []})
+        self.assertEqual(data["mcpServers"]["cos-memory"], {"type": "stdio", "command": command,
+                                                                "args": args, "env": env})
+        self.assertFalse((self.home / ".mcp.json").exists())
+
+    def test_project_mcp_collision_and_symlink_are_non_destructive(self):
+        path = self.project / ".mcp.json"
+        original = '{"mcpServers":{"cos-memory":{"command":"user","args":[]}}}'
+        path.write_text(original)
+        with self.assertRaises(InstallError):
+            install_mcp(self.project, command="python3", args=["-m", "cos_memory.chat.scope_mcp", "--scope", "full"])
+        self.assertEqual(path.read_text(), original)
+        path.unlink()
+        outside = self.project / "outside.json"
+        outside.write_text("{}")
+        path.symlink_to(outside)
+        with self.assertRaises(InstallError):
+            install_mcp(self.project, command="python3", args=["-m", "cos_memory.chat.scope_mcp", "--scope", "full"])
+        self.assertEqual(outside.read_text(), "{}")
+
+    def test_project_scope_does_not_touch_global_settings(self):
+        global_path = self.home / ".claude/settings.json"
+        global_path.parent.mkdir(parents=True)
+        global_path.write_text('{"global": true}')
+        install("claude", home=self.home, project_dir=self.project)
+        self.assertEqual(global_path.read_text(), '{"global": true}')
+
+
+if __name__ == "__main__":
+    unittest.main()
