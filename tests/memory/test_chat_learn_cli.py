@@ -105,6 +105,8 @@ class ChatLearnCommandTest(helpers.CompanionCase):
             code, out, err = self._run_command('learn', '--limit', '5')
         self.assertEqual(code, 0, err)
         self.assertIn('stopped=waiting_fold', out)
+        self.assertIn('no_learn=0', out)
+        self.assertIn('processed=0', out)
         self.assertEqual(self.provider.prompts, [])
         summary = lambda children: ('Synthetic closed summary.', 20)
         with mock.patch('cos_memory.cli._chat_summary_callbacks', return_value=(summary,lambda children:100)):
