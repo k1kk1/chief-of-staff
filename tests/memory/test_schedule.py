@@ -284,6 +284,20 @@ class RunTest(ScheduleBase):
 
 
 class StatusTest(ScheduleBase):
+    def test_plist_home_tracks_unset_legacy_fallback_and_migration(self):
+        legacy = self.root / ".cos-memory"
+        legacy.mkdir()
+        (legacy / "companion.sqlite3").touch()
+        with mock.patch.dict(os.environ, {"HOME": str(self.root)}, clear=False):
+            self.assertEqual(schedule.plist_home({"EnvironmentVariables": {}}), legacy)
+            (self.root / ".cos").mkdir()
+            (self.root / ".cos" / "cos.sqlite3").touch()
+            self.assertEqual(schedule.plist_home({"EnvironmentVariables": {}}), self.root / ".cos")
+            explicit = self.root / "explicit-home"
+            self.assertEqual(schedule.plist_home({"EnvironmentVariables": {"COS_MEMORY_HOME": str(explicit)}}), explicit)
+            old_explicit = self.root / "old-explicit"
+            self.assertEqual(schedule.plist_home({"EnvironmentVariables": {"AI_COMPANION_HOME": str(old_explicit)}}), old_explicit)
+
     def test_status_shows_plist_launchd_and_last_learn_read_only(self):
         self.ready()
         out = self.ok("schedule", "status")

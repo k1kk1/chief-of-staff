@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .function_select import select_function
-from .config import DEFAULT_HOME, ENV_HOME, Config, ConfigError, Paths, home_override
+from .config import DEFAULT_HOME, ENV_HOME, Config, ConfigError, Paths, home_override, resolve_paths
 from .util import installed_script
 
 LABEL = "dev.chief-of-staff.learn"
@@ -41,9 +41,11 @@ def _default_home() -> Path:
 
 
 def plist_home(data: dict) -> Path:
-    """plist が動かす COS Memory の home（ENV_HOME が無ければ既定の home）。"""
-    raw = (data.get("EnvironmentVariables") or {}).get(ENV_HOME)
-    return Path(os.path.abspath(os.path.expanduser(raw))) if raw else _default_home()
+    """plist が動かす COS Memory の home。未指定時は実行時と同じ旧 home fallback を使う。"""
+    # resolve_paths owns the compatibility rules for unset, explicit legacy, and
+    # migrated homes. Its expansion uses the current process HOME, as schedule run does.
+    env = data.get("EnvironmentVariables") or {}
+    return resolve_paths(env).home
 
 
 def log_path(paths: Paths) -> Path:
