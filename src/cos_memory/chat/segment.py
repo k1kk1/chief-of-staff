@@ -257,11 +257,13 @@ def extract_triage_candidates(conn: sqlite3.Connection, log_id: str, projects) -
         # chat-only sources (Pi/Hermes included) use generation zero.
         generation = 0
         if log['agent'] in ('codex', 'claude_code'):
+            native_prefix = f"session:{log['agent']}:"
+            native_id = log_id[len(native_prefix):] if log_id.startswith(native_prefix) else log_id
             source = conn.execute("""SELECT s.session_id,ls.source_id FROM chat_sources cs
                 JOIN logs l ON l.log_id=cs.log_id
-                JOIN sessions s ON s.agent_kind=l.agent AND s.native_session_id=substr(l.log_id,length('session:'||l.agent||':')+1)
+                JOIN sessions s ON s.agent_kind=l.agent AND s.native_session_id=?
                 JOIN log_sources ls ON ls.session_id=s.session_id
-                WHERE cs.log_id=? AND cs.source_id=? AND ls.path=cs.source_path""", (log_id, source_id)).fetchone()
+                WHERE cs.log_id=? AND cs.source_id=? AND ls.path=cs.source_path""", (native_id, log_id, source_id)).fetchone()
             if source is None:
                 errors.append('candidate_source_lineage_missing')
                 continue

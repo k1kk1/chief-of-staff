@@ -79,11 +79,26 @@ class ChatSegmentTests(unittest.TestCase):
                             (eid,'sess','legacy-source',1,start,end,kind,'2026-01-01T00:00:00Z',__import__('json').dumps(payload),0,'1','test'))
         projects=[SimpleNamespace(id='p',paths=('/tmp/project',))]
         self.assertEqual(triage_intervals(self.db,'l',projects), ([(0,1),(2,3)],[]))
+        from cos_memory.chat.segment import extract_triage_candidates
+        candidates, errors = extract_triage_candidates(self.db, 'l', projects)
+        self.assertEqual(errors, [])
+        self.assertEqual([c['message_ids'] for c in candidates], [['user-0','assistant-0'], ['user-1','assistant-1']])
+        self.assertEqual({c['generation'] for c in candidates}, {1})
         self.db.execute("DELETE FROM chat_message_offsets WHERE source_uid='assistant-1'")
-        ranges,errors=triage_intervals(self.db,'l',projects)
-        self.assertEqual(ranges,[])
-        self.assertIn('chat_source_offsets_missing',errors)
+        missing, errors = extract_triage_candidates(self.db, 'l', projects)
+        self.assertEqual(missing, [])
+        self.assertIn('chat_source_offsets_missing', errors)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM chat_triage_candidates").fetchone()[0], 2)
+        self.db.execute("INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                        ('late-generation','sess','legacy-source',2,10,30,'assistant_message','2026-01-01T00:00:00Z','{}',0,'1','test'))
         self.db.execute("INSERT INTO chat_message_offsets VALUES ('l','chat-source','assistant-1',60,70)")
+        mixed_generation, errors = extract_triage_candidates(self.db, 'l', projects)
+        self.assertEqual([c['message_ids'] for c in mixed_generation], [['user-1','assistant-1']])
+        self.assertIn('candidate_generation_ambiguous', errors)
+        self.db.execute("DELETE FROM events WHERE event_id='late-generation'")
+        ranges,errors=triage_intervals(self.db,'l',projects)
+        self.assertEqual(ranges,[(0,1),(2,3)])
+        self.db.execute("INSERT OR REPLACE INTO chat_message_offsets VALUES ('l','chat-source','assistant-1',60,70)")
         self.db.execute("DELETE FROM events WHERE kind='turn_start'")
         self.assertEqual(triage_intervals(self.db,'l',projects), ([],['codex_turn_boundaries_missing']))
 
@@ -99,6 +114,11 @@ class ChatSegmentTests(unittest.TestCase):
         self.assertEqual(len(first), 1)
         self.assertEqual(first[0]['message_ids'], ['0','1'])
         self.assertEqual(first[0]['candidate_id'], second[0]['candidate_id'])
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM chat_triage_candidates").fetchone()[0], 1)
+        self.db.execute("UPDATE messages SET source_id='other-source' WHERE log_id='l' AND seq=1")
+        mixed, errors = extract_triage_candidates(self.db, 'l', [])
+        self.assertEqual(mixed, [])
+        self.assertIn('candidate_source_or_message_set_incomplete', errors)
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM chat_triage_candidates").fetchone()[0], 1)
 
     def test_origins_store_inclusive_bounds_and_do_not_touch_other_tables(self):
@@ -116,6 +136,13 @@ class ChatSegmentTests(unittest.TestCase):
         db.execute("INSERT INTO log_sources(source_id,agent_kind,path) VALUES ('legacy-source','codex','/synthetic/legacy.log')")
         db.commit()
         ensure_schema(db, target=14)
+        from cos_memory.chat.segment import ensure_schema as ensure_segment_schema
+        ensure_segment_schema(db)
+        db.execute("INSERT INTO chat_learn_jobs(log_id,start_seq,end_seq,state,created_at) VALUES ('legacy-log',0,1,'queued','now')")
+        db.execute("INSERT INTO chat_knowledge_origins VALUES ('legacy-k',1,'legacy-log',0,1)")
+        ensure_segment_schema(db)
+        self.assertEqual(db.execute("SELECT state FROM chat_learn_jobs WHERE log_id='legacy-log'").fetchone()[0], 'queued')
+        self.assertEqual(tuple(db.execute("SELECT start_seq,end_seq FROM chat_knowledge_origins WHERE knowledge_id='legacy-k'").fetchone()), (0,1))
         self.assertEqual(db.execute("SELECT created_at FROM ct_conversations WHERE conv_id='legacy'").fetchone()[0], 'unchanged')
         names = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         self.assertTrue({'fold_queue','chat_knowledge_origins','chat_learn_jobs','chat_learn_proposals','chat_sources'} <= names)
