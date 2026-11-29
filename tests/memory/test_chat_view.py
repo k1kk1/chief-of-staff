@@ -96,14 +96,85 @@ class ChatViewTests(unittest.TestCase):
         for i in range(4):
             self.add("x" * 500 + str(i))
         calls = []
+        def summarize(children):
+            calls.append(children)
+            return SummaryResult("fallback summary", None, provider_known=False, budget_exempt=False)
         view = build_view(self.db, "session:pi:test", 1000,
-            summarize=lambda children: calls.append(children) or SummaryResult("fallback summary", None, provider_known=True),
+            summarize=summarize,
             reserve_tokens=lambda children: 10, daily_token_limit=30)
         day = date.today().isoformat()
         self.assertEqual(len(calls), 1)
         self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?", (day,)).fetchone()[0], 30)
         self.assertIsNone(self.db.execute("SELECT tokens FROM chat_summary_estimated_usage WHERE usage_date=?", (day,)).fetchone())
         self.assertIn("summary_usage_unknown_reserved", view["summary_warnings"])
+
+    def test_fallback_actual_usage_settles_to_provider_usage(self):
+        from cos_memory.chat.view import SummaryResult
+        from datetime import date
+        for i in range(4):
+            self.add("x" * 500 + str(i))
+        calls = []
+        def summarize(children):
+            calls.append(children)
+            return SummaryResult("pi fallback", 15, provider_known=True, budget_exempt=False)
+        summarize.budget_exempt = True
+        view = build_view(self.db, "session:pi:test", 1000, summarize=summarize,
+                          reserve_tokens=lambda children: 10, daily_token_limit=100)
+        day = date.today().isoformat()
+        self.assertTrue(calls)
+        self.assertIn("pi fallback", view["text"])
+        self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?", (day,)).fetchone()[0], 15 * len(calls))
+        self.assertIsNone(self.db.execute("SELECT tokens FROM chat_summary_estimated_usage WHERE usage_date=?", (day,)).fetchone())
+
+    def test_local_provider_crash_keeps_reservation_and_daily_limit_blocks_retry(self):
+        from datetime import date
+        for i in range(4):
+            self.add("x" * 500 + str(i))
+        calls = []
+        def local_crash(children):
+            calls.append(children)
+            local_crash.budget_exempt = False  # retry would now use the subscription-backed fallback
+            raise RuntimeError("synthetic local FM crash")
+        local_crash.budget_exempt = True
+        kwargs = dict(summarize=local_crash, reserve_tokens=lambda children: 30, daily_token_limit=30)
+        first = build_view(self.db, "session:pi:test", 1000, **kwargs)
+        second = build_view(self.db, "session:pi:test", 1000, **kwargs)
+        day = date.today().isoformat()
+        self.assertEqual(len(calls), 1)
+        self.assertIn("summary_provider_failed", first["summary_warnings"])
+        self.assertIn("failed_summary_usage_unknown_reserved", first["summary_warnings"])
+        self.assertIn("daily_summary_budget_insufficient_for_reservation", second["summary_warnings"])
+        self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?", (day,)).fetchone()[0], 30)
+
+    def test_local_fm_invalid_success_is_exempt_but_pending(self):
+        from cos_memory.chat.view import SummaryResult
+        from datetime import date
+        for i in range(4):
+            self.add("x" * 500 + str(i))
+        responses = (("", 512), ("z" * 600, 600))
+        calls = []
+        current = {"response": ""}
+        def summarize(children):
+            calls.append(children)
+            return SummaryResult(current["response"], None, provider_known=True, budget_exempt=True)
+        summarize.budget_exempt = True
+        for response, estimate in responses:
+            with self.subTest(response_bytes=len(response.encode("utf-8"))):
+                current["response"] = response
+                self.db.execute("DELETE FROM chat_summary_usage")
+                self.db.execute("DELETE FROM chat_summary_estimated_usage")
+                calls_before = len(calls)
+                view = build_view(self.db, "session:pi:test", 1000, summarize=summarize,
+                                  reserve_tokens=lambda children: 512, daily_token_limit=0)
+                call_delta = len(calls) - calls_before
+                day = date.today().isoformat()
+                self.assertIn("summary_usage_local_fm_exempt", view["summary_warnings"])
+                self.assertIn("未要約", view["text"])
+                if response:
+                    self.assertNotIn(response, view["text"])
+                self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?", (day,)).fetchone()[0], 0)
+                self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_estimated_usage WHERE usage_date=?", (day,)).fetchone()[0], estimate * call_delta)
+        self.assertTrue(calls)
 
     def test_local_fm_summary_is_exempt_and_estimate_is_separate(self):
         from cos_memory.chat.view import SummaryResult
@@ -120,7 +191,7 @@ class ChatViewTests(unittest.TestCase):
         day = date.today().isoformat()
         self.assertTrue(calls)
         self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?", (day,)).fetchone()[0], 0)
-        self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_estimated_usage WHERE usage_date=?", (day,)).fetchone()[0], 20 * len(calls))
+        self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_estimated_usage WHERE usage_date=?", (day,)).fetchone()[0], 512 * len(calls))
         self.assertIn("summary_usage_local_fm_exempt", view["summary_warnings"])
 
     def test_missing_summary_falls_back_and_quota_is_separate(self):

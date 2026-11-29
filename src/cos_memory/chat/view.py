@@ -29,6 +29,13 @@ def _summary_fields(value):
     return text, usage, False, False
 
 
+def estimate_summary_usage_bound(reservation: int, response: str | None) -> int:
+    """Estimate unknown token usage from UTF-8 input bytes and the output bound."""
+    input_bound = max(0, reservation - MAX_NODE_BYTES)
+    output_bytes = len(response.encode("utf-8")) if isinstance(response, str) else 0
+    return input_bound + max(MAX_NODE_BYTES, output_bytes)
+
+
 def _record_estimated_usage(conn: sqlite3.Connection, usage_date: str, tokens: int) -> None:
     conn.execute("INSERT INTO chat_summary_estimated_usage VALUES (?,?) ON CONFLICT(usage_date) DO UPDATE SET tokens=tokens+excluded.tokens",
                  (usage_date, tokens))
@@ -205,26 +212,27 @@ def build_view(conn: sqlite3.Connection, log_id: str, budget: int, *, lower: int
                         result, tokens = None, -1
                     if result is not None:
                         clean_result = _clean(result)
-                        output_bounded = len(clean_result.encode("utf-8")) <= MAX_NODE_BYTES
+                        output_bounded = bool(clean_result) and len(clean_result.encode("utf-8")) <= MAX_NODE_BYTES
                         usage_known = isinstance(tokens,int) and not isinstance(tokens,bool) and tokens>0
-                        estimated = bool(budget_exempt and provider_known and output_bounded and not usage_known)
-                        actual = tokens if usage_known else (reserve if estimated else reservation)
+                        estimated = bool(budget_exempt and provider_known and not usage_known)
+                        estimated_tokens = estimate_summary_usage_bound(reserve, result) if estimated else 0
+                        actual = tokens if usage_known else (estimated_tokens if estimated else reservation)
                         if estimated:
                             summary_warnings.add("summary_usage_estimated_from_utf8_upper_bound")
-                            _record_estimated_usage(conn, today, reserve)
-                        if budget_exempt and provider_known and output_bounded:
+                            _record_estimated_usage(conn, today, estimated_tokens)
+                        if budget_exempt and provider_known:
                             conn.execute("UPDATE chat_summary_usage SET tokens=tokens-? WHERE usage_date=?", (reservation,today))
                             summary_warnings.add("summary_usage_local_fm_exempt")
-                            method = "summary_fm_estimated" if not usage_known else "summary_fm"
+                            method = "summary_fm_estimated" if estimated else "summary_fm"
                         elif not usage_known and not estimated:
                             summary_warnings.add("summary_usage_unknown_reserved")
-                        if actual > remaining and not (budget_exempt and provider_known and output_bounded):
+                        if actual > remaining and not (budget_exempt and provider_known):
                             summary_warnings.add("actual_summary_usage_exceeded_budget")
-                        if not (budget_exempt and provider_known and output_bounded):
+                        if not (budget_exempt and provider_known):
                             conn.execute("UPDATE chat_summary_usage SET tokens=tokens+? WHERE usage_date=?", (actual-reservation, today))
-                        if output_bounded and (budget_exempt or actual <= remaining):
+                        if output_bounded and ((budget_exempt and provider_known) or actual <= remaining):
                             parent = clean_result
-                            method = method if budget_exempt else ("summary_usage_unknown_reserved" if not usage_known else "summary")
+                            method = method if (budget_exempt and provider_known) else ("summary_usage_unknown_reserved" if not usage_known else "summary")
                 else:
                     summary_warnings.add("daily_summary_budget_insufficient_for_reservation" if reserve_valid else "summary_usage_bound_unavailable")
             elif len(joined.encode()) > MAX_NODE_BYTES:

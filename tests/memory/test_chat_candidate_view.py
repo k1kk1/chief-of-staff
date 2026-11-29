@@ -3,7 +3,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from cos_memory.chat.candidate_view import build_candidate_view, verify_candidate_view_binding
+from cos_memory.chat.candidate_view import build_candidate_view, ensure_schema as ensure_candidate_schema, verify_candidate_view_binding
 from cos_memory.chat.segment import ensure_schema
 from cos_memory.chat.store import ensure_schema as ensure_chat_schema, put_body
 
@@ -244,6 +244,29 @@ class CandidateViewTests(unittest.TestCase):
         self.assertIn("summary_usage_bound_unavailable", result["warnings"])
         self.assertIsNone(self.db.execute("SELECT tokens FROM chat_summary_usage").fetchone())
 
+    def test_local_fm_invalid_success_is_exempt_but_pending(self):
+        from datetime import date
+        from cos_memory.chat.view import SummaryResult
+        candidate = self.candidate()
+        ensure_candidate_schema(self.db)
+        def summarize(children):
+            return SummaryResult(self.response, None, provider_known=True, budget_exempt=True)
+        summarize.budget_exempt = True
+        for response, estimate in (("", 512), ("z" * 600, 600)):
+            with self.subTest(response_bytes=len(response.encode("utf-8"))):
+                self.response = response
+                self.db.execute("DELETE FROM chat_summary_usage")
+                self.db.execute("DELETE FROM chat_summary_estimated_usage")
+                view = build_candidate_view(self.db, candidate, budget=300, summarize=summarize,
+                                            reserve_tokens=lambda children: 512, daily_token_limit=0)
+                day = date.today().isoformat()
+                self.assertIn("fold_pending", view["warnings"])
+                self.assertIn("summary_usage_local_fm_exempt", view["warnings"])
+                if response:
+                    self.assertNotIn(response, view["text"])
+                self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?", (day,)).fetchone()[0], 0)
+                self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_estimated_usage WHERE usage_date=?", (day,)).fetchone()[0], estimate)
+
     def test_local_fm_unknown_usage_is_exempt_and_estimate_is_separate(self):
         from datetime import date
         from cos_memory.chat.view import SummaryResult
@@ -258,7 +281,7 @@ class CandidateViewTests(unittest.TestCase):
         day = date.today().isoformat()
         self.assertEqual(len(calls), 2)
         self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?", (day,)).fetchone()[0], 0)
-        self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_estimated_usage WHERE usage_date=?", (day,)).fetchone()[0], 24)
+        self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_estimated_usage WHERE usage_date=?", (day,)).fetchone()[0], 512 * len(calls))
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM chat_candidate_nodes WHERE method='summary_fm_estimated'").fetchone()[0], 2)
         self.assertIn("summary_usage_local_fm_exempt", result["warnings"])
         self.assertNotIn("actual_summary_usage_exceeded_budget", result["warnings"])
