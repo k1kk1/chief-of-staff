@@ -114,17 +114,31 @@ class ChatLearnCommandTest(helpers.CompanionCase):
         def summary(children):
             summary_calls.append(children)
             return 'Synthetic closed summary.', 20
+        from cos_memory.chat.view import MAX_SUMMARY_CALLS_PER_LEARN
+        self.assertEqual(MAX_SUMMARY_CALLS_PER_LEARN, 8)
+        snapshots = []
         with mock.patch('cos_memory.cli._chat_summary_callbacks', return_value=(summary,lambda children:100)):
             previous_calls = 0
+            previous_completed = 0
             for _ in range(20):
                 code, out, err = self._run_command('learn', '--limit', '5')
-                self.assertLessEqual(len(summary_calls) - previous_calls, 8)
+                call_delta = len(summary_calls) - previous_calls
+                self.assertLessEqual(call_delta, MAX_SUMMARY_CALLS_PER_LEARN)
                 previous_calls = len(summary_calls)
                 self.assertEqual(code, 0, err)
+                with sqlite3.connect(self.home / 'companion.sqlite3') as conn:
+                    completed = conn.execute("SELECT COUNT(*) FROM chat_nodes WHERE method='summary'").fetchone()[0]
+                    provisional = conn.execute("SELECT COUNT(*) FROM chat_nodes WHERE method='provisional'").fetchone()[0]
+                    spent = conn.execute("SELECT COALESCE(SUM(tokens),0) FROM chat_summary_usage").fetchone()[0]
+                self.assertGreaterEqual(completed, previous_completed)
+                previous_completed = completed
+                snapshots.append((call_delta, completed, provisional, spent))
                 if 'published=2' in out:
                     break
                 self.assertIn('stopped=waiting_fold', out)
         self.assertIn('published=2', out)
+        self.assertTrue(snapshots)
+        self.assertTrue(any(completed > 0 for _, completed, _, _ in snapshots))
         self.assertEqual(len(summary_calls), len({tuple(call) for call in summary_calls}))
         self.assertEqual(len(self.provider.prompts), 2)
         with sqlite3.connect(self.home / 'companion.sqlite3') as conn:
