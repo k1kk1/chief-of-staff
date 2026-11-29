@@ -118,7 +118,8 @@ def main(argv: list[str] | None = None, *, restart: bool = False,
     try:  # configuration errors stop before any side effect
         host = host_config.resolve(host_config.load(home / "config.toml"), use="start", host=args.host)
         project = projects.load(home, args.project) if args.project else None
-        choice = launch_choice(agent_config.load(home / "config.toml"), "orchestrator", agent=args.agent,
+        orchestrator_config = agent_config.load(home / "config.toml")
+        choice = launch_choice(orchestrator_config, "orchestrator", agent=args.agent,
                                model=args.model, effort=args.effort, project_ids=[args.project] if args.project else [])
     except ValueError as exc:
         parser.error(str(exc))
@@ -209,6 +210,11 @@ def main(argv: list[str] | None = None, *, restart: bool = False,
         print("start: launch outcome unknown; check the host for the session. Do not start again until you have",
               file=sys.stderr)
         return 1
+    if host == "orca":  # --new beside an open tab of the same title: [orca] stale_tab renames the old one
+        warning = legacy.retire_stale(title, open_sessions, agent_config.stale_tab(orchestrator_config), adapter,
+                                      now=clock(), prog=parser.prog)
+        if warning:
+            save(note=f"old tab not renamed: {warning}")
     try:
         adapter.rename(receipt, title)
     except HostError as exc:

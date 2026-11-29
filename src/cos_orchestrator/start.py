@@ -1,7 +1,8 @@
 """Start the global orchestrator, or one per registered project, with its entry in the first prompt.
 
 The entry (conversation tree, scope or project overview) is passed as launch text, so it does not depend on
-an agent's hooks or rule loading. A tab with the same title that is already open is reused, never doubled.
+an agent's hooks or rule loading. A tab with the same title that is already open is reused, never doubled;
+when a new one is started anyway (--new), [orca] stale_tab renames the old tab so only the new one keeps the title.
 """
 from __future__ import annotations
 
@@ -136,6 +137,40 @@ def already_open(title: str, open_sessions: dict[str, dict] | None, prog: str = 
     return None
 
 
+def stale_name(pattern: str, title: str, found: dict, now: datetime | None = None) -> str:
+    """The old tab's new name: {title} is its title, {until} its last update (else now) in local time."""
+    try:
+        until = datetime.fromtimestamp(float(found["updatedAt"]) / 1000, timezone.utc)
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+        until = now or datetime.now(timezone.utc)
+    return pattern.format(title=title, until=until.astimezone().strftime("%m/%d %H:%M"))
+
+
+def retire_stale(title: str, open_sessions: dict[str, dict] | None, pattern: str | None, adapter, *,
+                 now: datetime | None = None, prog: str = "start") -> str | None:
+    """Rename the open tab named `title` before the new tab takes that name; it is never closed.
+
+    Nothing happens without a pattern or such a tab. Returns a warning when the old tab kept its name.
+    """
+    if not pattern or not open_sessions or title not in open_sessions:
+        return None
+    found = open_sessions[title]
+    session = str(found.get("orcaSessionId") or "").removeprefix("orca_session_id:")
+    name = stale_name(pattern, title, found, now)
+    if not session:
+        warning = f"the previous {title!r} has no orcaSessionId, so it was not renamed to {name!r}"
+    else:
+        try:
+            adapter.rename(Receipt(host="orca", agent="", status=KNOWN, kind="chat", session=session), name)
+        except HostError as exc:
+            warning = f"the previous {title!r} (orca_session_id:{session}) was not renamed to {name!r}: {exc}"
+        else:
+            print(f"{prog}: renamed the previous {title!r} (orca_session_id:{session}) to {name!r}", file=sys.stderr)
+            return None
+    print(f"{prog}: {warning}; two tabs now share the title, rename the old one by hand", file=sys.stderr)
+    return warning
+
+
 def route(home: Path, cwd: Path, *, ask=None, register: bool = False, slug: str | None = None,
           prog: str = "start") -> str | None | int:
     """Pick the orchestrator for the directory `cos start` runs in: a slug, None for 全体, or an exit code.
@@ -198,7 +233,8 @@ def main(argv: list[str] | None = None, *, prog: str = "cos_orchestrator start")
     try:
         if args.project:
             project = projects.load(home, args.project)
-        choice = launch_choice(config.load(), "orchestrator", agent=args.agent, model=args.model,
+        cfg = config.load()
+        choice = launch_choice(cfg, "orchestrator", agent=args.agent, model=args.model,
                                effort=args.effort, project_ids=[args.project] if args.project else [])
     except ValueError as exc:
         parser.error(str(exc))
@@ -233,6 +269,7 @@ def main(argv: list[str] | None = None, *, prog: str = "cos_orchestrator start")
         return exc.returncode
     sys.stdout.write(receipt.stdout)
     sys.stderr.write(receipt.stderr)
+    retire_stale(title, open_sessions, config.stale_tab(cfg), adapter)
     try:
         adapter.rename(receipt, title)
     except HostError as exc:

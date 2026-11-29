@@ -10,6 +10,11 @@ agent = "<agent ID>"  # orca agent installed の id
 # model = "<provider model id>"
 # effort = "<effort>"
 
+# cos start --new で開き直すとき 同じ名前の古いタブを付け替える書式（{title} 元の名前 {until} 最後に使った時刻）
+# 未設定なら付け替えない 古いタブは閉じない
+# [orca]
+# stale_tab = "旧 | {title} {until}まで"
+
 # プロジェクトごとの委任先（ID は Task Workspace の project_ids）
 # [projects.<ID>]
 # agent = "<agent ID>"
