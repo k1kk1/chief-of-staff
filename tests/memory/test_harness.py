@@ -45,6 +45,8 @@ def _hermes_agent_findings(path: Path, source: str) -> list[str]:
         # Existing explicit COS agent ID allowance; no imports or implementation are exempted.
         text = text.replace('_known_common_agents = frozenset((*provider_names, "hermes"))',
                             "_known_common_agents = frozenset((*provider_names, <external-agent-id>))")
+    # This is a local rules-entry filename, not the external Hermes Agent codebase.
+    text = text.replace(".hermes.md", "<local-rules-entry>")
     text = re.sub(r"hermes[ _-]*agent[^\n]*(参考|ではない|依存|コピー)[^\n]*", "", text)
     if "hermes" in text:
         findings.append("unapproved Hermes mention")
@@ -81,6 +83,16 @@ class DependencyTest(unittest.TestCase):
         for path in list(SRC.rglob("*.py")) + [REPO / "pyproject.toml", REPO / "check.sh"]:
             text = path.read_text(encoding="utf-8")
             self.assertEqual(_hermes_agent_findings(path, text), [], str(path))
+
+    def test_local_rules_filename_allowance_does_not_hide_agent_references(self):
+        path = SRC / "migration_v2.py"
+        self.assertEqual(_hermes_agent_findings(path, 'rules = ".hermes.md"'), [])
+        for bad_source in (
+                'rules = ".hermes.md"; from hermes_agent import Client',
+                'rules = ".hermes.md"; agent_path = "~/.hermes/agent.py"',
+                'rules = ".hermes.md"; hermes_agent protocol implementation'):
+            with self.subTest(bad_source=bad_source):
+                self.assertTrue(_hermes_agent_findings(path, bad_source))
 
     def test_chat_agent_identifier_allowance_does_not_hide_dependencies_or_copies(self):
         path = SRC / "chat" / "segment.py"
