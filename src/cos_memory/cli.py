@@ -1822,6 +1822,9 @@ def main(argv: list[str] | None = None, *, prog: str = "cos_memory",
          command_names: dict[str, str] | None = None) -> int:
     parser = build_parser(prog=prog, command_names=command_names)
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] == "hint":
+        print("cos hint: 廃止。代わりの手順はありません。旧処理は実行しない", file=sys.stderr)
+        return 2
     passthrough: list[str] = []
     if "--" in argv:
         index = argv.index("--")

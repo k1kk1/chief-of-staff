@@ -8,17 +8,21 @@ from collections.abc import Sequence
 MEMORY_VERBS = frozenset({
     "init", "project", "discover", "ingest", "run", "triage", "learn", "chat",
     "skills", "knowledge", "ct", "hook", "backup", "schedule",
-    "hint", "status", "judge-reject", "replay",
+    "status", "judge-reject", "replay",
 })
-ORCHESTRATOR_VERBS = frozenset({"delegate", "collect", "verify"})
+RETIRED = {
+    "delegate": "task-brief スキル＋パックの起動ルールで依頼・起動する",
+    "collect": "~/.cos/tasks/<task>/returns/ の返却ファイルを読む",
+    "verify": "task-brief の完了条件と返却を照合する",
+    "launch": "cos hook install codex",
+    "hint": "代替手順はありません",
+}
 
 
 USAGE = """usage: cos [command] [args...]
 
 commands:
   start | restart | setup | status
-  launch [-- codex args]   start Codex with the project's knowledge (args after -- reach codex)
-  delegate | collect | verify
   """ + " | ".join(sorted(MEMORY_VERBS - {"status"})) + """
 
 Run `cos <command> --help` for command options. With no command, cos starts the orchestrator of the
@@ -76,12 +80,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if verb == "setup":
         from . import setup
         return setup.main(rest, prog="cos setup") if command_help else setup.main(rest)
-    if verb == "launch":  # everything after "--" reaches codex untouched
-        from cos_memory import cli as memory
-        before, marker, after = _split_passthrough(rest)
-        launch_args = ["start", "codex", *before, *([marker, *after] if marker else [])]
-        return memory.main(launch_args, prog="cos launch",
-                           command_names={"start": "launch"}) if command_help else memory.main(launch_args, prog="cos")
+    if verb in RETIRED:
+        print(f"cos {verb}: 廃止。代わりは {RETIRED[verb]}。旧処理は実行しない", file=sys.stderr)
+        return 2
     if verb in ("start", "restart"):
         if command_help:
             from . import start
@@ -92,9 +93,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         return status.main(rest)
     if verb == "status" and rest[0] == "--ingest":  # Memory's ingest status; other options also reach it
         rest = rest[1:]
-    if verb in ORCHESTRATOR_VERBS:
-        from cos_orchestrator import __main__ as orchestrator
-        return orchestrator.main(args, public=True) if command_help else orchestrator.main(args)
     if verb in MEMORY_VERBS:
         mapped_reject = verb == "knowledge" and bool(rest) and rest[0] == "reject"
         if mapped_reject:

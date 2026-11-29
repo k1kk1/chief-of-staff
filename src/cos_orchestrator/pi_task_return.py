@@ -9,6 +9,14 @@ from .task_workspace import collect_pi_return, verify_return
 
 
 def main(argv: list[str] | None = None, *, prog_prefix: str = "cos_orchestrator ") -> int:
+    command = (argv or sys.argv[1:] or ["collect"])[0]
+    replacement = ("~/.cos/tasks/<task>/returns/ の返却ファイルを読む" if command == "collect"
+                   else "task-brief の完了条件と返却を照合する")
+    print(f"{prog_prefix}{command}: 廃止。代わりは {replacement}。旧処理は実行しない", file=sys.stderr)
+    return 2
+
+
+def _legacy_main(argv: list[str] | None = None, *, prog_prefix: str = "cos_orchestrator ") -> int:
     parser = argparse.ArgumentParser(prog=f"{prog_prefix}collect|verify",
                                      description="Record a Pi return and manager verification")
     commands = parser.add_subparsers(dest="command", required=True)
