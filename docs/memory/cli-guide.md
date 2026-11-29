@@ -1,6 +1,6 @@
 # COS Memory コマンドの詳細
 
-README から移した `cos-memory` の詳しい使い方。導入後は `cos <command>`（`cos launch` 以外は `cos-memory <command>` と同じ）で実行する。開発中のリポジトリでは `PYTHONPATH=src python3 -m cos_memory <command>` でも同じ。概要はリポジトリ直下の [README](../../README.md) を参照する。
+COS Memory の詳しい使い方。公開コマンドは `cos <command>` に統一しています。開発中のリポジトリでは `PYTHONPATH=src python3 -m cos_memory <command>` でも実行できます。旧 `cos-memory` 実行スクリプトは廃止され、実行時互換性はありません。既存の登録済み hook・launchd は自動変更されません。切替はオーナー承認後、指定手順で行ってください。概要はリポジトリ直下の [README](../../README.md) を参照してください。
 
 ## セッションログを chat に同期する
 

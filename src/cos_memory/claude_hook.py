@@ -22,7 +22,8 @@ from .store.migrate import SCHEMA_VERSION, current_version
 from .util import installed_script
 
 MARKER = "cos_memory hook context claude"
-INSTALLED_MARKER = "cos-memory hook context claude"  # 導入済みのコマンドで登録した場合（COS-009）
+INSTALLED_MARKER = "cos hook context claude"
+LEGACY_INSTALLED_MARKER = "cos-memory hook context claude"  # 廃止前の登録分を認識して安全に解除する
 MATCHER = "startup|clear|compact"
 HOOK_TIMEOUT = 10
 MAX_CONTEXT_CHARS = 9000
@@ -185,7 +186,8 @@ def _load_settings(path: Path, *, must_exist: bool) -> dict | None:
 
 def _is_own(hook: object) -> bool:
     command = hook.get("command") if isinstance(hook, dict) else None
-    return isinstance(command, str) and (MARKER in command or INSTALLED_MARKER in command)
+    return isinstance(command, str) and any(marker in command for marker in
+                                             (MARKER, INSTALLED_MARKER, LEGACY_INSTALLED_MARKER))
 
 
 def _session_list(data: dict, path: Path) -> list | None:

@@ -47,7 +47,7 @@ class ScriptEntryTests(unittest.TestCase):
     def test_pyproject_script_points_to_dispatcher_main(self):
         data = tomllib.loads((ROOT / "pyproject.toml").read_text())
         self.assertEqual(data["project"]["scripts"]["cos"], "cos_command.dispatcher:main")
-        self.assertIn("cos-memory", data["project"]["scripts"])
+        self.assertEqual(data["project"]["scripts"], {"cos": "cos_command.dispatcher:main"})
 
     def test_script_target_importable_and_runs_from_other_cwd(self):
         code = ("import sys; from cos_command.dispatcher import main; "

@@ -1384,9 +1384,9 @@ def build_parser(*, prog: str = "cos_memory", command_names: dict[str, str] | No
         ),
         epilog=(
             "Examples:\n"
-            "  cos-memory knowledge session "
+            "  cos knowledge session "
             "--database /explicit/path/knowledge.sqlite --project my-project --consumer codex\n"
-            "  cos-memory knowledge session "
+            "  cos knowledge session "
             "--database /explicit/path/knowledge.sqlite --project my-project --consumer claude_code\n"
             "Copy the output into that session's initial prompt. To compose a prompt in a shell, "
             "capture this command's output explicitly; the command itself never invokes an agent. "

@@ -182,8 +182,8 @@ def normalize_cwd(value: object) -> str | None:
 
 # --- 起動コマンド（COS-009）------------------------------------------------------
 
-def installed_script(name: str = "cos-memory") -> str | None:
-    """導入済み（uv tool / pipx / pip）のコマンドの絶対パス。PYTHONPATH で src から動いている開発時は None。
+def installed_script(name: str = "cos") -> str | None:
+    """導入済み（uv tool / pipx / pip）の cos コマンドの絶対パス。PYTHONPATH で src から動いている開発時は None。
 
     launchd・hook へ登録する起動コマンドを PYTHONPATH なしにするために使う。
     """

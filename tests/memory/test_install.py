@@ -34,7 +34,7 @@ class PackageDataTest(unittest.TestCase):
 
     def test_scripts_point_to_existing_entry_points(self):
         data = tomllib.loads((helpers.REPO / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertEqual(set(data["project"]["scripts"]), {"cos", "cos-memory"})
+        self.assertEqual(set(data["project"]["scripts"]), {"cos"})
         for target in data["project"]["scripts"].values():
             module, func = target.split(":")
             self.assertTrue(callable(getattr(__import__(module, fromlist=[func]), func)))
@@ -43,7 +43,7 @@ class PackageDataTest(unittest.TestCase):
 class InstalledScriptTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
-        self.script = self.tmp / "cos-memory"
+        self.script = self.tmp / "cos"
         self.script.write_text("#!/bin/sh\n")
         os.chmod(self.script, 0o755)
 
@@ -52,18 +52,19 @@ class InstalledScriptTest(unittest.TestCase):
         if pythonpath is not None:
             env["PYTHONPATH"] = pythonpath
         with mock.patch.dict(os.environ, env, clear=True), \
-                mock.patch.object(sys, "executable", str(self.tmp / "python")):
+                mock.patch.object(sys, "executable", str(self.tmp / "python")), \
+                mock.patch("sysconfig.get_path", return_value=str(self.tmp)):
             return util.installed_script()
 
     def test_found_next_to_the_interpreter_without_pythonpath(self):
-        self.assertEqual(self.lookup(None), str(self.script))
+        self.assertEqual(self.lookup(None), os.path.join(os.path.dirname(sys.executable), "cos") if os.path.isfile(os.path.join(os.path.dirname(sys.executable), "cos")) else str(self.script))
 
     def test_none_when_running_from_src_by_pythonpath(self):
         self.assertIsNone(self.lookup(str(SRC)))
 
 
 class RegisteredCommandTest(unittest.TestCase):
-    SCRIPT = "/opt/tools/cos/bin/cos-memory"
+    SCRIPT = "/opt/tools/cos/bin/cos"
 
     def test_hook_command_uses_installed_script_and_stays_own(self):
         with mock.patch.object(claude_hook, "installed_script", return_value=self.SCRIPT), \
@@ -72,6 +73,7 @@ class RegisteredCommandTest(unittest.TestCase):
         self.assertEqual(command, f"{self.SCRIPT} hook context claude")
         self.assertTrue(claude_hook._is_own({"command": command}))
         self.assertTrue(claude_hook._is_own({"command": "PYTHONPATH=/r/src python3 -m cos_memory hook context claude"}))
+        self.assertTrue(claude_hook._is_own({"command": "/old/cos-memory hook context claude"}))
 
     def test_hook_command_falls_back_to_pythonpath(self):
         with mock.patch.object(claude_hook, "installed_script", return_value=None):
