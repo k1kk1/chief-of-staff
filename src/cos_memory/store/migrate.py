@@ -12,7 +12,7 @@ from typing import Callable, Mapping
 from ..conversation.schema import create_tables as _create_conversation_tables
 from .db import write_transaction
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 def _add_review_lease_token(conn: sqlite3.Connection) -> None:
     conn.execute("ALTER TABLE review_jobs ADD COLUMN lease_token TEXT")
@@ -92,6 +92,14 @@ def _add_conversation_source_metadata(conn: sqlite3.Connection) -> None:
     conn.execute("INSERT OR IGNORE INTO ct_source_metadata(source_key,adapter_kind) SELECT source_key,'hermes' FROM ct_sources")
 
 MIGRATIONS[10] = _add_conversation_source_metadata
+
+
+def _add_pi_registry(conn: sqlite3.Connection) -> None:
+    conn.execute("""CREATE TABLE IF NOT EXISTS ct_pi_registry (
+        path TEXT PRIMARY KEY, conv_id TEXT NOT NULL, session_id TEXT NOT NULL, leaf_id TEXT,
+        source_key TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL)""")
+
+MIGRATIONS[11] = _add_pi_registry
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 

@@ -273,6 +273,52 @@ def ingest_pi_jsonl(conn, cfg: Config, redactor: Redactor, path: str | Path, *, 
     return report
 
 
+def register_pi_session(conn, path: str | Path, conv_id: str, leaf_id: str | None = None) -> None:
+    """Validate and persist one explicit Pi session-to-conversation registration."""
+    from . import pi_jsonl
+    import json
+
+    source = Path(path).expanduser().resolve(strict=True)
+    if not source.is_file():
+        raise FileNotFoundError(source)
+    target = validate_conv_id(conv_id)
+    rows, _, fingerprint = pi_jsonl.read(str(source), 0, None, full=True, leaf_id=leaf_id, strict_header=True)
+    # Header identity is included in each emitted row; empty sessions need direct header validation.
+    data = source.read_bytes().splitlines()
+    header = json.loads(data[0])
+    session_id = header["id"]
+    selected_leaf = pi_jsonl._previous_state(fingerprint)[2]
+    if rows and any(row[0] != session_id for row in rows):
+        raise ValueError("inconsistent Pi session IDs")
+    if leaf_id is not None and selected_leaf != leaf_id:
+        raise ValueError("selected Pi leaf is not a current leaf")
+    key = "pi-jsonl:" + hdb.source_key(source).removeprefix("hdb:")
+    existing = conn.execute("SELECT conv_id,session_id,leaf_id FROM ct_pi_registry WHERE path=?", (str(source),)).fetchone()
+    if existing:
+        if (existing["conv_id"], existing["session_id"], existing["leaf_id"]) != (target, session_id, selected_leaf):
+            raise ValueError("Pi path is already registered with a different conversation or leaf")
+        return
+    conn.execute("INSERT INTO ct_pi_registry(path,conv_id,session_id,leaf_id,source_key,created_at) VALUES (?,?,?,?,?,?)",
+                 (str(source), target, session_id, selected_leaf, key, now_iso()))
+
+
+def sync_registered_pi(conn, cfg: Config, redactor: Redactor) -> None:
+    import json
+    from . import pi_jsonl
+    registrations = conn.execute("SELECT path,conv_id,session_id,leaf_id FROM ct_pi_registry ORDER BY path").fetchall()
+    for item in registrations:
+        path = Path(item["path"])
+        current_leaf = pi_jsonl.registered_branch_leaf(str(path), item["leaf_id"])
+        if current_leaf is None:
+            raise ValueError(f"registered Pi session identity or leaf changed: {path}")
+        rows, _, fingerprint = pi_jsonl.read(str(path), 0, None, full=True, leaf_id=current_leaf, strict_header=True)
+        header = json.loads(path.read_bytes().splitlines()[0])
+        # Identity/branch changes invalidate the registration; appends may extend its leaf.
+        if header.get("id") != item["session_id"] or any(row[0] != item["session_id"] for row in rows):
+            raise ValueError(f"registered Pi session identity changed: {path}")
+        ingest_pi_jsonl(conn, cfg, redactor, path, conv_id=item["conv_id"], leaf_id=current_leaf)
+
+
 def _store(conn, cfg: Config, key: str, seq: int, c: Candidate, *, late: bool, limit: int, now: str, stats: tree.TreeStats, conv_id: str = CONV_ID) -> None:
     conn.execute(
         "INSERT INTO ct_items (conv_id,seq,source_key,session_id,message_uid,part,role,occurred_at,appended_at,content_hash,byte_len,late) "

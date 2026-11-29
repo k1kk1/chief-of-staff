@@ -422,8 +422,43 @@ def cmd_ct_view(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_ct_pi_register(args: argparse.Namespace) -> int:
+    from .conversation.ingest import register_pi_session
+    paths = resolve_paths()
+    _require_home(paths)
+    try:
+        with WriterLock(paths.lock):
+            conn = _open_db(paths)
+            try:
+                register_pi_session(conn, args.session, args.conversation, args.leaf)
+            finally:
+                conn.close()
+    except FileNotFoundError:
+        print("ct pi register: session path がありません", file=sys.stderr)
+        return EXIT_ERROR
+    except (ValueError, OSError) as exc:
+        print(f"ct pi register: 登録できません: {exc}", file=sys.stderr)
+        return EXIT_CONFIG
+    print("ct pi register: registered")
+    return EXIT_OK
+
+
 def cmd_ct_sync(args: argparse.Namespace) -> int:
     """取込・木の生成・view・index を順に更新する。"""
+    paths = resolve_paths()
+    _require_home(paths)
+    cfg = load_config(paths.config, require_projects=False)
+    try:
+        with WriterLock(paths.lock):
+            conn = _open_db(paths)
+            try:
+                from .conversation.ingest import sync_registered_pi
+                sync_registered_pi(conn, cfg, _redactor(paths))
+            finally:
+                conn.close()
+    except (ValueError, OSError) as exc:
+        print(f"ct sync: 登録済み Pi session の同期に失敗: {exc}", file=sys.stderr)
+        return EXIT_ERROR
     print("ct sync: ingest")
     conversation = getattr(args, "conversation", None)
     code = cmd_ct_ingest(argparse.Namespace(full=False, conversation=conversation))
@@ -1351,6 +1386,13 @@ def build_parser(*, prog: str = "cos_memory", command_names: dict[str, str] | No
     cp.add_argument("--limit", type=_positive_int, default=10)
     cp.add_argument("--conversation", default="main")
     cp.set_defaults(func=cmd_ct_ask)
+    cp = csub.add_parser("pi", help="Pi session を明示登録する")
+    psub = cp.add_subparsers(dest="pi_command", required=True)
+    rp = psub.add_parser("register", help="session path と会話の対応を登録する")
+    rp.add_argument("--session", type=Path, required=True)
+    rp.add_argument("--conversation", required=True)
+    rp.add_argument("--leaf")
+    rp.set_defaults(func=cmd_ct_pi_register)
     cp = csub.add_parser("sync", help="取込・木・view・index を順に更新する")
     cp.add_argument('--limit', type=_positive_int, default=5)
     cp.add_argument('--conversation')

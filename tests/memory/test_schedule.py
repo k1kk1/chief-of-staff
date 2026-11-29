@@ -249,7 +249,7 @@ class RunTest(ScheduleBase):
                 self.addCleanup(copy.close)
                 self.assertEqual(copy.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0], "7")
         self.ok("learn")
-        self.assertEqual(self.scalar("SELECT value FROM meta WHERE key='schema_version'"), "10")
+        self.assertEqual(self.scalar("SELECT value FROM meta WHERE key='schema_version'"), "11")
 
     def test_backup_failure_skips_learn_and_lock_returns_3(self):
         self.ready()

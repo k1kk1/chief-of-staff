@@ -21,7 +21,7 @@ class SchemaNine(unittest.TestCase):
             self.addCleanup(conn.close)
             migrate.ensure_schema(conn, target=8)
             conn.execute("INSERT INTO projects VALUES ('keep','[]','project','now')")
-            self.assertEqual(migrate.ensure_schema(conn), (10, "migrated"))
+            self.assertEqual(migrate.ensure_schema(conn), (11, "migrated"))
             tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             for name in ("ct_conversations", "ct_sources", "ct_source_metadata", "ct_watermarks", "ct_items", "ct_nodes", "ct_refs", "ct_projects",
                          "ct_project_members", "ct_work", "ct_views", "ct_view_entries"):
@@ -48,7 +48,7 @@ class SchemaTenMigration(unittest.TestCase):
             conn.execute("INSERT INTO ct_watermarks VALUES ('hdb:old',7,'fp','now')")
             conn.execute("INSERT INTO ct_items (conv_id,seq,source_key,session_id,message_uid,part,role,occurred_at,appended_at,content_hash,byte_len,late) VALUES ('main',0,'hdb:old','s','u','body','user','t','t','hash',1,0)")
             conn.execute("INSERT INTO ct_nodes (conv_id,level,idx,kind,line,line_bytes,created_at) VALUES ('main',0,0,'verbatim','original',8,'now')")
-            self.assertEqual(migrate.ensure_schema(conn), (10, "migrated"))
+            self.assertEqual(migrate.ensure_schema(conn), (11, "migrated"))
             self.assertEqual(conn.execute("SELECT kind FROM ct_sources WHERE source_key='hdb:old'").fetchone()[0], "hermes")
             self.assertEqual(conn.execute("SELECT last_rowid FROM ct_watermarks WHERE source_key='hdb:old'").fetchone()[0], 7)
             self.assertEqual(conn.execute("SELECT line FROM ct_nodes WHERE conv_id='main' AND level=0 AND idx=0").fetchone()[0], "original")
@@ -58,6 +58,25 @@ class SchemaTenMigration(unittest.TestCase):
                 conn.execute("UPDATE ct_nodes SET line='changed'")
             migrate.ensure_schema(conn)
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM ct_items").fetchone()[0], 1)
+
+
+class SchemaElevenMigration(unittest.TestCase):
+    def test_schema_ten_preserves_existing_rows_and_adds_empty_registry(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            conn = db.connect(Path(tmp) / "old.sqlite3")
+            self.addCleanup(conn.close)
+            migrate.ensure_schema(conn, target=10)
+            conn.execute("INSERT INTO ct_conversations VALUES ('main','now')")
+            conn.execute("INSERT INTO ct_sources VALUES ('hdb:old','hermes','now')")
+            conn.execute("INSERT INTO ct_watermarks VALUES ('hdb:old',7,'fp','now')")
+            conn.execute("INSERT INTO ct_items (conv_id,seq,source_key,session_id,message_uid,part,role,occurred_at,appended_at,content_hash,byte_len,late) VALUES ('main',0,'hdb:old','s','u','body','user','t','t','hash',1,0)")
+            self.assertEqual(migrate.ensure_schema(conn), (11, "migrated"))
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM ct_pi_registry").fetchone()[0], 0)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM ct_items").fetchone()[0], 1)
+            self.assertEqual(conn.execute("SELECT last_rowid FROM ct_watermarks WHERE source_key='hdb:old'").fetchone()[0], 7)
+            self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
 
 
 class BackupBeforeMigration(CompanionCase):
@@ -91,7 +110,7 @@ class BackupBeforeMigration(CompanionCase):
                 self.cli(*command)
                 (dest,) = self.backups()
                 self.assertEqual(self.version(dest), "8")                          # 控えは移行前
-                self.assertEqual(self.version(), "10")
+                self.assertEqual(self.version(), "11")
                 self.cli(*command)                                                 # 移行済みなら増えない
                 self.assertEqual(len(self.backups()), 1)
 
@@ -134,7 +153,7 @@ class BackupBeforeMigration(CompanionCase):
         self.to_v8()
         code, _, err = self.cli("schedule", "run", "--limit", "1")
         self.assertEqual(code, 0, err)
-        self.assertEqual(self.version(), "10")
+        self.assertEqual(self.version(), "11")
         self.assertEqual(len(list((self.home / "backups").glob("auto-*.sqlite3"))), 1)
 
 
