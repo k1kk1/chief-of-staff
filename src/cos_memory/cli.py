@@ -889,6 +889,19 @@ def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
         found = discover(conn, cfg)
         reingest_stale(conn, cfg, redactor)
         ingested = run_ingest(conn, cfg, redactor)
+        # Event ingestion can expose decisions whose chat messages were absent during
+        # the first sync. Give chat sources one more cooperative sync window before triage.
+        sync_reports = sync(conn, sources, redactor, projects=cfg.projects, time_budget_seconds=2.0,
+                            hermes_sources=cfg.conversation.hermes_sources)
+        pending_sources = {item['source_key'] for item in sync_reports
+                           if item.get('pending') is None or item.get('pending', 0) > 0}
+        visited_sources = {item['source_key'] for item in sync_reports}
+        # A previously recorded source that was not discovered this time is not
+        # evidence that its cached messages are current.
+        for item in conn.execute('SELECT DISTINCT l.agent,cs.source_path FROM chat_sources cs JOIN logs l ON l.log_id=cs.log_id'):
+            key = f"{item['agent']}:{Path(item['source_path']).expanduser().resolve()}"
+            if key not in visited_sources:
+                pending_sources.add(key)
         conn.commit()
         projects = tuple(project.id for project in cfg.projects)
         if not projects:
@@ -904,22 +917,42 @@ def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
         pending = []
         candidates_pending = []
         interval_errors = {}
+        sync_pending = 0
         for row in logs:
+            log_agent = conn.execute("SELECT agent FROM logs WHERE log_id=?", (row['log_id'],)).fetchone()[0]
             source_count = conn.execute("SELECT COUNT(DISTINCT source_id) FROM messages WHERE log_id=?", (row["log_id"],)).fetchone()[0]
-            candidates, errors = extract_triage_candidates(conn, row["log_id"], cfg.projects) if source_count > 1 else ([], [])
+            native = log_agent in ('codex', 'claude_code')
+            candidates, errors = extract_triage_candidates(conn, row["log_id"], cfg.projects, pending_sources=pending_sources) if native or source_count > 1 else ([], [])
             for error in errors:
-                interval_errors[error] = interval_errors.get(error, 0) + 1
+                if error == 'triage_chat_sync_pending':
+                    sync_pending += 1
+                else:
+                    interval_errors[error] = interval_errors.get(error, 0) + 1
+            native_intervals = []
             for candidate in candidates:
                 done = conn.execute("SELECT 1 FROM chat_learn_jobs WHERE log_id=? AND start_seq=0 AND end_seq=0 AND state='completed'",
                                     ("candidate-job:" + hashlib.sha256(candidate["candidate_id"].encode()).hexdigest(),)).fetchone()
+                if not done and candidate['end_seq'] - candidate['start_seq'] + 1 == len(candidate['message_ids']):
+                    done = conn.execute("SELECT 1 FROM chat_learn_jobs WHERE log_id=? AND start_seq=? AND end_seq=? AND state='completed'",
+                                        (row['log_id'], candidate['start_seq'], candidate['end_seq'])).fetchone()
                 if not done:
-                    candidates_pending.append(candidate)
-            ranges, range_errors = triage_intervals(conn, row["log_id"], cfg.projects)
+                    if native and source_count == 1 and candidate['end_seq'] - candidate['start_seq'] + 1 == len(candidate['message_ids']):
+                        native_intervals.append((candidate['start_seq'], candidate['end_seq']))
+                    else:
+                        candidates_pending.append(candidate)
+            ranges, range_errors = triage_intervals(conn, row["log_id"], cfg.projects, pending_sources=pending_sources)
             if candidates:
                 range_errors = [error for error in range_errors if error != "triage_segments_interleave_chat_sources"]
             for error in range_errors:
+                if error == "triage_chat_sync_pending":
+                    sync_pending += 1
+                    continue
                 interval_errors[error] = interval_errors.get(error, 0) + 1
             candidate_ranges = {(c["start_seq"], c["end_seq"]) for c in candidates}
+            # Native ranges may only come from validated, contiguous candidates.
+            if native:
+                ranges = native_intervals
+                candidate_ranges = set()
             for start_seq, end_seq in ranges:
                 if (start_seq, end_seq) in candidate_ranges:
                     continue
@@ -927,12 +960,12 @@ def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
                                     (row["log_id"], start_seq, end_seq)).fetchone()
                 if not done:
                     pending.append((row["log_id"], start_seq, end_seq))
-        report = LearnReport(stopped="limit")
+        report = LearnReport(stopped="waiting_chat_sync" if sync_pending else "limit")
         report.failed = sum(interval_errors.values())
         report.failures.update(interval_errors)
         if not pending and not candidates_pending:
             if has_chat_logs:
-                report.stopped = "interval_error" if interval_errors else "idle"
+                report.stopped = "interval_error" if interval_errors else ("waiting_chat_sync" if sync_pending else "idle")
                 return report
             return None
         if provider is None:

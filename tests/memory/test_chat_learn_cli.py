@@ -97,6 +97,61 @@ class ChatLearnCommandTest(helpers.CompanionCase):
         finally:
             conn.close()
 
+    def test_learn_resyncs_chat_after_event_ingestion(self):
+        from cos_memory.chat.ingest import sync as real_sync
+        calls = []
+        def tracked_sync(*args, **kwargs):
+            calls.append(len(calls) + 1)
+            return real_sync(*args, **kwargs)
+        with mock.patch('cos_memory.chat.ingest.sync', side_effect=tracked_sync):
+            code, out, err = self._run_command('learn', '--limit', '5')
+        self.assertEqual(code, 0, err)
+        self.assertEqual(calls, [1, 2])
+        self.assertIn('published=2', out)
+
+    def test_pi_and_hermes_pending_or_unvisited_source_is_not_published(self):
+        for agent in ('pi', 'hermes'):
+            with self.subTest(agent=agent):
+                with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+                    db.execute("UPDATE logs SET agent=? WHERE log_id='session:pi:v2'", (agent,))
+                    db.execute("INSERT OR REPLACE INTO chat_sources VALUES ('session:pi:v2','source',?,'fp',0)", (f'/synthetic/{agent}',))
+                for key in (f'{agent}:/synthetic/{agent}',):
+                    with mock.patch('cos_memory.chat.ingest.sync', return_value=[{'source_key':key,'pending':None}]):
+                        code, out, err = self._run_command('learn', '--limit', '5')
+                    self.assertEqual(code, 0, err)
+                    self.assertIn('failed=0', out)
+                    self.assertIn('stopped=waiting_chat_sync', out)
+                    self.assertEqual(self.provider.prompts, [])
+                with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+                    db.execute("DELETE FROM chat_sources WHERE log_id='session:pi:v2'")
+
+    def test_unrelated_unregistered_pi_source_does_not_starve_existing_log(self):
+        with mock.patch('cos_memory.chat.ingest.sync', return_value=[{'source_key':'pi:/synthetic/unvisited.jsonl','pending':None}]):
+            code, out, err = self._run_command('learn', '--limit', '5')
+        self.assertEqual(code, 0, err)
+        self.assertIn('published=2', out)
+
+    def test_pi_and_hermes_pending_source_keeps_other_decision(self):
+        for agent in ('pi', 'hermes'):
+            with self.subTest(agent=agent):
+                with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+                    db.execute("UPDATE logs SET agent=? WHERE log_id='session:pi:v2'", (agent,))
+                    db.execute("UPDATE messages SET source_id=CASE WHEN seq<2 THEN 'pending-source' ELSE 'ready-source' END WHERE log_id='session:pi:v2'")
+                    for source in ('pending-source', 'ready-source'):
+                        db.execute("INSERT OR REPLACE INTO chat_sources VALUES ('session:pi:v2',?,?, 'fp',0)", (source,f'/synthetic/{agent}/{source}'))
+                reports = [{'source_key':f'{agent}:/synthetic/{agent}/pending-source','pending':1},
+                           {'source_key':f'{agent}:/synthetic/{agent}/ready-source','pending':0}]
+                with mock.patch('cos_memory.chat.ingest.sync', return_value=reports):
+                    code, out, err = self._run_command('learn', '--limit', '5')
+                self.assertEqual(code, 0, err)
+                self.assertIn('failed=0', out)
+                self.assertIn('stopped=waiting_chat_sync', out)
+                self.assertIn('interval: [2,3]', self.provider.prompts[-1])
+                with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+                    db.execute("DELETE FROM chat_sources WHERE log_id='session:pi:v2'")
+                    db.execute("DELETE FROM chat_learn_jobs")
+                    db.execute("DELETE FROM chat_knowledge_origins")
+
     def test_waiting_fold_resumes_and_preserves_interval_boundaries(self):
         conn=sqlite3.connect(self.home / 'companion.sqlite3')
         conn.execute("UPDATE chat_nodes SET text=substr(text || ?,1,10000) WHERE log_id='session:pi:v2'", (' x'*5200,))

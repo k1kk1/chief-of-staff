@@ -58,12 +58,14 @@ class CandidateLearnCliTests(helpers.CompanionCase):
             native = f'native-{source}'
             db.execute("INSERT INTO log_sources(source_id,agent_kind,path,session_id) VALUES (?,?,?,?)", (native,agent,path,f'{agent}-session'))
             db.execute("INSERT INTO chat_sources VALUES (?,?,?,?,0)", (native_log_id,source,path,f'fp-{source}'))
+            db.execute("INSERT INTO chat_source_generation_proofs VALUES (?,?,?,?,?)", (source,native,1 if source == 'source-a' else 2,40,f'fp-{source}'))
         for seq in range(4):
             chat_source = 'source-a' if seq % 2 == 0 else 'source-b'
             uid = f'msg-{seq}'
             db.execute("UPDATE messages SET source_id=?,source_uid=? WHERE log_id=? AND seq=?", (chat_source,uid,native_log_id,seq))
             start = 10 + (seq % 2) * 10
             db.execute("INSERT INTO chat_message_offsets VALUES (?,?,?,?,?)", (native_log_id,chat_source,uid,start,start+10))
+            db.execute("INSERT INTO chat_message_generations VALUES (?,?,?,?)", (native_log_id,chat_source,uid,1 if chat_source == 'source-a' else 2))
         from helpers import PROJECT_A
         for source in ('source-a','source-b'):
             native = f'native-{source}'
@@ -78,7 +80,16 @@ class CandidateLearnCliTests(helpers.CompanionCase):
         db.close()
 
     def run_learn(self):
+        from cos_memory.chat import ingest
+        reports = list(ingest.sync.return_value) if isinstance(ingest.sync, mock.Mock) else []
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            agent = db.execute("SELECT agent FROM logs WHERE log_id='session:pi:interleaved'").fetchone()[0]
+        for suffix in ('a', 'b'):
+            key = f'{agent}:/synthetic/{agent}-{suffix}.jsonl'
+            if not any(item.get('source_key') == key for item in reports):
+                reports.append({'source_key':key,'pending':0})
         with mock.patch('cos_memory.chat.ingest.discover_sources', return_value=[]), mock.patch(
+                'cos_memory.chat.ingest.sync', return_value=reports), mock.patch(
                 'cos_memory.review.provider.make_provider', return_value=self.provider):
             return self.cli('learn', '--limit', '5')
 
@@ -125,6 +136,7 @@ class CandidateLearnCliTests(helpers.CompanionCase):
         with connect(self.home / 'companion.sqlite3') as db:
             db.execute("UPDATE messages SET source_uid='msg-0' WHERE log_id='session:pi:interleaved' AND source_id='source-b' AND seq=1")
             db.execute("UPDATE chat_message_offsets SET source_uid='msg-0' WHERE log_id='session:pi:interleaved' AND source_id='source-b' AND source_uid='msg-1'")
+            db.execute("UPDATE chat_message_generations SET source_uid='msg-0' WHERE log_id='session:pi:interleaved' AND source_id='source-b' AND source_uid='msg-1'")
         code, out, err = self.run_learn()
         self.assertEqual(code, 0, err)
         self.assertIn('published=2', out)
@@ -149,6 +161,7 @@ class CandidateLearnCliTests(helpers.CompanionCase):
             db.execute("INSERT INTO messages VALUES ('session:pi:interleaved',4,'tool','2026-01-01T00:00:00Z','source-a','late-tool','msg-tool',?,22)", (tool_body,))
             db.execute("INSERT INTO chat_nodes VALUES ('session:pi:interleaved',0,4,'Synthetic tool output.','original','now')")
             db.execute("INSERT INTO chat_message_offsets VALUES ('session:pi:interleaved','source-a','msg-tool',20,25)")
+            db.execute("INSERT INTO chat_message_generations VALUES ('session:pi:interleaved','source-a','msg-tool',1)")
             db.execute("UPDATE logs SET total=5 WHERE log_id='session:pi:interleaved'")
             db.execute("UPDATE events SET byte_start=25,byte_end=30 WHERE event_id='source-a-assistant'")
             for event_id,kind,start,end,payload in (
@@ -179,6 +192,129 @@ class CandidateLearnCliTests(helpers.CompanionCase):
             origins = {tuple(json.loads(row[0])) for row in db.execute('SELECT message_ids_json FROM chat_origin_history')}
             self.assertEqual(origins, {('msg-0','msg-2'),('msg-1','msg-3')})
             self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_knowledge_origins WHERE knowledge_id='historic'").fetchone()[0], 1)
+
+    def _assert_new_generation_learns_with_old_messages_preserved(self, agent):
+        from cos_memory.store.db import connect
+        from cos_memory.chat.store import put_body
+        self.prepare_native_source_log(agent)
+        with connect(self.home / 'companion.sqlite3') as db:
+            db.execute("INSERT INTO chat_knowledge_origins VALUES ('historic',1,'old-log',0,1)")
+            for seq, uid, kind in ((4,'gen:3:new-user','user'),(5,'gen:3:new-assistant','talk')):
+                text = 'Synthetic new generation message.'
+                db.execute("INSERT INTO messages VALUES ('session:pi:interleaved',?,?,?,'source-a',?,?,?,?)",
+                           (seq,kind,'2026-01-01T00:00:00Z',str(seq),uid,put_body(db,text),len(text)))
+                db.execute("INSERT INTO chat_nodes VALUES ('session:pi:interleaved',0,?,?, 'original','now')",(seq,text))
+                db.execute("INSERT INTO chat_message_offsets VALUES ('session:pi:interleaved','source-a',?,?,?)",(uid,10 if seq==4 else 20,20 if seq==4 else 30))
+                db.execute("INSERT INTO chat_message_generations VALUES ('session:pi:interleaved','source-a',?,3)",(uid,))
+            db.execute("UPDATE chat_source_generation_proofs SET generation=3 WHERE source_id='source-a'")
+            db.execute("INSERT INTO events SELECT event_id || '-new',session_id,source_id,3,byte_start,byte_end,kind,occurred_at,safe_payload,redaction_hits,schema_version,parser_version FROM events WHERE source_id='native-source-a'")
+        code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertIn('published=2', out)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            origins={tuple(json.loads(row[0])) for row in db.execute('SELECT message_ids_json FROM chat_origin_history')}
+            self.assertIn(('gen:3:new-user','gen:3:new-assistant'), origins)
+            self.assertNotIn(('msg-0','msg-2'), origins)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM messages WHERE source_id='source-a'").fetchone()[0], 4)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_knowledge_origins WHERE knowledge_id='historic'").fetchone()[0], 1)
+
+    def test_codex_new_generation_keeps_old_messages_and_learns(self):
+        self._assert_new_generation_learns_with_old_messages_preserved('codex')
+
+    def test_claude_new_generation_keeps_old_messages_and_learns(self):
+        self._assert_new_generation_learns_with_old_messages_preserved('claude_code')
+
+    def test_generation_reuse_cannot_fall_back_but_other_source_progresses(self):
+        from cos_memory.store.db import connect
+        self.prepare_native_source_log('codex')
+        with connect(self.home / 'companion.sqlite3') as db:
+            db.execute("INSERT INTO events SELECT 'old-generation',session_id,source_id,3,byte_start,byte_end,kind,occurred_at,safe_payload,redaction_hits,schema_version,parser_version FROM events WHERE event_id='source-a-user'")
+        code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertIn('published=2', out)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            self.assertEqual({tuple(json.loads(row[0])) for row in db.execute('SELECT message_ids_json FROM chat_origin_history')}, {('msg-0','msg-2'),('msg-1','msg-3')})
+
+    def test_undiscovered_source_is_held_while_other_source_progresses(self):
+        self.prepare_native_source_log('codex')
+        reports = [{'source_key':'codex:/synthetic/codex-b.jsonl','pending':0}]
+        with mock.patch('cos_memory.chat.ingest.discover_sources', return_value=[]), mock.patch(
+                'cos_memory.chat.ingest.sync', return_value=reports), mock.patch(
+                'cos_memory.review.provider.make_provider', return_value=self.provider):
+            code, out, err = self.cli('learn', '--limit', '5')
+        self.assertEqual(code, 0, err)
+        self.assertIn('stopped=waiting_chat_sync', out)
+        self.assertIn('failed=0', out)
+        self.assertIn('published=1', out)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            self.assertEqual([json.loads(row[0]) for row in db.execute('SELECT message_ids_json FROM chat_origin_history')], [['msg-1','msg-3']])
+
+    def test_single_claude_source_without_proof_holds_and_preserves_history(self):
+        from cos_memory.store.db import connect
+        self.prepare_native_source_log('claude_code')
+        with connect(self.home / 'companion.sqlite3') as db:
+            db.execute("DELETE FROM messages WHERE source_id='source-b'")
+            db.execute("DELETE FROM chat_source_generation_proofs WHERE source_id='source-a'")
+            db.execute("INSERT INTO chat_knowledge_origins VALUES ('historic',1,'session:pi:interleaved',0,2)")
+        code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertIn('candidate_generation_unverified', out)
+        self.assertEqual(self.provider.prompts, [])
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_knowledge_origins WHERE knowledge_id='historic'").fetchone()[0], 1)
+
+    def test_pending_source_keeps_interleaved_candidate_and_recovers(self):
+        from cos_memory.store.db import connect
+        self.prepare_native_source_log('codex')
+        with connect(self.home / 'companion.sqlite3') as db:
+            db.execute("UPDATE chat_message_offsets SET byte_start=byte_start+100,byte_end=byte_end+100 WHERE source_id='source-a'")
+        key = 'codex:/synthetic/codex-a.jsonl'
+        for pending in (1, None):
+            with self.subTest(pending=pending), mock.patch('cos_memory.chat.ingest.sync', return_value=[{'source_key':key,'pending':pending}]):
+                code, out, err = self.run_learn()
+                self.assertEqual(code, 0, err)
+                self.assertIn('failed=0', out)
+                self.assertIn('stopped=waiting_chat_sync', out)
+        self.assertEqual(len(self.provider.prompts), 1)
+        with connect(self.home / 'companion.sqlite3') as db:
+            db.execute("UPDATE chat_message_offsets SET byte_start=byte_start-100,byte_end=byte_end-100 WHERE source_id='source-a'")
+        code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertIn('published=1', out)
+        self.assertEqual(len(self.provider.prompts), 2)
+
+    def test_pending_source_does_not_learn_partial_candidate_or_report_missing_lineage(self):
+        from cos_memory.store.db import connect
+        self.prepare_native_source_log('codex')
+        key = 'codex:/synthetic/codex-a.jsonl'
+        with connect(self.home / 'companion.sqlite3') as db:
+            db.execute("UPDATE chat_message_offsets SET byte_start=120,byte_end=130 WHERE source_id='source-a' AND source_uid='msg-2'")
+        with mock.patch('cos_memory.chat.ingest.sync', return_value=[{'source_key':key,'pending':1}]):
+            code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertIn('failed=0', out)
+        self.assertIn('published=1', out)
+        with connect(self.home / 'companion.sqlite3') as db:
+            db.execute("DELETE FROM chat_sources WHERE source_id='source-a'")
+        with mock.patch('cos_memory.chat.ingest.sync', return_value=[{'source_key':key,'pending':None}]):
+            code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertIn('failed=0', out)
+        self.assertIn('stopped=waiting_chat_sync', out)
+        self.assertEqual(len(self.provider.prompts), 1)
+
+    def test_unrelated_or_completed_sync_does_not_hide_missing_messages(self):
+        from cos_memory.store.db import connect
+        self.prepare_native_source_log('codex')
+        with connect(self.home / 'companion.sqlite3') as db:
+            db.execute("UPDATE chat_message_offsets SET byte_start=byte_start+100,byte_end=byte_end+100 WHERE source_id='source-a'")
+        for reports in ([{'source_key':'codex:/synthetic/codex-a.jsonl','pending':0}],
+                        [{'source_key':'codex:/synthetic/codex-b.jsonl','pending':1}]):
+            with self.subTest(reports=reports), mock.patch('cos_memory.chat.ingest.sync', return_value=reports):
+                code, out, err = self.run_learn()
+                self.assertEqual(code, 0, err)
+                self.assertIn('failed=1', out)
+                self.assertIn('triage_segment_has_no_chat_messages', out)
 
     def test_missing_source_mapping_keeps_other_candidate_and_retries_after_sync(self):
         from cos_memory.store.db import connect
