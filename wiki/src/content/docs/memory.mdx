@@ -1,0 +1,88 @@
+---
+title: 記憶
+description: 取り込み・秘匿化・セッションごとの二分木と view・要約・知識化・DB
+---
+
+import Tag from '../../components/Tag.astro';
+
+**全セッションの会話を秘匿化してから木にし 古いほど粗い view で渡す 知識は木から作る**
+
+## 記憶の流れ
+
+**原ログ → 取り込み → 秘匿化 → 二分木 そこから view・知識・DB へ分かれる**
+
+```mermaid
+flowchart TB
+  L[原ログ<br>Pi / Claude Code / Codex] -->|読み取り専用| I[取り込み]
+  I --> R[秘匿化]
+  R --> T[セッションごとの二分木]
+```
+
+```mermaid
+flowchart TB
+  T[二分木] --> V[view<br>古いほど粗い]
+  V -->|畳むときだけ| S[要約]
+  T --> K[知識化 learn]
+  K --> D[(DB)]
+  T --> D
+```
+
+## 取り込み
+
+**原ログを読み取り専用で読む**
+
+- <Tag t="今" /> Codex・Claude Code の会話を知識用に取り込み（`cos ingest`・`cos run`）
+- <Tag t="今" /> 実装済み <Tag t="未検証" /> 実ログ：`cos chat sync` が Pi・Claude Code・Codex のセッションごとに取り込み
+- <Tag t="予定" /> 全エージェント種の全セッションを1つの記憶に蓄積
+
+## 秘匿化
+
+**7種を `[REDACTED:<種類>:<HMAC の先頭8文字>]` へ置き換える 元へは戻せない**
+
+<details>
+<summary>秘匿化の7種</summary>
+
+- 秘密鍵の PEM ブロック
+- `Authorization:` ヘッダの値
+- 既知の形式のトークン（`sk-`・`ghp_`・`github_pat_`・`xox?-`・`AKIA` など）
+- JWT
+- URL に埋め込まれた資格情報
+- `api_key`・`secret`・`token`・`password` などに続く代入値
+- メールアドレス
+
+</details>
+
+## セッションごとの二分木と view
+
+**葉は発言 親は隣り合う2つの1行 view はログ全体を覆う古いほど粗い行の列**
+
+| 用語 | 中身 |
+| --- | --- |
+| 葉 | 発言1件 512B 以内の発言は原文 |
+| 親 | 隣り合う2つをまとめた1行（512B 以内） |
+| view | ログ全体を欠落・重複なく覆う行の列 古いほど粗い |
+
+- <Tag t="今" /> 実装済み <Tag t="未検証" /> 実DB：`cos chat view` で予算内の view を表示
+- <Tag t="今" /> 運用：会話木 v0.x（`cos ct`）がオーケストレーターの会話だけを木にし `index.md` を起動の指示へ貼る
+- <Tag t="予定" /> `index.md` を廃止し view を毎ターンの入口で渡す（Pi は入力の差し替え Claude Code・Codex は hook）
+
+## 畳むときだけの要約
+
+**view が予算を超えたときだけ 兄弟2行を親1行へ畳んで要約する 親を前もって作らない**
+
+- 要約の日次上限：200,000 トークン（learn とは別枠）
+- 上限に達したら未要約の暫定行で描き 翌日に再開
+
+## 知識化
+
+**会話から知識を作り 公開する**
+
+- <Tag t="今" /> 会話の digest から知識を作り 公開（`cos learn`）
+- <Tag t="予定" /> digest を廃止し learn は木の枝を 4,000 字で描いた入力を使う 知識の出どころは木の位置
+
+## DB
+
+**今は `~/.cos-memory/` 予定は `~/.cos/cos.sqlite3` 1つ**
+
+- <Tag t="今" /> `~/.cos-memory/companion.sqlite3`
+- <Tag t="予定" /> `~/.cos/cos.sqlite3` 1つ（知識・木・本文） 秘匿化した本文は別の表に保存

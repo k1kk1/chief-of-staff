@@ -3,9 +3,13 @@ title: 用語集・FAQ
 description: 用語とよくある疑問
 ---
 
+import Tag from '../../components/Tag.astro';
+
 **cos の文書と会話で使う言葉と よくある疑問**
 
 ## 用語集
+
+**機能・役割・範囲・記憶の言葉をまとめる**
 
 | 用語 | 意味 |
 | --- | --- |
@@ -24,7 +28,7 @@ description: 用語とよくある疑問
 | Task Workspace | 今の `cos delegate` が作る委任ごとの作業場所 |
 | 共通ルール | `~/.cos/AGENTS.md` 全端末で同じ利用時のルール |
 | AGENTS.local.md | 端末ごとの個人の好み（追跡外） |
-| パック | 道具ごとの起動・返却の処理（予定 COS-015） |
+| パック | 道具ごとの起動・返却の処理 <Tag t="予定" />（COS-015） |
 | 対応エージェント | 本体が保証するエージェント：Claude Code・Codex・Pi・Hermes |
 | 対応ツール | 本体が保証するセッションを開く道具：Orca・herdr・ターミナル（here） |
 | 同梱 | 本体が保守する対応ツール・エージェントの実装 拡張と同じ形で保証の対象 |
@@ -33,48 +37,71 @@ description: 用語とよくある疑問
 | 秘匿化 | 秘密情報を `[REDACTED:…]` へ置き換える処理 |
 | 知識 | 会話から learn が作る短い文 公開と取り消しができる |
 | learn | 会話から知識を作る処理（`cos learn`） |
-| digest | 今の learn の入力の要約（予定：廃止） |
-| 会話木 | 会話を二分木にした記憶（今は v0.x 予定は v2） |
+| digest | 今の learn の入力の要約 <Tag t="予定" /> 廃止 |
+| 会話木 | 会話を二分木にした記憶（<Tag t="今" /> v0.x <Tag t="予定" /> v2） |
 | 葉 | 発言1件 |
 | view | ログ全体を覆う行の列 古いほど粗い |
 | 畳む | view の兄弟2行を親1行に置き換えること |
 | 入口 | view をエージェントへ渡す仕組み（起動の指示・hook・Pi 拡張） |
 | 道具 | MCP サーバーの `memory_*` |
-| returns/ | 予定の返却の置き場所（作業フォルダの下） |
+| returns/ | <Tag t="予定" /> 返却の置き場所（作業フォルダの下） |
 
 ## FAQ
 
-**どのエージェントで使えるか**
+**よくある疑問 開いて読む**
+
+<details>
+<summary>どのエージェントで使えるか</summary>
 
 - 対応エージェント：Claude Code・Codex・Pi・Hermes のいずれか1つ以上
-- Hermes は会話の取り込みと起動だけ 知識の受け渡し・毎ターンの入口・MCP は未検証
-- それ以外のエージェントは拡張で足す（本体の保証外 [連携](integrations.md#サポート範囲)）
-- 会話木への記録：今は Claude Code で起動したオーケストレーターだけ 予定は全エージェント種
+- Hermes は会話の取り込みと起動だけ 知識の受け渡し・毎ターンの入口・MCP は <Tag t="未検証" />
+- それ以外のエージェントは拡張で足す（本体の保証外 [連携](integrations.mdx#サポート範囲)）
+- 会話木への記録：<Tag t="今" /> Claude Code で起動したオーケストレーターだけ <Tag t="予定" /> 全エージェント種
 
-**会話はどこへ送られるか**
+</details>
+
+<details>
+<summary>会話はどこへ送られるか</summary>
 
 - 取り込みと保存は端末の中（秘匿化してから保存）
 - learn と要約だけ サブスクリプション内の実行役へ要約を送る 従量課金は使わない
 
-**知識が間違っていたら**
+</details>
+
+<details>
+<summary>知識が間違っていたら</summary>
 
 - `cos knowledge revoke <id> --reason "理由"`
 - 次の起動に含まれず 次の learn で再提案しない
 
-**設定をやり直したい**
+</details>
+
+<details>
+<summary>設定をやり直したい</summary>
 
 - `cos setup` をもう一度（変えた項目だけを書き換える）
 - 作り直すなら `~/.cos/config.toml` を消してから `cos setup`
 
-**別のプロジェクトを足したい**
+</details>
+
+<details>
+<summary>別のプロジェクトを足したい</summary>
 
 - そのフォルダで `cos setup --register`
 
-**今と予定の区別は**
+</details>
 
-- 各ページの「今」「予定」の見出しと印で区別
+<details>
+<summary>今と予定の区別は</summary>
+
+- 各ページの <Tag t="今" /> <Tag t="予定" /> の印で区別
 - 予定の正本：リポジトリの `docs/orchestrator/memory-v2.md` と COS-015 の仕様書（未統合）
 
-**困ったとき**
+</details>
 
-- [Tips](tips.md#困ったとき)
+<details>
+<summary>困ったとき</summary>
+
+- [Tips](tips.mdx#困ったとき)
+
+</details>
