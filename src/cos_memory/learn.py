@@ -241,6 +241,7 @@ def run_chat_candidate_learn(db_path: Path | str, cfg: Config, provider: Provide
                             view_candidate_id: str, view_message_ids_hash: str) -> LearnReport:
     """Learn from an already rendered, exact triage candidate (caller owns rendering)."""
     from .chat.segment import MAX_SEGMENT_CHARS, ensure_schema
+    from .chat.candidate_view import ensure_schema as ensure_candidate_view_schema
     if (not isinstance(candidate_id, str) or not candidate_id or not isinstance(message_ids, (list, tuple))
             or not message_ids or any(not isinstance(item, str) or not item for item in message_ids)
             or len(set(message_ids)) != len(message_ids) or not isinstance(rendered_view, str)
@@ -251,27 +252,34 @@ def run_chat_candidate_learn(db_path: Path | str, cfg: Config, provider: Provide
     job_key = "candidate-job:" + sha256_hex(candidate_id)
     with closing(connect(db_path, create=False)) as conn:
         ensure_schema(conn)
+        ensure_candidate_view_schema(conn)
         project = conn.execute("SELECT project FROM logs WHERE log_id=?", (log_id,)).fetchone()
         encoded_ids = json.dumps(list(message_ids), ensure_ascii=False, separators=(",", ":"))
         identities_hash = sha256_hex(encoded_ids)
-        candidate = conn.execute("SELECT log_id,start_seq,end_seq,message_ids_json,message_ids_hash FROM chat_triage_candidates WHERE candidate_id=?",
+        candidate = conn.execute("SELECT log_id,start_seq,end_seq,source_id,message_ids_json,message_ids_hash FROM chat_triage_candidates WHERE candidate_id=?",
                                  (candidate_id,)).fetchone()
         try:
-            view_record = conn.execute("SELECT candidate_id,message_ids_hash,rendered_view_hash FROM chat_candidate_views WHERE candidate_id=?",
+            view_record = conn.execute("SELECT candidate_id,message_ids_hash,rendered_view_hash,source_content_hash FROM chat_candidate_views WHERE candidate_id=?",
                                        (candidate_id,)).fetchone()
         except sqlite3.Error:
             view_record = None
         current_view_hash = sha256_hex(rendered_view)
-        current_ids = [row[0] for row in conn.execute(
-            "SELECT source_uid FROM messages WHERE log_id=? AND seq BETWEEN ? AND ? ORDER BY seq",
-            (log_id, start_seq, end_seq))]
+        id_marks = ",".join("?" for _ in message_ids)
+        current_rows = conn.execute(f"""SELECT m.source_uid,b.body FROM messages m
+            JOIN message_bodies b ON b.body_id=m.body_id WHERE m.log_id=? AND m.source_id=?
+            AND m.seq BETWEEN ? AND ? AND m.source_uid IN ({id_marks}) ORDER BY m.seq""",
+            (log_id, candidate["source_id"] if candidate is not None else "", start_seq, end_seq, *message_ids)).fetchall()
+        current_ids = [row["source_uid"] for row in current_rows]
+        current_content_hash = sha256_hex(json.dumps([row["body"] for row in current_rows], ensure_ascii=False, separators=(",", ":")))
         if (project is None or not project[0] or candidate is None or candidate["log_id"] != log_id
                 or int(candidate["start_seq"]) != start_seq or int(candidate["end_seq"]) != end_seq
-                or candidate["message_ids_json"] != encoded_ids or candidate["message_ids_hash"] != identities_hash
+                or not candidate["source_id"] or candidate["message_ids_json"] != encoded_ids
+                or candidate["message_ids_hash"] != identities_hash
                 or current_ids != list(message_ids) or view_message_ids_hash != identities_hash
                 or view_record is None or view_record["candidate_id"] != candidate_id
                 or view_record["message_ids_hash"] != identities_hash
-                or view_record["rendered_view_hash"] != current_view_hash):
+                or view_record["rendered_view_hash"] != current_view_hash
+                or view_record["source_content_hash"] != current_content_hash):
             report.failed, report.stopped = 1, "invalid_candidate"
             return report
         conn.execute("INSERT OR IGNORE INTO chat_learn_jobs(log_id,start_seq,end_seq,state,created_at) VALUES(?,0,0,'queued',?)",

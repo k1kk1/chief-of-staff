@@ -833,6 +833,8 @@ def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
                 if not done:
                     candidates_pending.append(candidate)
             ranges, range_errors = triage_intervals(conn, row["log_id"], cfg.projects)
+            if candidates:
+                range_errors = [error for error in range_errors if error != "triage_segments_interleave_chat_sources"]
             for error in range_errors:
                 interval_errors[error] = interval_errors.get(error, 0) + 1
             candidate_ranges = {(c["start_seq"], c["end_seq"]) for c in candidates}

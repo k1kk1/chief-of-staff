@@ -31,11 +31,12 @@ class ChatCandidateLearnTests(unittest.TestCase):
             encoded = json.dumps(identities, separators=(",", ":"))
             from cos_memory.util import sha256_hex
             self.message_ids_hash = sha256_hex(encoded)
-            db.execute("CREATE TABLE chat_candidate_views(candidate_id TEXT PRIMARY KEY,message_ids_hash TEXT NOT NULL,rendered_view_hash TEXT NOT NULL)")
+            db.execute("CREATE TABLE chat_candidate_views(candidate_id TEXT PRIMARY KEY,message_ids_hash TEXT NOT NULL,rendered_view_hash TEXT NOT NULL,source_content_hash TEXT NOT NULL DEFAULT '')")
             self.view = "only candidate messages"
             self.view_hash = sha256_hex(self.view)
-            db.execute("INSERT INTO chat_candidate_views VALUES (?,?,?)",
-                       ("chat-candidate:synthetic", self.message_ids_hash, self.view_hash))
+            self.source_content_hash = sha256_hex(json.dumps([f"message {i}" for i in range(3)], separators=(",", ":")))
+            db.execute("INSERT INTO chat_candidate_views VALUES (?,?,?,?)",
+                       ("chat-candidate:synthetic", self.message_ids_hash, self.view_hash, self.source_content_hash))
             db.execute("INSERT INTO chat_triage_candidates VALUES (?,?,?,?,?,?,?,?,?)",
                        ("chat-candidate:synthetic", "log", "pi", "source", 0, 0, 2, encoded, self.message_ids_hash))
         self.cfg = SimpleNamespace(review=SimpleNamespace(review_max_input_tokens=10000, daily_token_budget=100000), timezone="UTC")
@@ -82,6 +83,24 @@ class ChatCandidateLearnTests(unittest.TestCase):
         with connect(self.path) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_origin_history").fetchone()[0], 1)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_knowledge_origins").fetchone()[0], 1)
+
+    def test_source_body_change_after_view_binding_is_rejected(self):
+        with connect(self.path) as db:
+            body_id = db.execute("SELECT body_id FROM messages WHERE log_id='log' AND source_id='source' AND source_uid='source-a'").fetchone()[0]
+            db.execute("UPDATE message_bodies SET body='changed after candidate view' WHERE body_id=?", (body_id,))
+        provider = FakeProvider(self.response())
+        result = self.run_candidate(provider)
+        self.assertEqual(result.stopped, 'invalid_candidate')
+        self.assertEqual(provider.prompts, [])
+
+    def test_duplicate_candidate_message_ids_are_rejected(self):
+        provider = FakeProvider(self.response())
+        with self.assertRaises(ValueError):
+            run_chat_candidate_learn(self.path, self.cfg, provider, self.redactor,
+                candidate_id=self.candidate_id, log_id='log', message_ids=['source-a','source-a'],
+                start_seq=0, end_seq=2, rendered_view=self.view,
+                view_candidate_id=self.candidate_id, view_message_ids_hash=self.message_ids_hash)
+        self.assertEqual(provider.prompts, [])
 
     def test_candidate_mismatch_is_rejected_before_provider_or_persistence(self):
         provider = FakeProvider(self.response())
