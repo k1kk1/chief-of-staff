@@ -29,6 +29,19 @@ def _summary_fields(value):
     return text, usage, False, False
 
 
+def bound_summary_text(response: str) -> str:
+    """Clean and cap a successful summary, adding an explicit UTF-8-safe marker."""
+    cleaned = _clean(response)
+    if not cleaned:
+        return ""
+    raw = cleaned.encode("utf-8")
+    if len(raw) <= MAX_NODE_BYTES:
+        return cleaned
+    marker = "…[省略]"
+    prefix = raw[:MAX_NODE_BYTES - len(marker.encode("utf-8"))].decode("utf-8", "ignore")
+    return prefix + marker
+
+
 def estimate_summary_usage_bound(reservation: int, response: str | None) -> int:
     """Estimate unknown token usage from UTF-8 input bytes and the output bound."""
     input_bound = max(0, reservation - MAX_NODE_BYTES)
@@ -211,8 +224,8 @@ def build_view(conn: sqlite3.Connection, log_id: str, budget: int, *, lower: int
                                 summary_warnings.add("failed_summary_usage_unknown_reserved")
                         result, tokens = None, -1
                     if result is not None:
-                        clean_result = _clean(result)
-                        output_bounded = bool(clean_result) and len(clean_result.encode("utf-8")) <= MAX_NODE_BYTES
+                        clean_result = bound_summary_text(result)
+                        output_bounded = bool(clean_result)
                         usage_known = isinstance(tokens,int) and not isinstance(tokens,bool) and tokens>0
                         estimated = bool(budget_exempt and provider_known and not usage_known)
                         estimated_tokens = estimate_summary_usage_bound(reserve, result) if estimated else 0

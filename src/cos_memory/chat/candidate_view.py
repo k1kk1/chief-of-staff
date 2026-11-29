@@ -49,6 +49,11 @@ def _summary_fields(value):
     return summary, usage, False, False
 
 
+def _bounded_summary_text(response: str) -> str:
+    from .view import bound_summary_text
+    return bound_summary_text(response)
+
+
 def _estimated_usage_bound(reservation: int, response: str | None) -> int:
     from .view import estimate_summary_usage_bound
     return estimate_summary_usage_bound(reservation, response)
@@ -150,8 +155,8 @@ def _fold_body(conn: sqlite3.Connection, candidate_id: str, cache_hash: str, mes
                                 isinstance(value, int) and not isinstance(value, bool) and value >= 0 for value in usage)
                             if not valid_usage:
                                 warnings.add("failed_summary_usage_unknown_reserved")
-                    clean_summary = _clean(summary) if summary else ""
-                    output_bounded = bool(clean_summary and len(clean_summary.encode("utf-8")) <= MAX_NODE_BYTES)
+                    clean_summary = _bounded_summary_text(summary) if summary else ""
+                    output_bounded = bool(clean_summary)
                     usage_known = isinstance(tokens, int) and not isinstance(tokens, bool) and tokens > 0
                     estimated = bool(budget_exempt and provider_known and not usage_known)
                     estimated_tokens = _estimated_usage_bound(reserve, summary) if estimated else 0
@@ -326,8 +331,8 @@ def build_candidate_view(conn: sqlite3.Connection, candidate: dict, *, budget: i
                             if not valid_usage:
                                 warnings.add("failed_summary_usage_unknown_reserved")
                         summary, tokens = None, -1
-                    clean_summary = _leaf(summary) if summary else ""
-                    output_bounded = bool(clean_summary and len(clean_summary.encode("utf-8")) <= MAX_NODE_BYTES)
+                    clean_summary = _bounded_summary_text(summary) if summary else ""
+                    output_bounded = bool(clean_summary)
                     usage_known = isinstance(tokens,int) and not isinstance(tokens,bool) and tokens > 0
                     estimated = bool(budget_exempt and provider_known and not usage_known)
                     estimated_tokens = _estimated_usage_bound(reserve, summary) if estimated else 0

@@ -151,16 +151,17 @@ class ChatViewTests(unittest.TestCase):
         from datetime import date
         for i in range(4):
             self.add("x" * 500 + str(i))
-        responses = (("", 512), ("z" * 600, 600))
+        responses = (("", 512, True), ("z" * 600, 600, False), ("日" * 200, 600, False))
         calls = []
         current = {"response": ""}
         def summarize(children):
             calls.append(children)
             return SummaryResult(current["response"], None, provider_known=True, budget_exempt=True)
         summarize.budget_exempt = True
-        for response, estimate in responses:
+        for response, estimate, pending in responses:
             with self.subTest(response_bytes=len(response.encode("utf-8"))):
                 current["response"] = response
+                self.db.execute("DELETE FROM chat_nodes WHERE log_id='session:pi:test'")
                 self.db.execute("DELETE FROM chat_summary_usage")
                 self.db.execute("DELETE FROM chat_summary_estimated_usage")
                 calls_before = len(calls)
@@ -169,9 +170,14 @@ class ChatViewTests(unittest.TestCase):
                 call_delta = len(calls) - calls_before
                 day = date.today().isoformat()
                 self.assertIn("summary_usage_local_fm_exempt", view["summary_warnings"])
-                self.assertIn("未要約", view["text"])
+                self.assertNotIn("summary_usage_unknown_reserved", view["summary_warnings"])
+                has_pending = self.db.execute("SELECT 1 FROM chat_nodes WHERE log_id='session:pi:test' AND method='provisional' LIMIT 1").fetchone() is not None
+                self.assertEqual(has_pending, pending)
                 if response:
+                    self.assertIn("…[省略]", view["text"])
                     self.assertNotIn(response, view["text"])
+                    self.assertLessEqual(max(len(row[0].encode("utf-8")) for row in self.db.execute(
+                        "SELECT text FROM chat_nodes WHERE log_id='session:pi:test' AND method LIKE 'summary_fm%'")), 512)
                 self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?", (day,)).fetchone()[0], 0)
                 self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_estimated_usage WHERE usage_date=?", (day,)).fetchone()[0], estimate * call_delta)
         self.assertTrue(calls)
