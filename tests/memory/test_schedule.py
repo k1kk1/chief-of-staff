@@ -355,6 +355,23 @@ class StatusTest(ScheduleBase):
         self.assertEqual(self.plist.read_bytes(), original)
         launchctl.assert_not_called()
 
+    def test_last_learn_prefers_newest_legacy_or_v2_run_log_by_timestamp(self):
+        logs = self.home / "logs"
+        logs.mkdir(parents=True, exist_ok=True)
+        db = self.home / "cos.sqlite3"
+        conn = sqlite3.connect(db)
+        conn.execute("CREATE TABLE audit_metrics (metric_id INTEGER PRIMARY KEY, job_kind TEXT, job_ref TEXT, input_tokens INTEGER, output_tokens INTEGER, elapsed_ms INTEGER, recorded_at TEXT)")
+        conn.execute("INSERT INTO audit_metrics(job_kind,job_ref,input_tokens,output_tokens,elapsed_ms,recorded_at) VALUES('learn_run','old',2,3,4,'2026-01-01T08:00:00+00:00')")
+        conn.commit()
+        conn.close()
+        (logs / "2026-01-01.log").write_text(
+            "2026-01-01T09:00:00+00:00 command=learn exit=0 published=0 no_learn=0 failed=0 provider=v2\n"
+            "2026-01-01T07:00:00+00:00 command=learn exit=1 published=1 provider=legacy\n", encoding="utf-8")
+        result = schedule.last_learn(db, "UTC")
+        self.assertIn("09:00:00 UTC", result)
+        self.assertIn("exit_code=0 published=0", result)
+        self.assertNotIn("old", result)
+
     def test_status_shows_plist_launchd_and_last_learn_read_only(self):
         self.ready()
         out = self.ok("schedule", "status")
