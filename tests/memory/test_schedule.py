@@ -14,6 +14,31 @@ import helpers
 from test_learn import LearnBase
 from cos_memory import schedule
 
+FAKE_SCHEDULE_PI = r'''#!/usr/bin/env python3
+import hashlib, json, os, re, subprocess, sys
+prompt = sys.stdin.read()
+if "interval:" not in prompt:
+    result = subprocess.run([os.environ["FAKE_PI_LEGACY"]], input=prompt, text=True, capture_output=True)
+    sys.stdout.write(result.stdout)
+    sys.stderr.write(result.stderr)
+    raise SystemExit(result.returncode)
+with open(os.environ["FAKE_PI_LOG"], "a") as log:
+    log.write(json.dumps(sys.argv[1:]) + "\n")
+with open(os.environ["FAKE_PI_LOG"] + ".prompt", "a") as log:
+    log.write(prompt + "\n=====\n")
+project = re.search(r"project_id: (\S+)", prompt).group(1)
+log_id = re.search(r"log_id: (\S+)", prompt).group(1)
+start, end = map(int, re.search(r"interval: \[(\d+),(\d+)\]", prompt).groups())
+evidence = "chat-interval:" + hashlib.sha256(f"{log_id}|{start}|{end}".encode()).hexdigest()[:16]
+proposal = {"type":"memory", "target_id":None, "scope":project, "summary":"synthetic chat learning",
+            "candidate_text":f"Learned synthetic conversation {evidence[-4:]}", "evidence_refs":[evidence], "uncertainties":[]}
+message = {"role":"assistant", "content":[{"type":"text", "text":json.dumps({"action":"propose_memory", "proposals":[proposal], "needs_evidence":[]})}],
+           "stopReason":"stop", "usage":{"input":120,"output":30,"totalTokens":150}}
+for event in ({"type":"session"}, {"type":"message_end", "message":{"role":"user", "content":"x"}},
+              {"type":"message_end", "message":message}, {"type":"agent_settled", "aborted":False}):
+    print(json.dumps(event))
+'''
+
 FAKE_LAUNCHCTL = r'''#!/usr/bin/env python3
 import json, os, sys
 open(os.environ["FAKE_LC_LOG"], "a").write(json.dumps(sys.argv[1:]) + "\n")
@@ -39,14 +64,24 @@ if sys.argv[1] == "bootstrap":
 class ScheduleBase(LearnBase):
     def setUp(self):
         super().setUp()
+        legacy_pi = self.bin / "pi-legacy"
+        (self.bin / "pi").rename(legacy_pi)
+        fake_pi = self.bin / "pi"
+        fake_pi.write_text(FAKE_SCHEDULE_PI)
+        fake_pi.chmod(fake_pi.stat().st_mode | stat.S_IXUSR)
         lc = self.bin / "launchctl"
         lc.write_text(FAKE_LAUNCHCTL)
         lc.chmod(lc.stat().st_mode | stat.S_IXUSR)
         self.fake_home = self.root / "fakehome"
         self.fake_home.mkdir()
         self.lc_log = self.root / "lc.log"
-        patcher = mock.patch.dict(os.environ, {"HOME": str(self.fake_home), "FAKE_LC_LOG": str(self.lc_log),
-                                               "FAKE_LC_MODE": "ok", "FAKE_PI_UNIQUE": "1"})
+        patcher = mock.patch.dict(os.environ, {"HOME": str(self.fake_home), "COS_HOME": str(self.root / "cos"),
+                                               "COS_MEMORY_HOME": str(self.home),
+                                               "CODEX_HOME": str(self.codex_root),
+                                               "AI_COMPANION_HOME": str(self.root / "legacy-home"),
+                                               "FAKE_PI_LEGACY": str(legacy_pi),
+                                               "FAKE_LC_LOG": str(self.lc_log), "FAKE_LC_MODE": "ok",
+                                               "FAKE_PI_UNIQUE": "1"})
         patcher.start()
         self.addCleanup(patcher.stop)
         delay = mock.patch.object(schedule, "RETRY_DELAY", 0)
@@ -228,6 +263,7 @@ class RunTest(ScheduleBase):
         (self.home / "backups" / "auto-20260110T000000Z.sqlite3").symlink_to(self.root)
         out = self.ok("schedule", "run", "--limit", "1")
         self.assertIn("learn: published=1", out)
+        self.assertGreater(self.scalar("SELECT COUNT(*) FROM logs WHERE project='proj-a'"), 0)
         autos = sorted(p.name for p in (self.home / "backups").iterdir() if schedule.AUTO_BACKUP_RE.match(p.name))
         self.assertEqual(len([n for n in autos if (self.home / "backups" / n).is_file() and not (self.home / "backups" / n).is_symlink()]), 7)
         self.assertNotIn(old[0], autos)
@@ -351,7 +387,9 @@ class EndToEndTest(ScheduleBase):
         self.assertIn("published=1", proc.stdout)
         self.assertEqual(self.scalar("SELECT COUNT(*) FROM memory_entries WHERE status='published'"), 1)
         self.assertEqual(len(list((self.home / "backups").glob("auto-*.sqlite3"))), 1)
-        self.assertIn("published=1", self.ok("schedule", "status"))
+        status = self.ok("schedule", "status")
+        self.assertIn("自動 schedule run:", status)
+        self.assertIn("exit_code=0", status)
         self.ok("schedule", "uninstall")
         self.assertFalse(self.plist.exists())
 

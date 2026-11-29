@@ -461,7 +461,7 @@ def cmd_chat_sync(args: argparse.Namespace) -> int:
                 from .chat.store import ensure_schema as ensure_chat_schema
                 ensure_chat_schema(conn)
                 redactor=_redactor(paths)
-                results=sync(conn,sources,redactor,time_budget_seconds=2.0,
+                results=sync(conn,sources,redactor,projects=cfg.projects,time_budget_seconds=2.0,
                              hermes_sources=cfg.conversation.hermes_sources)
                 from .chat.links import default_workspace_root,reconcile_task_workspaces
                 reconcile_task_workspaces(conn,default_workspace_root(),redactor)
@@ -789,7 +789,7 @@ def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
         ensure_chat_schema(conn)
         ensure_segment_schema(conn)
         sources = discover_sources(Path.home(), cfg)
-        sync(conn, sources, redactor, time_budget_seconds=2.0,
+        sync(conn, sources, redactor, projects=cfg.projects, time_budget_seconds=2.0,
              hermes_sources=cfg.conversation.hermes_sources)
         migrated = conn.execute("SELECT 1 FROM meta WHERE key='memory_v2_migration' AND value='1'").fetchone()
         if migrated:
@@ -1479,11 +1479,14 @@ def cmd_schedule_run(args: argparse.Namespace) -> int:
         conn.close()
     removed = schedule.prune_backups(paths.backups)
     print(f"schedule run: backup={dest.name} pruned={len(removed)}")
+    chat_sync_code = cmd_chat_sync(argparse.Namespace())
     learn_code = cmd_learn(argparse.Namespace(limit=args.limit, provider=None, model=None, effort=None))
-    if _has_v2_migration_marker(paths.db):
-        return learn_code
-    sync_code = cmd_ct_sync(argparse.Namespace(limit=cfg.conversation.schedule_sync_limit))
-    return learn_code if learn_code != EXIT_OK else sync_code
+    # Keep the legacy conversation-tree sync for databases not migrated to v2.
+    if not _has_v2_migration_marker(paths.db):
+        legacy_sync_code = cmd_ct_sync(argparse.Namespace(limit=cfg.conversation.schedule_sync_limit))
+        if learn_code == EXIT_OK:
+            learn_code = legacy_sync_code
+    return learn_code if learn_code != EXIT_OK else chat_sync_code
 
 
 # Provider は未承認・未実装。テストでのみ差し替え、製品実行時は常に未設定。
