@@ -71,6 +71,17 @@ class ChatViewTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_view(self.db,'session:pi:empty',1)
 
+    def test_interval_view_folds_only_nodes_inside_requested_range(self):
+        for i in range(6):
+            self.add(f"message-{i}-" + ('x' * 700))
+        calls=[]
+        view=build_view(self.db,'session:pi:test',850,interval=(2,3),
+                        summarize=lambda children: calls.append(tuple(children)) or ('in-range summary',20),
+                        reserve_tokens=lambda children:100)
+        self.assertEqual(view['nodes'],[(1,1)])
+        self.assertEqual(len(calls),1)
+        self.assertIsNone(self.db.execute("SELECT 1 FROM chat_nodes WHERE level=1 AND node_index IN (0,2)").fetchone())
+
     def test_under_budget_does_not_call_summarizer(self):
         self.add('short one')
         self.add('short two')

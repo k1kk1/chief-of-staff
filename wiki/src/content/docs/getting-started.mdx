@@ -1,0 +1,98 @@
+---
+title: はじめに
+description: 導入から初回設定・プロジェクト登録・最初の依頼まで
+---
+
+import { Aside, Steps } from '@astrojs/starlight/components';
+import Tag from '../../components/Tag.astro';
+
+**`uv tool install` で入れ プロジェクトのフォルダで `cos` を打てば 初回設定から起動まで進む**
+
+<Aside>
+正本はリポジトリの `README.md` と `docs/orchestrator/cos-orchestrator-setup.md` 本ページは要点だけ
+</Aside>
+
+## 流れ
+
+<Steps>
+1. 導入：`uv tool install`
+2. `cos`：初回は setup
+3. プロジェクト登録
+4. オーケストレーター起動
+5. 最初の依頼
+</Steps>
+
+## 必要なもの
+
+| 項目 | 内容 |
+| --- | --- |
+| OS | macOS（毎朝の自動実行は launchd） |
+| Python | 3.11 以上（標準ライブラリだけ） |
+| Orca | オーケストレーターと作業エージェントのセッションを開く |
+| AI エージェント | Pi・Codex・Claude Code のいずれか1つ以上 |
+
+## 1. 導入
+
+**`uv tool install` で `cos` コマンドが入る**
+
+```sh
+uv tool install <repo>              # 通常の導入
+uv tool install --editable <repo>   # 開発中 リポジトリの変更がそのまま反映
+cos --help
+```
+
+- uv が無い場合：`brew install uv` または `pipx install <repo>`
+- 更新：`uv tool install --reinstall <repo>`（`--editable` なら不要）
+- 旧 `cos-memory` コマンドは廃止 公開コマンドは `cos` だけ
+
+## 2. 初回の cos
+
+**初回は質問に答えるだけで 設定から起動まで進む**
+
+<Steps>
+1. 取り込みを許可するプロジェクトのフォルダで `cos` を実行（`cos start` も同じ）
+2. 端末なら `cos setup` の質問に回答
+	- 既定のエージェント（`orca agent installed` の一覧から選択）
+	- 機能ごとの LLM（オーケストレーター・委任・学習・会話木の要約）
+	- 今のフォルダのプロジェクト登録
+3. 続けてオーケストレーターが起動
+</Steps>
+
+作られるもの
+
+- `~/.cos/config.toml`：既定のエージェント
+- `~/.cos/AGENTS.md`：共通ルール
+- `~/.cos/projects/<slug>.md`：プロジェクト登録
+- `~/.cos-memory/`：記憶の DB と設定 <Tag t="予定" /> `~/.cos/cos.sqlite3` へ統合（[記憶](memory.mdx#db)）
+
+## 3. プロジェクト登録
+
+**別のプロジェクトは そのフォルダで登録する 何度実行しても増えない**
+
+- 別のプロジェクトを足す：そのフォルダで `cos setup --register` か `cos start --register`
+- 質問なしで設定：`cos setup --register`
+- 既存のファイルと登録は上書きしない
+
+<Aside type="caution">
+許可プロジェクトが無い間は 取り込みと学習は動かない
+</Aside>
+
+## 4. 確認
+
+**「足りないもの」が「なし」なら完了**
+
+```sh
+cos status
+```
+
+## 5. 最初の依頼
+
+**開いたオーケストレーターのチャットに やりたいことを書くだけ**
+
+- 依頼の書き方：[Tips](tips.mdx#依頼の書き方4要素)
+- 毎日の流れ：[使い方](usage.mdx)
+
+<Aside type="tip" title="任意の設定">
+- 毎朝の自動学習：`cos schedule install`（[使い方](usage.mdx#毎朝の自動学習)）
+- 返答の形式などの好み：`~/.cos/AGENTS.local.md`（[Tips](tips.mdx#返答と質問の形式を自分好みにする)）
+</Aside>

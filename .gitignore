@@ -12,3 +12,6 @@ __pycache__/
 .codex/
 .claude/
 build/
+node_modules/
+dist/
+.astro/

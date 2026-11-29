@@ -127,17 +127,105 @@ def _sqlite_session_rows(path,sources):
     finally: source.close()
 
 
+def _map_interval(start,end,seq_to_identity,identity_to_seq):
+    if start < 0 or end < start or any(seq not in seq_to_identity for seq in range(start,end+1)):
+        return None
+    positions=[identity_to_seq.get(seq_to_identity[seq]) for seq in range(start,end+1)]
+    if any(position is None for position in positions): return None
+    low,high=min(positions),max(positions)
+    return (low,high) if sorted(positions)==list(range(low,high+1)) else None
+
+
+def _rebase_chat_learning(conn,log_id,seq_to_identity,identity_to_seq):
+    from .segment import ensure_schema as ensure_segment_schema
+    ensure_segment_schema(conn)
+    origins=conn.execute('SELECT knowledge_id,version,start_seq,end_seq FROM chat_knowledge_origins WHERE log_id=?',(log_id,)).fetchall()
+    jobs=conn.execute('SELECT job_id,start_seq,end_seq,state,result FROM chat_learn_jobs WHERE log_id=?',(log_id,)).fetchall()
+    if not origins and not jobs: return
+
+    origin_plans=[]; invalid_origins={}
+    for row in origins:
+        mapped=_map_interval(row[2],row[3],seq_to_identity,identity_to_seq)
+        if mapped is None:
+            invalid_origins[(row[0],row[1],row[2],row[3])]='resequence_noncontiguous'
+        else:
+            origin_plans.append((row[0],row[1],row[2],row[3],mapped[0],mapped[1]))
+    target_counts={}
+    for plan in origin_plans:
+        key=(plan[0],plan[1],plan[4],plan[5])
+        target_counts[key]=target_counts.get(key,0)+1
+    collision_targets={key for key,count in target_counts.items() if count>1}
+    if collision_targets:
+        kept=[]
+        for plan in origin_plans:
+            target=(plan[0],plan[1],plan[4],plan[5])
+            if target in collision_targets:
+                invalid_origins[(plan[0],plan[1],plan[2],plan[3])]='resequence_target_collision'
+            else:
+                kept.append(plan)
+        origin_plans=kept
+
+    job_plans={}; job_target_counts={}
+    for row in jobs:
+        mapped=_map_interval(row[1],row[2],seq_to_identity,identity_to_seq)
+        job_plans[row[0]]=mapped
+        if mapped is not None: job_target_counts[mapped]=job_target_counts.get(mapped,0)+1
+    invalid_jobs={job_id for job_id,mapped in job_plans.items()
+                  if mapped is None or job_target_counts.get(mapped,0)>1}
+
+    for knowledge_id,version,start,end in invalid_origins:
+        message_ids=[list(identity) for seq,identity in sorted(seq_to_identity.items()) if start<=seq<=end]
+        message_ids_json=json.dumps(message_ids,ensure_ascii=False,separators=(',',':'))
+        message_ids_hash=hashlib.sha256(message_ids_json.encode('utf-8')).hexdigest()
+        conn.execute('''INSERT OR IGNORE INTO chat_origin_history
+            (knowledge_id,version,log_id,start_seq,end_seq,reason,message_ids_json,message_ids_hash,recorded_at)
+            VALUES (?,?,?,?,?,?,?,?,?)''',
+            (knowledge_id,version,log_id,start,end,invalid_origins[(knowledge_id,version,start,end)],
+             message_ids_json,message_ids_hash,store.now()))
+        conn.execute('''DELETE FROM chat_knowledge_origins WHERE knowledge_id=? AND version=?
+            AND log_id=? AND start_seq=? AND end_seq=?''',(knowledge_id,version,log_id,start,end))
+
+    old_coordinates=[]
+    for row in origins: old_coordinates.extend((row[2],row[3]))
+    for row in jobs: old_coordinates.extend((row[1],row[2]))
+    old_coordinates.extend(identity_to_seq.values())
+    offset=max(old_coordinates,default=-1)+len(origins)+len(jobs)+2
+    if origins:
+        conn.execute('UPDATE chat_knowledge_origins SET start_seq=start_seq+?,end_seq=end_seq+? WHERE log_id=?',
+                     (offset,offset,log_id))
+    if jobs:
+        conn.execute('UPDATE chat_learn_jobs SET start_seq=start_seq+?,end_seq=end_seq+? WHERE log_id=?',
+                     (offset,offset,log_id))
+    for knowledge_id,version,old_start,old_end,start,end in origin_plans:
+        conn.execute('UPDATE chat_knowledge_origins SET start_seq=?,end_seq=? WHERE knowledge_id=? AND version=? AND log_id=? AND start_seq=? AND end_seq=?',
+                     (start,end,knowledge_id,version,log_id,old_start+offset,old_end+offset))
+    for row in jobs:
+        job_id=row[0]; mapped=job_plans[job_id]
+        if job_id in invalid_jobs:
+            marker=json.dumps({'reason':'resequence_noncontiguous','original_interval':[row[1],row[2]],
+                               'previous_result':row[4]},ensure_ascii=False,separators=(',',':'))
+            sentinel=-job_id-1
+            conn.execute("UPDATE chat_learn_jobs SET start_seq=?,end_seq=?,state='invalidated',result=? WHERE job_id=?",
+                         (sentinel,sentinel,marker,job_id))
+        else:
+            conn.execute('UPDATE chat_learn_jobs SET start_seq=?,end_seq=? WHERE job_id=?',(*mapped,job_id))
+
+
 def _resequence(conn,log_id):
-    """Use chronological order, then stable source/position keys for tied timestamps."""
+    """Use chronological order, then stable source identity to preserve interval references."""
+    old_rows=conn.execute('SELECT seq,source_id,source_uid FROM messages WHERE log_id=? ORDER BY seq',(log_id,)).fetchall()
     rows=conn.execute('SELECT seq,occurred_at,source_id,source_position,source_uid FROM messages WHERE log_id=? ORDER BY CASE WHEN occurred_at IS NULL OR occurred_at=\'\' THEN 1 ELSE 0 END,occurred_at,source_id,CAST(source_position AS INTEGER),source_uid',(log_id,)).fetchall()
     desired={row[0]:index for index,row in enumerate(rows)}
     if all(old==new for old,new in desired.items()): return
+    seq_to_identity={int(row[0]):(row[1],row[2]) for row in old_rows}
+    identity_to_seq={(row[2],row[4]):index for index,row in enumerate(rows)}
     offset=(max(desired,default=-1)+1+len(desired))
     conn.execute('UPDATE messages SET seq=seq+? WHERE log_id=?',(offset,log_id))
     conn.execute('UPDATE refs SET source_seq=source_seq+? WHERE source_log_id=?',(offset,log_id))
     for old,new in desired.items():
         conn.execute('UPDATE messages SET seq=? WHERE log_id=? AND seq=?',(new,log_id,old+offset))
         conn.execute('UPDATE refs SET source_seq=? WHERE source_log_id=? AND source_seq=?',(new,log_id,old+offset))
+    _rebase_chat_learning(conn,log_id,seq_to_identity,identity_to_seq)
 
 
 def get_body(conn,log_id,seq):
@@ -161,7 +249,13 @@ def discover_sources(home: Path,cfg):
 def ingest_file(conn,agent,path,redactor,*,project=None,deadline=None,clock=time.monotonic,hermes_sources=('local',)):
     if agent not in {'pi','claude_code','codex','hermes'}: raise ValueError('unsupported agent')
     file=Path(path).expanduser(); source_id=f'{agent}:'+hashlib.sha256(str(file.resolve()).encode()).hexdigest()[:24]
-    fingerprint=hashlib.sha256(file.read_bytes()).hexdigest(); store.ensure_schema(conn); now=store.now()
+    file_bytes=file.read_bytes(); fingerprint=hashlib.sha256(file_bytes).hexdigest()
+    line_ranges={}; offset=0
+    if agent != 'hermes':
+        for line_no,raw_line in enumerate(file_bytes.splitlines(keepends=True),1):
+            line_ranges[line_no]=(offset,offset+len(raw_line)); offset+=len(raw_line)
+    byte_ranges_by_start={start:span for span in line_ranges.values() for start in (span[0],)}
+    store.ensure_schema(conn); now=store.now()
     conn.execute('SAVEPOINT chat_ingest')
     try: rows=list(_rows(agent,file,hermes_sources))
     except Exception:
@@ -176,9 +270,19 @@ def ingest_file(conn,agent,path,redactor,*,project=None,deadline=None,clock=time
             conn.execute('INSERT OR IGNORE INTO logs(log_id,agent,project,title,cwd,created_at,updated_at) VALUES (?,?,?,?,?,?,?)',(log_id,agent,project,cwd,str(session),now,now))
             if cwd:
                 conn.execute('UPDATE logs SET cwd=COALESCE(cwd,?) WHERE log_id=?',(cwd,log_id))
-            conn.execute('INSERT OR IGNORE INTO log_sources(log_id,source_id,source_path,fingerprint) VALUES (?,?,?,?)',(log_id,source_id,str(file),fingerprint))
+            conn.execute('INSERT OR IGNORE INTO chat_sources(log_id,source_id,source_path,fingerprint) VALUES (?,?,?,?)',(log_id,source_id,str(file),fingerprint))
             safe=redactor.redact_text(body)[0]; body_id=store.put_body(conn,safe)
             cur=conn.execute('INSERT OR IGNORE INTO messages(log_id,seq,kind,occurred_at,source_id,source_position,source_uid,body_id,byte_len) VALUES (?,(SELECT COALESCE(MAX(seq)+1,0) FROM messages WHERE log_id=?),?,?,?,?,?,?,?)',(log_id,log_id,kind,stamp,source_id,str(pos),uid,body_id,len(safe.encode())))
+            if agent == 'pi' and isinstance(pos,int):
+                byte_start=pos
+                byte_range=byte_ranges_by_start.get(byte_start)
+            elif agent != 'hermes' and isinstance(pos,int):
+                byte_range=line_ranges.get(pos)
+            else:
+                byte_range=None
+            if byte_range is not None:
+                conn.execute('INSERT OR REPLACE INTO chat_message_offsets VALUES (?,?,?,?,?)',
+                             (log_id,source_id,str(uid),byte_range[0],byte_range[1]))
             added+=cur.rowcount; totals[log_id]=True
             if cur.rowcount and isinstance(reference,dict):
                 from .links import attach
@@ -203,15 +307,21 @@ def ingest_file(conn,agent,path,redactor,*,project=None,deadline=None,clock=time
                     else:
                         attach(conn,log_id,seq,target_log=None,ref_type=str(reference.get('type') or 'delegate'),candidate=f'{origin}#{origin_seq}')
         for log_id in totals:
-            before={row[0]:row[1] for row in conn.execute('SELECT seq,body_id FROM messages WHERE log_id=?',(log_id,))}
+            before={row[0]:(row[1],row[2],row[3]) for row in conn.execute('SELECT seq,source_id,source_uid,body_id FROM messages WHERE log_id=?',(log_id,))}
             _resequence(conn,log_id)
-            after={row[0]:row[1] for row in conn.execute('SELECT seq,body_id FROM messages WHERE log_id=?',(log_id,))}
+            after={row[0]:(row[1],row[2],row[3]) for row in conn.execute('SELECT seq,source_id,source_uid,body_id FROM messages WHERE log_id=?',(log_id,))}
             changed={seq for seq in before.keys() | after.keys() if before.get(seq)!=after.get(seq)}
             # Invalidate only cached nodes whose covered interval contains a moved
             # or newly-added message; unaffected immutable summary branches survive.
             from .view import ensure_schema as ensure_view_schema, _leaf, _persist
             ensure_view_schema(conn)
             if changed:
+                if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fold_queue'").fetchone():
+                    queue_rows=conn.execute('SELECT level,node_index FROM fold_queue WHERE log_id=?',(log_id,)).fetchall()
+                    for level,index in queue_rows:
+                        node_start=index*(1<<level); node_end=node_start+(1<<level)-1
+                        if any(node_start<=seq<=node_end for seq in changed):
+                            conn.execute('DELETE FROM fold_queue WHERE log_id=? AND level=? AND node_index=?',(log_id,level,index))
                 for level,index in conn.execute('SELECT level,node_index FROM chat_nodes WHERE log_id=?',(log_id,)).fetchall():
                     start=index*(1<<level); end=start+(1<<level)
                     if any(start<=seq<end for seq in changed):
@@ -225,7 +335,7 @@ def ingest_file(conn,agent,path,redactor,*,project=None,deadline=None,clock=time
         from .links import resolve_candidates
         resolve_candidates(conn)
         # Input with no recognized messages is not recorded as a session/source.
-        conn.execute('UPDATE log_sources SET fingerprint=? WHERE source_id=?',(fingerprint,source_id))
+        conn.execute('UPDATE chat_sources SET fingerprint=? WHERE source_id=?',(fingerprint,source_id))
         conn.execute('RELEASE chat_ingest')
     except BaseException:
         conn.execute('ROLLBACK TO chat_ingest'); conn.execute('RELEASE chat_ingest'); raise

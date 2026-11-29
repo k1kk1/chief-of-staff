@@ -107,6 +107,8 @@ class CompanionCase(unittest.TestCase):
     # --- CLI ----------------------------------------------------------------------------------
 
     def cli(self, *argv: str) -> tuple[int, str, str]:
+        if getattr(self, "force_legacy_learn", True) and argv and argv[0] == "learn" and "--legacy-digest" not in argv:
+            argv = ("learn", "--legacy-digest", *argv[1:])
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             try:

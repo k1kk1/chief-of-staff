@@ -41,6 +41,8 @@ class ChatIngestTests(unittest.TestCase):
             session='pi-s' if agent=='pi' else path.stem
             rows=self.db.execute('SELECT seq FROM messages WHERE log_id=? ORDER BY seq',(f'session:{agent}:{session}',)).fetchall()
             self.assertEqual([r[0] for r in rows],[0,1])
+            offset_count=self.db.execute("SELECT COUNT(*) FROM chat_message_offsets WHERE log_id=?",(f'session:{agent}:{session}',)).fetchone()[0]
+            self.assertEqual(offset_count,0 if agent=='hermes' else 2)
 
     def test_schema_11_to_12_adds_chat_constraints_without_touching_ct_data(self):
         from cos_memory.store.migrate import ensure_schema

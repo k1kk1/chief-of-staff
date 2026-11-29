@@ -92,6 +92,11 @@ class LearnBase(helpers.CompanionCase):
                                       "ビルドして。": "ビルドして。" if same or i == 0 else f"ビルドして{i}。"},
                              date=f"2026/01/0{i + 1}")
 
+    def cli(self, *argv):
+        if argv and argv[0] == "learn" and "--legacy-digest" not in argv:
+            argv = ("learn", "--legacy-digest", *argv[1:])
+        return super().cli(*argv)
+
     def run_cli_learn(self, *args):
         return self.cli("learn", *args)
 
