@@ -11,7 +11,6 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 from typing import Mapping
@@ -26,45 +25,13 @@ from .delegate import launch_outcome, session_id
 TITLE = "COS Orchestrator | {agent}"  # cos start (cos_command) still names the tab after the agent
 GLOBAL_TITLE = "COS Orchestrator | 全体"
 PROJECT_TITLE = "COS Orchestrator | {project}"
-UNKNOWN = "確認不能"
-MAX_INDEX_CHARS = 16000
-_STATE_KEYS = ("会話", "件数", "最新 view", "未要約")
+UNKNOWN = "確認不能"  # Shared status label; startup guidance no longer reads the legacy index.
 
-
-def index_path(env: Mapping[str, str] | None = None) -> Path:
-    environ = os.environ if env is None else env
-    home = environ.get("COS_MEMORY_HOME") or str(Path(environ.get("HOME", str(Path.home()))) / ".cos-memory")
-    return Path(home) / "conversation" / "index.md"
-
-
-def entry_prompt(path: Path, *, now: datetime | None = None) -> str:
-    """Describe the index, its update time and tree state; missing values read 確認不能."""
-    now = now or datetime.now(timezone.utc)
-    try:
-        text = path.read_text(encoding="utf-8")
-        modified = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
-    except (OSError, UnicodeDecodeError) as exc:
-        text, reason = None, f"{UNKNOWN}（{type(exc).__name__}: {path}）"
-    if text is None:
-        updated = state = reason
-        body = f"{UNKNOWN}（index.md を読めない）"
-    else:
-        hours = (now - modified).total_seconds() / 3600
-        updated = f"{modified.astimezone().isoformat(timespec='seconds')}（{hours:.1f} 時間前）"
-        found = dict(re.findall(r"^- (" + "|".join(map(re.escape, _STATE_KEYS)) + r"): (.+)$", text, re.M))
-        state = "・".join(f"{key} {found[key]}" for key in _STATE_KEYS if key in found) or UNKNOWN
-        body = text if len(text) <= MAX_INDEX_CHARS else (
-            text[:MAX_INDEX_CHARS] + f"\n…（{len(text) - MAX_INDEX_CHARS} 文字を省略。全文は {path}）")
+def entry_prompt() -> str:
+    """Provide stable startup guidance without reading a project-local index file."""
     return (
-        "COS Orchestrator として起動した。この入口は起動コマンドが渡しており、hook やルールの読込に依存しない。\n"
-        "利用時のルールは作業ディレクトリの AGENTS.md。\n"
-        f"- 会話木の入口: {path}\n"
-        f"- 入口の更新時刻: {updated}\n"
-        f"- 会話木の状態: {state}\n"
-        "（更新時刻は index.md のもので、最終取込の時刻ではない。古い・確認不能なら会話木の内容で現在を断定しない）\n"
-        "--- index.md ここから ---\n"
-        f"{body.rstrip()}\n"
-        "--- index.md ここまで ---\n"
+        "COS Orchestrator として起動した。利用時のルールは作業ディレクトリの AGENTS.md。\n"
+        "会話の記憶は COS Memory の session view と MCP 道具を使う。\n"
         "オーナーの依頼を待つ。"
     )
 
@@ -116,9 +83,9 @@ def target(home: Path, project: projects.Project | None, open_sessions: dict[str
            env: Mapping[str, str] | None = None) -> tuple[str, Path, str]:
     """Tab title, working directory and first prompt for the global or a project orchestrator."""
     if project:
-        prompt = projects.scope_prompt(home, project, env) + "\n\n" + entry_prompt(projects.tree_index(project, env))
+        prompt = projects.scope_prompt(home, project, env) + "\n\n" + entry_prompt()
         return project_title(project.slug), projects.workspace_dir(home, project.slug), prompt
-    return GLOBAL_TITLE, home, (entry_prompt(index_path(env)) + "\n\n"
+    return GLOBAL_TITLE, home, (entry_prompt() + "\n\n"
                                 + projects.overview(home, open_sessions, project_title, env=env))
 
 
