@@ -90,6 +90,21 @@ class ChatViewTests(unittest.TestCase):
         self.assertEqual(calls, [])
         self.assertEqual(result['nodes'], [(0, 0), (0, 1)])
 
+    def test_unknown_nonexempt_usage_keeps_full_daily_reservation(self):
+        from cos_memory.chat.view import SummaryResult
+        from datetime import date
+        for i in range(4):
+            self.add("x" * 500 + str(i))
+        calls = []
+        view = build_view(self.db, "session:pi:test", 1000,
+            summarize=lambda children: calls.append(children) or SummaryResult("fallback summary", None, provider_known=True),
+            reserve_tokens=lambda children: 10, daily_token_limit=30)
+        day = date.today().isoformat()
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?", (day,)).fetchone()[0], 30)
+        self.assertIsNone(self.db.execute("SELECT tokens FROM chat_summary_estimated_usage WHERE usage_date=?", (day,)).fetchone())
+        self.assertIn("summary_usage_unknown_reserved", view["summary_warnings"])
+
     def test_local_fm_summary_is_exempt_and_estimate_is_separate(self):
         from cos_memory.chat.view import SummaryResult
         from datetime import date

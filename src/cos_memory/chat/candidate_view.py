@@ -140,6 +140,11 @@ def _fold_body(conn: sqlite3.Connection, candidate_id: str, cache_hash: str, mes
                             warnings.add("summary_provider_unavailable")
                         else:
                             warnings.add("summary_provider_failed")
+                            usage = getattr(exc, "usage", None)
+                            valid_usage = isinstance(usage, tuple) and len(usage) == 2 and all(
+                                isinstance(value, int) and not isinstance(value, bool) and value >= 0 for value in usage)
+                            if not valid_usage:
+                                warnings.add("failed_summary_usage_unknown_reserved")
                     clean_summary = _clean(summary) if summary else ""
                     output_bounded = bool(clean_summary and len(clean_summary.encode("utf-8")) <= MAX_NODE_BYTES)
                     usage_known = isinstance(tokens, int) and not isinstance(tokens, bool) and tokens > 0
@@ -309,6 +314,11 @@ def build_candidate_view(conn: sqlite3.Connection, candidate: dict, *, budget: i
                             warnings.add("summary_provider_unavailable")
                         else:
                             warnings.add("summary_provider_failed")
+                            usage = getattr(exc, "usage", None)
+                            valid_usage = isinstance(usage, tuple) and len(usage) == 2 and all(
+                                isinstance(value, int) and not isinstance(value, bool) and value >= 0 for value in usage)
+                            if not valid_usage:
+                                warnings.add("failed_summary_usage_unknown_reserved")
                         summary, tokens = None, -1
                     clean_summary = _leaf(summary) if summary else ""
                     output_bounded = bool(clean_summary and len(clean_summary.encode("utf-8")) <= MAX_NODE_BYTES)
