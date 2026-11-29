@@ -51,6 +51,17 @@ class ScheduleChatSyncTest(ScheduleBase):
                 self.assertEqual(code, cli.EXIT_OK)
             self.assertEqual({key: os.environ.get(key) for key in keys}, sentinels)
 
+    def test_regular_chat_sync_passes_configured_projects(self):
+        self.ready()
+        from cos_memory.chat import ingest
+        from cos_memory.config import load_config
+        with mock.patch.object(ingest, "discover_sources", return_value=[]), mock.patch.object(
+                ingest, "sync", return_value=[]) as sync:
+            code, _, err = self.cli("chat", "sync")
+        self.assertEqual(code, cli.EXIT_OK, err)
+        self.assertEqual(sync.call_args.kwargs["projects"], load_config(
+            self.home / "config.toml", require_projects=False).projects)
+
     def test_successful_sync_does_not_change_learn_result(self):
         self.ready()
         with mock.patch.object(cli, "cmd_chat_sync", return_value=cli.EXIT_OK) as sync, mock.patch.object(
