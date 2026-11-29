@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 import time
 import unicodedata
 from contextlib import closing
@@ -255,13 +256,22 @@ def run_chat_candidate_learn(db_path: Path | str, cfg: Config, provider: Provide
         identities_hash = sha256_hex(encoded_ids)
         candidate = conn.execute("SELECT log_id,start_seq,end_seq,message_ids_json,message_ids_hash FROM chat_triage_candidates WHERE candidate_id=?",
                                  (candidate_id,)).fetchone()
+        try:
+            view_record = conn.execute("SELECT candidate_id,message_ids_hash,rendered_view_hash FROM chat_candidate_views WHERE candidate_id=?",
+                                       (candidate_id,)).fetchone()
+        except sqlite3.Error:
+            view_record = None
+        current_view_hash = sha256_hex(rendered_view)
         current_ids = [row[0] for row in conn.execute(
             "SELECT source_uid FROM messages WHERE log_id=? AND seq BETWEEN ? AND ? ORDER BY seq",
             (log_id, start_seq, end_seq))]
         if (project is None or not project[0] or candidate is None or candidate["log_id"] != log_id
                 or int(candidate["start_seq"]) != start_seq or int(candidate["end_seq"]) != end_seq
                 or candidate["message_ids_json"] != encoded_ids or candidate["message_ids_hash"] != identities_hash
-                or current_ids != list(message_ids) or view_message_ids_hash != identities_hash):
+                or current_ids != list(message_ids) or view_message_ids_hash != identities_hash
+                or view_record is None or view_record["candidate_id"] != candidate_id
+                or view_record["message_ids_hash"] != identities_hash
+                or view_record["rendered_view_hash"] != current_view_hash):
             report.failed, report.stopped = 1, "invalid_candidate"
             return report
         conn.execute("INSERT OR IGNORE INTO chat_learn_jobs(log_id,start_seq,end_seq,state,created_at) VALUES(?,0,0,'queued',?)",

@@ -31,6 +31,11 @@ class ChatCandidateLearnTests(unittest.TestCase):
             encoded = json.dumps(identities, separators=(",", ":"))
             from cos_memory.util import sha256_hex
             self.message_ids_hash = sha256_hex(encoded)
+            db.execute("CREATE TABLE chat_candidate_views(candidate_id TEXT PRIMARY KEY,message_ids_hash TEXT NOT NULL,rendered_view_hash TEXT NOT NULL)")
+            self.view = "only candidate messages"
+            self.view_hash = sha256_hex(self.view)
+            db.execute("INSERT INTO chat_candidate_views VALUES (?,?,?)",
+                       ("chat-candidate:synthetic", self.message_ids_hash, self.view_hash))
             db.execute("INSERT INTO chat_triage_candidates VALUES (?,?,?,?,?,?,?,?,?)",
                        ("chat-candidate:synthetic", "log", "pi", "source", 0, 0, 2, encoded, self.message_ids_hash))
         self.cfg = SimpleNamespace(review=SimpleNamespace(review_max_input_tokens=10000, daily_token_budget=100000), timezone="UTC")
@@ -45,7 +50,7 @@ class ChatCandidateLearnTests(unittest.TestCase):
     def run_candidate(self, provider):
         return run_chat_candidate_learn(self.path, self.cfg, provider, self.redactor,
             candidate_id=self.candidate_id, log_id="log", message_ids=["source-a", "source-b", "source-c"],
-            start_seq=0, end_seq=2, rendered_view="only candidate messages",
+            start_seq=0, end_seq=2, rendered_view=self.view,
             view_candidate_id=self.candidate_id, view_message_ids_hash=self.message_ids_hash)
 
     def test_noncontiguous_identities_publish_atomically_without_false_range_and_retry_is_idempotent(self):
@@ -94,6 +99,17 @@ class ChatCandidateLearnTests(unittest.TestCase):
         with connect(self.path) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_learn_jobs").fetchone()[0], 0)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM memory_entries").fetchone()[0], 0)
+
+    def test_rendered_view_body_must_match_persisted_hash(self):
+        provider = FakeProvider(self.response())
+        result = run_chat_candidate_learn(self.path, self.cfg, provider, self.redactor,
+            candidate_id=self.candidate_id, log_id="log", message_ids=["source-a", "source-b", "source-c"],
+            start_seq=0, end_seq=2, rendered_view="swapped view with the same candidate metadata",
+            view_candidate_id=self.candidate_id, view_message_ids_hash=self.message_ids_hash)
+        self.assertEqual(result.stopped, "invalid_candidate")
+        self.assertEqual(provider.prompts, [])
+        with connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_learn_jobs").fetchone()[0], 0)
 
     def test_rendered_view_limit_is_enforced_before_provider(self):
         with self.assertRaises(ValueError):
