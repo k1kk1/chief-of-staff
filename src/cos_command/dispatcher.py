@@ -81,7 +81,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         before, marker, after = _split_passthrough(rest)
         launch_args = ["start", "codex", *before, *([marker, *after] if marker else [])]
         return memory.main(launch_args, prog="cos launch",
-                           command_names={"start": "launch"}) if command_help else memory.main(launch_args)
+                           command_names={"start": "launch"}) if command_help else memory.main(launch_args, prog="cos")
     if verb in ("start", "restart"):
         if command_help:
             from . import start
@@ -101,8 +101,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             rest = ["judge-reject", *rest[1:]]
         from cos_memory import cli as memory
         memory_args = rest if mapped_reject else [verb, *rest]
+        command_names = {"judge-reject": "knowledge reject"} if mapped_reject else None
         if mapped_reject and command_help:
-            return memory.main(memory_args, prog="cos", command_names={"judge-reject": "knowledge reject"})
-        return memory.main(memory_args, prog="cos") if command_help else memory.main(memory_args)
+            return memory.main(memory_args, prog="cos", command_names=command_names)
+        return memory.main(memory_args, prog="cos")
     print(f"cos: unknown command {verb!r}", file=sys.stderr)
     return 2
