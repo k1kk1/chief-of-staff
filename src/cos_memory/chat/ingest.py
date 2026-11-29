@@ -137,49 +137,63 @@ def _map_interval(start,end,seq_to_identity,identity_to_seq):
 
 
 def _rebase_chat_learning(conn,log_id,seq_to_identity,identity_to_seq):
-    tables={row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    origins=[]
-    jobs=[]
-    if 'chat_knowledge_origins' in tables:
-        origins=conn.execute('SELECT knowledge_id,version,start_seq,end_seq FROM chat_knowledge_origins WHERE log_id=?',(log_id,)).fetchall()
-    if 'chat_learn_jobs' in tables:
-        jobs=conn.execute('SELECT job_id,start_seq,end_seq,state,result FROM chat_learn_jobs WHERE log_id=?',(log_id,)).fetchall()
+    from .segment import ensure_schema as ensure_segment_schema
+    ensure_segment_schema(conn)
+    origins=conn.execute('SELECT knowledge_id,version,start_seq,end_seq FROM chat_knowledge_origins WHERE log_id=?',(log_id,)).fetchall()
+    jobs=conn.execute('SELECT job_id,start_seq,end_seq,state,result FROM chat_learn_jobs WHERE log_id=?',(log_id,)).fetchall()
     if not origins and not jobs: return
 
-    origin_plans=[]; invalid_knowledge=set()
+    origin_plans=[]; invalid_origins={}
     for row in origins:
         mapped=_map_interval(row[2],row[3],seq_to_identity,identity_to_seq)
-        if mapped is None: invalid_knowledge.add(row[0])
-        else: origin_plans.append((row[0],row[1],row[2],row[3],mapped[0],mapped[1]))
-    planned_origins={}
+        if mapped is None:
+            invalid_origins[(row[0],row[1],row[2],row[3])]='resequence_noncontiguous'
+        else:
+            origin_plans.append((row[0],row[1],row[2],row[3],mapped[0],mapped[1]))
+    target_counts={}
     for plan in origin_plans:
-        key=plan[:2]+plan[4:]
-        planned_origins[key]=planned_origins.get(key,0)+1
-    for plan,count in planned_origins.items():
-        if count>1: invalid_knowledge.add(plan[0])
-    job_plans={}; target_counts={}
+        key=(plan[0],plan[1],plan[4],plan[5])
+        target_counts[key]=target_counts.get(key,0)+1
+    collision_targets={key for key,count in target_counts.items() if count>1}
+    if collision_targets:
+        kept=[]
+        for plan in origin_plans:
+            target=(plan[0],plan[1],plan[4],plan[5])
+            if target in collision_targets:
+                invalid_origins[(plan[0],plan[1],plan[2],plan[3])]='resequence_target_collision'
+            else:
+                kept.append(plan)
+        origin_plans=kept
+
+    job_plans={}; job_target_counts={}
     for row in jobs:
         mapped=_map_interval(row[1],row[2],seq_to_identity,identity_to_seq)
         job_plans[row[0]]=mapped
-        if mapped is not None: target_counts[mapped]=target_counts.get(mapped,0)+1
+        if mapped is not None: job_target_counts[mapped]=job_target_counts.get(mapped,0)+1
     invalid_jobs={job_id for job_id,mapped in job_plans.items()
-                  if mapped is None or target_counts.get(mapped,0)>1}
+                  if mapped is None or job_target_counts.get(mapped,0)>1}
 
-    if invalid_knowledge:
-        for knowledge_id in invalid_knowledge:
-            # MCP must report unsupported provenance rather than a misleading partial set.
-            conn.execute('DELETE FROM chat_knowledge_origins WHERE knowledge_id=?',(knowledge_id,))
-        origin_plans=[plan for plan in origin_plans if plan[0] not in invalid_knowledge]
+    for knowledge_id,version,start,end in invalid_origins:
+        message_ids=[list(identity) for seq,identity in sorted(seq_to_identity.items()) if start<=seq<=end]
+        message_ids_json=json.dumps(message_ids,ensure_ascii=False,separators=(',',':'))
+        message_ids_hash=hashlib.sha256(message_ids_json.encode('utf-8')).hexdigest()
+        conn.execute('''INSERT OR IGNORE INTO chat_origin_history
+            (knowledge_id,version,log_id,start_seq,end_seq,reason,message_ids_json,message_ids_hash,recorded_at)
+            VALUES (?,?,?,?,?,?,?,?,?)''',
+            (knowledge_id,version,log_id,start,end,invalid_origins[(knowledge_id,version,start,end)],
+             message_ids_json,message_ids_hash,store.now()))
+        conn.execute('''DELETE FROM chat_knowledge_origins WHERE knowledge_id=? AND version=?
+            AND log_id=? AND start_seq=? AND end_seq=?''',(knowledge_id,version,log_id,start,end))
 
     old_coordinates=[]
     for row in origins: old_coordinates.extend((row[2],row[3]))
     for row in jobs: old_coordinates.extend((row[1],row[2]))
     old_coordinates.extend(identity_to_seq.values())
     offset=max(old_coordinates,default=-1)+len(origins)+len(jobs)+2
-    if origins and 'chat_knowledge_origins' in tables:
+    if origins:
         conn.execute('UPDATE chat_knowledge_origins SET start_seq=start_seq+?,end_seq=end_seq+? WHERE log_id=?',
                      (offset,offset,log_id))
-    if jobs and 'chat_learn_jobs' in tables:
+    if jobs:
         conn.execute('UPDATE chat_learn_jobs SET start_seq=start_seq+?,end_seq=end_seq+? WHERE log_id=?',
                      (offset,offset,log_id))
     for knowledge_id,version,old_start,old_end,start,end in origin_plans:

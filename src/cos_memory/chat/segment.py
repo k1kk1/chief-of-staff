@@ -26,6 +26,12 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
         start_seq INTEGER NOT NULL, end_seq INTEGER NOT NULL,
         PRIMARY KEY(knowledge_id,version,log_id,start_seq,end_seq),
         CHECK(start_seq <= end_seq))""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS chat_origin_history (
+        history_id INTEGER PRIMARY KEY, knowledge_id TEXT NOT NULL, version INTEGER NOT NULL,
+        log_id TEXT NOT NULL, start_seq INTEGER NOT NULL, end_seq INTEGER NOT NULL,
+        reason TEXT NOT NULL, message_ids_json TEXT NOT NULL, message_ids_hash TEXT NOT NULL,
+        recorded_at TEXT NOT NULL,
+        UNIQUE(knowledge_id,version,log_id,start_seq,end_seq,reason,message_ids_hash))""")
 
 
 def interval_id(log_id: str, start_seq: int, end_seq: int) -> str:
