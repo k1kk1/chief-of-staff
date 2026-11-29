@@ -1,0 +1,106 @@
+"""Read-only identification of auditable chat learn outcomes.
+
+This is a preview only: it does not authorize, enqueue, or execute a retry.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+def parse_since(value: str) -> datetime:
+    try:
+        parsed = datetime.fromisoformat(value.replace('Z', '+00:00'))
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            raise ValueError
+        return parsed.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        raise ValueError('since must be ISO8601 with a timezone') from None
+
+
+def _timestamp(value: str) -> datetime | None:
+    try:
+        return parse_since(value)
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+def _candidate_valid(conn: sqlite3.Connection, candidate: sqlite3.Row) -> bool:
+    try:
+        ids = json.loads(candidate['message_ids_json'])
+        encoded = json.dumps(ids, ensure_ascii=False, separators=(',', ':'))
+        if (not isinstance(ids, list) or not ids or any(not isinstance(i, str) or not i for i in ids)
+                or len(set(ids)) != len(ids) or encoded != candidate['message_ids_json']
+                or hashlib.sha256(encoded.encode()).hexdigest() != candidate['message_ids_hash']
+                or not candidate['source_id']):
+            return False
+        rows = conn.execute('SELECT source_uid FROM messages WHERE log_id=? AND source_id=? AND seq BETWEEN ? AND ? ORDER BY seq',
+                            (candidate['log_id'], candidate['source_id'], candidate['start_seq'], candidate['end_seq'])).fetchall()
+        return [r[0] for r in rows] == ids
+    except (TypeError, ValueError):
+        return False
+
+
+def preview(path: Path, outcome: str, since: str) -> dict:
+    """Return conservative counts; no migrations, locks, providers, or data writes.
+
+    A failed job without a newly identifiable failure audit has no recoverable
+    execution time; it is reported separately and never included in targets.
+    """
+    if outcome not in ('no_learn', 'failed'):
+        raise ValueError('invalid outcome')
+    threshold = parse_since(since)
+    conn = sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)
+    conn.row_factory = sqlite3.Row
+    try:
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        required = {'chat_learn_jobs', 'audit_metrics', 'chat_triage_candidates', 'messages'}
+        if not required <= tables:
+            raise ValueError('chat learn audit schema unavailable; migration is not performed by preview')
+        candidates = {}
+        for candidate in conn.execute('SELECT * FROM chat_triage_candidates'):
+            key = 'candidate-job:' + hashlib.sha256(candidate['candidate_id'].encode()).hexdigest()
+            candidates.setdefault(key, []).append(candidate)
+        refs = {}
+        unknown_failed = 0
+        invalid_source = 0
+        for job in conn.execute('SELECT * FROM chat_learn_jobs'):
+            if job['log_id'].startswith('candidate-job:'):
+                matches = candidates.get(job['log_id'], [])
+                if len(matches) != 1 or job['start_seq'] != 0 or job['end_seq'] != 0:
+                    if job['state'] == 'failed':
+                        unknown_failed += 1
+                    continue
+                candidate = matches[0]
+                base = 'candidate:' + candidate['candidate_id']
+                valid = _candidate_valid(conn, candidate)
+            else:
+                base = 'chat-job:' + str(job['job_id'])
+                rows = conn.execute('SELECT seq,source_id FROM messages WHERE log_id=? AND seq BETWEEN ? AND ? ORDER BY seq',
+                                    (job['log_id'], job['start_seq'], job['end_seq'])).fetchall()
+                valid = (job['start_seq'] >= 0 and [r['seq'] for r in rows] == list(range(job['start_seq'], job['end_seq'] + 1))
+                         and len({r['source_id'] for r in rows}) == 1 and bool(rows[0]['source_id']))
+            audit = conn.execute("SELECT metric_id,job_ref,recorded_at FROM audit_metrics WHERE job_kind='learn' AND job_ref IN (?,?,?) ORDER BY metric_id DESC LIMIT 1",
+                                 (base, base + ':failed', base + ':usage_limit')).fetchone()
+            if job['state'] == 'failed' and (audit is None or audit['job_ref'] != base + ':failed'
+                                             or _timestamp(audit['recorded_at']) is None):
+                unknown_failed += 1
+            expected = (job['state'] == 'completed' and job['result'] in ('learn_none', 'needs_evidence')
+                        and audit is not None and audit['job_ref'] == base) if outcome == 'no_learn' else (
+                            job['state'] == 'failed' and audit is not None and audit['job_ref'] == base + ':failed')
+            if not expected:
+                continue
+            when = _timestamp(audit['recorded_at'])
+            if when is None or when < threshold:
+                continue
+            if not valid:
+                invalid_source += 1
+                continue
+            refs[job['job_id']] = audit['metric_id']
+        return {'matched': len(refs), 'job_metrics': refs, 'invalid_source': invalid_source,
+                'failed_time_unknown': unknown_failed}
+    finally:
+        conn.close()

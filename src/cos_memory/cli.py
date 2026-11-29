@@ -1057,6 +1057,19 @@ def cmd_learn(args: argparse.Namespace) -> int:
     from .learn import run_learn
     from .review.provider import make_provider
     paths = resolve_paths()
+    if getattr(args, 'preview', False) or getattr(args, 'requeue', None) or getattr(args, 'since', None):
+        if not (getattr(args, 'preview', False) and getattr(args, 'requeue', None) and getattr(args, 'since', None)):
+            raise ConfigError('再試行は未実装です。確認には --preview --requeue <no_learn|failed> --since <ISO8601> を併用してください')
+        from .chat.requeue_preview import preview
+        try:
+            result = preview(paths.db, args.requeue, args.since)
+        except (ValueError, sqlite3.Error) as exc:
+            raise ConfigError(str(exc)) from None
+        print(f"learn preview: outcome={args.requeue} since={args.since} matched={result['matched']} "
+              f"invalid_source={result['invalid_source']} failed_time_unknown={result['failed_time_unknown']}")
+        print('learn preview: 対象の推定のみ。再試行キューへの追加・実行は未実装')
+        print('learn preview: job のない過去の失敗は記録がないため件数不明')
+        return EXIT_OK
     _require_home(paths)
     cfg = load_config(paths.config)
     redactor = _redactor(paths)
@@ -1832,6 +1845,9 @@ def build_parser(*, prog: str = "cos_memory", command_names: dict[str, str] | No
     p.add_argument("--model", metavar="MODEL", help="この 1 回だけ使うモデル（省略時は設定または実行役の既定）")
     p.add_argument("--effort", metavar="EFFORT", help="この 1 回だけ使う effort（省略時は設定または実行役の既定）")
     p.add_argument("--legacy-digest", action="store_true", help="旧digest/job経路を明示的に使う（互換確認用）")
+    p.add_argument('--requeue', choices=('no_learn', 'failed'), help='再試行対象の確認（現在は --preview のみ）')
+    p.add_argument('--since', metavar='ISO8601', help='実行時刻の下限（タイムゾーン必須）')
+    p.add_argument('--preview', action='store_true', help='監査のある再試行候補を副作用なく確認（再試行は未実装）')
     p.set_defaults(func=cmd_learn)
 
     skill_parser = sub.add_parser("skills", help="公開スキルの標準読込先への明示セットアップ")
