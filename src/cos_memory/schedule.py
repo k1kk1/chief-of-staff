@@ -341,30 +341,44 @@ def auto_backup_name() -> str:
 # --- 状態 ---------------------------------------------------------------------------------------------
 
 def last_learn(db: Path, timezone_name: str) -> str:
-    """audit_metrics の最新の learn_run を1行にする。DB を読み取り専用で開く。"""
+    """DB の learn_run と互換 learn 実行ログのうち、時刻が新しい結果を表示する。"""
     import sqlite3
+    from zoneinfo import ZoneInfo
+    zone = ZoneInfo(timezone_name)
+    candidates = []
     try:
         conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
-    except sqlite3.Error:
-        return "前回の learn: DB を読めない"
-    try:
-        row = conn.execute(
-            "SELECT job_ref, input_tokens, output_tokens, elapsed_ms, recorded_at FROM audit_metrics "
-            "WHERE job_kind='learn_run' ORDER BY metric_id DESC LIMIT 1").fetchone()
-    except sqlite3.Error:
-        return "前回の learn: 記録なし"
-    finally:
-        conn.close()
-    if row is None:
-        return "前回の learn: 記録なし"
-    ref, tin, tout, ms, at = row
-    when = at
-    try:
-        from zoneinfo import ZoneInfo
-        when = datetime.fromisoformat(at.replace("Z", "+00:00")).astimezone(ZoneInfo(timezone_name)).strftime("%Y-%m-%d %H:%M:%S %Z")
-    except Exception:  # noqa: BLE001
+        try:
+            row = conn.execute(
+                "SELECT job_ref, input_tokens, output_tokens, elapsed_ms, recorded_at FROM audit_metrics "
+                "WHERE job_kind='learn_run' ORDER BY metric_id DESC LIMIT 1").fetchone()
+            if row:
+                ref, tin, tout, ms, at = row
+                timestamp = datetime.fromisoformat(at.replace("Z", "+00:00"))
+                candidates.append((timestamp, f"{ref} tokens={(tin or 0) + (tout or 0)} elapsed_ms={ms or 0}"))
+        finally:
+            conn.close()
+    except (sqlite3.Error, ValueError, TypeError):
         pass
-    return f"前回の learn: at={when} {ref} tokens={(tin or 0) + (tout or 0)} elapsed_ms={ms or 0}"
+    # write_run_log is the durable CLI result path for chat/v2 learning, including exit=0
+    # runs that intentionally create no audit_metrics learn_run row.
+    logs = db.parent / "logs"
+    for path in logs.glob("*.log"):
+        try:
+            for line in path.read_text(encoding="utf-8").splitlines():
+                match = re.match(r"^(\S+) command=learn exit=(-?\d+) (.*)$", line)
+                if not match:
+                    continue
+                at, code, fields = match.groups()
+                timestamp = datetime.fromisoformat(at.replace("Z", "+00:00"))
+                candidates.append((timestamp, f"exit_code={code} {fields}"))
+        except (OSError, ValueError):
+            continue
+    if not candidates:
+        return "前回の learn: 記録なし"
+    timestamp, detail = max(candidates, key=lambda item: item[0])
+    when = timestamp.astimezone(zone).strftime("%Y-%m-%d %H:%M:%S %Z")
+    return f"前回の learn: at={when} {detail}"
 
 
 def status_lines(cfg: Config, paths: Paths) -> list[str]:
