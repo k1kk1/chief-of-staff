@@ -1,6 +1,6 @@
 # AIDD-113：MCPで別セッションの記憶を探して開く
 
-- Status：READY / Type：feature / 重さ：normal
+- Status：IN_PROGRESS / Type：feature / 重さ：normal
 - 依存：AIDD-111。仕様：`docs/orchestrator/memory-v2.md` §6・§13 M2-3
 - 目的：index.mdを使わずMCPの道具から対象sessionを探し、木や参照をたどる。
 - 受け入れ条件：
@@ -16,3 +16,4 @@
 |---|---|---|---|
 | 2026-11-29 | 起票 → BACKLOG | Manager | v2仕様 M2-3、AIDD-111待ち |
 | 2026-11-29 | BACKLOG → READY | Manager | AIDD-111をmainへ統合、先にMCP入出力を計画 |
+| 2026-11-29 | READY → IN_PROGRESS | Manager | 子worktreeで仕様と実装範囲を計画 |
