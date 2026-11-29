@@ -44,7 +44,8 @@ cos --help
 - 2回目からの `cos`・`cos start`：設定済みの既定で質問せずに開く
 - 既定を変える：`cos setup` をもう一度（変えた項目だけを書き換え ほかの設定は残す）
 - 質問なしで設定する：`cos setup --register`（端末でない場所では `cos` と `cos start` は案内を出して止まる）
-- 別のプロジェクトを足す：そのフォルダで `cos setup --register`（slug を変えるなら `--slug <slug>`）か `cos start --register`
+- 別のプロジェクトを足す：そのフォルダで `cos`（未登録なら質問せずに登録し ルートに目印 `.cos/project.toml` を作る ホーム直下・一時フォルダは登録しない）
+- 間違えて登録した：`cos project list` で確認し `cos project remove <slug>`（学習済みの知識と会話の記録は残る）
 - 既存のファイルと登録は上書きしない 何度実行しても同じ登録は増えない
 - 許可するプロジェクトが無い間は 取り込みと学習は動かない
 - 毎朝の自動学習（`cos schedule install`）と `~/.cos/local/` のスタイルは任意

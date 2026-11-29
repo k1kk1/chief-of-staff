@@ -1,0 +1,197 @@
+"""COS-019: cos registers the folder it runs in (a marker in the root), and cos project list/remove undo it.
+
+Temporary HOME, COS_HOME and COS_MEMORY_HOME with synthetic Git repositories; no agent is started.
+"""
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import io
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from cos_command import dispatcher, start
+from cos_orchestrator import projects, status
+from .test_cos_start import FakeAdapter
+
+GIT_ENV = {"GIT_AUTHOR_NAME": "Synthetic", "GIT_AUTHOR_EMAIL": "synthetic@example.invalid",
+           "GIT_COMMITTER_NAME": "Synthetic", "GIT_COMMITTER_EMAIL": "synthetic@example.invalid"}
+
+
+class AutoRegisterTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.tmp = Path(temp.name).resolve()
+        self.home = self.tmp / "cos"
+        self.home.mkdir()
+        (self.home / "config.toml").write_text('[default]\nagent = "pi"\n', encoding="utf-8")
+        self.memory = self.tmp / "mem"
+        self.memory.mkdir(mode=0o700)
+        (self.memory / "config.toml").write_text('[general]\ntimezone = "UTC"\n', encoding="utf-8")
+        self.env = {"HOME": str(self.tmp), "COS_HOME": str(self.home), "COS_MEMORY_HOME": str(self.memory),
+                    "CHIEF_OF_STAFF_WORKSPACE_ROOT": str(self.tmp / "ws"), "PATH": os.environ["PATH"], **GIT_ENV}
+        self.repo = self.repository(self.tmp / "src" / "alpha")
+
+    def repository(self, path: Path, **files) -> Path:
+        (path / "pkg").mkdir(parents=True)
+        for name, text in files.items():
+            (path / name.replace("__", "/")).parent.mkdir(parents=True, exist_ok=True)
+            (path / name.replace("__", "/")).write_text(text, encoding="utf-8")
+        self.git(path, "init", "-q")
+        self.git(path, "add", "-A")
+        self.git(path, "commit", "-q", "--allow-empty", "-m", "init")
+        return path
+
+    def git(self, repo: Path, *args) -> str:
+        return subprocess.run(["git", "-C", str(repo), *args], check=True, env=self.env, capture_output=True,
+                              text=True).stdout
+
+    def run_cos(self, cwd: Path, *argv):
+        adapter = FakeAdapter()
+        err = io.StringIO()
+        with (patch.dict(os.environ, self.env, clear=True),
+              contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err)):
+            code = start.main(list(argv), env=self.env, adapter_for=lambda host: adapter, sessions=lambda: {},
+                              orca_folder=lambda path: None, cwd=cwd)
+        return code, adapter, err.getvalue()
+
+    def cos(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with (patch.dict(os.environ, self.env, clear=True),
+              contextlib.redirect_stdout(out), contextlib.redirect_stderr(err)):
+            code = dispatcher.main(list(argv))
+        return code, out.getvalue(), err.getvalue()
+
+    def exclude(self, repo: Path) -> list[str]:
+        return (repo / ".git" / "info" / "exclude").read_text(encoding="utf-8").splitlines()
+
+    def memory_text(self) -> str:
+        return (self.memory / "config.toml").read_text(encoding="utf-8")
+
+    def test_subfolder_registers_the_root_marks_it_and_opens_the_project_once(self):
+        code, adapter, err = self.run_cos(self.repo / "pkg")
+        self.assertEqual((code, adapter.renamed), (0, ["COS Orchestrator | alpha"]), err)
+        self.assertIn("cos project remove alpha", err)
+        self.assertEqual(projects.read_marker(self.repo), "alpha")
+        self.assertIn(".cos/", self.exclude(self.repo))
+        self.assertEqual(self.git(self.repo, "status", "--porcelain"), "")  # the marker stays out of Git
+        self.assertEqual(projects.load(self.home, "alpha").root, self.repo)
+        self.assertIn('id = "alpha"', self.memory_text())
+        before = (sorted(p.name for p in (self.home / "projects").glob("*.md")), self.memory_text(),
+                  self.exclude(self.repo))
+        code, adapter, err = self.run_cos(self.repo)
+        self.assertEqual((code, adapter.renamed), (0, ["COS Orchestrator | alpha"]), err)
+        self.assertNotIn("登録（", err)
+        self.assertEqual((sorted(p.name for p in (self.home / "projects").glob("*.md")), self.memory_text(),
+                          self.exclude(self.repo)), before)
+
+    def test_worktree_registers_the_main_repository(self):
+        tree = self.tmp / "trees" / "alpha-feature"
+        self.git(self.repo, "worktree", "add", "-q", "-b", "feature", str(tree))
+        code, adapter, err = self.run_cos(tree)
+        self.assertEqual((code, adapter.renamed), (0, ["COS Orchestrator | alpha"]), err)
+        self.assertEqual(projects.load(self.home, "alpha").root, self.repo)
+        self.assertEqual((projects.read_marker(self.repo), (tree / ".cos").exists()), ("alpha", False))
+
+    def test_tracked_cos_folder_gets_only_the_marker(self):
+        repo = self.repository(self.tmp / "src" / "own", **{".cos__AGENTS.md": "# rules\n"})
+        code, _, err = self.run_cos(repo)
+        self.assertEqual(code, 0, err)
+        self.assertEqual((repo / ".cos" / "AGENTS.md").read_text(encoding="utf-8"), "# rules\n")
+        self.assertIn(".cos/project.toml", self.exclude(repo))
+        self.assertNotIn(".cos/", self.exclude(repo))
+        self.assertEqual(self.git(repo, "status", "--porcelain"), "")
+
+    def test_folder_outside_git_and_a_taken_slug(self):
+        folder = self.tmp / "notes" / "alpha"
+        folder.mkdir(parents=True)
+        (self.home / "projects").mkdir()
+        (self.home / "projects" / "alpha.md").write_text(f"# Alpha\n- ルート: {self.repo}\n", encoding="utf-8")
+        code, adapter, err = self.run_cos(folder)
+        self.assertEqual((code, adapter.renamed), (0, ["COS Orchestrator | alpha-2"]), err)
+        self.assertEqual((projects.load(self.home, "alpha-2").root, projects.read_marker(folder)), (folder, "alpha-2"))
+
+    def test_home_temporary_folder_and_root_open_global_without_registering(self):
+        with tempfile.TemporaryDirectory() as other:
+            for cwd in (self.tmp, Path(other).resolve()):
+                code, adapter, err = self.run_cos(cwd)
+                self.assertEqual((code, adapter.renamed), (0, ["COS Orchestrator | 全体"]), err)
+                self.assertIn("登録しない", err)
+            self.assertFalse((self.home / "projects").exists())
+            self.assertFalse((Path(other) / ".cos").exists() or (self.tmp / ".cos").exists())
+        self.assertEqual(projects.not_registrable(self.home, Path("/"), self.env), "ルート /")
+
+    def test_print_does_not_register(self):
+        code, adapter, err = self.run_cos(self.repo, "--print")
+        self.assertEqual((code, adapter.started), (2, []), err)
+        self.assertFalse((self.home / "projects").exists() or (self.repo / ".cos").exists())
+
+    def test_existing_registration_without_marker_shows_in_status_until_cos_runs_there(self):
+        (self.home / "projects").mkdir()
+        (self.home / "projects" / "alpha.md").write_text(f"# Alpha\n- ルート: {self.repo}\n", encoding="utf-8")
+        probes = status.Probes(cwd=self.repo, sessions=lambda: {}, installed=lambda: ["pi"],
+                               memory=lambda path, env: {}, memory_projects=lambda env: [],
+                               schedule=lambda env: [])
+        text = status.render(status.collect(self.home, self.env, probes))
+        self.assertIn("食い違い: 目印なし", text)
+        code, _, err = self.run_cos(self.repo)
+        self.assertEqual(code, 0, err)
+        self.assertIn("目印", err)
+        self.assertNotIn("食い違い", status.render(status.collect(self.home, self.env, probes)))
+
+    def test_marker_without_registration_shows_in_status_and_keeps_its_slug(self):
+        (self.repo / ".cos").mkdir()
+        (self.repo / ".cos" / "project.toml").write_text('slug = "renamed"\n', encoding="utf-8")
+        probes = status.Probes(cwd=self.repo, sessions=lambda: {}, installed=lambda: ["pi"],
+                               memory=lambda path, env: {}, memory_projects=lambda env: [],
+                               schedule=lambda env: [])
+        self.assertIn("目印 renamed があるが登録に無い", status.render(status.collect(self.home, self.env, probes)))
+        code, adapter, err = self.run_cos(self.repo)
+        self.assertEqual((code, adapter.renamed), (0, ["COS Orchestrator | renamed"]), err)
+
+    def test_list_and_remove_undo_the_registration_but_keep_knowledge(self):
+        self.assertEqual(self.run_cos(self.repo)[0], 0)
+        (self.memory / "memory.db").write_bytes(b"synthetic knowledge")
+        digest = hashlib.sha256((self.memory / "memory.db").read_bytes()).hexdigest()
+        code, out, _ = self.cos("project", "list")
+        self.assertEqual(code, 0)
+        self.assertIn(f"alpha  {self.repo}  目印あり  [[projects]] alpha", out)
+        code, out, err = self.cos("project", "remove", "alpha")
+        self.assertEqual(code, 0, err)
+        self.assertIn("知識と取り込んだ会話の記録は残す", out)
+        self.assertFalse((self.repo / ".cos").exists())
+        self.assertNotIn(".cos/", self.exclude(self.repo))
+        self.assertFalse((self.home / "projects" / "alpha.md").exists())
+        self.assertNotIn('id = "alpha"', self.memory_text())
+        self.assertEqual(hashlib.sha256((self.memory / "memory.db").read_bytes()).hexdigest(), digest)
+        self.assertEqual(self.cos("project", "remove", "alpha")[0], 2)
+
+    def test_remove_keeps_other_files_in_cos_folder_and_memory_only_entries(self):
+        repo = self.repository(self.tmp / "src" / "own", **{".cos__AGENTS.md": "# rules\n"})
+        self.assertEqual(self.run_cos(repo)[0], 0)
+        self.assertEqual(self.cos("project", "remove", "own")[0], 0)
+        self.assertEqual(sorted(p.name for p in (repo / ".cos").iterdir()), ["AGENTS.md"])
+        self.assertNotIn(".cos/project.toml", self.exclude(repo))
+        self.assertEqual(self.cos("project", "add", "solo", str(self.tmp / "solo"))[0], 0)  # COS Memory's add
+        code, out, _ = self.cos("project", "list")
+        self.assertIn("solo  paths=", out)
+        code, out, _ = self.cos("project", "remove", "solo")
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('id = "solo"', self.memory_text())
+
+    def test_register_keeps_unrelated_outer_home_memory_sentinel_unchanged(self):
+        original = self.tmp / "original-home" / ".cos" / "memory.toml"
+        original.parent.mkdir(parents=True)
+        sentinel = '[[projects]]\nid = "protected"\npaths = ["/protected"]\nscope = "project"\n'
+        original.write_text(sentinel, encoding="utf-8")
+        self.assertEqual(self.run_cos(self.repo)[0], 0)
+        self.assertEqual(original.read_text(encoding="utf-8"), sentinel)
+
+
+if __name__ == "__main__":
+    unittest.main()
