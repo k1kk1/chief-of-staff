@@ -13,7 +13,6 @@ def default_workspace_roots(environ=None) -> list[Path]:
     home=Path(env.get('HOME',str(Path.home()))).expanduser()
     cos_home=Path(env.get('COS_HOME',str(home/'.cos'))).expanduser()
     base=Path(env.get('XDG_DATA_HOME',str(home/'.local/share'))).expanduser()
-    # New COS task directories are authoritative; retain read-only discovery of old workspaces.
     return [cos_home/'tasks',base/'chief-of-staff'/'workspaces']
 
 
@@ -48,86 +47,90 @@ def resolve_candidates(conn):
                              (candidate,source_log,source_seq,ref_type))
 
 
+def _parse_workdir(text: str) -> Path | None:
+    found=[]
+    for line in text.splitlines():
+        line=line.strip().lstrip('-* ').strip()
+        if not line.startswith('作業フォルダ:'): continue
+        value=Path(line.split(':',1)[1].strip()).expanduser()
+        try:
+            if value.is_absolute(): found.append(value.resolve())
+        except (OSError,RuntimeError):
+            return None
+    return found[0] if len(found)==1 else None
+
+
+def _delegate_task_ref(body: str, task_dir: Path) -> bool:
+    expected={f'委任: ~/.cos/tasks/{task_dir.name}',f'委任: {task_dir.expanduser()}'}
+    refs=[]
+    for line in body.splitlines():
+        line=line.strip().lstrip('-* ').strip()
+        if line.startswith('委任:'): refs.append(line)
+    return len(refs)==1 and refs[0] in expected
+
+
 def _reconcile_cos_tasks(conn, root: Path, redactor=None) -> int:
-    """Resolve current ~/.cos/tasks/<task> entries from task.md and cwd metadata."""
+    """Link task.md/returns to every project-consistent log for its exclusive worktree."""
     root=Path(root).expanduser()
     if not root.is_dir() or root.is_symlink(): return 0
-    linked=0
+    tasks=[]
     for task_dir in root.iterdir():
-        task_file=task_dir/'task.md'; returns=task_dir/'returns'
+        task_file=task_dir/'task.md'
         if task_dir.is_symlink() or task_file.is_symlink() or not task_file.is_file(): continue
-        try: text=task_file.read_text(encoding='utf8')
+        try: task_text=task_file.read_text(encoding='utf8')
         except OSError: continue
-        workdir=None
-        for line in text.splitlines():
-            line=line.strip().lstrip('-* ').strip()
-            if line.startswith('作業フォルダ:'):
-                value=line.split(':',1)[1].strip()
-                candidate=Path(value).expanduser()
-                if candidate.is_absolute():
-                    try: workdir=candidate.resolve()
-                    except (OSError,RuntimeError): workdir=None
-                break
-        if workdir is None: continue
-        launches=task_dir/'launches'
-        if not launches.is_dir() or launches.is_symlink(): continue
-        launch_records=[]
-        invalid_launch=False
-        for launch_path in launches.glob('*.json'):
-            if launch_path.is_symlink():
-                invalid_launch=True; continue
-            try: record=json.loads(launch_path.read_text(encoding='utf8'))
-            except (OSError,ValueError):
-                invalid_launch=True; continue
-            if (not isinstance(record,dict) or not all(isinstance(record.get(key),str) and record[key].strip()
-                    for key in ('session_id','agent','project')) or launch_path.stem!=record['session_id']):
-                invalid_launch=True; continue
-            launch_records.append(record)
-        # Current task.md format does not guarantee launch identity; cwd alone is not evidence.
-        if invalid_launch or len(launch_records)!=1: continue
-        launch=launch_records[0]
-        project=launch['project']
-        workdir=workdir.resolve()
-        workers=[]
-        for log_id,agent,log_project,cwd in conn.execute('SELECT log_id,agent,project,cwd FROM logs').fetchall():
-            if (log_id.rsplit(':',1)[-1]!=launch['session_id'] or agent!=launch['agent']
-                    or log_project!=project or not isinstance(cwd,str)): continue
-            try:
-                cwd_path=Path(cwd).resolve()
-                if cwd_path==workdir or cwd_path.is_relative_to(workdir): workers.append(log_id)
-            except (OSError,RuntimeError): continue
-        if len(workers)!=1: continue
-        worker=workers[0]
-        delegates=conn.execute("SELECT m.log_id,m.seq,b.body,l.project FROM messages m JOIN message_bodies b USING(body_id) JOIN logs l USING(log_id) WHERE m.kind='delegate'").fetchall()
-        delegate_candidates=[]
+        workdir=_parse_workdir(task_text)
+        if workdir is not None: tasks.append((task_dir,workdir,task_dir/'returns'))
+    ownership={}
+    for entry in tasks: ownership.setdefault(entry[1],[]).append(entry)
+    linked=0
+    delegates=conn.execute("SELECT m.log_id,m.seq,b.body,l.project FROM messages m JOIN message_bodies b USING(body_id) JOIN logs l USING(log_id) WHERE m.kind='delegate'").fetchall()
+    logs=conn.execute('SELECT log_id,project,cwd FROM logs').fetchall()
+    for task_dir,workdir,returns in tasks:
+        # A worktree shared by multiple tasks cannot identify the intended task.
+        if len(ownership.get(workdir,()))!=1: continue
+        delegate_rows=[]
         for row in delegates:
-            if row['project']!=project: continue
-            for line in row['body'].splitlines():
-                if not line.strip().startswith('作業フォルダ:'): continue
-                value=Path(line.split(':',1)[1].strip()).expanduser()
-                try: same_workdir=value.is_absolute() and value.resolve()==workdir
-                except (OSError,RuntimeError): same_workdir=False
-                if same_workdir:
-                    delegate_candidates.append((row['log_id'],row['seq']))
-                    break
-        if len(delegate_candidates)==1:
-            source_log,source_seq=delegate_candidates[0]
-            confirmed=conn.execute("SELECT target_log_id FROM refs WHERE source_log_id=? AND source_seq=? AND ref_type='delegate' AND state='linked'",(source_log,source_seq)).fetchone()
-            if confirmed is None or confirmed[0]==worker:
-                attach(conn,source_log,source_seq,target_log=worker,ref_type='delegate'); linked+=1
+            if not row['project'] or not _delegate_task_ref(row['body'],task_dir): continue
+            if _parse_workdir(row['body'])==workdir:
+                delegate_rows.append(row)
+        projects={row['project'] for row in delegate_rows}
+        # Unscoped or multi-project task evidence cannot determine a safe target set.
+        if len(projects)!=1: continue
+        project=next(iter(projects))
+        source_logs={row['log_id'] for row in delegate_rows}
+        workers=[]
+        for log in logs:
+            if log['log_id'] in source_logs or log['project']!=project or not isinstance(log['cwd'],str): continue
+            try:
+                cwd=Path(log['cwd']).resolve()
+                if cwd==workdir or cwd.is_relative_to(workdir): workers.append(log['log_id'])
+            except (OSError,RuntimeError): continue
+        for source in delegate_rows:
+            targets=[worker for worker in workers if worker!=source['log_id']]
+            for worker in targets:
+                confirmed=conn.execute("SELECT 1 FROM refs WHERE source_log_id=? AND source_seq=? AND target_log_id=? AND ref_type='delegate' AND state='linked'",
+                                       (source['log_id'],source['seq'],worker)).fetchone()
+                if confirmed: continue
+                attach(conn,source['log_id'],source['seq'],target_log=worker,ref_type='delegate'); linked+=1
         if not returns.is_dir() or returns.is_symlink(): continue
         for returned_path in returns.iterdir():
             if returned_path.is_symlink() or not returned_path.is_file() or returned_path.suffix!='.md': continue
             try: body=returned_path.read_text(encoding='utf8')
             except OSError: continue
             safe=redactor.redact_text(body)[0] if redactor else body
-            leaves=conn.execute("SELECT m.log_id,m.seq FROM messages m JOIN message_bodies b USING(body_id) JOIN logs l USING(log_id) WHERE m.kind='return' AND b.body=? AND l.project=?",(safe,project)).fetchall()
+            return_refs=(str(returned_path),f'~/.cos/tasks/{task_dir.name}/returns/{returned_path.name}',
+                         f'{task_dir.expanduser()}/returns/{returned_path.name}')
+            return_refs=tuple(redactor.redact_text(value)[0] if redactor else value for value in return_refs)
+            possible=conn.execute("SELECT m.log_id,m.seq,b.body FROM messages m JOIN message_bodies b USING(body_id) JOIN logs l USING(log_id) WHERE m.kind='return' AND l.project=?",(project,)).fetchall()
+            leaves=[(row['log_id'],row['seq']) for row in possible
+                    if row['body']==safe or any(ref in row['body'] for ref in return_refs)]
             if len(leaves)!=1: continue
-            source_log,source_seq=leaves[0]
-            confirmed=conn.execute("SELECT target_log_id FROM refs WHERE source_log_id=? AND source_seq=? AND ref_type='return' AND state='linked'",(source_log,source_seq)).fetchone()
-            worker=workers[0]
-            if confirmed is None or confirmed[0]==worker:
-                attach(conn,source_log,source_seq,target_log=worker,ref_type='return'); linked+=1
+            for source_log,source_seq in leaves:
+                for worker in workers:
+                    confirmed=conn.execute("SELECT 1 FROM refs WHERE source_log_id=? AND source_seq=? AND target_log_id=? AND ref_type='return' AND state='linked'",(source_log,source_seq,worker)).fetchone()
+                    if confirmed: continue
+                    attach(conn,source_log,source_seq,target_log=worker,ref_type='return'); linked+=1
     return linked
 
 

@@ -55,15 +55,13 @@ class ChatLinksTests(unittest.TestCase):
     def current_task(self, name, session, project, *, cwd=None, report=None):
         cos_home = self.base / 'cos-home'
         task_dir = cos_home / 'tasks' / name
-        (task_dir / 'launches').mkdir(parents=True)
+        task_dir.mkdir(parents=True)
         if report is not None:
             (task_dir / 'returns').mkdir()
             (task_dir / 'returns' / 'return.md').write_text(report)
         workdir = cwd or self.base / f'{name}-worktree'
         workdir.mkdir(parents=True, exist_ok=True)
         (task_dir / 'task.md').write_text(f'作業フォルダ: {workdir}\n委任: ~/.cos/tasks/{name}\n')
-        (task_dir / 'launches' / f'{session}.json').write_text(json.dumps({
-            'session_id': session, 'agent': 'codex', 'project': project}))
         return cos_home, task_dir, workdir
 
     def sync_current_root(self, cos_home):
@@ -76,7 +74,8 @@ class ChatLinksTests(unittest.TestCase):
         manager = 'session:claude_code:manager'
         self.db.execute("INSERT OR IGNORE INTO logs(log_id,agent,project,title,created_at,updated_at) VALUES (?,?,?,?,?,?)",
                         (manager, 'claude_code', project, 'manager', 'now', 'now'))
-        body = put_body(self.db, f'作業フォルダ: {workdir}\n委任: task')
+        task_name = workdir.name.removesuffix('-worktree')
+        body = put_body(self.db, f'作業フォルダ: {workdir}\n委任: ~/.cos/tasks/{task_name}')
         self.db.execute("INSERT INTO messages VALUES (?,?,?,?,?,?,?,?,?)",
                         (manager, seq, 'delegate', '2026-01-01T00:00:02+00:00', 'synthetic', str(seq), f'd{seq}', body, 20))
 
@@ -97,14 +96,37 @@ class ChatLinksTests(unittest.TestCase):
         self.sync_current_root(cos_home)
         self.assertEqual(from_leaf(self.db, 'session:claude_code:manager', 0), [])
 
-    def test_multiple_logs_matching_explicit_worker_identity_stay_unlinked(self):
+    def test_restarted_sessions_in_same_worktree_all_link(self):
         cos_home, _, workdir = self.current_task('multiple', 'worker-x', 'project-a')
         self.add_current_delegate(workdir)
         for log_id in ('session:codex:worker-x', 'alternate:codex:worker-x'):
             self.db.execute("INSERT INTO logs(log_id,agent,project,title,cwd,created_at,updated_at) VALUES (?,?,?,?,?,?,?)",
                             (log_id, 'codex', 'project-a', 'worker', str(workdir), 'now', 'now'))
         self.sync_current_root(cos_home)
+        self.assertEqual({ref['target_log_id'] for ref in from_leaf(self.db, 'session:claude_code:manager', 0)},
+                         {'session:codex:worker-x', 'alternate:codex:worker-x'})
+
+    def test_shared_worktree_across_two_task_files_is_unlinked(self):
+        cos_home, _, workdir = self.current_task('shared-one', 'worker-one', 'project-a')
+        self.current_task('shared-two', 'worker-two', 'project-a', cwd=workdir)
+        self.add_current_delegate(workdir)
+        self.db.execute("INSERT INTO logs(log_id,agent,project,title,cwd,created_at,updated_at) VALUES (?,?,?,?,?,?,?)",
+                        ('session:codex:worker-one', 'codex', 'project-a', 'worker', str(workdir), 'now', 'now'))
+        self.sync_current_root(cos_home)
         self.assertEqual(from_leaf(self.db, 'session:claude_code:manager', 0), [])
+
+    def test_ambiguous_projects_for_one_task_remain_unlinked(self):
+        cos_home, _, workdir = self.current_task('ambiguous-project', 'worker-x', 'project-a')
+        self.add_current_delegate(workdir, project='project-a')
+        self.db.execute("INSERT INTO logs(log_id,agent,project,title,created_at,updated_at) VALUES (?,?,?,?,?,?)",
+                        ('session:claude_code:manager-b', 'claude_code', 'project-b', 'manager', 'now', 'now'))
+        body = put_body(self.db, f'作業フォルダ: {workdir}\n委任: ~/.cos/tasks/ambiguous-project')
+        self.db.execute("INSERT INTO messages VALUES ('session:claude_code:manager-b',0,'delegate','2026-01-01T00:00:03+00:00','synthetic','1','d2',?,20)", (body,))
+        self.db.execute("INSERT INTO logs(log_id,agent,project,title,cwd,created_at,updated_at) VALUES (?,?,?,?,?,?,?)",
+                        ('session:codex:worker-x', 'codex', 'project-a', 'worker', str(workdir), 'now', 'now'))
+        self.sync_current_root(cos_home)
+        self.assertEqual(from_leaf(self.db, 'session:claude_code:manager', 0), [])
+        self.assertEqual(from_leaf(self.db, 'session:claude_code:manager-b', 0), [])
 
     def test_return_with_mismatched_project_is_not_linked(self):
         report = 'Mismatched project return.'
@@ -158,11 +180,7 @@ class ChatLinksTests(unittest.TestCase):
         task_dir = cos_home / 'tasks' / 't1'
         returns = task_dir / 'returns'
         returns.mkdir(parents=True)
-        launches = task_dir / 'launches'
-        launches.mkdir()
-        (launches / 'worker-new.json').write_text(json.dumps({
-            'session_id': 'worker-new', 'agent': 'codex', 'project': 'project-a'}))
-        workdir = self.base / 'project-worktree'
+        workdir = self.base / 't1-worktree'
         workdir.mkdir()
         report = 'Synthetic return body.'
         (task_dir / 'task.md').write_text(
@@ -170,8 +188,9 @@ class ChatLinksTests(unittest.TestCase):
         (returns / '20261129-return.md').write_text(report)
         self.db.execute("INSERT INTO logs(log_id,agent,project,title,cwd,created_at,updated_at) VALUES ('session:claude_code:manager','claude_code','project-a','manager',NULL,'now','now')")
         self.db.execute("INSERT INTO logs(log_id,agent,project,title,cwd,created_at,updated_at) VALUES ('session:codex:worker-new','codex','project-a','worker',?,'now','now')", (str(workdir),))
+        self.db.execute("INSERT INTO logs(log_id,agent,project,title,cwd,created_at,updated_at) VALUES ('session:codex:worker-restart','codex','project-a','worker restart',?,'now','now')", (str(workdir),))
         delegate_body = put_body(self.db, f'作業フォルダ: {workdir}\n委任: ~/.cos/tasks/t1')
-        return_body = put_body(self.db, report)
+        return_body = put_body(self.db, '~/.cos/tasks/t1/returns/20261129-return.md')
         self.db.execute("INSERT INTO messages VALUES ('session:claude_code:manager',0,'delegate','2026-01-01T00:00:02+00:00','synthetic','1','d1',?,20)", (delegate_body,))
         self.db.execute("INSERT INTO messages VALUES ('session:claude_code:manager',1,'return','2026-01-01T00:00:04+00:00','synthetic','2','r1',?,20)", (return_body,))
         with patch.dict(os.environ, {'HOME': str(self.base), 'COS_HOME': str(cos_home), 'XDG_DATA_HOME': str(self.base / 'data'), 'CHIEF_OF_STAFF_WORKSPACE_ROOT': ''}, clear=False):
@@ -181,8 +200,10 @@ class ChatLinksTests(unittest.TestCase):
             self.assertEqual(roots[1], self.base / 'data' / 'chief-of-staff' / 'workspaces')
             sync(self.db, [], self.redactor)
             sync(self.db, [], self.redactor)
-        self.assertEqual(from_leaf(self.db, 'session:claude_code:manager', 0)[0]['target_log_id'], 'session:codex:worker-new')
-        self.assertEqual(from_leaf(self.db, 'session:claude_code:manager', 1)[0]['target_log_id'], 'session:codex:worker-new')
+        self.assertEqual({ref['target_log_id'] for ref in from_leaf(self.db, 'session:claude_code:manager', 0)},
+                         {'session:codex:worker-new', 'session:codex:worker-restart'})
+        self.assertEqual({ref['target_log_id'] for ref in from_leaf(self.db, 'session:claude_code:manager', 1)},
+                         {'session:codex:worker-new', 'session:codex:worker-restart'})
 
     def test_legacy_non_object_launch_receipt_is_skipped(self):
         (self.task / 'launches' / 'worker-1.json').write_text('[]')
