@@ -1,12 +1,14 @@
 # COS Memory v2 全セッションの記憶 仕様書（要件と設計）
 
-> **版**：v0.3（COS-014 2026-11-29 オーナー決定を反映：要約の統合・learn の入力・DB を1つ・上限・Hermes・本文は別の表に保存）
+> **版**：v0.4（COS-020 2026-11-29〜30 のオーナー確定事項を反映：入口の付け方・役割ごとの中身・範囲・移行の結果・定期実行の同期・tool と return の取込・開発中の検証）
+> **更新日**：2026-11-30
 > **作成日**：2026-11-29
 > **置き換える資料**：`docs/memory/conversation-tree-requirements.md`・`conversation-tree-basic-design.md`・`conversation-tree-detailed-design.md`（会話木 v0.x） 旧資料は経緯として残し 実装は本書に従う
 > **上位資料**：`docs/memory/requirements-v1.3.md`（本書と食い違う項目は §10 で扱う）
 > **決定区分**
 > - 確定方針：オーナーが承認した骨格 1〜6（2026-11-29）・主語の変更・ログ間の参照・要約の統合と learn の入力・DB を1つ・要約の日次上限・Hermes を取り込まない（いずれも 2026-11-29 COS オーケストレーター経由）
 > - Q1 本文の保存：確定（2026-11-29 保存する 本文は別の表 §6.2）
+> - 確定方針（COS-020 2026-11-29〜30）：入口を作業フォルダのプロジェクト設定に置く（§6.6）・役割ごとの中身（§6.6.1）・範囲の決め方（§6.8）・移行の結果（§6.1）・定期実行の同期と worktree の照合（§8）・tool と return の取込（§6.2）・開発中の検証（§12） 状態は §3.1
 > - 推奨案：本書の数値・形式・手順 未承認
 > - 要検証：実機・実測が必要な項目（本文に明記）
 
@@ -81,6 +83,36 @@
 | 要約 | 会話木の要約と learn 用の機械的な digest（`compress/digest.py` 4,000 字）の2系統 | 木の畳みの要約1つ learn は木の枝を描いて使う |
 | DB | `companion.sqlite3`（知識・digest・ct_*） | `~/.cos/cos.sqlite3` 1つ |
 | 置き場所 | `~/.cos`（原本へのリンク）と `~/.cos-memory` | `~/.cos/` だけ |
+
+上の表と計測は 2026-11-29 の v2 着手前の状態 着手後の状態は §3.1
+
+### 3.1 実装の状況（2026-11-30）
+
+**v2 の骨格は実装済み tool と return の取込だけが実装中（AIDD-126）**
+
+実装済み
+
+| 項目 | 本書 | 根拠 |
+| --- | --- | --- |
+| 入口を作業フォルダのプロジェクト設定に置く | §6.6 | AIDD-114 DONE・`src/cos_orchestrator/start.py:323-384` |
+| 役割ごとの view・地図・差分 | §6.6.1 | AIDD-118 DONE・`src/cos_memory/entry_policy.py:9-13` |
+| DB を `~/.cos/cos.sqlite3` へ移行 | §6.1 | AIDD-115（実移行 2026-11-29 20:15 チケットは IN_PROGRESS） |
+| 定期実行が `cos chat sync` を呼ぶ | §8 | AIDD-122 DONE・`src/cos_memory/cli.py:1530` |
+| 会話の cwd・project の保存と修復 | §6.8 | AIDD-121 DONE・`4846f49` |
+| 外部 worktree の会話を git common-dir で登録 project へ照合 | §6.8 | AIDD-124 受け入れ条件2・`01cdedb`・`src/cos_memory/chat/ingest.py:249-301` |
+
+実装中
+
+| 項目 | 本書 | 根拠 |
+| --- | --- | --- |
+| tool・return の取込 | §6.2 | AIDD-126 IN_PROGRESS（ブランチ `k1kk1/AIDD-126` main へ未統合） |
+
+現状とのずれ（tool と return）
+
+- 仕様（§6.2 kind）：tool と return の取込は必須
+- 現状：この端末の `~/.cos/cos.sqlite3` の `messages` は tool 0 件・return 0 件（2026-11-30 読み取り専用で集計 user 1,310・talk 2,190・delegate 5）
+- 原因：main の取込は user と assistant の発言だけを読む return は行に明示の参照（`cos_memory_ref`・`sender_session_id`）があるときだけ（`src/cos_memory/chat/ingest.py:104-114`）
+- Pi・Claude Code・Codex の3形式すべてで tool・return の取込が未実装と合成調査で確認（AIDD-126 起票時）
 
 ## 4. 調査結果（未確認だった点）
 
@@ -220,6 +252,17 @@ https://gist.github.com/VictorTaelin/91837951a5ce5b38f341ec1ba1df6449/3c190e06f3
 - 記憶の設定を `config.toml` へ合わせない理由：記憶の設定にも `[[projects]]` があり オーケストレーターの `projects/` と意味が違う（合わせるのは後の判断）
 - DB を1つにする利点：知識の出どころ（木の位置）と木を同じトランザクションで書ける 控え・移行が1ファイル
 
+移行の結果（この端末 AIDD-115 実施 2026-11-29 20:15）
+
+- `~/.cos`：普通のフォルダ（0700 リンクではない）
+- DB：`~/.cos/cos.sqlite3`
+- 記憶の設定：`~/.cos/memory.toml`（`src/cos_memory/config.py:200-203`）
+- 旧 home：名前を変えて保持（`~/.cos-memory.pre-v2-20261129T201751`）
+- 全体の控え：`~/.cos-memory.backup`
+- 元のリンク：`~/.cos.pre-v2`
+- 共通ルール（`AGENTS.md`・`CLAUDE.md`・`skills/`）：原本の写し 原本を更新しても `~/.cos` へ自動では反映されない
+- 残る確認：移行後の定期 learn（07:00）の結果（AIDD-115 の進捗 チケットは IN_PROGRESS）
+
 書き手は1つ
 
 - 書くのは `cos_memory.chat` の書き込み関数だけ（取込・畳み・要約の保存）
@@ -273,6 +316,12 @@ kind（発言の種類）
 - `tool`：1ターン分の道具の呼び出しと結果をまとめた1件（呼び出しごとには分けない 結果は各 4KB で切る 全文は原ログ位置で参照）
 - `return`：ワーカーの返却・Orca のメッセージ
 - `note`：入口が足す注記（日付の変化・起動）
+
+tool と return の取込は必須（2026-11-29 オーナー指示 AIDD-126）
+
+- 実装中（AIDD-126 Pi・Claude Code・Codex の3形式 main へ未統合）
+- 受け入れ条件：道具呼出と対応結果を1ターンごとに `tool` として保存し 各 4KB の上限を守る 明示的な委任・返却を `delegate`・`return` として保持し 再同期で重複させない
+- 現状とのずれ：§3.1
 
 道具を1ターン1件にまとめる理由
 
@@ -356,13 +405,27 @@ kind（発言の種類）
 
 **Pi は毎回差し替え Claude Code・Codex は起動・再開・圧縮で全体 毎ターンは差分**
 
+入口の付け方（確定 AIDD-114 実装済み）
+
+- 起動の引数では渡さない オーケストレーターの作業フォルダにプロジェクト単位の設定を置く
+  - 全体用：`~/.cos`
+  - プロジェクト用：`~/.cos/projects/<slug>`
+- 置く設定（`src/cos_orchestrator/start.py:323-384`・`src/cos_memory/hook_install.py:41-46`）
+  - Claude Code：hook は `.claude/settings.local.json` MCP は `.mcp.json`
+  - Pi：拡張は `.pi/settings.json` MCP は `.pi/mcp.json`
+  - Codex：`.codex/hooks.json`・`.codex/config.toml` 信頼を確認できるまで旧入口（起動の指示）を使う（`start.py:350-361`）
+- 個人設定（`~/.claude`・`~/.pi/agent`・`~/.codex`）は変えない
+- 初回は作業フォルダの信頼と `cos-memory` MCP サーバーの承認を案内する（`start.py:171-182` `:312-321`）
+- Orca の起動・会話 ID・返却は従来どおり（Orca が任意の起動引数を受けないため この方式に変更 AIDD-114 の状態の履歴）
+- 実機の hook・エージェントでの動作は未検証（AIDD-114 の結果）
+
 共通
 
-- 入口は `cos chat turn --agent <a> --session <path|id> [--budget <B>] [--mode full|delta]` を呼ぶ
+- 入口は `python3 -m cos_memory.chat.entry --hook --agent <a> --entry-role <global|project|worker> --memory-scope <full|project> [--memory-project <id>]` を呼ぶ（`start.py:341-344` `:369-372`）
 - このコマンドが 取込（錠を取る モデルなし）→ view の描画 → 出力 を1回で行う
-- 範囲（全体用・project）は cwd と `cos start` が渡す環境変数 `COS_MEMORY_SCOPE` で決める（無ければ cwd の登録 project）
+- 範囲は開いたフォルダで決まる（§6.8）
 
-Pi（拡張機能 `~/.cos/pi/cos-memory.ts` を `pi -e` で読む 利用者の Pi 設定は変えない）
+Pi（拡張機能 `src/cos_memory/chat/cos-memory.ts` を作業フォルダの `.pi/settings.json` から読む 利用者の Pi 設定は変えない）
 
 - `before_agent_start`：記憶の規則（§7.3）を system prompt の節へ入れ 実行の始めに view を1回作る
 - `context`：返す会話 = [view の1メッセージ] ＋ [今の実行の発言（最後の user 以降）]
@@ -370,14 +433,14 @@ Pi（拡張機能 `~/.cos/pi/cos-memory.ts` を `pi -e` で読む 利用者の P
 - `session_before_compact`：圧縮を止める（入力は view で上限が決まる）
 - `agent_settled`：取込を呼ぶ（次の実行の前にも取込むので 失敗しても欠けない）
 
-Claude Code（`cos start` が `--settings` と `--mcp-config` を起動時だけ渡す 利用者の設定は変えない）
+Claude Code（作業フォルダの `.claude/settings.local.json`・`.mcp.json` 起動時の `--settings`・`--mcp-config` は使わない 利用者の設定は変えない）
 
 - 起動：起動の指示（launch text）に view（64KB）を入れる hook の 10,000 文字の上限を受けない
 - SessionStart `resume`・`compact`・`clear`：新しい発言の差分（9,000 文字まで）と「`memory_view` を呼んで view を読み直す」の1文
 - UserPromptSubmit：前回渡した後に増えた他セッション由来の行（ワーカーの返却など）だけ 9,000 文字まで 超えたら件数と `memory_view` の指示
 - PreCompact：圧縮の要約に「直近の view の log と T を残す」指示を出す
 
-Codex（`cos start` が `-c` で hook と MCP を起動時だけ足す 不可なら `cos setup` が `~/.cos/.codex/hooks.json` を置く 要検証）
+Codex（作業フォルダの `.codex/hooks.json`・`.codex/config.toml` 信頼を確認できるまで旧入口 `-c` での追加は使わない）
 
 - SessionStart `startup`・`resume`・`compact`・`clear`：view（64KB `additionalContextLimit` を上げる）
 - UserPromptSubmit：Claude Code と同じ差分
@@ -386,6 +449,32 @@ Codex（`cos start` が `-c` で hook と MCP を起動時だけ足す 不可な
 Hermes
 
 - 取込だけ（読み取り専用の入力元） 毎ターンの入口は作らない（Hermes は今のオーケストレーターの既定ではない `~/.cos/config.toml` `[default] agent = "pi"`）
+
+### 6.6.1 役割ごとに渡す中身
+
+**`~/.cos/config.toml` の `[memory_entry.<役割>]` で役割ごとに渡す中身を選ぶ（確定 AIDD-118 実装済み）**
+
+既定（`src/cos_memory/entry_policy.py:9-13`・`src/cos_orchestrator/home/config.example.toml:37-56`）
+
+| 役割 | view | 地図 | 差分 |
+| --- | --- | --- | --- |
+| 全体用（`global`） | オン | オン | オン |
+| プロジェクト用（`project`） | オン | オン | オン |
+| 作業エージェント（`worker`） | オン | オフ | オフ |
+
+- view：起動・再開・圧縮後の会話の view
+- 地図：範囲内の最近のセッションの一覧 最大20件（`map_limit` 0〜20 0 で地図なし `entry_policy.py:28-30`） ファイルにしない
+- 差分：毎ターンの新着分
+- 各値は `true`・`false` で切り替える 不正な値は読込で拒否（`entry_policy.py:16-32`）
+
+経路の使い分け
+
+- ルール：`AGENTS.md`
+- その時々の中身（view・地図・差分）：起動時の hook
+- Codex・Hermes：hook を使わないときは起動時のプロンプトで代替（`src/cos_orchestrator/start.py:124-168`）
+- 詳細：MCP の道具（§7）
+
+実機での動作は未検証（AIDD-118 の結果 合成イベントと一時 HOME で確認）
 
 ### 6.7 要約の費用と順番
 
@@ -415,7 +504,21 @@ Hermes
 
 **全体用は全セッション プロジェクト用はその project のセッションだけ**
 
-- セッションの project は原ログの cwd と登録 project のパスで決める（既存の project 解決 `cos_memory.project_access` を使う）
+範囲の決め方（確定）
+
+- オーケストレーター：開いたフォルダで決まる
+  - `~/.cos`：全体用（`full`）
+  - `~/.cos/projects/<slug>`：プロジェクト用（`project`）
+  - 根拠：`src/cos_orchestrator/start.py:331` 入口と MCP へ `--memory-scope` で渡す（`start.py:333-335` `:341-344`）
+- 作業エージェント：`~/.cos/memory.toml` の `[access] mode`（`registered` か `full` 既定 `registered` `src/cos_memory/config.py:297-300`）
+  - この端末は `full`（2026-11-30 `~/.cos/memory.toml` を読んで確認）
+
+セッションの project の決め方
+
+- 原ログの cwd と登録 project のパスで決める（既存の project 解決 `cos_memory.project_access` を使う）
+- cwd・title・project を正しい列へ保存し 誤保存は再同期で修復（AIDD-121 DONE `4846f49`）
+- 登録パスの外の worktree（Orca の子 worktree など）：git common-dir が登録 project のルートと一致し 一意に決まるときだけその project（AIDD-124 `01cdedb`・`src/cos_memory/chat/ingest.py:249-301`） 名前やパスの一部は根拠にしない
+- cwd の根拠が無い会話（Hermes を含む）は project を付けない（`ingest.py:272-273` `:326`）
 - 全体用のオーケストレーター：自分の log の view＋全 log を道具で読める
 - プロジェクト用のオーケストレーター：自分の log の view＋その project の log だけ
 - Manager・ワーカー：自分の log の view＋同じ project の log
@@ -527,6 +630,8 @@ v2
 - 秘匿化は既存の `redact.key` と秘匿化をそのまま使う（`AGENTS.md` 維持の項）
 - 取込は冪等 原ログの位置と識別情報で重複を除く
 - 自動：入口の呼び出しごと＋毎日1回（既存の launchd の learn の前）
+  - 毎日1回：定期実行（`cos schedule run`）が控えの後 learn の前に `cos chat sync` を呼ぶ（AIDD-122 DONE `a99b8d4`・`src/cos_memory/cli.py:1530-1537`） 時間切れの未処理は次回に続ける（`e54325c`）
+- 外部 worktree の会話と Hermes の project：§6.8
 - Hermes の旧会話（`main` 682 件）は取り込まない（2026-11-29 オーナー決定 開発途中のため不要） 今後の Hermes のセッションは取り込む
 
 ## 9. 移行
@@ -601,6 +706,16 @@ v2
 ## 12. 検証方法
 
 `AGENTS.md` の検証の範囲（単体テスト・Mock の E2E・定量の計測）に従う モデルの質は評価しない
+
+開発中の検証（確定 2026-11-30 オーナー指示）
+
+- 時刻を待たない（定期実行の時刻・日次上限の戻り）
+- 実 DB を一時フォルダへ複製し 上限を上げた設定で小さく実行する
+
+- 例：`cos learn --limit 2`（`--limit` は `src/cos_memory/cli.py:1696`）
+- 実 DB と実設定は変えない
+- 上限の設定：`[review] daily_token_budget`（既定 200,000 `src/cos_memory/config.py:351-353`）
+- 複製先の指定：`COS_MEMORY_HOME` で上書きしたフォルダは旧ファイル名（`companion.sqlite3`・`config.toml`）で読む（`src/cos_memory/config.py:200-203`） 複製はその名前で置く
 
 単体テスト（`tests/memory/test_chat_*.py`）
 
@@ -692,7 +807,9 @@ M2-6
 ## 15. 未検証
 
 - 日本語の bytes とトークンの換算（§6.5 は 1 字 ≈ 1 トークンの推定）
-- Codex の `-c` での hook の追加・MCP の出力の上限・hook の信頼の手順
+- Codex の MCP の出力の上限・hook の信頼の手順（`-c` での追加は作業フォルダの設定へ替えたので使わない §6.6）
+- 作業フォルダの設定での実機の hook・エージェントの動作（AIDD-114・118 は合成環境だけで確認）
+- 移行後の定期 learn（07:00）の結果（AIDD-115）
 - Claude Code の `MAX_MCP_OUTPUT_TOKENS` の既定値と `cleanupPeriodDays` の既定値（記憶による 文書で未確認）
 - pi-optchat の行番号（記号名だけで参照）
 - §6.7 の費用は前提つきの見積もり 実測で置き換える

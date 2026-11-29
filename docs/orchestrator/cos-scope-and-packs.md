@@ -1,12 +1,13 @@
 # cos の範囲と拡張パック 仕様書
 
-> **版**：v0.4（COS-018 2026-11-29 オーナー承認：§15 拡張の約束を確定）
-> **更新日**：2026-11-29
+> **版**：v0.5（COS-020 2026-11-30：§18 プロジェクトの自動登録を確定・実装中として追加 §14.1 の入口の状態を更新）
+> **更新日**：2026-11-30
 > **作成日**：2026-11-29
 > **決定区分**
 > - 確定方針：3層・コマンドを残す基準・廃止する5つ・cos start の扱い・Orca パックの中身・返却の共通形・委任と記憶の対応付け・返却を `~/.cos/tasks/` に置く・here を機能に残す・未検証の委任の一覧の廃止（2026-11-29 オーナー承認 COS オーケストレーター経由）
 > - 確定方針（COS-017）：対応エージェント（Claude Code・Codex・Pi・Hermes）・対応ツール（herdr・Orca・ターミナル起動 here）・範囲外は拡張で足し ベストエフォート（2026-11-29 オーナー決定）
 > - 確定方針（COS-018）：§15 拡張の約束（置き場所・見つけ方・能力の形・共通テスト・ベストエフォートの扱い）（2026-11-29 オーナー承認）
+> - 確定方針（COS-020）：§18 プロジェクトの自動登録（2026-11-29〜30 オーナー確定 2026-11-30 時点で実装中 COS-019）
 > - 推奨案：パックの置き場所の細部・ファイル名・移行の手順・チケット案・§16 の同梱分の形の細部 未承認
 > - 要検証：herdr パックの起動手順（herdr 0.9.5 の実機で未確認）
 > **関連**：`docs/orchestrator/memory-v2.md`（AIDD-111〜118）・`docs/orchestrator/cos-command-*.md`（cos コマンドの旧設計）
@@ -20,6 +21,7 @@
 - 既定の開き方は hook＋今のターミナル（here）で どのツールでも使える Orca・herdr はパック
 - 廃止：`delegate`・`collect`・`verify`・`launch`・`hint`
 - サポート範囲：エージェントは Claude Code・Codex・Pi・Hermes ツールは herdr・Orca・ターミナル起動（here） それ以外は拡張で足し 本体の保証外（§14〜§16）
+- プロジェクトは `cos` を打ったフォルダのルートで自動登録（§18 実装中 COS-019）
 
 ## 1. before / after
 
@@ -327,7 +329,7 @@ S-5
 
 表の印
 
-- 今：2026-11-29 の main で動く（合成データ・Mock での確認を含む）
+- 今：2026-11-29 の main で動く（合成データ・Mock での確認を含む） 毎ターンの入口と道具の列は 2026-11-30 の main（AIDD-114・118 DONE）
 - 予定：チケットで作る（AIDD-111〜118 は `docs/orchestrator/memory-v2.md` S-1〜S-4 は §13）
 - 未検証：仕組みの有無・形が確認できていない 確認までは作らない・約束しない
 - 対象外：その組み合わせでは意味を持たない
@@ -336,12 +338,13 @@ S-5
 
 | エージェント | 会話の取り込み | 知識の受け渡し | 毎ターンの入口 | 道具（MCP） | 起動 |
 | --- | --- | --- | --- | --- | --- |
-| Claude Code | 今（`cos chat sync` AIDD-111 `cos ingest` も可） | 今（`cos hook install claude` の SessionStart） | 予定（AIDD-114 起動時の `--settings`・AIDD-118 普段のセッション） | 予定（AIDD-114 の `--mcp-config` で接続 サーバーは AIDD-113 で今） | 今（`src/cos_command/agents.py:53`） |
-| Codex | 今（`cos chat sync` AIDD-111 `cos ingest` も可） | 今（`cos launch` の起動の指示）→ 予定（AIDD-118 `cos hook install codex` launch は S-1 で廃止） | 予定（AIDD-114 `-c` での hook の追加は未検証 `memory-v2.md` §6.6） | 予定（AIDD-114 で接続 出力の上限は未検証） | 今（`agents.py:48`） |
-| Pi | 今（`~/.pi/agent/sessions/` を `cos chat sync` が探す AIDD-111） | 予定（AIDD-114 の Pi 拡張 `~/.cos/pi/cos-memory.ts`・AIDD-118 `cos hook install pi`） | 予定（AIDD-114 Pi 拡張の `context`） | 予定（AIDD-114 道具名は `-` を `_` へ置換 `memory-v2.md` §7.1） | 今（`agents.py:58`） |
+| Claude Code | 今（`cos chat sync` AIDD-111 `cos ingest` も可） | 今（`cos hook install claude` の SessionStart） | 今（AIDD-114 作業フォルダの `.claude/settings.local.json`・AIDD-118 普段のセッション 実機は未検証） | 今（AIDD-114 作業フォルダの `.mcp.json` 初回に承認 サーバーは AIDD-113） | 今（`src/cos_command/agents.py:53`） |
+| Codex | 今（`cos chat sync` AIDD-111 `cos ingest` も可） | 今（`cos launch` の起動の指示）→ 予定（AIDD-118 `cos hook install codex` launch は S-1 で廃止） | 今（AIDD-114 作業フォルダの `.codex/hooks.json` 信頼を確認できるまで旧入口 実機は未検証 `memory-v2.md` §6.6） | 今（AIDD-114 作業フォルダの `.codex/config.toml` 出力の上限は未検証） | 今（`agents.py:48`） |
+| Pi | 今（`~/.pi/agent/sessions/` を `cos chat sync` が探す AIDD-111） | 今（AIDD-114 Pi 拡張 `src/cos_memory/chat/cos-memory.ts`・AIDD-118 `cos hook install pi`） | 今（AIDD-114 作業フォルダの `.pi/settings.json` の拡張の `context` 実機は未検証） | 今（AIDD-114 作業フォルダの `.pi/mcp.json` 道具名は `-` を `_` へ置換 `memory-v2.md` §7.1） | 今（`agents.py:58`） |
 | Hermes | 今（`~/.hermes/state.db` の新しいセッション AIDD-111 旧会話は取り込まない） | 未検証（受け渡しの仕組みが未確認） | 未検証（入口の仕組みが未確認 `memory-v2.md` §6.6 は作らないとしている） | 未検証（MCP クライアントの有無と設定方法が未確認） | 今（`agents.py:63` `--help` での確認だけ 実起動は未検証） |
 
 - 実ログでの取込は 4種とも未検証（AIDD-111 は合成ログで確認）
+- 毎ターンの入口と道具（MCP）の「今」は合成環境での確認 実機の hook・エージェントでは未検証（AIDD-114・118 の結果）
 - herdr での起動は Codex だけ（`agents.py` の `herdr_kind` Claude Code・Pi・Hermes は herdr の種類が未確認）
 
 ### 14.2 ツール × 機能
@@ -445,7 +448,36 @@ S-5
 
 - Hermes の知識の受け渡し・毎ターンの入口・MCP の接続（§14.1）
 - herdr の起動・タブ名・作業場所（§14.2）と Claude Code・Pi・Hermes の herdr での種類
-- Codex の `-c` での hook の追加と MCP の出力の上限（`memory-v2.md` §15）
+- Codex の MCP の出力の上限（`memory-v2.md` §15 `-c` での追加は作業フォルダの設定へ替えたので使わない）
 - 4種の原ログでの取込（合成ログだけで確認）
 - herdr パックの起動手順（herdr 0.9.5 の Pi では未確認 `hosts/herdr.py` の `herdr --skill` の記述だけ）
 - Claude Code・Codex・Pi の原ログが cwd を常に持つか（Pi は `~/.pi/agent/sessions/<cwd を変換した名前>/` で確認済み Codex・Claude Code は `memory-v2.md` §8 の記述だけ）
+- 作業フォルダの設定での実機の hook・エージェントの動作（§14.1）
+
+## 18. プロジェクトの自動登録
+
+**`cos` を打ったプロジェクトのルートを自動で登録し 目印のファイルを置く（2026-11-29〜30 オーナー確定 実装中 COS-019）**
+
+状態
+
+- 実装中：ブランチ `k1kk1/cos-019-autoregister`（2026-11-30 時点で未コミット main へ未統合）
+- 以下の動作は COS-019 の作業ツリー（`src/cos_orchestrator/projects.py`・`src/cos_command/project.py`）で確認した内容 統合後のファイル:行は未確定
+
+登録
+
+- 対象：`cos` を打ったプロジェクトのルート
+- 目印：`<ルート>/.cos/project.toml`（slug を書く）
+- Git の扱い：`.git/info/exclude` に目印を足す `.gitignore` は変えない
+- 除外する場所：`/`・ホームフォルダ・`~/.cos`・一時フォルダ これらで打つと全体用で開く
+
+削除
+
+- `cos project list`：登録・目印・COS Memory の `[[projects]]` を一覧する
+- `cos project remove`：目印・登録・`[[projects]]` の項目と 足した exclude の行を消す
+- 学習済みの知識と取り込んだ会話の記録は残す
+
+既に反映済みの確定事項（本版では変更なし）
+
+- here を機能に残す（§7.3・§11）
+- 返却の置き場所 `~/.cos/tasks/<task>/returns/`（§8・§11）
+- 未検証の委任の一覧の廃止（§5・§11）
