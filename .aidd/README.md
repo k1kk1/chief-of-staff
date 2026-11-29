@@ -7,7 +7,7 @@
 
 ## 次の一手
 
-**COS Memory v2：AIDD-129・130・132を統合。AIDD-133で巨大候補のfoldを分割し、次回07:00の実DB定期learn結果を確認する**
+**COS Memory v2：AIDD-129・130・132・133を統合。複製で巨大候補の途中保存を確認、次回07:00の実DB定期learn結果は未確認**
 
 2026-11-27 本番会話木を再作成し351件を取込 修正済み build は5件成功・失敗0件 未要約141件 朝7時・limit 30 の定期実行を再登録。事前のDB全体控えは `/Users/kikki/.cos-memory/backups/companion-pre-ct-rebuild-20261126T152315Z.sqlite3`。詳細は `AIDD-072.md`。
 
@@ -32,7 +32,6 @@ AIDD-054 の混入要約再作成後は学習待ち153件・公開中の知識22
 
 ## IN_PROGRESS
 
-- AIDD-133：大きな候補の要約を中断して続ける（合成環境で修正）
 - AIDD-115：実移行・控え復旧・hook・定期登録を確認し、相対リンクを修正。翌朝のlearn結果確認が残る
 
 ## IN_REVIEW
