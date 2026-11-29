@@ -53,37 +53,58 @@ class InitTest(helpers.CompanionCase):
         add_log('session:pi:cached')
         selected=SimpleNamespace(provider='pi',model='synthetic',effort=None)
         provider=SimpleNamespace(last_usage=(10,3))
-        provider.complete=mock.Mock(return_value='synthetic summary')
+        provider.complete_bounded=mock.Mock(return_value='synthetic summary')
         with mock.patch('cos_memory.function_select.select_function',return_value=selected), mock.patch('cos_memory.review.provider.make_provider',return_value=provider) as make:
             self.ok('chat','view','session:pi:cached','--budget','1000')
-            self.assertEqual(make.call_count,0)  # budget内ではproviderの解決も呼ばない
+            self.assertEqual(make.call_count,0)
             self.ok('chat','view','session:pi:cached','--budget','100')
-            self.assertEqual(provider.complete.call_count,1)
+            self.assertEqual(provider.complete_bounded.call_count,1)
             self.ok('chat','view','session:pi:cached','--budget','100')
-            self.assertEqual(provider.complete.call_count,1)
+            self.assertEqual(provider.complete_bounded.call_count,1)
         self.assertEqual(tuple(conn.execute("SELECT text,method FROM chat_nodes WHERE log_id='session:pi:cached' AND level=1 AND node_index=0").fetchone()),('synthetic summary','summary'))
         self.assertEqual(conn.execute('SELECT tokens FROM chat_summary_usage WHERE usage_date=?',(date.today().isoformat(),)).fetchone()[0],13)
+
+        add_log('session:pi:overresponse')
+        conn.execute('DELETE FROM chat_summary_usage WHERE usage_date=?',(date.today().isoformat(),)); conn.commit()
+        provider.complete_bounded.reset_mock(); provider.last_usage=(200001,1)
+        with mock.patch('cos_memory.function_select.select_function',return_value=selected), mock.patch('cos_memory.review.provider.make_provider',return_value=provider):
+            _,_,err=self.cli('chat','view','session:pi:overresponse','--budget','100')
+        self.assertIn('実usageが予約可能残量を超えた',err)
+        self.assertEqual(conn.execute("SELECT method FROM chat_nodes WHERE log_id='session:pi:overresponse' AND level=1 AND node_index=0").fetchone()[0],'provisional')
+        self.assertEqual(conn.execute('SELECT tokens FROM chat_summary_usage WHERE usage_date=?',(date.today().isoformat(),)).fetchone()[0],200002)
+        with mock.patch('cos_memory.function_select.select_function',return_value=selected), mock.patch('cos_memory.review.provider.make_provider',return_value=provider) as make:
+            self.ok('chat','view','session:pi:overresponse','--budget','100')
+            self.assertEqual(make.call_count,0)
+            self.assertEqual(provider.complete_bounded.call_count,1)
+        conn.execute('DELETE FROM chat_summary_usage WHERE usage_date=?',(date.today().isoformat(),)); conn.commit()
+        provider.last_usage=(10,3)
 
         add_log('session:pi:retry')
         with mock.patch('cos_memory.function_select.select_function',return_value=selected), mock.patch('cos_memory.review.provider.make_provider',return_value=None):
             self.ok('chat','view','session:pi:retry','--budget','100')
         self.assertEqual(conn.execute("SELECT method FROM chat_nodes WHERE log_id='session:pi:retry' AND level=1 AND node_index=0").fetchone()[0],'provisional')
-        provider.complete.reset_mock()
+        # A provider without a verifiable hard output cap is never called.
+        uncapped=SimpleNamespace(complete=mock.Mock(return_value='uncapped'))
+        with mock.patch('cos_memory.function_select.select_function',return_value=selected), mock.patch('cos_memory.review.provider.make_provider',return_value=uncapped):
+            _,_,err=self.cli('chat','view','session:pi:retry','--budget','100')
+        self.assertIn('強制可能な出力token上限が無いため呼び出さず',err)
+        self.assertEqual(uncapped.complete.call_count,0)
+        provider.complete_bounded.reset_mock()
         failure=RuntimeError('synthetic failure'); failure.usage=(900,100)
-        provider.complete.side_effect=failure
+        provider.complete_bounded.side_effect=failure
         with mock.patch('cos_memory.function_select.select_function',return_value=selected), mock.patch('cos_memory.review.provider.make_provider',return_value=provider):
             self.ok('chat','view','session:pi:retry','--budget','100')
         self.assertEqual(conn.execute("SELECT method FROM chat_nodes WHERE log_id='session:pi:retry' AND level=1 AND node_index=0").fetchone()[0],'provisional')
-        self.assertEqual(provider.complete.call_count,1)
+        self.assertEqual(provider.complete_bounded.call_count,1)
         self.assertGreaterEqual(conn.execute('SELECT tokens FROM chat_summary_usage WHERE usage_date=?',(date.today().isoformat(),)).fetchone()[0],1013)
         conn.execute('UPDATE chat_summary_usage SET tokens=199999 WHERE usage_date=?',(date.today().isoformat(),)); conn.commit()
         with mock.patch('cos_memory.function_select.select_function',return_value=selected), mock.patch('cos_memory.review.provider.make_provider',return_value=provider) as make:
             self.ok('chat','view','session:pi:retry','--budget','100')
             self.assertEqual(make.call_count,0)
-            self.assertEqual(provider.complete.call_count,1)
+            self.assertEqual(provider.complete_bounded.call_count,1)
         self.assertEqual(conn.execute('SELECT tokens FROM chat_summary_usage WHERE usage_date=?',(date.today().isoformat(),)).fetchone()[0],199999)
         conn.execute('DELETE FROM chat_summary_usage WHERE usage_date=?',(date.today().isoformat(),)); conn.commit()
-        provider.complete.side_effect=None
+        provider.complete_bounded.side_effect=None
         with mock.patch('cos_memory.function_select.select_function',return_value=selected), mock.patch('cos_memory.review.provider.make_provider',return_value=provider):
             self.ok('chat','view','session:pi:retry','--budget','100')
         self.assertEqual(conn.execute("SELECT method FROM chat_nodes WHERE log_id='session:pi:retry' AND level=1 AND node_index=0").fetchone()[0],'summary')

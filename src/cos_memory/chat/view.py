@@ -75,6 +75,7 @@ def build_view(conn: sqlite3.Connection, log_id: str, budget: int, *, lower: int
     def size(items):
         return sum(len(f"{i * (1 << l)}+{1 << l}|{text(l, i) or ''}\n".encode()) for l, i in items)
     target = lower if lower is not None else max(1, budget // 2)
+    summary_warnings = set()
     while size(cover) > budget:
         candidates = []
         for p in range(len(cover)-1):
@@ -114,17 +115,32 @@ def build_view(conn: sqlite3.Connection, log_id: str, budget: int, *, lower: int
                     try:
                         result, tokens = summarize(children)
                     except Exception as exc:
+                        summary_warnings.add("summary_provider_failed")
                         usage = getattr(exc, "usage", None)
-                        actual = sum(usage) if isinstance(usage, tuple) and len(usage)==2 and all(isinstance(x,int) and x>=0 for x in usage) else reserve
+                        valid_usage = isinstance(usage,tuple) and len(usage)==2 and all(isinstance(x,int) and not isinstance(x,bool) and x>=0 for x in usage)
+                        actual = sum(usage) if valid_usage else reserve
+                        if not valid_usage:
+                            summary_warnings.add("failed_summary_usage_unknown_reserved")
+                        if actual > remaining:
+                            summary_warnings.add("actual_summary_usage_exceeded_budget")
                         conn.execute("UPDATE chat_summary_usage SET tokens=tokens+? WHERE usage_date=?", (max(reserve, actual)-reserve, today))
                         result, tokens = None, -1
                     else:
-                        actual = tokens if isinstance(tokens,int) and tokens>=0 else reserve
+                        valid_usage = isinstance(tokens,int) and not isinstance(tokens,bool) and tokens>=0
+                        actual = tokens if valid_usage else reserve
+                        if not valid_usage:
+                            summary_warnings.add("summary_usage_unknown_reserved")
+                        if actual > remaining:
+                            summary_warnings.add("actual_summary_usage_exceeded_budget")
                         conn.execute("UPDATE chat_summary_usage SET tokens=tokens+? WHERE usage_date=?", (actual-reserve, today))
-                        if result and isinstance(tokens,int) and not isinstance(tokens,bool) and 0 <= tokens <= remaining:
+                        if result and valid_usage and tokens <= remaining:
                             raw = _clean(result).encode("utf-8")[:MAX_NODE_BYTES]
                             parent = raw.decode("utf-8", "ignore")
                             method = "summary"
+                else:
+                    summary_warnings.add("daily_summary_budget_insufficient_for_reservation")
+            elif len(joined.encode()) > MAX_NODE_BYTES:
+                summary_warnings.add("summary_provider_unavailable")
             if parent is None and len(joined.encode()) <= MAX_NODE_BYTES:
                 parent, method = joined, "concat"
             if parent is None:
@@ -149,4 +165,4 @@ def build_view(conn: sqlite3.Connection, log_id: str, budget: int, *, lower: int
     header = f'<memory log="{log_id}" T={total} bytes={byte_count}>\n'
     output = header + rendered + "\n</memory>"
     conn.execute("INSERT INTO chat_views VALUES (?,?,?,?,?) ON CONFLICT(log_id,budget) DO UPDATE SET total=excluded.total,nodes=excluded.nodes,created_at=excluded.created_at", (log_id,budget,total,json.dumps(cover),now()))
-    return {"log_id":log_id,"total":total,"bytes":byte_count,"nodes":cover,"text":output}
+    return {"log_id":log_id,"total":total,"bytes":byte_count,"nodes":cover,"text":output,"summary_warnings":sorted(summary_warnings)}

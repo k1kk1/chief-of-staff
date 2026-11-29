@@ -474,7 +474,7 @@ def cmd_chat_sync(args: argparse.Namespace) -> int:
 
 
 def cmd_chat_view(args: argparse.Namespace) -> int:
-    """指定した session log の view を合成し、畳みが必要なら設定済み Provider を使う。"""
+    """指定した session log の view を合成し、強制出力上限を持つ Provider のみ要約に使う。"""
     paths=resolve_paths(); _require_home(paths)
     try:
         with WriterLock(paths.lock):
@@ -493,20 +493,26 @@ def cmd_chat_view(args: argparse.Namespace) -> int:
                         provider_state["resolved"]=True
                     provider=provider_state["provider"]
                     if provider is None:
-                        raise RuntimeError("chat summary provider is unavailable")
+                        provider_state["warning"]="no_summary_provider_available"
+                        raise RuntimeError("summary provider unavailable")
+                    complete_bounded=getattr(provider,"complete_bounded",None)
+                    if not callable(complete_bounded):
+                        provider_state["warning"]="provider_has_no_enforceable_output_cap"
+                        raise RuntimeError("provider lacks enforceable output-token cap")
                     prompt=("Summarize these adjacent conversation lines in Japanese or their original language. "
                             "Preserve useful facts, be concise, and keep the result within 512 UTF-8 bytes.\n" + "\n".join(lines))
-                    response=provider.complete(prompt)
+                    response=complete_bounded(prompt,max_output_tokens=512)
                     usage=getattr(provider,"last_usage",None)
-                    if not (isinstance(usage,tuple) and len(usage)==2 and all(isinstance(x,int) and x>=0 for x in usage)):
-                        from .learn import estimate_tokens
-                        usage=(estimate_tokens(prompt),estimate_tokens(response))
+                    if not (isinstance(usage,tuple) and len(usage)==2 and all(isinstance(x,int) and not isinstance(x,bool) and x>=0 for x in usage)):
+                        # Enforced output cap plus conservative input-byte reservation;
+                        # unknown actual usage is never treated as zero.
+                        return response,len(prompt.encode("utf-8"))+512
                     return response,sum(usage)
                 def reserve_summary(lines):
                     prompt=("Summarize these adjacent conversation lines in Japanese or their original language. "
                             "Preserve useful facts, be concise, and keep the result within 512 UTF-8 bytes.\n" + "\n".join(lines))
-                    # Count UTF-8 bytes rather than optimistic token estimates and reserve
-                    # the full desired output size before any external execution.
+                    # No production Provider currently exposes complete_bounded;
+                    # reserve input bytes and the strict 512-token output capability.
                     return len(prompt.encode("utf-8")) + 512
                 result=build_view(conn,args.log,args.budget,summarize=summarize,reserve_tokens=reserve_summary,daily_token_limit=200_000)
                 conn.commit()
@@ -515,6 +521,21 @@ def cmd_chat_view(args: argparse.Namespace) -> int:
     except (ValueError,OSError,sqlite3.Error) as exc:
         print(f"chat view: failed: {type(exc).__name__}",file=sys.stderr)
         return EXIT_ERROR
+    warnings=set(result.get("summary_warnings",()))
+    if provider_state.get("warning"):
+        warnings.add(provider_state["warning"])
+    warning_text={
+        "no_summary_provider_available":"要約Providerが無いため未要約行を表示します",
+        "provider_has_no_enforceable_output_cap":"Providerに強制可能な出力token上限が無いため呼び出さず未要約行を表示します",
+        "summary_provider_failed":"要約Providerが失敗したため未要約行を表示します",
+        "summary_provider_unavailable":"要約Providerが無いため未要約行を表示します",
+        "daily_summary_budget_insufficient_for_reservation":"要約日次枠の残量が保守的予約に足りないため未要約行を表示します",
+        "actual_summary_usage_exceeded_budget":"実usageが予約可能残量を超えたため結果を保存せず当日以後の要約を停止しました",
+        "failed_summary_usage_unknown_reserved":"失敗時usage不明のため予約量を消費として計上しました",
+        "summary_usage_unknown_reserved":"成功時usage不明のため予約量を消費として計上しました",
+    }
+    for warning in sorted(warnings):
+        print("chat view: "+warning_text.get(warning,"要約できないため未要約行を表示します"),file=sys.stderr)
     print(result['text'])
     return EXIT_OK
 
