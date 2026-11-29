@@ -1,6 +1,6 @@
 # AIDD-111：各セッションを記憶へ取り込む
 
-- Status：IN_PROGRESS / Type：feature / 重さ：normal
+- Status：DONE / Type：feature / 重さ：normal
 - Manager：Pi / Implementer：aidd_dev_mid / Reviewer：aidd_reviewer
 - 仕様：`docs/orchestrator/memory-v2.md` §6・§13 M2-1
 - 目的：Pi・Claude Code・Codex・Hermes のセッションを、v2のセッション単位の記憶へ取り込む。
@@ -14,18 +14,18 @@
 
 ## 段階
 
-- [ ] 計画
-- [ ] 実装
-- [ ] テスト
-- [ ] レビュー
-- [ ] バージョン更新
-- [ ] 統合確認
-- [ ] 届ける
-- [ ] 動作確認
+- [x] 計画
+- [x] 実装
+- [x] テスト
+- [x] レビュー
+- [x] バージョン更新
+- [x] 統合確認
+- [x] 届ける
+- [x] 動作確認
 
 ## 作業・検証の結果
 
-子worktree `~/orca/workspaces/chief-of-staff/AIDD-111` で実装中。合成fixture・一時DBで検証し、実DBの移行は行わない。
+4形式の取込・本文保存・Task Workspaceとの参照を実装。独立レビュー2回の指摘を修正し、最後の既存リンク保護はManagerが差分と合成テストを確認。mainで全1091件成功。実ログ・本番DB・実データ移行は未検証。同期の時間予算はsource全体の読込・解析を含まないため厳密なwall-clock上限ではなく、AIDD-114で対応する。
 
 ## 状態の履歴
 
@@ -33,7 +33,8 @@
 |---|---|---|---|
 | 2026-11-29 | BACKLOG → READY | Manager | オーナー承認済みv2仕様と依存計画 |
 | 2026-11-29 | READY → IN_PROGRESS | Manager | 子worktreeの担当に実装を委任 |
+| 2026-11-29 | IN_PROGRESS → IN_REVIEW → DONE | Manager | 2回レビュー、修正とmain全1091件成功 |
 
 ## 完了判定
 
-未完了。
+合成確認と統合を完了。実DB・実ログの確認は行っていない。
