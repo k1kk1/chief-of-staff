@@ -1,0 +1,129 @@
+import sqlite3
+import unittest
+
+from cos_memory.chat.candidate_view import build_candidate_view
+from cos_memory.chat.segment import ensure_schema
+from cos_memory.chat.store import ensure_schema as ensure_chat_schema, put_body
+
+
+class CandidateViewTests(unittest.TestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:")
+        self.db.row_factory = sqlite3.Row
+        ensure_chat_schema(self.db)
+        ensure_schema(self.db)
+        self.db.execute("INSERT INTO logs(log_id,agent,created_at,updated_at,total) VALUES ('l','pi','now','now',4)")
+        self.ids = []
+        for seq, source, text in ((0,'a','A'*600),(1,'a','B'*600),(2,'b','SECRET'),(3,'a','C'*600)):
+            body_id = put_body(self.db, text)
+            uid = f"m{seq}"
+            self.ids.append(uid)
+            self.db.execute("INSERT INTO messages VALUES ('l',?,'user',NULL,?,?,?, ?,1)", (seq,source,str(seq),uid,body_id))
+        import json, hashlib
+        ids = ['m0','m1','m3']
+        encoded = json.dumps(ids,separators=(",",":"))
+        digest = hashlib.sha256(encoded.encode()).hexdigest()
+        self.db.execute("INSERT INTO chat_triage_candidates VALUES (?,?,?,?,?,?,?,?,?)", ('cand','l','pi','a',0,0,3,encoded,digest))
+        self.db.commit()
+
+    def tearDown(self):
+        self.db.close()
+
+    def candidate(self):
+        return {'candidate_id':'cand','log_id':'l','source_id':'a','message_ids':['m0','m1','m3']}
+
+    def test_source_only_render_and_reuse(self):
+        calls=[]
+        def summarize(children):
+            calls.append(children)
+            return ('folded summary', 20)
+        first=build_candidate_view(self.db,self.candidate(),budget=300,summarize=summarize)
+        second=build_candidate_view(self.db,self.candidate(),budget=300,summarize=summarize)
+        self.assertLessEqual(first['chars'],300)
+        self.assertNotIn('SECRET',first['text'])
+        self.assertEqual(first['text'],second['text'])
+        self.assertEqual(len(calls),1)
+
+    def test_message_change_invalidates_or_rejects_cache(self):
+        changed=self.candidate(); changed['message_ids']=['m0','m1']
+        with self.assertRaises(ValueError):
+            build_candidate_view(self.db,changed)
+
+    def test_view_limit_is_hard_capped(self):
+        with self.assertRaises(ValueError):
+            build_candidate_view(self.db,self.candidate(),budget=4001)
+
+    def test_shared_daily_budget_exhaustion_prevents_provider_call(self):
+        from cos_memory.chat.view import ensure_schema as ensure_view_schema
+        ensure_view_schema(self.db)
+        from datetime import date
+        self.db.execute("INSERT INTO chat_summary_usage VALUES (?,?)", (date.today().isoformat(), 100))
+        calls=[]
+        result=build_candidate_view(self.db,self.candidate(),budget=300,summarize=lambda children: calls.append(children),
+                                   reserve_tokens=lambda children: 1,daily_token_limit=100)
+        self.assertEqual(calls, [])
+        self.assertIn('daily_summary_budget_insufficient_for_reservation',result['warnings'])
+
+    def test_candidate_usage_is_shared_with_session_view_budget(self):
+        from cos_memory.chat.view import build_view, ensure_schema as ensure_view_schema
+        from datetime import date
+        ensure_view_schema(self.db)
+        calls=[]
+        def summary(children):
+            calls.append(children)
+            return ('candidate summary', 120)
+        build_candidate_view(self.db,self.candidate(),budget=300,summarize=summary,
+                             reserve_tokens=lambda children: 1,daily_token_limit=100)
+        # The established session-view API sees the same usage row and cannot spend again.
+        calls.clear()
+        build_view(self.db,'l',100,summarize=lambda children: calls.append(children),
+                   reserve_tokens=lambda children: 1,daily_token_limit=100)
+        self.assertEqual(calls, [])
+        self.assertGreaterEqual(self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?",(date.today().isoformat(),)).fetchone()[0],100)
+
+    def test_last_call_overage_is_recorded_and_stops_later_calls(self):
+        from datetime import date
+        calls=[]
+        def overrun(children):
+            calls.append(children)
+            return ('summary',150)
+        kwargs=dict(budget=300,summarize=overrun,reserve_tokens=lambda children: 1,daily_token_limit=100)
+        first=build_candidate_view(self.db,self.candidate(),**kwargs)
+        second=build_candidate_view(self.db,self.candidate(),**kwargs)
+        self.assertEqual(len(calls),1)
+        self.assertIn('actual_summary_usage_exceeded_budget',first['warnings'])
+        self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?",(date.today().isoformat(),)).fetchone()[0],150)
+        self.assertEqual(len(calls),1)
+
+    def test_reservation_survives_crash_and_prevents_duplicate_provider_call(self):
+        from datetime import date
+        class SimulatedCrash(BaseException):
+            pass
+        calls=[]
+        def crash(children):
+            calls.append(children)
+            raise SimulatedCrash()
+        kwargs=dict(budget=300,summarize=crash,reserve_tokens=lambda children: 1,daily_token_limit=100)
+        with self.assertRaises(SimulatedCrash):
+            build_candidate_view(self.db,self.candidate(),**kwargs)
+        self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?",(date.today().isoformat(),)).fetchone()[0],100)
+        result=build_candidate_view(self.db,self.candidate(),**kwargs)
+        self.assertEqual(len(calls),1)
+        self.assertIn('daily_summary_budget_insufficient_for_reservation',result['warnings'])
+
+    def test_provider_failure_keeps_reservation_across_retry(self):
+        from datetime import date
+        calls=[]
+        def fail(children):
+            calls.append(children)
+            raise RuntimeError('synthetic failure')
+        kwargs=dict(budget=300,summarize=fail,reserve_tokens=lambda children: 1,daily_token_limit=100)
+        first=build_candidate_view(self.db,self.candidate(),**kwargs)
+        second=build_candidate_view(self.db,self.candidate(),**kwargs)
+        self.assertIn('summary_provider_failed',first['warnings'])
+        self.assertEqual(len(calls),1)
+        self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?",(date.today().isoformat(),)).fetchone()[0],100)
+
+
+if __name__ == '__main__':
+    unittest.main()
