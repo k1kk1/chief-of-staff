@@ -97,6 +97,27 @@ class ChatLearnCommandTest(helpers.CompanionCase):
         finally:
             conn.close()
 
+    def test_failed_interval_requeue_is_prioritized_and_original_failure_is_not_replayed(self):
+        self.provider = FailFirstIntervalProvider()
+        code, out, err = self._run_command('learn', '--limit', '1')
+        self.assertEqual(code, 0, err)
+        self.assertIn('failed=1', out)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            original = db.execute('SELECT * FROM chat_learn_jobs').fetchone()
+        code, out, err = self._run_command('learn','--requeue','failed','--since','2000-01-01T00:00:00Z')
+        self.assertEqual(code, 0, err)
+        self.assertIn('queued=1', out)
+        code, out, err = self._run_command('learn', '--limit', '1')
+        self.assertEqual(code, 0, err)
+        self.assertIn('published=1', out)
+        self.assertIn('interval: [0,1]', self.provider.prompts[-1])
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            self.assertEqual(db.execute('SELECT * FROM chat_learn_jobs').fetchone(), original)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_retry_attempts WHERE outcome='completed'").fetchone()[0], 1)
+        code, out, err = self._run_command('learn', '--limit', '1')
+        self.assertEqual(code, 0, err)
+        self.assertIn('interval: [2,3]', self.provider.prompts[-1])
+
     def test_learn_resyncs_chat_after_event_ingestion(self):
         from cos_memory.chat.ingest import sync as real_sync
         calls = []

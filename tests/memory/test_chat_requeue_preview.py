@@ -71,7 +71,7 @@ class RequeuePreviewTests(unittest.TestCase):
         self.conn.commit()
         self.assertEqual(preview(self.db, 'no_learn', '2026-01-02T00:00:00Z')['matched'], 0)
 
-    def test_preview_cli_is_read_only_and_requeue_execution_fails_closed(self):
+    def test_preview_cli_is_read_only_and_incomplete_request_fails_closed(self):
         paths = SimpleNamespace(db=self.db)
         before = self.db.read_bytes()
         output = StringIO()
@@ -79,9 +79,9 @@ class RequeuePreviewTests(unittest.TestCase):
             code = main(['learn','--preview','--requeue','no_learn','--since','2026-01-02T00:00:00Z'])
         self.assertEqual(code, 0)
         self.assertIn('matched=1', output.getvalue())
-        self.assertIn('未実装', output.getvalue())
+        self.assertIn('プレビューのみ', output.getvalue())
         with patch('cos_memory.cli.resolve_paths', return_value=paths), redirect_stderr(StringIO()):
-            self.assertEqual(main(['learn','--requeue','no_learn','--since','2026-01-02T00:00:00Z']), 2)
+            self.assertEqual(main(['learn','--requeue','no_learn']), 2)
         self.assertEqual(before, self.db.read_bytes())
 
     def test_timezone_required(self):

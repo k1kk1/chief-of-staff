@@ -79,10 +79,12 @@ def preview(path: Path, outcome: str, since: str) -> dict:
                 valid = _candidate_valid(conn, candidate)
             else:
                 base = 'chat-job:' + str(job['job_id'])
-                rows = conn.execute('SELECT seq,source_id FROM messages WHERE log_id=? AND seq BETWEEN ? AND ? ORDER BY seq',
+                rows = conn.execute('SELECT seq,source_id,source_uid FROM messages WHERE log_id=? AND seq BETWEEN ? AND ? ORDER BY seq',
                                     (job['log_id'], job['start_seq'], job['end_seq'])).fetchall()
                 valid = (job['start_seq'] >= 0 and [r['seq'] for r in rows] == list(range(job['start_seq'], job['end_seq'] + 1))
-                         and len({r['source_id'] for r in rows}) == 1 and bool(rows[0]['source_id']))
+                         and len({r['source_id'] for r in rows}) == 1 and bool(rows[0]['source_id'])
+                         and all(r['source_uid'] for r in rows)
+                         and len({r['source_uid'] for r in rows}) == len(rows))
             audit = conn.execute("SELECT metric_id,job_ref,recorded_at FROM audit_metrics WHERE job_kind='learn' AND job_ref IN (?,?,?) ORDER BY metric_id DESC LIMIT 1",
                                  (base, base + ':failed', base + ':usage_limit')).fetchone()
             if job['state'] == 'failed' and (audit is None or audit['job_ref'] != base + ':failed'

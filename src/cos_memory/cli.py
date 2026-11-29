@@ -16,6 +16,7 @@ import secrets
 import sqlite3
 import sys
 import traceback
+from contextlib import closing
 from pathlib import Path
 from typing import Callable
 
@@ -868,6 +869,7 @@ def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
     from .chat.view import build_view
     from .chat.candidate_view import build_candidate_view
     from .learn import LearnReport, run_chat_candidate_learn, run_learn
+    from .chat.requeue import pending as pending_retries, valid_request, source_identity
     conn = _open_db(paths)
     try:
         ensure_chat_schema(conn)
@@ -914,6 +916,13 @@ def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
             projects).fetchall()
         if not logs:
             return None
+        retry_rows = pending_retries(conn)
+        retry_map = {(r['log_id'], r['start_seq'], r['end_seq']): r for r in retry_rows}
+        retried = {(r['log_id'], r['start_seq'], r['end_seq']) for r in conn.execute(
+            "SELECT j.log_id,j.start_seq,j.end_seq FROM chat_retry_requests r JOIN chat_learn_jobs j ON j.job_id=r.job_id WHERE r.state='completed'")}
+        retry_identities = {r[0] for r in conn.execute('SELECT source_identity FROM chat_retry_requests')}
+        if retry_rows:
+            print(f"learn retry: pending={len(retry_rows)} failed_time_unknown={max(r['failed_time_unknown'] for r in retry_rows)}; jobなしの過去失敗は件数不明")
         pending = []
         candidates_pending = []
         interval_errors = {}
@@ -929,17 +938,29 @@ def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
                 else:
                     interval_errors[error] = interval_errors.get(error, 0) + 1
             native_intervals = []
+            retry_intervals = []
             for candidate in candidates:
-                done = conn.execute("SELECT 1 FROM chat_learn_jobs WHERE log_id=? AND start_seq=0 AND end_seq=0 AND state='completed'",
-                                    ("candidate-job:" + hashlib.sha256(candidate["candidate_id"].encode()).hexdigest(),)).fetchone()
+                candidate_key = ('candidate-job:' + hashlib.sha256(candidate['candidate_id'].encode()).hexdigest(), 0, 0)
+                interval_key = (row['log_id'], candidate['start_seq'], candidate['end_seq'])
+                candidate_retry = retry_map.get(candidate_key)
+                interval_retry = retry_map.get(interval_key)
+                candidate_identity = source_identity(conn, {'log_id': candidate_key[0], 'start_seq': 0, 'end_seq': 0}) if retry_identities else None
+                identity_done = candidate_identity in retry_identities and not candidate_retry and not interval_retry
+                done = identity_done or candidate_key in retried or conn.execute("SELECT 1 FROM chat_learn_jobs WHERE log_id=? AND start_seq=0 AND end_seq=0 AND state='completed'", (candidate_key[0],)).fetchone()
                 if not done and candidate['end_seq'] - candidate['start_seq'] + 1 == len(candidate['message_ids']):
-                    done = conn.execute("SELECT 1 FROM chat_learn_jobs WHERE log_id=? AND start_seq=? AND end_seq=? AND state='completed'",
-                                        (row['log_id'], candidate['start_seq'], candidate['end_seq'])).fetchone()
-                if not done:
+                    done = interval_key in retried or conn.execute("SELECT 1 FROM chat_learn_jobs WHERE log_id=? AND start_seq=? AND end_seq=? AND state='completed'", interval_key).fetchone()
+                if candidate_retry:
+                    if valid_request(conn, candidate_retry['request_id'], candidate_retry['job_id']):
+                        candidates_pending.append((candidate, candidate_retry['request_id']))
+                    else:
+                        interval_errors['retry_source_changed'] = interval_errors.get('retry_source_changed', 0) + 1
+                elif not done or interval_retry:
                     if native and source_count == 1 and candidate['end_seq'] - candidate['start_seq'] + 1 == len(candidate['message_ids']):
                         native_intervals.append((candidate['start_seq'], candidate['end_seq']))
-                    else:
-                        candidates_pending.append(candidate)
+                    elif interval_retry and candidate['end_seq'] - candidate['start_seq'] + 1 == len(candidate['message_ids']):
+                        retry_intervals.append((candidate['start_seq'], candidate['end_seq']))
+                    elif not done and not interval_retry:
+                        candidates_pending.append((candidate, None))
             ranges, range_errors = triage_intervals(conn, row["log_id"], cfg.projects, pending_sources=pending_sources)
             if candidates:
                 range_errors = [error for error in range_errors if error != "triage_segments_interleave_chat_sources"]
@@ -948,18 +969,26 @@ def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
                     sync_pending += 1
                     continue
                 interval_errors[error] = interval_errors.get(error, 0) + 1
-            candidate_ranges = {(c["start_seq"], c["end_seq"]) for c in candidates}
+            candidate_ranges = {(c["start_seq"], c["end_seq"]) for c in candidates} - set(retry_intervals)
             # Native ranges may only come from validated, contiguous candidates.
             if native:
                 ranges = native_intervals
                 candidate_ranges = set()
+            else:
+                ranges = list(dict.fromkeys([*ranges, *retry_intervals]))
             for start_seq, end_seq in ranges:
                 if (start_seq, end_seq) in candidate_ranges:
                     continue
-                done = conn.execute("SELECT 1 FROM chat_learn_jobs WHERE log_id=? AND start_seq=? AND end_seq=? AND state='completed'",
+                done = (row['log_id'], start_seq, end_seq) in retried or conn.execute("SELECT 1 FROM chat_learn_jobs WHERE log_id=? AND start_seq=? AND end_seq=? AND state='completed'",
                                     (row["log_id"], start_seq, end_seq)).fetchone()
-                if not done:
-                    pending.append((row["log_id"], start_seq, end_seq))
+                retry = retry_map.get((row['log_id'], start_seq, end_seq))
+                if not retry and retry_identities:
+                    identity = source_identity(conn, {'log_id': row['log_id'], 'start_seq': start_seq, 'end_seq': end_seq})
+                    done = done or identity in retry_identities
+                if retry and not valid_request(conn, retry['request_id'], retry['job_id']):
+                    interval_errors['retry_source_changed'] = interval_errors.get('retry_source_changed', 0) + 1
+                elif not done or retry:
+                    pending.append((row['log_id'], start_seq, end_seq, retry['request_id'] if retry else None))
         report = LearnReport(stopped="waiting_chat_sync" if sync_pending else "limit")
         report.failed = sum(interval_errors.values())
         report.failures.update(interval_errors)
@@ -987,65 +1016,55 @@ def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
             provider_summarize.fallback_allowed = getattr(summarize, "fallback_allowed", False)
             return provider_summarize(lines)
         summarize.budget_exempt = getattr(provider_summarize, "budget_exempt", False)
-        for candidate in candidates_pending[:limit]:
+        work = [('candidate', candidate, request_id) for candidate, request_id in candidates_pending]
+        work += [('interval', (log_id, start, end), request_id) for log_id, start, end, request_id in pending]
+        # Retried work always precedes ordinary work, across both source types.
+        work.sort(key=lambda entry: (entry[2] is None, entry[2] or 0))
+        for kind, target, request_id in work[:limit]:
             try:
-                view = build_candidate_view(conn, candidate, budget=4000, summarize=summarize,
-                                           reserve_tokens=reserve, daily_token_limit=200_000)
-                conn.commit()
-                if "fold_pending" in view.get("warnings", []):
-                    report.stopped = "waiting_fold"
-                    continue
-                item = run_chat_candidate_learn(
-                    paths.db, cfg, provider, redactor, candidate_id=view["candidate_id"],
-                    log_id=candidate["log_id"], message_ids=candidate["message_ids"],
-                    start_seq=candidate["start_seq"], end_seq=candidate["end_seq"],
-                    rendered_view=view["text"], view_candidate_id=view["candidate_id"],
-                    view_message_ids_hash=view["message_ids_hash"])
+                if kind == 'candidate':
+                    candidate = target
+                    view = build_candidate_view(conn, candidate, budget=4000, summarize=summarize,
+                                               reserve_tokens=reserve, daily_token_limit=200_000)
+                    conn.commit()
+                    if 'fold_pending' in view.get('warnings', []):
+                        report.stopped = 'waiting_fold'
+                        break
+                    item = run_chat_candidate_learn(
+                        paths.db, cfg, provider, redactor, candidate_id=view['candidate_id'],
+                        log_id=candidate['log_id'], message_ids=candidate['message_ids'],
+                        start_seq=candidate['start_seq'], end_seq=candidate['end_seq'],
+                        rendered_view=view['text'], view_candidate_id=view['candidate_id'],
+                        view_message_ids_hash=view['message_ids_hash'], retry_request_id=request_id)
+                else:
+                    log_id, start_seq, end_seq = target
+                    view_result = build_view(conn, log_id, 4000, summarize=summarize,
+                                             reserve_tokens=reserve, daily_token_limit=200_000,
+                                             interval=(start_seq, end_seq))
+                    if (getattr(summarize, 'limit_reached', False)
+                            or 'fold_pending' in view_result.get('summary_warnings', [])):
+                        report.stopped = 'waiting_fold'
+                        break
+                    conn.execute("""DELETE FROM fold_queue WHERE log_id=? AND EXISTS (
+                        SELECT 1 FROM chat_nodes n WHERE n.log_id=fold_queue.log_id
+                          AND n.level=fold_queue.level AND n.node_index=fold_queue.node_index
+                          AND n.method IN ('summary','concat'))""", (log_id,))
+                    conn.commit()
+                    item = run_learn(paths.db, cfg, provider, redactor,
+                                     chat_interval=(log_id, start_seq, end_seq), retry_request_id=request_id)
             except ValueError as exc:
                 conn.rollback()
                 report.failed += 1
                 report.failures[type(exc).__name__] = report.failures.get(type(exc).__name__, 0) + 1
+                report.stopped = 'validation_error'
                 continue
-            for field in ("published", "no_learn", "failed", "duplicate", "processed", "input_tokens", "output_tokens", "elapsed_ms"):
+            for field in ('published', 'no_learn', 'failed', 'duplicate', 'processed', 'input_tokens', 'output_tokens', 'elapsed_ms'):
                 setattr(report, field, getattr(report, field) + getattr(item, field))
-            for kind, count in item.failures.items():
-                report.failures[kind] = report.failures.get(kind, 0) + count
-            if item.stopped not in ("limit", "idle"):
+            for failure_kind, count in item.failures.items():
+                report.failures[failure_kind] = report.failures.get(failure_kind, 0) + count
+            if item.stopped not in ('limit', 'idle'):
                 report.stopped = item.stopped
-                if item.stopped in ("budget", "provider_error", "waiting_fold"):
-                    break
-        if report.stopped in ("budget", "provider_error", "waiting_fold"):
-            return report
-        remaining = max(0, limit - min(limit, len(candidates_pending)))
-        for log_id, start_seq, end_seq in pending[:remaining]:
-            try:
-                view_result = build_view(conn, log_id, 4000, summarize=summarize,
-                                          reserve_tokens=reserve, daily_token_limit=200_000,
-                                          interval=(start_seq, end_seq))
-                if (getattr(summarize, "limit_reached", False)
-                        or "fold_pending" in view_result.get("summary_warnings", [])):
-                    report.stopped = "waiting_fold"
-                    break
-                conn.execute("""DELETE FROM fold_queue WHERE log_id=? AND EXISTS (
-                    SELECT 1 FROM chat_nodes n WHERE n.log_id=fold_queue.log_id
-                      AND n.level=fold_queue.level AND n.node_index=fold_queue.node_index
-                      AND n.method IN ('summary','concat'))""", (log_id,))
-                conn.commit()
-                item = run_learn(paths.db, cfg, provider, redactor,
-                                 chat_interval=(log_id, start_seq, end_seq))
-            except ValueError as exc:
-                conn.rollback()
-                report.failed += 1
-                report.failures[type(exc).__name__] = report.failures.get(type(exc).__name__, 0) + 1
-                report.stopped = "validation_error"
-                continue
-            for field in ("published", "no_learn", "failed", "duplicate", "processed", "input_tokens", "output_tokens", "elapsed_ms"):
-                setattr(report, field, getattr(report, field) + getattr(item, field))
-            for kind, count in item.failures.items():
-                report.failures[kind] = report.failures.get(kind, 0) + count
-            if item.stopped not in ("limit", "idle"):
-                report.stopped = item.stopped
-                if item.stopped in ("budget", "provider_error", "waiting_fold"):
+                if item.stopped in ('budget', 'provider_error', 'waiting_fold', 'usage_limit'):
                     break
         return report
     finally:
@@ -1058,17 +1077,29 @@ def cmd_learn(args: argparse.Namespace) -> int:
     from .review.provider import make_provider
     paths = resolve_paths()
     if getattr(args, 'preview', False) or getattr(args, 'requeue', None) or getattr(args, 'since', None):
-        if not (getattr(args, 'preview', False) and getattr(args, 'requeue', None) and getattr(args, 'since', None)):
-            raise ConfigError('再試行は未実装です。確認には --preview --requeue <no_learn|failed> --since <ISO8601> を併用してください')
+        if not (getattr(args, 'requeue', None) and getattr(args, 'since', None)):
+            raise ConfigError('--requeue と --since は併用してください')
         from .chat.requeue_preview import preview
         try:
-            result = preview(paths.db, args.requeue, args.since)
+            if args.preview:
+                result = preview(paths.db, args.requeue, args.since)
+                added = None
+            else:
+                from .chat.requeue import enqueue
+                _require_home(paths)
+                with WriterLock(paths.lock):
+                    with closing(connect(paths.db, create=False)) as conn, write_transaction(conn):
+                        result = preview(paths.db, args.requeue, args.since)
+                        added = enqueue(conn, result, args.requeue)
         except (ValueError, sqlite3.Error) as exc:
             raise ConfigError(str(exc)) from None
-        print(f"learn preview: outcome={args.requeue} since={args.since} matched={result['matched']} "
+        print(f"learn retry: outcome={args.requeue} since={args.since} matched={result['matched']} "
               f"invalid_source={result['invalid_source']} failed_time_unknown={result['failed_time_unknown']}")
-        print('learn preview: 対象の推定のみ。再試行キューへの追加・実行は未実装')
-        print('learn preview: job のない過去の失敗は記録がないため件数不明')
+        print('learn retry: job のない過去の失敗は記録がないため件数不明')
+        if added is None:
+            print('learn retry: プレビューのみ（追加・実行なし）')
+        else:
+            print(f'learn retry: queued={added}（通常 learn で優先実行）')
         return EXIT_OK
     _require_home(paths)
     cfg = load_config(paths.config)
@@ -1845,9 +1876,9 @@ def build_parser(*, prog: str = "cos_memory", command_names: dict[str, str] | No
     p.add_argument("--model", metavar="MODEL", help="この 1 回だけ使うモデル（省略時は設定または実行役の既定）")
     p.add_argument("--effort", metavar="EFFORT", help="この 1 回だけ使う effort（省略時は設定または実行役の既定）")
     p.add_argument("--legacy-digest", action="store_true", help="旧digest/job経路を明示的に使う（互換確認用）")
-    p.add_argument('--requeue', choices=('no_learn', 'failed'), help='再試行対象の確認（現在は --preview のみ）')
+    p.add_argument('--requeue', choices=('no_learn', 'failed'), help='再試行要求を保存（通常 learn で実行）')
     p.add_argument('--since', metavar='ISO8601', help='実行時刻の下限（タイムゾーン必須）')
-    p.add_argument('--preview', action='store_true', help='監査のある再試行候補を副作用なく確認（再試行は未実装）')
+    p.add_argument('--preview', action='store_true', help='監査のある再試行候補を副作用なく確認')
     p.set_defaults(func=cmd_learn)
 
     skill_parser = sub.add_parser("skills", help="公開スキルの標準読込先への明示セットアップ")

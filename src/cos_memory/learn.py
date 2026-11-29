@@ -109,7 +109,7 @@ def build_input(digest_id: str, project_id: str, safe_digest: str) -> str:
 
 
 def run_chat_learn(db_path: Path | str, cfg: Config, provider: Provider, redactor, *,
-                   log_id: str, start_seq: int, end_seq: int) -> LearnReport:
+                   log_id: str, start_seq: int, end_seq: int, retry_request_id: int | None = None) -> LearnReport:
     """Learn one ready inclusive chat interval without creating or reading a digest row."""
     from .chat.segment import interval_id, render_segment
     report = LearnReport()
@@ -125,12 +125,22 @@ def run_chat_learn(db_path: Path | str, cfg: Config, provider: Provider, redacto
             report.stopped = "invalid_project"
             return report
         project_id = log["project"]
-        conn.execute("""INSERT OR IGNORE INTO chat_learn_jobs
-            (log_id,start_seq,end_seq,state,created_at) VALUES (?,?,?,'queued',?)""",
-                     (log_id, start_seq, end_seq, now_iso()))
-        job_id = conn.execute("SELECT job_id FROM chat_learn_jobs WHERE log_id=? AND start_seq=? AND end_seq=?",
-                              (log_id, start_seq, end_seq)).fetchone()[0]
-        if conn.execute("SELECT state FROM chat_learn_jobs WHERE job_id=?", (job_id,)).fetchone()[0] == "completed":
+        if retry_request_id is None:
+            conn.execute("""INSERT OR IGNORE INTO chat_learn_jobs
+                (log_id,start_seq,end_seq,state,created_at) VALUES (?,?,?,'queued',?)""",
+                         (log_id, start_seq, end_seq, now_iso()))
+        row = conn.execute("SELECT job_id FROM chat_learn_jobs WHERE log_id=? AND start_seq=? AND end_seq=?",
+                           (log_id, start_seq, end_seq)).fetchone()
+        if row is None:
+            report.failed, report.stopped = 1, 'invalid_retry_source'
+            return report
+        job_id = row[0]
+        if retry_request_id is not None:
+            from .chat.requeue import valid_request
+            if not valid_request(conn, retry_request_id, job_id):
+                report.failed, report.stopped = 1, 'invalid_retry_source'
+                return report
+        elif conn.execute("SELECT state FROM chat_learn_jobs WHERE job_id=?", (job_id,)).fetchone()[0] == "completed":
             report.stopped = "idle"
             return report
         input_text = (f"project_id: {project_id}\nlog_id: {log_id}\ninterval: [{start_seq},{end_seq}]\n"
@@ -185,8 +195,13 @@ def run_chat_learn(db_path: Path | str, cfg: Config, provider: Provider, redacto
         report.processed = 1
         report.input_tokens, report.output_tokens, report.elapsed_ms = measured.input_tokens, measured.output_tokens, measured.elapsed_ms
         with closing(connect(db_path, create=False)) as conn, write_transaction(conn):
-            conn.execute("UPDATE chat_learn_jobs SET state='completed',result=? WHERE job_id=?",
-                         (result.action, job_id))
+            if retry_request_id is None:
+                conn.execute("UPDATE chat_learn_jobs SET state='completed',result=? WHERE job_id=?",
+                             (result.action, job_id))
+            else:
+                from .chat.requeue import valid_request
+                if not valid_request(conn, retry_request_id, job_id):
+                    raise ValueError('retry source changed')
             for proposal in result.proposals:
                 candidate_norm = normalize_statement(proposal.candidate_text) if proposal.type == "memory" else proposal.candidate_text
                 existing = None
@@ -217,8 +232,15 @@ def run_chat_learn(db_path: Path | str, cfg: Config, provider: Provider, redacto
                 conn.execute("INSERT OR IGNORE INTO chat_learn_proposals VALUES (?,?,?,?,?,?,?,?,?)",
                              (proposal_id, job_id, kid, version, project_id, proposal.summary,
                               proposal.candidate_text, status, now_iso()))
-            _record_conn(conn, "learn", f"chat-job:{job_id}", report.input_tokens, report.output_tokens,
-                         0, report.elapsed_ms)
+            if retry_request_id is None:
+                _record_conn(conn, "learn", f"chat-job:{job_id}", report.input_tokens, report.output_tokens,
+                             0, report.elapsed_ms)
+            else:
+                from .chat.requeue import finish
+                finish(conn, retry_request_id, 'failed' if report.failed else 'completed',
+                       json.dumps({'action': result.action, 'published': report.published,
+                                   'duplicate': report.duplicate, 'failed': report.failed}, separators=(',', ':')),
+                       report.input_tokens, report.output_tokens, 0, report.elapsed_ms)
         report.no_learn = int(not result.proposals)
         report.stopped = "limit"
     except Exception as exc:
@@ -228,17 +250,24 @@ def run_chat_learn(db_path: Path | str, cfg: Config, provider: Provider, redacto
             report.failures[type(exc).__name__] = 1
         report.stopped = "usage_limit" if usage_limit else ("provider_error" if isinstance(exc, ProviderError) else "validation_error")
         with closing(connect(db_path, create=False)) as conn, write_transaction(conn):
-            conn.execute("UPDATE chat_learn_jobs SET state=?,result=? WHERE log_id=? AND start_seq=? AND end_seq=?",
-                         ("queued" if usage_limit else "failed", type(exc).__name__, log_id, start_seq, end_seq))
-            _record_conn(conn, "learn", f"chat-job:{job_id}:{'usage_limit' if usage_limit else 'failed'}",
-                         measured.input_tokens, measured.output_tokens, 0 if usage_limit else 1, measured.elapsed_ms)
+            if retry_request_id is None:
+                conn.execute("UPDATE chat_learn_jobs SET state=?,result=? WHERE log_id=? AND start_seq=? AND end_seq=?",
+                             ("queued" if usage_limit else "failed", type(exc).__name__, log_id, start_seq, end_seq))
+                _record_conn(conn, "learn", f"chat-job:{job_id}:{'usage_limit' if usage_limit else 'failed'}",
+                             measured.input_tokens, measured.output_tokens, 0 if usage_limit else 1, measured.elapsed_ms)
+            else:
+                from .chat.requeue import finish
+                finish(conn, retry_request_id, 'usage_limit' if usage_limit else 'failed', type(exc).__name__,
+                       measured.input_tokens, measured.output_tokens, 0 if usage_limit else 1, measured.elapsed_ms,
+                       complete=not usage_limit)
     return report
 
 
 def run_chat_candidate_learn(db_path: Path | str, cfg: Config, provider: Provider, redactor, *,
                             candidate_id: str, log_id: str, message_ids: list[str] | tuple[str, ...],
                             start_seq: int, end_seq: int, rendered_view: str,
-                            view_candidate_id: str, view_message_ids_hash: str) -> LearnReport:
+                            view_candidate_id: str, view_message_ids_hash: str,
+                            retry_request_id: int | None = None) -> LearnReport:
     """Learn from an already rendered, exact triage candidate (caller owns rendering)."""
     from .chat.segment import MAX_SEGMENT_CHARS, ensure_schema
     from .chat.candidate_view import ensure_schema as ensure_candidate_view_schema
@@ -282,10 +311,20 @@ def run_chat_candidate_learn(db_path: Path | str, cfg: Config, provider: Provide
                 or view_record["source_content_hash"] != current_content_hash):
             report.failed, report.stopped = 1, "invalid_candidate"
             return report
-        conn.execute("INSERT OR IGNORE INTO chat_learn_jobs(log_id,start_seq,end_seq,state,created_at) VALUES(?,0,0,'queued',?)",
-                     (job_key, now_iso()))
-        job_id = conn.execute("SELECT job_id FROM chat_learn_jobs WHERE log_id=? AND start_seq=0 AND end_seq=0", (job_key,)).fetchone()[0]
-        if conn.execute("SELECT state FROM chat_learn_jobs WHERE job_id=?", (job_id,)).fetchone()[0] == "completed":
+        if retry_request_id is None:
+            conn.execute("INSERT OR IGNORE INTO chat_learn_jobs(log_id,start_seq,end_seq,state,created_at) VALUES(?,0,0,'queued',?)",
+                         (job_key, now_iso()))
+        row = conn.execute("SELECT job_id FROM chat_learn_jobs WHERE log_id=? AND start_seq=0 AND end_seq=0", (job_key,)).fetchone()
+        if row is None:
+            report.failed, report.stopped = 1, 'invalid_retry_source'
+            return report
+        job_id = row[0]
+        if retry_request_id is not None:
+            from .chat.requeue import valid_request
+            if not valid_request(conn, retry_request_id, job_id):
+                report.failed, report.stopped = 1, 'invalid_retry_source'
+                return report
+        elif conn.execute("SELECT state FROM chat_learn_jobs WHERE job_id=?", (job_id,)).fetchone()[0] == "completed":
             report.stopped = "idle"
             return report
         input_text = f"project_id: {project[0]}\ncandidate_id: {candidate_id}\nmessage_ids: {json.dumps(list(message_ids),ensure_ascii=False)}\nchat_view:\n{rendered_view}\n"
@@ -309,7 +348,12 @@ def run_chat_candidate_learn(db_path: Path | str, cfg: Config, provider: Provide
             if proposal.type in ("skill_new", "skill_patch"):
                 _validate_skill_candidate(proposal.candidate_text)
         with closing(connect(db_path, create=False)) as conn, write_transaction(conn):
-            conn.execute("UPDATE chat_learn_jobs SET state='completed',result=? WHERE job_id=?", (result.action, job_id))
+            if retry_request_id is None:
+                conn.execute("UPDATE chat_learn_jobs SET state='completed',result=? WHERE job_id=?", (result.action, job_id))
+            else:
+                from .chat.requeue import valid_request
+                if not valid_request(conn, retry_request_id, job_id):
+                    raise ValueError('retry source changed')
             for proposal in result.proposals:
                 proposal_id = "chat-proposal:" + sha256_hex(f"{candidate_id}|{proposal.type}|{proposal.target_id or ''}|{proposal.candidate_text}")[:16]
                 from .store.knowledge import publish_chat_candidate
@@ -325,17 +369,32 @@ def run_chat_candidate_learn(db_path: Path | str, cfg: Config, provider: Provide
             report.processed = 1
             report.no_learn = int(not result.proposals)
             report.input_tokens, report.output_tokens, report.elapsed_ms = measured.input_tokens, measured.output_tokens, measured.elapsed_ms
-            _record_conn(conn, "learn", f"candidate:{candidate_id}", measured.input_tokens, measured.output_tokens, 0, measured.elapsed_ms)
+            if retry_request_id is None:
+                _record_conn(conn, "learn", f"candidate:{candidate_id}", measured.input_tokens, measured.output_tokens, 0, measured.elapsed_ms)
+            else:
+                from .chat.requeue import finish
+                finish(conn, retry_request_id, 'failed' if report.failed else 'completed',
+                       json.dumps({'action': result.action, 'published': report.published,
+                                   'duplicate': report.duplicate, 'failed': report.failed}, separators=(',', ':')),
+                       measured.input_tokens, measured.output_tokens, 0, measured.elapsed_ms)
         report.stopped = "limit"
     except Exception as exc:
-        report.failed = 1
-        report.failures[type(exc).__name__] = 1
-        report.stopped = "provider_error" if isinstance(exc, ProviderError) else "validation_error"
+        usage_limit = isinstance(exc, ProviderUsageLimit)
+        report.failed = 0 if usage_limit and retry_request_id is not None else 1
+        if report.failed:
+            report.failures[type(exc).__name__] = 1
+        report.stopped = 'usage_limit' if usage_limit and retry_request_id is not None else ("provider_error" if isinstance(exc, ProviderError) else "validation_error")
         report.input_tokens, report.output_tokens, report.elapsed_ms = measured.input_tokens, measured.output_tokens, measured.elapsed_ms
         with closing(connect(db_path, create=False)) as conn, write_transaction(conn):
-            conn.execute("UPDATE chat_learn_jobs SET state='failed',result=? WHERE job_id=?", (type(exc).__name__,job_id))
-            _record_conn(conn, "learn", f"candidate:{candidate_id}:failed", measured.input_tokens,
-                         measured.output_tokens, 1, measured.elapsed_ms)
+            if retry_request_id is None:
+                conn.execute("UPDATE chat_learn_jobs SET state='failed',result=? WHERE job_id=?", (type(exc).__name__,job_id))
+                _record_conn(conn, "learn", f"candidate:{candidate_id}:failed", measured.input_tokens,
+                             measured.output_tokens, 1, measured.elapsed_ms)
+            else:
+                from .chat.requeue import finish
+                finish(conn, retry_request_id, 'usage_limit' if usage_limit else 'failed', type(exc).__name__,
+                       measured.input_tokens, measured.output_tokens, 0 if usage_limit else 1, measured.elapsed_ms,
+                       complete=not usage_limit)
     return report
 
 
@@ -458,13 +517,13 @@ def _record(db_path, kind: str, ref: str, inp: int, out: int, retries: int, elap
 
 
 def run_learn(db_path: Path | str, cfg: Config, provider: Provider, redactor, *, limit: int = 5,
-              chat_interval: tuple[str, int, int] | None = None) -> LearnReport:
+              chat_interval: tuple[str, int, int] | None = None, retry_request_id: int | None = None) -> LearnReport:
     """既定は旧digest job。chat_interval 指定時は新chat区間経路だけを実行する。"""
     if chat_interval is not None:
         if len(chat_interval) != 3:
             raise ValueError("chat_interval must be (log_id,start_seq,end_seq)")
         return run_chat_learn(db_path, cfg, provider, redactor, log_id=chat_interval[0],
-                              start_seq=chat_interval[1], end_seq=chat_interval[2])
+                              start_seq=chat_interval[1], end_seq=chat_interval[2], retry_request_id=retry_request_id)
     report = LearnReport()
     measured = _Measured(provider)
     ctx: dict = {}

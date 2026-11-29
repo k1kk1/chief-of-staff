@@ -79,7 +79,7 @@ class CandidateLearnCliTests(helpers.CompanionCase):
         db.commit()
         db.close()
 
-    def run_learn(self):
+    def run_learn(self, limit=5):
         from cos_memory.chat import ingest
         reports = list(ingest.sync.return_value) if isinstance(ingest.sync, mock.Mock) else []
         with sqlite3.connect(self.home / 'companion.sqlite3') as db:
@@ -91,7 +91,7 @@ class CandidateLearnCliTests(helpers.CompanionCase):
         with mock.patch('cos_memory.chat.ingest.discover_sources', return_value=[]), mock.patch(
                 'cos_memory.chat.ingest.sync', return_value=reports), mock.patch(
                 'cos_memory.review.provider.make_provider', return_value=self.provider):
-            return self.cli('learn', '--limit', '5')
+            return self.cli('learn', '--limit', str(limit))
 
     def test_codex_and_claude_session_decisions_use_exact_candidate_routes_once(self):
         self.prepare_native_source_log('codex')
@@ -112,6 +112,51 @@ class CandidateLearnCliTests(helpers.CompanionCase):
         with sqlite3.connect(self.home / 'companion.sqlite3') as db:
             self.assertEqual(db.execute('SELECT COUNT(*) FROM chat_origin_history').fetchone()[0], 2)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM memory_entries WHERE status='published'").fetchone()[0], 2)
+
+    def test_retry_has_priority_over_new_candidate_and_shares_limit(self):
+        self.prepare_native_source_log('codex')
+        self.provider = FakeProvider('{"action":"learn_none","proposals":[],"needs_evidence":[]}')
+        self.assertEqual(self.run_learn(limit=1)[0], 0)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            candidate_id = db.execute("SELECT substr(job_ref,11) FROM audit_metrics WHERE job_ref LIKE 'candidate:%'").fetchone()[0]
+        self.assertEqual(self.cli('learn','--requeue','no_learn','--since','2000-01-01T00:00:00Z')[0], 0)
+        self.provider = CandidateProvider('')
+        code, out, err = self.run_learn(limit=1)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self.provider.prompts), 1)
+        self.assertIn('candidate_id: ' + candidate_id, self.provider.prompts[0])
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM chat_learn_jobs').fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_retry_requests WHERE state='completed'").fetchone()[0], 1)
+        self.assertEqual(self.run_learn(limit=1)[0], 0)
+        self.assertEqual(len(self.provider.prompts), 2)
+
+    def test_requeued_candidates_run_on_normal_learn_once_and_preserve_jobs(self):
+        self.prepare_native_source_log('codex')
+        self.provider = FakeProvider('{"action":"learn_none","proposals":[],"needs_evidence":[]}')
+        code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertIn('no_learn=2', out)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            before = db.execute('SELECT * FROM chat_learn_jobs ORDER BY job_id').fetchall()
+        code, out, err = self.cli('learn','--requeue','no_learn','--since','2000-01-01T00:00:00Z')
+        self.assertEqual(code, 0, err)
+        self.assertIn('queued=2', out)
+        code, out, err = self.cli('learn','--requeue','no_learn','--since','2000-01-01T00:00:00Z')
+        self.assertEqual(code, 0, err)
+        self.assertIn('queued=0', out)
+        self.provider = CandidateProvider('')
+        code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertIn('published=2', out)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            self.assertEqual(before, db.execute('SELECT * FROM chat_learn_jobs ORDER BY job_id').fetchall())
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_retry_requests WHERE state='completed'").fetchone()[0], 2)
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM chat_retry_attempts').fetchone()[0], 2)
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM chat_origin_history').fetchone()[0], 2)
+        code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self.provider.prompts), 2)
 
     def test_claude_session_decisions_use_exact_candidate_routes_once(self):
         self.prepare_native_source_log('claude_code')
