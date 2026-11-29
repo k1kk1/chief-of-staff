@@ -62,7 +62,40 @@ esac
             calls = log.read_text().splitlines()
         self.assertEqual(len(calls), 3)
         self.assertIn("agent launch", calls[1])
+        self.assertIn("--model openai/gpt-6.1-terra --effort medium", calls[1])
         self.assertIn("chat rename --session new-session --name Pi Manager 1 | AIDD-9: test --json", calls[2])
+
+    def test_model_options_use_single_argument_and_reject_invalid_before_orca(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            home = base / "home"
+            skill = home / ".claude/skills/aidd-dev/SKILL.md"
+            adapter = home / ".claude/skills/aidd-setup/references/adapters.md"
+            for path in (skill, adapter):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("synthetic")
+            log = base / "calls.jsonl"
+            mock = base / "orca"
+            mock.write_text("#!/usr/bin/env python3\n"
+                "import json, os, sys\n"
+                "with open(os.environ['ORCA_CALL_LOG'], 'a') as f: f.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+                "if sys.argv[1:3] == ['agent', 'list']: print(json.dumps({'result': {'agents': [{'title': 'Pi Manager 1 | old'}]}}))\n"
+                "elif sys.argv[1:3] == ['agent', 'launch']: print(json.dumps({'result': {'outcome': {'kind': 'structured', 'sessionId': 's'}}}))\n")
+            mock.chmod(0o755)
+            env = dict(os.environ, HOME=str(home), PATH=f"{base}:{os.environ['PATH']}", ORCA_CALL_LOG=str(log))
+            script = str(ROOT / ".aidd/scripts/pi-manager.sh")
+            for args in (["--model"], ["--model", ""], ["--model", "luna"],
+                         ["--model", "openai/"], ["--model", "openai/a b"],
+                         ["--model", "--"], ["--unknown"]):
+                result = subprocess.run(["bash", script, *args], env=env, capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0, args)
+                self.assertFalse(log.exists(), args)
+            subprocess.run(["bash", script, "--model", "openai/gpt-6-luna", "--", "-AIDD-137"], env=env, capture_output=True, text=True, check=True)
+            calls = [json.loads(line) for line in log.read_text().splitlines()]
+            launch = calls[1]
+            self.assertEqual(launch[launch.index('--model') + 1], 'openai/gpt-6-luna')
+            self.assertIn('-AIDD-137', launch[launch.index('--prompt') + 1])
+            self.assertIn('Pi Manager 2 | -AIDD-137 (gpt-6-luna)', calls[2])
 
     def test_renames_structured_chat_from_actual_launch_response(self):
         payload = json.dumps({"result": {"outcome": {"kind": "structured", "sessionId": "49edba9d-dbc9-4bc9-9c9b-7a83a09d98da", "handle": "structured-agent-session-49edba9d-dbc9-4bc9-9c9b-7a83a09d98da"}}})
