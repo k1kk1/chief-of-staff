@@ -76,6 +76,11 @@ def _move_related(conn: sqlite3.Connection, old: str, new: str, digest_ids: list
 
 
 def _absorb(conn: sqlite3.Connection, old: str, new: str, session_ids: list[str]) -> None:
+    # Migrated v2 databases intentionally have no legacy digest table. Session
+    # reassignment is already handled by reconcile; do not infer scope changes
+    # for chat-origin knowledge from the removed digest/provenance model.
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='digests'").fetchone() is None:
+        return
     digest_ids = [r["digest_id"] for sid in session_ids for r in
                   conn.execute("SELECT digest_id FROM digests WHERE session_id = ? AND project_id = ?", (sid, old))]
     conn.executemany("UPDATE digests SET project_id = ? WHERE session_id = ? AND project_id = ?",

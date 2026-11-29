@@ -20,6 +20,23 @@ class MergeAfterRegisterTest(helpers.CompanionCase):
         conn.execute("INSERT INTO projections VALUES (?,?,'all',0,'h','installed',NULL)", (project_id + "|all", project_id))
         conn.commit()
 
+    def test_v2_absorb_without_legacy_digests_preserves_chat_knowledge(self):
+        self.init({"mine": ["/work/mine"]})
+        import sqlite3
+        from cos_memory.config import load_config
+        from cos_memory.project_merge import absorb_moved
+
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        conn.execute("CREATE TABLE sessions (session_id TEXT PRIMARY KEY, project_id TEXT)")
+        conn.execute("INSERT INTO sessions VALUES ('s1', 'old-project')")
+        conn.execute("CREATE TABLE chat_knowledge_origins (knowledge_id TEXT, project_id TEXT, ref TEXT)")
+        conn.execute("INSERT INTO chat_knowledge_origins VALUES ('k1', 'old-project', 'synthetic-ref')")
+        self.assertEqual(absorb_moved(conn, load_config(self.home / "config.toml"),
+                                      {"s1": "old-project"}, {"s1": "mine"}), 1)
+        self.assertEqual(conn.execute("SELECT project_id FROM chat_knowledge_origins").fetchone()[0], "old-project")
+        conn.close()
+
     def test_register_moves_sessions_digests_and_knowledge(self):
         self.init()
         self.stage_codex("codex_basic.jsonl", replace={helpers.PROJECT_A: OTHER})
