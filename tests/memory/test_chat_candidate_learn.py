@@ -123,6 +123,68 @@ class ChatCandidateLearnTests(unittest.TestCase):
         self.assertEqual(duplicate.stopped, 'invalid_retry_source')
         self.assertEqual(provider.prompts, [])
 
+    def test_old_retry_schema_migrates_without_losing_attempts(self):
+        from cos_memory.chat.requeue import enqueue, ensure_schema
+        from cos_memory.chat.requeue_preview import preview
+        self.run_candidate(FakeProvider('{"action":"learn_none","proposals":[],"needs_evidence":[]}'))
+        with connect(self.path) as db:
+            enqueue(db, preview(self.path, 'no_learn', '2000-01-01T00:00:00Z'), 'no_learn')
+            row = tuple(db.execute('SELECT * FROM chat_retry_requests').fetchone())
+            db.execute('DROP TABLE chat_retry_attempts')
+            db.execute('DROP TABLE chat_retry_requests')
+            db.execute('''CREATE TABLE chat_retry_requests(request_id INTEGER PRIMARY KEY,job_id INTEGER NOT NULL REFERENCES chat_learn_jobs(job_id),metric_id INTEGER NOT NULL REFERENCES audit_metrics(metric_id),outcome TEXT NOT NULL,source_binding TEXT NOT NULL,source_identity TEXT NOT NULL UNIQUE,failed_time_unknown INTEGER NOT NULL,requested_at TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'pending',UNIQUE(job_id,metric_id))''')
+            db.execute('''CREATE TABLE chat_retry_attempts(attempt_id INTEGER PRIMARY KEY,request_id INTEGER NOT NULL REFERENCES chat_retry_requests(request_id),outcome TEXT NOT NULL,result TEXT,recorded_at TEXT NOT NULL)''')
+            db.execute('INSERT INTO chat_retry_requests VALUES(?,?,?,?,?,?,?,?,?)', row)
+            db.execute("INSERT INTO chat_retry_attempts VALUES(17,?,'failed','synthetic','now')", (row[0],))
+            ensure_schema(db)
+            self.assertEqual(tuple(db.execute('SELECT * FROM chat_retry_requests').fetchone()), row)
+            self.assertEqual(tuple(db.execute('SELECT * FROM chat_retry_attempts').fetchone()), (17,row[0],'failed','synthetic','now'))
+            self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(), [])
+
+    def test_three_generations_are_requeueable_but_each_attempt_only_once(self):
+        from cos_memory.chat.requeue import enqueue
+        from cos_memory.chat.requeue_preview import preview
+        response = '{"action":"learn_none","proposals":[],"needs_evidence":[]}'
+        self.run_candidate(FakeProvider(response))
+        previous_metric = None
+        for generation in range(3):
+            selection = preview(self.path, 'no_learn', '2000-01-01T00:00:00Z')
+            self.assertEqual(selection['matched'], 1)
+            metric = next(iter(selection['job_metrics'].values()))
+            self.assertNotEqual(metric, previous_metric)
+            previous_metric = metric
+            with connect(self.path) as db:
+                self.assertEqual(enqueue(db, selection, 'no_learn'), 1)
+                self.assertEqual(enqueue(db, selection, 'no_learn'), 0)
+                request = db.execute('SELECT max(request_id) FROM chat_retry_requests').fetchone()[0]
+            result = run_chat_candidate_learn(self.path, self.cfg, FakeProvider(response), self.redactor,
+                candidate_id=self.candidate_id, log_id='log', message_ids=['source-a','source-b','source-c'],
+                start_seq=0, end_seq=2, rendered_view=self.view, view_candidate_id=self.candidate_id,
+                view_message_ids_hash=self.message_ids_hash, retry_request_id=request)
+            self.assertEqual(result.no_learn, 1)
+        with connect(self.path) as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM chat_retry_attempts').fetchone()[0], 3)
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM chat_retry_requests').fetchone()[0], 3)
+
+    def test_failed_retry_is_selectable_by_its_own_audit(self):
+        from cos_memory.chat.requeue import enqueue
+        from cos_memory.chat.requeue_preview import preview
+        self.run_candidate(FakeProvider('{"action":"learn_none","proposals":[],"needs_evidence":[]}'))
+        with connect(self.path) as db:
+            enqueue(db, preview(self.path, 'no_learn', '2000-01-01T00:00:00Z'), 'no_learn')
+            request = db.execute('SELECT request_id FROM chat_retry_requests').fetchone()[0]
+        result = run_chat_candidate_learn(self.path, self.cfg, FakeProvider('invalid'), self.redactor,
+            candidate_id=self.candidate_id, log_id='log', message_ids=['source-a','source-b','source-c'],
+            start_seq=0, end_seq=2, rendered_view=self.view, view_candidate_id=self.candidate_id,
+            view_message_ids_hash=self.message_ids_hash, retry_request_id=request)
+        self.assertEqual(result.failed, 1)
+        self.assertEqual(preview(self.path, 'no_learn', '2000-01-01T00:00:00Z')['matched'], 0)
+        selection = preview(self.path, 'failed', '2000-01-01T00:00:00Z')
+        self.assertEqual(selection['matched'], 1)
+        with connect(self.path) as db:
+            self.assertEqual(enqueue(db, selection, 'failed'), 1)
+            self.assertEqual(enqueue(db, selection, 'failed'), 0)
+
     def test_same_messages_in_interval_and_candidate_are_queued_only_once(self):
         from cos_memory.chat.requeue import enqueue
         from cos_memory.chat.requeue_preview import preview

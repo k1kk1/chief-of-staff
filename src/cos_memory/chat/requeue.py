@@ -8,15 +8,43 @@ from ..util import now_iso
 
 
 def ensure_schema(conn):
-    conn.execute("""CREATE TABLE IF NOT EXISTS chat_retry_requests (
+    request_sql = """CREATE TABLE {name} (
         request_id INTEGER PRIMARY KEY, job_id INTEGER NOT NULL REFERENCES chat_learn_jobs(job_id),
         metric_id INTEGER NOT NULL REFERENCES audit_metrics(metric_id), outcome TEXT NOT NULL,
-        source_binding TEXT NOT NULL, source_identity TEXT NOT NULL UNIQUE, failed_time_unknown INTEGER NOT NULL,
+        source_binding TEXT NOT NULL, source_identity TEXT NOT NULL, failed_time_unknown INTEGER NOT NULL,
         requested_at TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending',
-        UNIQUE(job_id,metric_id), CHECK(state IN ('pending','completed')))""")
-    conn.execute("""CREATE TABLE IF NOT EXISTS chat_retry_attempts (
-        attempt_id INTEGER PRIMARY KEY, request_id INTEGER NOT NULL REFERENCES chat_retry_requests(request_id),
-        outcome TEXT NOT NULL, result TEXT, recorded_at TEXT NOT NULL)""")
+        UNIQUE(job_id,metric_id), UNIQUE(source_identity,metric_id), CHECK(state IN ('pending','completed')))"""
+    attempt_sql = """CREATE TABLE {name} (
+        attempt_id INTEGER PRIMARY KEY, request_id INTEGER NOT NULL REFERENCES {parent}(request_id),
+        outcome TEXT NOT NULL, result TEXT, recorded_at TEXT NOT NULL)"""
+    exists = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='chat_retry_requests'").fetchone()
+    old_unique = False
+    if exists:
+        for index in conn.execute('PRAGMA index_list(chat_retry_requests)').fetchall():
+            if index[2] and not index[4]:
+                cols = [r[2] for r in conn.execute('PRAGMA index_info(' + '"' + index[1].replace('"','""') + '"' + ')')]
+                old_unique |= cols == ['source_identity']
+    if old_unique:
+        # Rebuild both FK-linked tables atomically; preserve every row and id.
+        conn.execute('SAVEPOINT migrate_chat_retry')
+        try:
+            conn.execute(request_sql.format(name='chat_retry_requests_new'))
+            conn.execute(attempt_sql.format(name='chat_retry_attempts_new', parent='chat_retry_requests_new'))
+            conn.execute('INSERT INTO chat_retry_requests_new SELECT * FROM chat_retry_requests')
+            conn.execute('INSERT INTO chat_retry_attempts_new SELECT * FROM chat_retry_attempts')
+            conn.execute('DROP TABLE chat_retry_attempts')
+            conn.execute('DROP TABLE chat_retry_requests')
+            conn.execute('ALTER TABLE chat_retry_requests_new RENAME TO chat_retry_requests')
+            conn.execute('ALTER TABLE chat_retry_attempts_new RENAME TO chat_retry_attempts')
+            conn.execute('RELEASE migrate_chat_retry')
+        except BaseException:
+            conn.execute('ROLLBACK TO migrate_chat_retry')
+            conn.execute('RELEASE migrate_chat_retry')
+            raise
+    elif not exists:
+        conn.execute(request_sql.format(name='chat_retry_requests'))
+        conn.execute(attempt_sql.format(name='chat_retry_attempts', parent='chat_retry_requests'))
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS chat_retry_one_pending ON chat_retry_requests(source_identity) WHERE state='pending'")
 
 
 def binding(conn, job):

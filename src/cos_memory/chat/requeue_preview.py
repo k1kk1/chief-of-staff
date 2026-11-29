@@ -93,6 +93,23 @@ def preview(path: Path, outcome: str, since: str) -> dict:
             expected = (job['state'] == 'completed' and job['result'] in ('learn_none', 'needs_evidence')
                         and audit is not None and audit['job_ref'] == base) if outcome == 'no_learn' else (
                             job['state'] == 'failed' and audit is not None and audit['job_ref'] == base + ':failed')
+            if {'chat_retry_requests', 'chat_retry_attempts'} <= tables:
+                latest = conn.execute("""SELECT a.metric_id,a.recorded_at,t.outcome,t.result FROM chat_retry_requests r
+                    JOIN chat_retry_attempts t ON t.request_id=r.request_id
+                    JOIN audit_metrics a ON a.job_kind='learn' AND a.job_ref='retry-attempt:' || t.attempt_id
+                    WHERE r.job_id=? ORDER BY a.metric_id DESC LIMIT 1""", (job['job_id'],)).fetchone()
+                if latest is not None and (audit is None or latest['metric_id'] > audit['metric_id']):
+                    audit = latest
+                    if outcome == 'failed':
+                        expected = latest['outcome'] == 'failed'
+                    else:
+                        try:
+                            payload = json.loads(latest['result'])
+                        except (ValueError, TypeError):
+                            payload = None
+                        expected = (latest['outcome'] == 'completed' and isinstance(payload, dict)
+                                    and payload.get('action') in ('learn_none', 'needs_evidence')
+                                    and payload.get('failed') == 0)
             if not expected:
                 continue
             when = _timestamp(audit['recorded_at'])
