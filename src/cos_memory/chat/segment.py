@@ -266,12 +266,34 @@ def _extract_native_triage_candidates(conn: sqlite3.Connection, log_id: str, pro
             FROM messages m LEFT JOIN chat_message_offsets o
             ON o.log_id=m.log_id AND o.source_id=m.source_id AND o.source_uid=m.source_uid
             WHERE m.log_id=? AND m.source_id=? ORDER BY m.seq""", (log_id, source_id)).fetchall()
-        if any(row["source_uid"] is None or row["byte_start"] is None or row["byte_end"] is None for row in rows):
+        decision_start, decision_end = first["byte_start"], last["byte_end"]
+        known = [row for row in rows if row["byte_start"] is not None and row["byte_end"] is not None]
+        monotonic = all(a["byte_start"] <= b["byte_start"] and a["byte_end"] <= b["byte_end"]
+                       for a, b in zip(known, known[1:]))
+        if not monotonic:
+            errors.append("chat_source_offsets_nonmonotonic")
+            continue
+        unresolved = False
+        for row in rows:
+            if row["source_uid"] is None:
+                if row["byte_start"] is None or row["byte_end"] is None or (
+                        row["byte_end"] > decision_start and row["byte_start"] < decision_end):
+                    unresolved = True
+            elif row["byte_start"] is None or row["byte_end"] is None:
+                prev = next((item for item in reversed(rows) if item["seq"] < row["seq"]
+                             and item["byte_start"] is not None and item["byte_end"] is not None), None)
+                following = next((item for item in rows if item["seq"] > row["seq"]
+                                  and item["byte_start"] is not None and item["byte_end"] is not None), None)
+                proven_before = monotonic and following is not None and following["byte_end"] <= decision_start
+                proven_after = monotonic and prev is not None and prev["byte_start"] >= decision_end
+                if not (proven_before or proven_after):
+                    unresolved = True
+        if unresolved:
             errors.append("chat_source_offsets_missing")
             continue
-        covered = [row for row in rows if row["byte_end"] > first["byte_start"] and row["byte_start"] < last["byte_end"]]
+        covered = [row for row in known if row["byte_end"] > decision_start and row["byte_start"] < decision_end]
         if not covered:
-            errors.append("triage_segment_has_no_chat_messages")
+            # Decisions without corresponding ingested chat messages are not learn candidates.
             continue
         generations = {int(row[0]) for row in conn.execute(
             "SELECT DISTINCT generation FROM events WHERE session_id=? AND source_id=? AND byte_end>? AND byte_start<?",
@@ -295,16 +317,15 @@ def _extract_native_triage_candidates(conn: sqlite3.Connection, log_id: str, pro
         candidates.append({"candidate_id":candidate_id,"log_id":log_id,"agent":agent,"source_id":source_id,
                            "generation":generation,"start_seq":start,"end_seq":end,
                            "message_ids":ids,"message_ids_hash":digest})
-    if errors:
-        conn.execute("DELETE FROM chat_triage_candidates WHERE log_id=?", (log_id,))
-        return [], errors
+    # A missing mapping/offset invalidates only that decision. Retain complete
+    # candidates found in this pass while pruning stale rows for the log.
     keep = [candidate["candidate_id"] for candidate in candidates]
     if keep:
         marks = ",".join("?" for _ in keep)
         conn.execute(f"DELETE FROM chat_triage_candidates WHERE log_id=? AND candidate_id NOT IN ({marks})", (log_id,*keep))
     else:
         conn.execute("DELETE FROM chat_triage_candidates WHERE log_id=?", (log_id,))
-    return candidates, []
+    return candidates, errors
 
 
 def extract_triage_candidates(conn: sqlite3.Connection, log_id: str, projects) -> tuple[list[dict], list[str]]:

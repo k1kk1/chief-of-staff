@@ -119,6 +119,66 @@ class CandidateLearnCliTests(helpers.CompanionCase):
             self.assertEqual(db.execute('SELECT COUNT(*) FROM chat_origin_history').fetchone()[0], 2)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM memory_entries WHERE status='published'").fetchone()[0], 2)
 
+    def test_nonmonotonic_source_offsets_reject_only_that_source_and_preserve_history(self):
+        from cos_memory.store.db import connect
+        self.prepare_native_source_log('codex')
+        with connect(self.home / 'companion.sqlite3') as db:
+            db.execute("UPDATE chat_message_offsets SET byte_start=30,byte_end=40 WHERE log_id='session:pi:interleaved' AND source_id='source-a' AND source_uid='msg-0'")
+            db.execute("UPDATE chat_message_offsets SET byte_start=10,byte_end=20 WHERE log_id='session:pi:interleaved' AND source_id='source-a' AND source_uid='msg-2'")
+            db.execute("INSERT INTO chat_knowledge_origins VALUES ('historic',1,'historic-log',0,0)")
+        code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertIn('published=1', out)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            origins = {tuple(json.loads(row[0])) for row in db.execute('SELECT message_ids_json FROM chat_origin_history')}
+            self.assertEqual(origins, {('msg-1','msg-3')})
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_knowledge_origins WHERE knowledge_id='historic'").fetchone()[0], 1)
+            db.execute("UPDATE chat_message_offsets SET byte_start=10,byte_end=20 WHERE log_id='session:pi:interleaved' AND source_id='source-a' AND source_uid='msg-0'")
+            db.execute("UPDATE chat_message_offsets SET byte_start=20,byte_end=30 WHERE log_id='session:pi:interleaved' AND source_id='source-a' AND source_uid='msg-2'")
+        code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertIn('published=1', out)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            origins = {tuple(json.loads(row[0])) for row in db.execute('SELECT message_ids_json FROM chat_origin_history')}
+            self.assertEqual(origins, {('msg-0','msg-2'),('msg-1','msg-3')})
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_knowledge_origins WHERE knowledge_id='historic'").fetchone()[0], 1)
+
+    def test_missing_source_mapping_keeps_other_candidate_and_retries_after_sync(self):
+        from cos_memory.store.db import connect
+        self.prepare_native_source_log('codex')
+        with connect(self.home / 'companion.sqlite3') as db:
+            db.execute("DELETE FROM chat_sources WHERE log_id='session:pi:interleaved' AND source_id='source-a'")
+        code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertIn('published=1', out)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            self.assertEqual([json.loads(row[0]) for row in db.execute('SELECT message_ids_json FROM chat_origin_history')], [['msg-1','msg-3']])
+            db.execute("INSERT INTO chat_sources VALUES ('session:pi:interleaved','source-a','/synthetic/codex-a.jsonl','fp-source-a',0)")
+        code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertIn('published=1', out)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            origins = {tuple(json.loads(row[0])) for row in db.execute('SELECT message_ids_json FROM chat_origin_history')}
+            self.assertEqual(origins, {('msg-0','msg-2'),('msg-1','msg-3')})
+
+    def test_missing_candidate_offset_keeps_other_candidate_and_retries(self):
+        from cos_memory.store.db import connect
+        self.prepare_native_source_log('claude_code')
+        with connect(self.home / 'companion.sqlite3') as db:
+            db.execute("DELETE FROM chat_message_offsets WHERE log_id='session:pi:interleaved' AND source_id='source-a' AND source_uid='msg-2'")
+        code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertIn('published=1', out)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            self.assertEqual([json.loads(row[0]) for row in db.execute('SELECT message_ids_json FROM chat_origin_history')], [['msg-1','msg-3']])
+            db.execute("INSERT INTO chat_message_offsets VALUES ('session:pi:interleaved','source-a','msg-2',20,30)")
+        code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertIn('published=1', out)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            origins = {tuple(json.loads(row[0])) for row in db.execute('SELECT message_ids_json FROM chat_origin_history')}
+            self.assertEqual(origins, {('msg-0','msg-2'),('msg-1','msg-3')})
+
     def test_ambiguous_chat_source_path_rejects_native_candidate_mapping(self):
         from cos_memory.chat.segment import extract_triage_candidates
         from cos_memory.store.db import connect
