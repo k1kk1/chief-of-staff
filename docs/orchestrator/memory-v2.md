@@ -247,7 +247,7 @@ https://gist.github.com/VictorTaelin/91837951a5ce5b38f341ec1ba1df6449/3c190e06f3
 
 M2-1 の後続が使う最小契約
 
-- log はセッション単位で `session:<agent>:<native-session-id>`、発言は `(log_id, seq)` の 0 始まり追記連番。source の識別子は入力元種別と正規化パスから安定して作る
+- log はセッション単位で `session:<agent>:<native-session-id>`、発言は `(log_id, seq)` の 0 始まり連番。発言は日時・安定 source ID・source position・source UID で整列し、遅着した古い発言の取込時は連番を振り直して参照の seq も追随させる。source の識別子は入力元種別と正規化パスから安定して作る
 - `message_bodies.body_id` は秘匿化済み UTF-8 本文の SHA-256。`messages.body_id` から原ログがなくても本文を取得し、同じ本文は共有する
 - `log_sources` は log と入力元を対応づける。`cos chat sync` は冪等で、時間予算内に処理できない行を残して次回に続ける。2 秒は1回の処理の目安であり、入力ファイルの読込・解析時間を含む厳密な実時間上限ではない
 - `refs` は `(source_log_id, source_seq)` から `target_log_id` への参照を持つ。確定した log ID の一致だけを `linked` とし、不明・未到着は `unlinked` と候補を保持する。逆引きは `target_log_id` で行い、曖昧な cwd・時刻・タイトルから自動リンクしない

@@ -65,7 +65,7 @@ def registered_branch_leaf(path: str, ancestor_id: str) -> str | None:
     return matching[0] if len(matching) == 1 else None
 
 
-def read(path: str, offset: int, previous_fingerprint: str | None, *, full: bool = False, leaf_id: str | None = None, strict_header: bool = False):
+def read(path: str, offset: int, previous_fingerprint: str | None, *, full: bool = False, leaf_id: str | None = None, strict_header: bool = False, include_empty: bool = False):
     """Return (session, entry-id, role, timestamp, text, byte-position) rows.
 
     Validates the committed byte prefix with a SHA-256 digest, so same-inode
@@ -162,6 +162,6 @@ def read(path: str, offset: int, previous_fingerprint: str | None, *, full: bool
         if not isinstance(msg, dict) or msg.get("role") not in ("user", "assistant"):
             continue
         text = _message_text(msg.get("content"))
-        if text.strip():
+        if text.strip() or include_empty:
             rows.append((header["id"], uid, msg["role"], rec.get("timestamp") or "1970-01-01T00:00:00.000Z", text, positions[uid]))
     return rows, complete_end, fp
