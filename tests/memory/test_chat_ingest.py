@@ -329,6 +329,25 @@ class ChatIngestTests(unittest.TestCase):
         self.assertEqual((later['added'],later['pending']),(2,0))
         self.assertEqual([r[0] for r in self.db.execute('SELECT seq FROM messages ORDER BY seq').fetchall()],[0,1,2])
 
+    def test_sync_rotates_source_start_across_deadline_limited_calls(self):
+        from cos_memory.chat.ingest import sync
+        sources=[]
+        for index in range(300):
+            path=Path(self.tmp.name)/f'source-{index}.jsonl'
+            path.write_text(json.dumps({'type':'user','uuid':f'u{index}','sessionId':f's{index}','message':{'content':'body'}})+'\n')
+            sources.append(('claude_code',path))
+
+        def one_source_clock():
+            ticks=iter((0.0,0.0,0.0,2.0))
+            return lambda: next(ticks,2.0)
+
+        first=sync(self.db,sources,self.redactor,time_budget_seconds=1.0,clock=one_source_clock())
+        second=sync(self.db,sources,self.redactor,time_budget_seconds=1.0,clock=one_source_clock())
+        self.assertEqual(sum(report['added'] for report in first),1)
+        self.assertEqual(sum(report['added'] for report in second),1)
+        self.assertEqual([row[0] for row in self.db.execute('SELECT source_key FROM chat_sync_cursor')],['claude_code:'+str(sources[1][1].resolve())])
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM messages').fetchone()[0],2)
+
     def test_native_hermes_sqlite_import_and_body_lookup(self):
         p=Path(self.tmp.name)/'hermes.sqlite3'
         src=sqlite3.connect(p)
