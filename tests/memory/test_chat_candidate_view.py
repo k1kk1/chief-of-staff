@@ -1,7 +1,7 @@
 import sqlite3
 import unittest
 
-from cos_memory.chat.candidate_view import build_candidate_view
+from cos_memory.chat.candidate_view import build_candidate_view, verify_candidate_view_binding
 from cos_memory.chat.segment import ensure_schema
 from cos_memory.chat.store import ensure_schema as ensure_chat_schema, put_body
 
@@ -48,6 +48,42 @@ class CandidateViewTests(unittest.TestCase):
         changed=self.candidate(); changed['message_ids']=['m0','m1']
         with self.assertRaises(ValueError):
             build_candidate_view(self.db,changed)
+
+    def test_rendered_bytes_are_bound_and_new_budget_replaces_binding(self):
+        first=build_candidate_view(self.db,self.candidate(),budget=2000)
+        import hashlib
+        self.assertEqual(first['rendered_view_hash'],hashlib.sha256(first['text'].encode('utf-8')).hexdigest())
+        self.assertTrue(verify_candidate_view_binding(self.db,candidate_id=first['candidate_id'],
+            message_ids_hash=first['message_ids_hash'],view_hash=first['rendered_view_hash']))
+        stored=self.db.execute("SELECT message_ids_hash,rendered_view_hash FROM chat_candidate_views WHERE candidate_id=?",(first['candidate_id'],)).fetchone()
+        self.assertEqual(tuple(stored),(first['message_ids_hash'],first['rendered_view_hash']))
+        second=build_candidate_view(self.db,self.candidate(),budget=300)
+        self.assertNotEqual(first['rendered_view_hash'],second['rendered_view_hash'])
+        self.assertFalse(verify_candidate_view_binding(self.db,candidate_id=first['candidate_id'],
+            message_ids_hash=first['message_ids_hash'],view_hash=first['rendered_view_hash']))
+        self.assertTrue(verify_candidate_view_binding(self.db,candidate_id=second['candidate_id'],
+            message_ids_hash=second['message_ids_hash'],view_hash=second['rendered_view_hash']))
+
+    def test_failed_render_revokes_previous_binding(self):
+        view=build_candidate_view(self.db,self.candidate(),budget=300)
+        with self.assertRaises(ValueError):
+            build_candidate_view(self.db,self.candidate(),budget=1)
+        self.assertFalse(verify_candidate_view_binding(self.db,candidate_id=view['candidate_id'],
+            message_ids_hash=view['message_ids_hash'],view_hash=view['rendered_view_hash']))
+
+    def test_changed_candidate_content_replaces_binding_and_fold_cache(self):
+        first=build_candidate_view(self.db,self.candidate(),budget=2000)
+        build_candidate_view(self.db,self.candidate(),budget=800)
+        updated=put_body(self.db,'changed body text ' * 50)
+        self.db.execute("UPDATE messages SET body_id=? WHERE log_id='l' AND source_uid='m0'",(updated,))
+        build_candidate_view(self.db,self.candidate(),budget=800)
+        self.assertEqual(self.db.execute("SELECT COUNT(DISTINCT message_hash) FROM chat_candidate_nodes WHERE candidate_id='cand'").fetchone()[0],2)
+        second=build_candidate_view(self.db,self.candidate(),budget=2000)
+        self.assertNotEqual(first['rendered_view_hash'],second['rendered_view_hash'])
+        self.assertFalse(verify_candidate_view_binding(self.db,candidate_id=first['candidate_id'],
+            message_ids_hash=first['message_ids_hash'],view_hash=first['rendered_view_hash']))
+        self.assertTrue(verify_candidate_view_binding(self.db,candidate_id=second['candidate_id'],
+            message_ids_hash=second['message_ids_hash'],view_hash=second['rendered_view_hash']))
 
     def test_view_limit_is_hard_capped(self):
         with self.assertRaises(ValueError):
