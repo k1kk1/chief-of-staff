@@ -384,7 +384,7 @@ class StatusTest(ScheduleBase):
             out = self.ok("schedule", "status")
             self.assertIn("plist=あり time=08:05 limit=10", out)
             self.assertIn("launchd=登録あり", out)
-        self.assertRegex(self.ok("schedule", "status"), r"前回の learn: at=\d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC published=1 no_learn=0 failed=0 duplicate=0 tokens=150")
+        self.assertRegex(self.ok("schedule", "status"), r"前回の learn: at=\d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC (?:exit_code=0 )?published=1 no_learn=0 failed=0 duplicate=0 tokens=150")
         self.assertIn("自動 schedule run: 記録なし", self.ok("schedule", "status"))
         self.ok("schedule", "run", "--limit", "1")
         self.assertRegex(self.ok("schedule", "status"), r"自動 schedule run: at=\d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC exit_code=0")
