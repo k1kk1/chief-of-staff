@@ -486,6 +486,10 @@ def ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=Non
             line_ranges[line_no]=(offset,offset+len(raw_line)); offset+=len(raw_line)
     byte_ranges_by_start={start:span for span in line_ranges.values() for start in (span[0],)}
     store.ensure_schema(conn); now=store.now()
+    conn.execute('CREATE TABLE IF NOT EXISTS chat_source_resume (source_key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, row_index INTEGER NOT NULL CHECK(row_index>=0))')
+    resume_key=f'{agent}:{file.resolve()}'
+    resume=conn.execute('SELECT fingerprint,row_index FROM chat_source_resume WHERE source_key=?',(resume_key,)).fetchone()
+    resume_index=int(resume[1]) if resume and resume[0]==fingerprint else 0
     conn.execute('SAVEPOINT chat_ingest')
     try: rows=list(_rows(agent,file,hermes_sources))
     except Exception:
@@ -493,8 +497,11 @@ def ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=Non
     added=0; totals={}; pending=0
     try:
         for index,(uid,kind,stamp,body,pos,session,reference,cwd) in enumerate(rows):
+            if index < resume_index:
+                continue
             if deadline is not None and clock() >= deadline:
                 pending=len(rows)-index
+                conn.execute('INSERT INTO chat_source_resume(source_key,fingerprint,row_index) VALUES (?,?,?) ON CONFLICT(source_key) DO UPDATE SET fingerprint=excluded.fingerprint,row_index=excluded.row_index',(resume_key,fingerprint,index))
                 break
             log_id=f'session:{agent}:{session}'
             # The session ID is the stable display title; cwd comes from source metadata.
@@ -517,6 +524,7 @@ def ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=Non
                 conn.execute('INSERT OR REPLACE INTO chat_message_offsets VALUES (?,?,?,?,?)',
                              (log_id,source_id,str(uid),byte_range[0],byte_range[1]))
             added+=cur.rowcount; totals[log_id]=True
+            conn.execute('INSERT INTO chat_source_resume(source_key,fingerprint,row_index) VALUES (?,?,?) ON CONFLICT(source_key) DO UPDATE SET fingerprint=excluded.fingerprint,row_index=excluded.row_index',(resume_key,fingerprint,index+1))
             if cur.rowcount and isinstance(reference,dict):
                 from .links import attach
                 seq=conn.execute('SELECT seq FROM messages WHERE source_id=? AND source_uid=?',(source_id,uid)).fetchone()[0]
@@ -568,6 +576,8 @@ def ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=Non
         from .links import resolve_candidates
         resolve_candidates(conn)
         # Input with no recognized messages is not recorded as a session/source.
+        if pending == 0:
+            conn.execute('DELETE FROM chat_source_resume WHERE source_key=?',(resume_key,))
         conn.execute('UPDATE chat_sources SET fingerprint=? WHERE source_id=?',(fingerprint,source_id))
         conn.execute('RELEASE chat_ingest')
     except BaseException:
@@ -585,14 +595,17 @@ def sync(conn,sources,redactor,*,projects=(),time_budget_seconds=2.0,clock=time.
         keys=[f'{agent}:{Path(path).expanduser().resolve()}' for agent,path in sources]
         start=(keys.index(previous[0])+1) % len(keys) if previous and previous[0] in keys else 0
         sources=sources[start:]+sources[:start]
-        conn.execute('INSERT INTO chat_sync_cursor(cursor_id,source_key) VALUES (1,?) ON CONFLICT(cursor_id) DO UPDATE SET source_key=excluded.source_key',(keys[start],))
     deadline=clock()+max(0.0,time_budget_seconds) if time_budget_seconds is not None else None
     reports=[]
     for agent,path in sources:
         if deadline is not None and clock()>=deadline:
             reports.append({'log_id':None,'log_ids':[],'added':0,'total':0,'pending':None,'deferred':str(path)})
             continue
-        reports.append(ingest_file(conn,agent,path,redactor,projects=projects,deadline=deadline,clock=clock,hermes_sources=hermes_sources))
+        report=ingest_file(conn,agent,path,redactor,projects=projects,deadline=deadline,clock=clock,hermes_sources=hermes_sources)
+        reports.append(report)
+        if sources:
+            source_key=f'{agent}:{Path(path).expanduser().resolve()}'
+            conn.execute('INSERT INTO chat_sync_cursor(cursor_id,source_key) VALUES (1,?) ON CONFLICT(cursor_id) DO UPDATE SET source_key=excluded.source_key',(source_key,))
     from .links import default_workspace_roots,reconcile_task_workspaces
     for workspace_root in default_workspace_roots():
         reconcile_task_workspaces(conn,workspace_root,redactor)
