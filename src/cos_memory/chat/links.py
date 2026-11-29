@@ -23,6 +23,11 @@ def default_workspace_root(environ=None) -> Path:
 
 def attach(conn, source_log: str, source_seq: int, *, target_log: str | None, ref_type: str, candidate: str | None = None):
     state='linked' if target_log else 'unlinked'
+    if target_log is None:
+        # SQLite treats NULLs as distinct in the composite primary key.
+        exists=conn.execute('SELECT 1 FROM refs WHERE source_log_id=? AND source_seq=? AND target_log_id IS NULL AND ref_type=? AND candidate IS ?',
+                            (source_log,source_seq,ref_type,candidate)).fetchone()
+        if exists: return
     conn.execute('INSERT OR REPLACE INTO refs(source_log_id,source_seq,target_log_id,state,ref_type,candidate) VALUES (?,?,?,?,?,?)',
                  (source_log,source_seq,target_log,state,ref_type,candidate))
 
@@ -33,18 +38,18 @@ def from_leaf(conn, log_id: str, seq: int):
 
 def resolve_candidates(conn):
     """Link pending references only when candidate is an exact existing log_id."""
-    pending=conn.execute("SELECT source_log_id,source_seq,ref_type,candidate FROM refs WHERE state='unlinked' AND candidate IS NOT NULL").fetchall()
-    for source_log,source_seq,ref_type,candidate in pending:
-        candidates=conn.execute('SELECT log_id FROM logs WHERE log_id=?',(candidate,)).fetchall()
-        if len(candidates)==1:
+    pending=conn.execute("SELECT rowid,source_log_id,source_seq,ref_type,candidate FROM refs WHERE state='unlinked' AND target_log_id IS NULL AND candidate IS NOT NULL ORDER BY rowid").fetchall()
+    for rowid,source_log,source_seq,ref_type,candidate in pending:
+        if conn.execute('SELECT 1 FROM logs WHERE log_id=?',(candidate,)).fetchone():
             exists=conn.execute("SELECT 1 FROM refs WHERE source_log_id=? AND source_seq=? AND target_log_id=? AND ref_type=?",
                                 (source_log,source_seq,candidate,ref_type)).fetchone()
             if exists:
-                conn.execute("DELETE FROM refs WHERE source_log_id=? AND source_seq=? AND target_log_id IS NULL AND ref_type=?",
-                             (source_log,source_seq,ref_type))
+                # Only this exact resolved duplicate is redundant; other candidates and
+                # already linked targets on the same leaf are independent evidence.
+                conn.execute('DELETE FROM refs WHERE rowid=?',(rowid,))
             else:
-                conn.execute("UPDATE refs SET target_log_id=?,state='linked' WHERE source_log_id=? AND source_seq=? AND ref_type=?",
-                             (candidate,source_log,source_seq,ref_type))
+                conn.execute("UPDATE refs SET target_log_id=?,state='linked' WHERE rowid=?",
+                             (candidate,rowid))
 
 
 def _parse_workdir(text: str) -> Path | None:

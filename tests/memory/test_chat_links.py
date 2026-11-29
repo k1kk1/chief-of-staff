@@ -79,6 +79,41 @@ class ChatLinksTests(unittest.TestCase):
         self.db.execute("INSERT INTO messages VALUES (?,?,?,?,?,?,?,?,?)",
                         (manager, seq, 'delegate', '2026-01-01T00:00:02+00:00', 'synthetic', str(seq), f'd{seq}', body, 20))
 
+    def test_pending_refs_resolve_independently_and_legacy_duplicates_converge(self):
+        from cos_memory.chat.links import attach, resolve_candidates
+        source = 'session:claude_code:manager'
+        a, b = 'session:codex:a', 'session:codex:b'
+        for candidate in (a, a, b, None, None):
+            attach(self.db, source, 0, target_log=None, ref_type='delegate', candidate=candidate)
+        self.assertEqual(len(from_leaf(self.db, source, 0)), 3)
+        # Old databases may already contain multiple NULL-key duplicates.
+        self.db.execute("INSERT INTO refs VALUES (?,0,NULL,'unlinked','delegate',?)", (source, a))
+        self.db.execute("INSERT INTO refs VALUES (?,0,'session:codex:other','linked','delegate',NULL)", (source,))
+        self.db.execute("INSERT INTO logs(log_id,agent,title,created_at,updated_at) VALUES (?,'codex','a','now','now')", (a,))
+        resolve_candidates(self.db)
+        resolve_candidates(self.db)
+        refs = from_leaf(self.db, source, 0)
+        self.assertCountEqual([(r['target_log_id'], r['candidate']) for r in refs],
+                              [(a, a), ('session:codex:other', None), (None, b), (None, None)])
+        self.db.execute("INSERT INTO logs(log_id,agent,title,created_at,updated_at) VALUES (?,'codex','b','now','now')", (b,))
+        resolve_candidates(self.db)
+        self.assertCountEqual([(r['target_log_id'], r['candidate']) for r in from_leaf(self.db, source, 0)],
+                              [(a, a), (b, b), ('session:codex:other', None), (None, None)])
+
+    def test_workspace_unresolved_reconciliation_is_idempotent(self):
+        from cos_memory.chat.links import reconcile_task_workspaces
+        worker = self.sync_worker(self.cwd, project='project-a')
+        for _ in range(3):
+            reconcile_task_workspaces(self.db, self.root, self.redactor)
+        refs = from_leaf(self.db, worker, 0)
+        self.assertEqual(len(refs), 1)
+        self.assertEqual(refs[0]['state'], 'unlinked')
+        self.add_delegate()
+        for _ in range(2):
+            reconcile_task_workspaces(self.db, self.root, self.redactor)
+        self.assertEqual(from_leaf(self.db, 'session:claude_code:manager', 0)[0]['target_log_id'], worker)
+        self.assertEqual(len(from_leaf(self.db, 'session:claude_code:manager', 0)), 1)
+
     def test_manager_only_cwd_match_is_not_mistaken_for_worker(self):
         cos_home, _, workdir = self.current_task('manager-only', 'worker-x', 'project-a')
         manager = 'session:claude_code:manager'
