@@ -1,6 +1,6 @@
 # AIDD-139：未解決の参照が重なっても会話を同期する
 
-- Status：BACKLOG / Type：bugfix / 重さ：normal
+- Status：IN_PROGRESS / Type：bugfix / 重さ：normal
 - 目的：同じ未解決参照を繰り返し登録しても同期と解決を完了する。
 - 受け入れ条件：
   1. 合成DBで未解決参照を重複登録・再同期・解決してもUNIQUE違反にならない。
@@ -13,3 +13,4 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-30 | 起票 → BACKLOG | Manager | オーナーからレビュー指摘の起票を依頼 |
+| 2026-11-30 | BACKLOG → IN_PROGRESS | Manager | 試験運用に向けて着手 |

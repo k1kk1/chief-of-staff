@@ -1,6 +1,6 @@
 # AIDD-138：記憶が応答しなくても起動する
 
-- Status：BACKLOG / Type：bugfix / 重さ：normal
+- Status：IN_PROGRESS / Type：bugfix / 重さ：normal
 - 目的：記憶の子プロセスが停止してもhook・入口から作業を続けられる。
 - 受け入れ条件：
   1. 合成の停止子プロセスに期限を設け、子を回収して記憶なしで復帰する。
@@ -13,3 +13,4 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-30 | 起票 → BACKLOG | Manager | オーナーからレビュー指摘の起票を依頼 |
+| 2026-11-30 | BACKLOG → IN_PROGRESS | Manager | 試験運用に向けて着手 |
