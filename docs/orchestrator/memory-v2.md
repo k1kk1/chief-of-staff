@@ -1,11 +1,12 @@
 # COS Memory v2 全セッションの記憶 仕様書（要件と設計）
 
-> **版**：v0.1（COS-014）
+> **版**：v0.2（COS-014 2026-11-29 オーナー決定 1〜6 を反映：要約の統合・learn の入力・DB を1つ・上限・Hermes）
 > **作成日**：2026-11-29
 > **置き換える資料**：`docs/memory/conversation-tree-requirements.md`・`conversation-tree-basic-design.md`・`conversation-tree-detailed-design.md`（会話木 v0.x） 旧資料は経緯として残し 実装は本書に従う
 > **上位資料**：`docs/memory/requirements-v1.3.md`（本書と食い違う項目は §10 で扱う）
 > **決定区分**
-> - 確定方針：オーナーが承認した骨格 1〜6（2026-11-29）と主語の変更（2026-11-29 オーナーのコンセプト COS オーケストレーター経由）
+> - 確定方針：オーナーが承認した骨格 1〜6（2026-11-29）・主語の変更・ログ間の参照・要約の統合と learn の入力・DB を1つ・要約の日次上限・Hermes を取り込まない（いずれも 2026-11-29 COS オーケストレーター経由）
+> - 未決：Q1 本文の保存（オーナー確認中 §10）
 > - 推奨案：本書の数値・形式・手順 未承認
 > - 要検証：実機・実測が必要な項目（本文に明記）
 
@@ -13,9 +14,10 @@
 
 - 木と view は OptChat と同じ形（node(l,i) は 2^l 件 1行 512B 古いほど粗い）
 - 要約は view が予算を超えて畳むときだけ作る（親を前もって作らない）
+- 要約は木の「畳むときの要約」1つだけ view と learn の両方が使う（機械的な digest は廃止）
 - 毎ターンの見え方はエージェント別の入口で渡す（Pi は入力の差し替え Claude Code・Codex は hook）
 - たどるのは MCP の道具だけ（md ファイル・grep は使わない）
-- 置き場所は `~/.cos/memory`（`~/.cos` は普通のフォルダ）
+- DB は1つ `~/.cos/cos.sqlite3`（知識・木・本文）（`~/.cos` は普通のフォルダ）
 
 ## 1. 目的と範囲
 
@@ -33,8 +35,8 @@
 範囲外
 
 - コードの変更（本書は文書だけ）
-- 知識 DB の構造（別のまま 葉から参照）
-- learn の入力の切り替え（§11 の後続）
+- 知識の表の構造（同じ DB の別の表のまま 葉から参照）
+- learn の判定・公開の手順（入力だけを木へ切り替える §6.11）
 - 安全境界の評価（`AGENTS.md` 2026-11-24 の決定でスコープ外）
 
 ## 2. 用語
@@ -75,8 +77,10 @@
 | 入口 | `index.md` を起動の指示へ貼る（`start.py:34` `start.py:40-69`） 他プロジェクトの md と取り違える | view を入口から渡す index.md は廃止 |
 | 毎ターン | 渡さない（起動時だけ） | Pi は毎回 Claude Code・Codex は hook |
 | たどり方 | CLI `ct view/expand/search/ask/origin` md | MCP の道具だけ |
-| 本文 | ログへ複製しない（OD-03） 葉の短文だけ | 秘匿化した本文を保存（§10 の Q1） |
-| 置き場所 | `~/.cos`（原本へのリンク）と `~/.cos-memory` | `~/.cos/` と `~/.cos/memory/` |
+| 本文 | ログへ複製しない（OD-03） 葉の短文だけ | 秘匿化した本文を保存（§10 の Q1 未決） |
+| 要約 | 会話木の要約と learn 用の機械的な digest（`compress/digest.py` 4,000 字）の2系統 | 木の畳みの要約1つ learn は木の枝を描いて使う |
+| DB | `companion.sqlite3`（知識・digest・ct_*） | `~/.cos/cos.sqlite3` 1つ |
+| 置き場所 | `~/.cos`（原本へのリンク）と `~/.cos-memory` | `~/.cos/` だけ |
 
 ## 4. 調査結果（未確認だった点）
 
@@ -164,7 +168,7 @@ https://gist.github.com/VictorTaelin/91837951a5ce5b38f341ec1ba1df6449/3c190e06f3
 コピーの禁止（`AGENTS.md`）
 
 - OptChat・pi-optchat のコード・プロンプトは写さない 本書は抽象仕様 実装は独自に書き テストで確かめる
-- 規則の文は §7.3 で独自に書く
+- 規則の文は §7.2 で独自に書く
 
 ## 5. 要件
 
@@ -183,49 +187,51 @@ https://gist.github.com/VictorTaelin/91837951a5ce5b38f341ec1ba1df6449/3c190e06f3
 | M2-FR-09 | 確定 | たどるのは MCP の道具だけ md を読ませない grep させない | 規則と入口の文に md のパスが現れない |
 | M2-FR-10 | 確定 | 道具はセッションをまたいで使える（一覧・検索・view・zoom・date） | 別セッションの id で zoom が返る |
 | M2-FR-11 | 確定 | 範囲：全体用のオーケストレーターは全セッション プロジェクト用はその project のセッションだけ | プロジェクト用から他 project のセッションを指すと「範囲外」 |
-| M2-FR-12 | 確定 | index.md を廃止する | 起動の指示と `~/.cos/memory` に index.md がない |
-| M2-FR-13 | 確定 | 知識 DB は別のまま 葉から知識を参照する | 葉の参照から知識 ID と版が返る 知識本文は木にない |
+| M2-FR-12 | 確定 | index.md を廃止する | 起動の指示と `~/.cos` に index.md がない |
+| M2-FR-13 | 確定 | 知識は木と別の表のまま（同じ DB） 葉から知識を参照し 知識の出どころは木の位置 | 葉の参照から知識 ID と版が返る 知識の出どころが log と範囲 知識本文は木にない |
 | M2-FR-14 | 確定 | 記憶の書き手は1つ | 同時に2つの取込を起動しても連番に欠落・重複がない |
-| M2-FR-15 | 確定 | 置き場所は `~/.cos/memory` `~/.cos` は普通のフォルダ 共通ルールは `cos setup` が置く | setup の後 `~/.cos` がリンクでない |
-| M2-FR-16 | 推奨 | ログに秘匿化した本文を保存し `zoom(id,1)` は原ログが消えても返す | 原ログを消した後も zoom(id,1) が本文を返す |
+| M2-FR-15 | 確定 | DB は `~/.cos/cos.sqlite3` 1つ（知識・木・本文） `~/.cos` は普通のフォルダ 共通ルールは `cos setup` が置く | setup の後 `~/.cos` がリンクでなく `.sqlite3` が `cos.sqlite3` だけ |
+| M2-FR-16 | 未決（Q1） | ログに秘匿化した本文を保存し `zoom(id,1)` は原ログが消えても返す | 原ログを消した後も zoom(id,1) が本文を返す |
 | M2-FR-18 | 確定（2026-11-29 オーナー承認） | セッションの木は独立のまま ログ間の参照を持つ（委任・返却の葉 ⇔ ワーカーの log）両向きに引ける 決められない参照は未リンクとして残す | 委任の見本で delegate の葉から委任先の log へ ワーカーの log から起動元の葉へ移れる 対応の無い見本は未リンクと表示 |
-| M2-FR-17 | 推奨 | 要約は既存の実行役（サブスクリプション内）だけ 日次の上限で止まり 従量課金を使わない | 上限に達すると要約の呼び出しが止まり 未要約の行で view が出る |
+| M2-FR-17 | 確定（上限 2026-11-29） | 要約は既存の実行役（サブスクリプション内）だけ 日次の上限 200,000 トークン（learn とは別枠）で止まり 従量課金を使わない | 上限に達すると要約の呼び出しが止まり 未要約の行で view が出る learn の上限は減らない |
+| M2-FR-19 | 確定（2026-11-29） | 要約は木の畳みの要約1つ view と learn が共用する 機械的な digest は廃止 | 要約を作る経路が畳みだけ `digests` の表と digest の生成がない |
+| M2-FR-20 | 確定（2026-11-29） | learn の入力は木 区間の境目は今の区切りのまま 中身は区間を覆う木の枝を 4,000 字の予算で描いたもの | learn の入力が 4,000 字以内で 区間の全件を欠落・重複なく覆う |
 | M2-NFR-01 | 推奨 | 入口の処理（取込＋view の描画）はモデルを呼ばず 1 秒以内（682 件規模） | 計測の値 |
-| M2-NFR-02 | 推奨 | ログ・木・view は原ログから作り直せる（本文の保存後は記憶の DB だけから作り直せる） | 作り直した view が同じ |
+| M2-NFR-02 | 推奨 | ログ・木・view は原ログから作り直せる（本文を保存するなら DB だけから作り直せる Q1） | 作り直した view が同じ |
 
 ## 6. 設計
 
 ### 6.1 置き場所
 
-**`~/.cos` を利用者のフォルダにし 記憶は `~/.cos/memory`（0700）に置く**
+**`~/.cos` を利用者のフォルダ（0700）にし DB は `~/.cos/cos.sqlite3` 1つ（2026-11-29 オーナー決定）**
 
 ```text
-~/.cos/                  普通のフォルダ（原本 .cos へのリンクをやめる）
+~/.cos/                  普通のフォルダ 0700（原本 .cos へのリンクをやめる）
   AGENTS.md CLAUDE.md    共通ルール cos setup が原本から置く（COS-010）
   skills/                同上
   config.toml AGENTS.local.md local/ state/ projects/   利用者のもの（今のリンク先から移す）
-  memory/                0700 旧 ~/.cos-memory
-    companion.sqlite3    知識 DB（今のまま ct_* を外す）
-    chat.sqlite3         記憶（ログ・木・view） 新規
-    config.toml redact.key logs/ backups/ dashboard/ projection/   旧 ~/.cos-memory から
+  cos.sqlite3            DB 1つ：知識・スキル・learn の作業・ログ・本文・木・view
+  memory.toml            旧 ~/.cos-memory/config.toml（名前だけ変える）
+  redact.key lock logs/ backups/ dashboard/ projection/   旧 ~/.cos-memory から
 ```
 
-- 既定の `COS_MEMORY_HOME` を `~/.cos/memory` に変える（`src/cos_memory/config.py:16-18`） 環境変数の上書きは残す
-- 0700・リンク禁止の確認（`config.py:220-227`）はそのまま `~/.cos/memory` に効く
-- 記憶を知識 DB と別のファイルにする理由：作り直し・控えを知識と独立にでき 知識 DB の移行と競合しない
+- 既定の `COS_MEMORY_HOME` を `~/.cos` に変える（`src/cos_memory/config.py:16-18`） 環境変数の上書きは残す
+- 0700・リンク禁止の確認（`config.py:220-227`）は `~/.cos` に効く ほかのユーザーが読めないようにする
+- 記憶の設定を `config.toml` へ合わせない理由：記憶の設定にも `[[projects]]` があり オーケストレーターの `projects/` と意味が違う（合わせるのは後の判断）
+- DB を1つにする利点：知識の出どころ（木の位置）と木を同じトランザクションで書ける 控え・移行が1ファイル
 
 書き手は1つ
 
 - 書くのは `cos_memory.chat` の書き込み関数だけ（取込・畳み・要約の保存）
-- 直列化は `~/.cos/memory/chat.lock`（既存の `lock` と同じ方式）
+- 直列化は `~/.cos/lock`（既存の `lock` をそのまま 知識の書き込みと同じ錠）
 - エージェント・道具・hook は書かない 入口（Pi 拡張・hook）は `cos-memory chat turn` を呼び そのコマンドが錠を取って取り込む
 - MCP サーバーは読み取りだけ（畳みが必要なら要求を記録し 書き手が処理）
 
 ### 6.2 データ
 
-**本文を秘匿化して保存し 木は葉と「畳んだ親」だけを持つ**
+**木は葉と「畳んだ親」だけを持つ 本文の保存は Q1（未決）の現案**
 
-表（`chat.sqlite3` 推奨案 名前は実装で確定）
+表（`cos.sqlite3` に足す 推奨案 名前は実装で確定 知識・learn の既存の表と同じ DB）
 
 | 表 | 内容 |
 | --- | --- |
@@ -254,7 +260,7 @@ kind（発言の種類）
 
 ### 6.3 葉と親の行
 
-**葉はモデルを呼ばない 親は畳むときに1回だけ要約する**
+**葉はモデルを呼ばない 親は畳むときに1回だけ要約する この要約が唯一の要約（view と learn が共用）**
 
 葉 node(0,i)
 
@@ -374,12 +380,14 @@ Hermes
 
 1. 稼働中のセッション自身の view（予算を守るため）
 2. 道具で読まれた他セッションの view・zoom
-3. それ以外は作らない
+3. learn の区間を 4,000 字で描くための畳み（§6.11）
+4. それ以外は作らない
 
-上限
+上限（2026-11-29 オーナー決定）
 
-- 日次の上限に達したら要約を止め 暫定行で描く 翌日に再開
-- 上限を learn と共用するか別にするかはオーナーの判断（§10 Q2）
+- 要約の日次上限は 200,000 トークン learn の日次上限（200,000 トークン）とは別枠
+- learn のための畳み（優先度3）も要約の枠で数える learn の枠は判定・公開の呼び出しだけ
+- 上限に達したら要約を止め 暫定行で描く 翌日に再開
 
 ### 6.8 範囲
 
@@ -417,12 +425,38 @@ Hermes
 - `memory_logs` の各 log に起動元（log と葉の id）を出す ワーカーの log からは起動元へ `memory_zoom(<起動元 log>, id, 1)` で戻る
 - 範囲（§6.8）は参照でも変わらない 範囲外の参照先は「範囲外」
 
-### 6.10 知識 DB との関係
+### 6.10 知識との関係
 
-- 知識 DB（`companion.sqlite3`）は変えない 木へ知識本文を入れない
-- 葉の参照 `refs` に知識 ID と版を持つ（会話から作られた知識の出所）
+- 知識の表は変えない（同じ `cos.sqlite3` の別の表） 木へ知識本文を入れない
+- 知識の出どころ＝木の位置 `knowledge_origins` の `digest_id` を (log_id, 区間の先頭 i, 末尾 i) に替え 同じ内容を葉の `refs`（知識 ID と版）にも持つ
 - 知識からの戻り（旧 `ct origin`）は `memory_origin(knowledge_id)` → log と i
 - 知識の検索は既存の `knowledge` の道具のまま
+
+### 6.11 learn の入力
+
+**learn は木の枝を 4,000 字で描いたものを読む 区間の区切りは今のまま（2026-11-29 オーナー決定）**
+
+今
+
+- 取込がセッションを区間に分け（`compress/digest.py` の区切りと triage）区間ごとに機械的な digest（`MAX_DIGEST_CHARS = 4000`）を `digests` へ保存し learn が読む（`learn.py:233-243`）
+
+v2
+
+1. 区間の境目は今の区切りの規則のまま（triage の判定も同じ） 境目を log の連番 [a, b] で表す
+2. [a, b] を葉から並べ 区間の中だけで §6.4 と同じ due の順に畳み 4,000 字以下にする（区間の外へはみ出す親は使わない）
+3. 足りない要約は `fold_queue` へ優先度3で積み 揃ったら learn の job を出す（暫定行のまま learn へ渡さない）
+4. learn へ渡す入力 = log・[a, b]・描いた行（`id+n|text`）
+5. 公開した知識の出どころ = (log_id, a, b)（§6.10）
+
+廃止
+
+- `digests` の表・`compress/digest.py` の digest の生成（区切りと triage の関数は残す）
+- `review_jobs.digest_id` は (log_id, a, b) の区間 ID に替える
+
+効果
+
+- 要約が1系統になり 同じ区間を2度要約しない
+- learn が見た文と view の行が同じなので 知識から `memory_zoom` で根拠へ戻れる
 
 ## 7. 道具（MCP サーバー `cos-memory`）
 
@@ -465,39 +499,43 @@ Hermes
 | Pi | `~/.pi/agent/sessions/<cwd を変換した名前>/*.jsonl`（この端末で確認） | 1セッション 1 log | 未取込（AIDD-094 未着手）・`conversation/pi_jsonl.py` は会話木用の明示登録だけ |
 | Claude Code | `~/.claude/projects/**.jsonl` | 1セッション 1 log | 知識用の ingest 156 |
 | Codex | `~/.codex/sessions/**.jsonl` | 1セッション 1 log | 知識用の ingest 63 |
-| Hermes | `~/.hermes/state.db` | 1セッション 1 log | 会話木 `main` 682 |
+| Hermes | `~/.hermes/state.db` | 1セッション 1 log | 会話木 `main` 682（取り込まない） |
 
 - オーケストレーターのセッションは `cos start` が log_id へ登録する（今の `claude-sessions.json`・`ct pi register` を置き換え）
 - 秘匿化は既存の `redact.key` と秘匿化をそのまま使う（`AGENTS.md` 維持の項）
 - 取込は冪等 原ログの位置と識別情報で重複を除く
 - 自動：入口の呼び出しごと＋毎日1回（既存の launchd の learn の前）
+- Hermes の旧会話（`main` 682 件）は取り込まない（2026-11-29 オーナー決定 開発途中のため不要） 今後の Hermes のセッションは取り込む
 
 ## 9. 移行
 
-**旧の会話木は作り直す 本文は原ログから取り込み直す 旧 DB は控えとして残す**
+**DB を `~/.cos/cos.sqlite3` 1つにまとめる 旧の会話木と digest は破棄 知識はそのまま移す 旧 DB は控えとして残す**
 
 作り直せる範囲
 
 | データ | 作り直し | 理由 |
 | --- | --- | --- |
-| 旧 `ct_items`（682＋4） | 原ログから可 | ct_items は本文を持たない（`schema.py` `content_hash` だけ） Hermes の DB が残る範囲で取込み直す |
+| 旧 `ct_*` の表すべて（`ct_items` 682＋4 ほか） | 破棄 | Hermes の旧会話は取り込まない（2026-11-29 オーナー決定） global の 4 件は Pi・Claude Code の原ログから取り込み直す |
 | 旧 `ct_nodes` の要約 65・連結 138 | 捨てる | 行の作り方（葉の要約・親の作成時期）が変わる |
 | `ct_work` 268 | 捨てる | 前もって作る方式の待ち |
 | `ct_views`・index.md | 捨てる | 形式と範囲が変わる |
+| `digests`・digest 由来の `review_jobs` | 破棄 | learn の入力を木へ替える（§6.11） 未処理の区間は取込で作り直す |
+| `knowledge_origins` の digest 参照 | 変換 | 対応する digest の区間（セッション・先頭と末尾のイベント）を log と [a, b] へ写す 写せないものは出どころ「旧 digest」として ID だけ残す |
 | Claude Code・Codex の既存の ingest | 原ログから可 | Claude Code の会話は既定で 30 日で消える（`cleanupPeriodDays` 要確認） 古い分は取り込めない場合あり |
 | 知識・スキル・秘匿化の鍵・設定 | そのまま移す | 正本 |
 
 手順（`cos setup` の移行の段 利用者の確認の後に実行）
 
 1. 取込・launchd のジョブ・稼働中のオーケストレーターを止める（`cos status` で確認）
-2. `~/.cos-memory` を丸ごと控える（`~/.cos-memory.bak-<日時>` へコピー）
-3. `~/.cos` がリンクなら：リンク先の利用者のもの（`config.toml`・`AGENTS.local.md`・`local/`・`state/`・`projects/`）を一時のフォルダへコピー → リンクを外す → 普通のフォルダを作る → 戻す → 共通ルールを原本から置く
-4. `~/.cos-memory` を `~/.cos/memory` へ移す（同じボリュームなら rename 0700 を保つ）
-5. `COS_MEMORY_HOME` を設定しているシェル・launchd の plist を新しい場所へ書き換える（launchd は再登録）
-6. `companion.sqlite3` の schema を上げ `ct_*` の表を外す（控えは手順2）
-7. `chat.sqlite3` を作り 全入力元を取込む（Hermes の `main` 相当は `orch:global` の前半へ §10 Q3）
-8. `cos status`・`cos-memory chat stats` で件数を照合する
-9. 旧 `~/.cos-memory` は残さない（手順2の控えだけ） 戻すときは控えを戻し リンクを張り直す
+2. `~/.cos-memory` を丸ごと控える（`~/.cos-memory.bak-<日時>` へコピー SQLite は `.backup` で WAL を含めて写す）
+3. `~/.cos` がリンクなら：リンク先の利用者のもの（`config.toml`・`AGENTS.local.md`・`local/`・`state/`・`projects/`）を一時のフォルダへコピー → リンクを外す → 普通のフォルダ（0700）を作る → 戻す → 共通ルールを原本から置く
+4. `~/.cos-memory/companion.sqlite3` を `~/.cos/cos.sqlite3` へ写す（`.backup`）
+5. `~/.cos-memory` の `config.toml` を `~/.cos/memory.toml` へ `redact.key`・`logs/`・`backups/`・`dashboard/`・`projection/` を `~/.cos/` へ移す（`redact.key` は 0600 を保つ）
+6. `COS_MEMORY_HOME` を設定しているシェル・launchd の plist を `~/.cos` へ書き換える（launchd は再登録）
+7. `cos.sqlite3` の schema を上げる：`ct_*`・`digests` と digest 由来の job を破棄 `knowledge_origins` を変換 ログ・木の表を作る
+8. 全入力元を取り込む（Hermes の旧会話 `main` は除く）
+9. `cos status`・`cos-memory chat stats` で知識・スキルの件数と取込のセッション数を照合する
+10. 旧 `~/.cos-memory` は残さない（手順2の控えだけ） 戻すときは控えを戻し リンクを張り直す
 
 この端末での実施はチケットの完了後 オーナーの承認を得て行う（本書・チケットでは変更しない）
 
@@ -508,14 +546,18 @@ Hermes
 | GAP-01 | OD-03：原ログは複製しない | 秘匿化した本文を保存（M2-FR-16） | Q1 |
 | GAP-02 | CT-GAP-02：常時注入は index.md だけ | 毎ターン view（骨格 3） | 骨格で決定済み FR-32（常時注入を短く）は Claude Code・Codex の差分方式で両立 |
 | GAP-03 | CT-GAP-04 A：木を1本 作業セッションへ渡さない | セッションごとの木 全セッションへ view | 主語の変更（2026-11-29）で決定済み |
-| GAP-04 | 日次の上限 200,000 トークンを learn と共用 | 畳みの費用が増える（§6.7） | Q2 |
-| GAP-05 | Hermes の `main` は管理役の会話 | 全体用オーケストレーターのログへ入れるか | Q3 |
+| GAP-04 | 日次の上限 200,000 トークンを learn と共用 | 要約は別枠 200,000 トークン（§6.7） | 決定済み（2026-11-29 Q2） |
+| GAP-05 | Hermes の `main` は管理役の会話 | 取り込まない ct_* は破棄 | 決定済み（2026-11-29 Q3） |
+| GAP-06 | 知識 DB と会話木は別（CT-BD-01） learn は digest を読む | DB は1つ 要約は1系統 learn は木を読む | 決定済み（2026-11-29） |
 
-質問（推奨を先に）
+未決（オーナー確認中）
 
-- Q1 本文の保存：**推奨 保存する**（秘匿化後 `chat.sqlite3`） 理由 `zoom(id,1)` が原ログの削除・移動で壊れない Claude Code の会話は既定で約 30 日で消える 代案 原ログの位置だけ持ち 消えたら「元の発言なし」
-- Q2 要約の上限：**推奨 記憶の要約に別の日次上限（初期値 200,000 トークン）** 理由 共用だと畳みが learn を止める 代案 共用のまま
-- Q3 Hermes の旧会話：**推奨 `orch:global` の前半として取り込む** 理由 11-21〜11-28 の判断の経緯が全体用の view に残る 代案 別の log（`session:hermes:*`）にし 道具でだけ読む
+- Q1 本文の保存：**現案 保存する**（秘匿化後 `cos.sqlite3` の `messages`） 理由 `zoom(id,1)` が原ログの削除・移動で壊れない Claude Code の会話は既定で約 30 日で消える 代案 原ログの位置だけ持ち 消えたら「元の発言なし」
+
+決定済み（2026-11-29）
+
+- Q2 要約の上限：learn と別に 200,000 トークン
+- Q3 Hermes の旧会話：取り込まない 旧 `ct_*` は破棄
 
 ## 11. 廃止するもの
 
@@ -523,21 +565,19 @@ Hermes
 | --- | --- |
 | `cos-memory ct view/expand/search/ask/origin/index/build/sync/ingest/pi register` | `cos-memory chat turn/sync/stats/mcp` と MCP の道具 |
 | `src/cos_memory/conversation/*`（ct の実装） | `src/cos_memory/chat/*` |
-| `ct_*` の表（`companion.sqlite3`） | `chat.sqlite3` |
+| `ct_*` の表（`companion.sqlite3`） | `cos.sqlite3` のログ・木の表 |
+| `companion.sqlite3`・`~/.cos-memory/` | `~/.cos/cos.sqlite3`・`~/.cos/` |
+| 機械的な digest（`compress/digest.py` の生成・`digests` の表） | 区間を覆う木の枝（§6.11） |
 | `~/.cos-memory/conversation/index.md` と `start.py` の index.md の貼り付け（`start.py:34-69`） | 起動の指示の view（Claude Code）と入口 |
 | `claude-sessions.json`・`ct pi register` | `log_sources` への登録（`cos start`） |
 | `~/.cos` のリンク | 普通のフォルダ |
-| `~/.cos-memory` | `~/.cos/memory` |
 | 会話木の要約待ち（`ct_work` の前もった親） | `fold_queue`（畳むときだけ） |
 
 残すもの
 
-- 知識 DB・learn・skill・秘匿化・project の解決・launchd の日次実行
+- 知識の表・learn の判定と公開・skill・秘匿化・project の解決・launchd の日次実行
+- 区間の区切りと triage の関数
 - 会話木 v0.x の資料（経緯）
-
-後続（本書のチケットの外）
-
-- learn の入力を `chat.sqlite3` へ切り替える
 
 ## 12. 検証方法
 
@@ -549,6 +589,7 @@ Hermes
 - view：被覆（0〜T−1 を欠落・重複なく）・予算・due の順・同点・暫定行・要約後の置き換え
 - 取込：Pi・Claude Code・Codex・Hermes の匿名化した見本（`tests/memory/fixtures/`）・冪等・遅着
 - 範囲：プロジェクト用から他 project の log が「範囲外」
+- learn の入力：区間 [a, b] の描画が 4,000 字以内で区間を覆う 知識の出どころが (log, a, b)
 - 道具：MCP の各道具を標準入出力で呼ぶ（偽のクライアント）
 
 Mock の E2E
@@ -565,7 +606,7 @@ Mock の E2E
 
 ## 13. AIDD チケット案
 
-**所有ファイルが重ならない5件 1→（2・3・4 並列）→5**
+**所有ファイルが重ならない6件 1→（2・3・4 並列）→（5・6 並列）**
 
 | 案 | 題名（利用者の操作） | 所有ファイル | 依存 |
 | --- | --- | --- | --- |
@@ -573,7 +614,8 @@ Mock の E2E
 | M2-2 | `cos-memory chat view` で予算内の view が出て 畳むときだけ要約が作られる | `src/cos_memory/chat/{tree,view,fold}.py`・`tests/memory/test_chat_view.py` | M2-1 の store |
 | M2-3 | MCP の道具でセッションをまたいで view・zoom・date・検索ができる | `src/cos_memory/chat/mcp.py`・`tests/memory/test_chat_mcp.py` | M2-1 |
 | M2-4 | Pi・Claude Code・Codex のオーケストレーターが毎ターン view を受け取る | `src/cos_memory/chat/entry.py`・`.cos/pi/cos-memory.ts`・`src/cos_orchestrator/start.py`・`tests/orchestrator/test_memory_entry.py` | M2-2・M2-3 の CLI 契約 |
-| M2-5 | `cos setup` で `~/.cos` が普通のフォルダになり 記憶が `~/.cos/memory` へ移る | `src/cos_command/setup.py`・`src/cos_memory/config.py`・`src/cos_memory/migrate.py`・旧 `conversation/` の削除・文書 | M2-1〜4 |
+| M2-5 | `cos setup` で `~/.cos` が普通のフォルダになり DB が `~/.cos/cos.sqlite3` 1つになる | `src/cos_command/setup.py`・`src/cos_memory/config.py`・`src/cos_memory/migrate.py`・旧 `conversation/` の削除・文書 | M2-1〜4 |
+| M2-6 | `cos-memory learn` が木の枝（4,000 字）を読み 知識の出どころが木の位置になる | `src/cos_memory/learn.py`・`src/cos_memory/compress/digest.py`・`src/cos_memory/store/{digests,review_jobs,knowledge}.py`・`src/cos_memory/chat/segment.py`・`tests/memory/test_chat_learn.py` | M2-1・M2-2（M2-5 と並列 schema の変更は M2-5 の migrate へ渡す） |
 
 受け入れ条件（各3つまで コマンドで判定）
 
@@ -604,13 +646,20 @@ M2-4
 M2-5
 
 1. `PYTHONPATH=src python3 -m unittest tests.orchestrator.test_memory_migration` が成功（一時の HOME でリンクの `~/.cos` と `~/.cos-memory` を移し 利用者のもの・知識の件数を保持）
-2. `grep -rn "index.md\|\.cos-memory" src/` の該当が移行の互換処理だけ
+2. `grep -rn "index.md\|\.cos-memory\|companion.sqlite3" src/` の該当が移行の互換処理だけ
+3. `./check.sh` が成功
+
+M2-6
+
+1. `PYTHONPATH=src python3 -m unittest tests.memory.test_chat_learn` が成功（区間の描画が 4,000 字以内で [a, b] を覆う 偽の learn で公開した知識の出どころが (log, a, b)）
+2. 同テストで 要約の呼び出しが畳みの経路だけ（digest の生成が呼ばれない）
 3. `./check.sh` が成功
 
 並列の注意
 
 - M2-2・M2-3・M2-4 は `chat/store.py` を読むだけ 表の変更は M2-1 の担当へ戻す
 - M2-4 の `start.py` と M2-5 の `setup.py` は別ファイル
+- M2-5 と M2-6：schema の変更（`digests` の破棄・`knowledge_origins` の変換）は M2-5 の `migrate.py` が持つ M2-6 は新しい列を使う側だけ
 
 ## 14. 参考
 
