@@ -1,6 +1,6 @@
 # AIDD-128：大きな会話の同期を続きから進める
 
-- Status：IN_PROGRESS / Type：bugfix / 重さ：normal
+- Status：DONE / Type：bugfix / 重さ：normal
 - 目的：期限で中断したsourceの途中から次回同期を進める。
 - 受け入れ条件：
   1. 合成の大きいsourceと制御clockで、複数回の同期により保留が減り全件を重複なく取り込む。
@@ -14,3 +14,4 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-30 | 起票 → IN_PROGRESS | Manager | 合成21回後も各sourceの先頭しか進まないことを確認 |
+| 2026-11-30 | IN_PROGRESS → DONE | Manager | 合成再開テスト・独立レビュー・全件確認済み。複製DBでも12回の同期が進行 |

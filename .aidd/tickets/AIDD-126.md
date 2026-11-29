@@ -1,6 +1,6 @@
 # AIDD-126：会話の道具呼出と結果を記憶から参照する
 
-- Status：IN_PROGRESS / Type：bugfix / 重さ：normal
+- Status：DONE / Type：bugfix / 重さ：normal
 - 目的：Pi・Claude Code・Codexの会話に含まれる道具呼出と結果、明示的なworker返却を取り込む。
 - 受け入れ条件：
   1. 3形式の合成会話で道具呼出と対応結果を1ターンごとに `tool` として保存し、各4KBの上限を守る。
@@ -14,4 +14,5 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-29 | 起票 → IN_PROGRESS | Manager | 3形式すべてでtool/return取込が未実装と合成調査で確認 |
-| 2026-11-30 | IN_PROGRESS | Manager | 3形式を統合、独立レビュー重大指摘なし・全1289件成功。複製DB確認はこれから |
+| 2026-11-30 | IN_PROGRESS | Manager | 3形式を統合、独立レビュー重大指摘なし・全1289件成功 |
+| 2026-11-30 | IN_PROGRESS → DONE | Manager | 複製DB再同期でtoolはPi 2001・Claude 729・Codex 144件。複製DBでlearn最大5件を確認。実DBへの再同期は未実施 |

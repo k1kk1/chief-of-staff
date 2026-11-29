@@ -1,6 +1,6 @@
 # AIDD-127：並列作業中の記憶を参照する
 
-- Status：IN_PROGRESS / Type：feature / 重さ：normal
+- Status：DONE / Type：feature / 重さ：normal
 - 目的：並列セッションの会話・委任関係と役割に応じた新着を使えるようにする。
 - 受け入れ条件：
   1. Claude Codeの子JSONLとPi子セッションが親と別の木になり、委任から辿れることを合成fixtureで確認する。
@@ -14,4 +14,5 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-30 | 起票 → IN_PROGRESS | Manager | 並列時の記憶を合成・複製DBで確認する依頼 |
-| 2026-11-30 | IN_PROGRESS | Manager | 合成親子5木、Claude委任・Pi委任・Pi返却は各1/1リンク。役割別の新着範囲は合成確認済み。期限内再開の不具合はAIDD-128で修正中 |
+| 2026-11-30 | IN_PROGRESS | Manager | 合成親子5木、Claude委任・Pi委任・Pi返却は各1/1リンク。役割別の新着範囲は合成確認済み |
+| 2026-11-30 | IN_PROGRESS → DONE | Manager | 合成7 sessionで同期20.5ms・140件、delta 8059字・省略10件、人工50ms保持時のwriter待ち60ms。期限再開はAIDD-128で修正 |
