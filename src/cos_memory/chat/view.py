@@ -7,6 +7,10 @@ from typing import Callable
 
 MAX_NODE_BYTES = 512
 
+
+class SummaryNotInvoked(RuntimeError):
+    """Provider resolution failed before any external completion was attempted."""
+
 DDL = (
     "CREATE TABLE IF NOT EXISTS chat_nodes (log_id TEXT NOT NULL REFERENCES logs(log_id), level INTEGER NOT NULL, node_index INTEGER NOT NULL, text TEXT NOT NULL, method TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(log_id,level,node_index))",
     "CREATE TABLE IF NOT EXISTS chat_views (log_id TEXT NOT NULL REFERENCES logs(log_id), budget INTEGER NOT NULL, total INTEGER NOT NULL, nodes TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(log_id,budget))",
@@ -111,28 +115,34 @@ def build_view(conn: sqlite3.Connection, log_id: str, budget: int, *, lower: int
                 except Exception:
                     reserve = daily_token_limit + 1
                 if isinstance(reserve,int) and not isinstance(reserve,bool) and 0 <= reserve <= remaining:
-                    conn.execute("INSERT INTO chat_summary_usage VALUES (?,?) ON CONFLICT(usage_date) DO UPDATE SET tokens=tokens+excluded.tokens", (today, reserve))
+                    reservation = remaining  # reserve all remaining tokens so a crash cannot repeat this day's calls
+                    conn.execute("INSERT INTO chat_summary_usage VALUES (?,?) ON CONFLICT(usage_date) DO UPDATE SET tokens=tokens+excluded.tokens", (today, reservation))
+                    conn.commit()  # durable before provider execution; crash leaves the full reservation spent
                     try:
                         result, tokens = summarize(children)
                     except Exception as exc:
-                        summary_warnings.add("summary_provider_failed")
-                        usage = getattr(exc, "usage", None)
-                        valid_usage = isinstance(usage,tuple) and len(usage)==2 and all(isinstance(x,int) and not isinstance(x,bool) and x>=0 for x in usage)
-                        actual = sum(usage) if valid_usage else reserve
-                        if not valid_usage:
-                            summary_warnings.add("failed_summary_usage_unknown_reserved")
-                        if actual > remaining:
-                            summary_warnings.add("actual_summary_usage_exceeded_budget")
-                        conn.execute("UPDATE chat_summary_usage SET tokens=tokens+? WHERE usage_date=?", (max(reserve, actual)-reserve, today))
+                        if isinstance(exc, SummaryNotInvoked):
+                            conn.execute("UPDATE chat_summary_usage SET tokens=tokens-? WHERE usage_date=?", (reservation,today))
+                            summary_warnings.add("summary_provider_unavailable")
+                        else:
+                            summary_warnings.add("summary_provider_failed")
+                            usage = getattr(exc, "usage", None)
+                            valid_usage = isinstance(usage,tuple) and len(usage)==2 and all(isinstance(x,int) and not isinstance(x,bool) and x>=0 for x in usage)
+                            actual = sum(usage) if valid_usage else reservation
+                            if not valid_usage:
+                                summary_warnings.add("failed_summary_usage_unknown_reserved")
+                            if actual > remaining:
+                                summary_warnings.add("actual_summary_usage_exceeded_budget")
+                            conn.execute("UPDATE chat_summary_usage SET tokens=tokens+? WHERE usage_date=?", (max(reservation, actual)-reservation, today))
                         result, tokens = None, -1
                     else:
-                        valid_usage = isinstance(tokens,int) and not isinstance(tokens,bool) and tokens>=0
-                        actual = tokens if valid_usage else reserve
+                        valid_usage = isinstance(tokens,int) and not isinstance(tokens,bool) and tokens>0
+                        actual = tokens if valid_usage else reservation
                         if not valid_usage:
                             summary_warnings.add("summary_usage_unknown_reserved")
                         if actual > remaining:
                             summary_warnings.add("actual_summary_usage_exceeded_budget")
-                        conn.execute("UPDATE chat_summary_usage SET tokens=tokens+? WHERE usage_date=?", (actual-reserve, today))
+                        conn.execute("UPDATE chat_summary_usage SET tokens=tokens+? WHERE usage_date=?", (actual-reservation, today))
                         if result and valid_usage and tokens <= remaining:
                             raw = _clean(result).encode("utf-8")[:MAX_NODE_BYTES]
                             parent = raw.decode("utf-8", "ignore")

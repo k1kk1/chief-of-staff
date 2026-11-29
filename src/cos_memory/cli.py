@@ -474,13 +474,13 @@ def cmd_chat_sync(args: argparse.Namespace) -> int:
 
 
 def cmd_chat_view(args: argparse.Namespace) -> int:
-    """指定した session log の view を合成し、強制出力上限を持つ Provider のみ要約に使う。"""
+    """指定した session log の view を合成し、機能選択で許可された実行役だけで要約する。"""
     paths=resolve_paths(); _require_home(paths)
     try:
         with WriterLock(paths.lock):
             conn=_open_db(paths)
             try:
-                from .chat.view import build_view
+                from .chat.view import SummaryNotInvoked, build_view
                 if conn.execute('SELECT 1 FROM logs WHERE log_id=?',(args.log,)).fetchone() is None:
                     raise ValueError('unknown session log')
                 from .review.provider import make_provider
@@ -488,31 +488,28 @@ def cmd_chat_view(args: argparse.Namespace) -> int:
                 provider_state={"provider":None,"resolved":False}
                 def summarize(lines):
                     if not provider_state["resolved"]:
-                        selection=select_function("ct_summary",load_config(paths.config,require_projects=False))
-                        provider_state["provider"]=make_provider(selection.provider,model=selection.model,effort=selection.effort,purpose="conversation_summary")
+                        try:
+                            selection=select_function("ct_summary",load_config(paths.config,require_projects=False))
+                            provider_state["provider"]=make_provider(selection.provider,model=selection.model,effort=selection.effort,purpose="conversation_summary")
+                        except Exception:
+                            provider_state["warning"]="no_summary_provider_available"
+                            raise SummaryNotInvoked("summary provider could not be prepared") from None
                         provider_state["resolved"]=True
                     provider=provider_state["provider"]
                     if provider is None:
                         provider_state["warning"]="no_summary_provider_available"
-                        raise RuntimeError("summary provider unavailable")
-                    complete_bounded=getattr(provider,"complete_bounded",None)
-                    if not callable(complete_bounded):
-                        provider_state["warning"]="provider_has_no_enforceable_output_cap"
-                        raise RuntimeError("provider lacks enforceable output-token cap")
+                        raise SummaryNotInvoked("summary provider unavailable")
                     prompt=("Summarize these adjacent conversation lines in Japanese or their original language. "
                             "Preserve useful facts, be concise, and keep the result within 512 UTF-8 bytes.\n" + "\n".join(lines))
-                    response=complete_bounded(prompt,max_output_tokens=512)
+                    response=provider.complete(prompt)
                     usage=getattr(provider,"last_usage",None)
                     if not (isinstance(usage,tuple) and len(usage)==2 and all(isinstance(x,int) and not isinstance(x,bool) and x>=0 for x in usage)):
-                        # Enforced output cap plus conservative input-byte reservation;
-                        # unknown actual usage is never treated as zero.
-                        return response,len(prompt.encode("utf-8"))+512
+                        return response,None
                     return response,sum(usage)
                 def reserve_summary(lines):
                     prompt=("Summarize these adjacent conversation lines in Japanese or their original language. "
                             "Preserve useful facts, be concise, and keep the result within 512 UTF-8 bytes.\n" + "\n".join(lines))
-                    # No production Provider currently exposes complete_bounded;
-                    # reserve input bytes and the strict 512-token output capability.
+                    # Conservative input-byte estimate plus the desired 512-byte result.
                     return len(prompt.encode("utf-8")) + 512
                 result=build_view(conn,args.log,args.budget,summarize=summarize,reserve_tokens=reserve_summary,daily_token_limit=200_000)
                 conn.commit()
@@ -526,11 +523,10 @@ def cmd_chat_view(args: argparse.Namespace) -> int:
         warnings.add(provider_state["warning"])
     warning_text={
         "no_summary_provider_available":"要約Providerが無いため未要約行を表示します",
-        "provider_has_no_enforceable_output_cap":"Providerに強制可能な出力token上限が無いため呼び出さず未要約行を表示します",
         "summary_provider_failed":"要約Providerが失敗したため未要約行を表示します",
         "summary_provider_unavailable":"要約Providerが無いため未要約行を表示します",
         "daily_summary_budget_insufficient_for_reservation":"要約日次枠の残量が保守的予約に足りないため未要約行を表示します",
-        "actual_summary_usage_exceeded_budget":"実usageが予約可能残量を超えたため結果を保存せず当日以後の要約を停止しました",
+        "actual_summary_usage_exceeded_budget":"実usageが残量を超えたため消費を記録し当日以後の要約を停止しました",
         "failed_summary_usage_unknown_reserved":"失敗時usage不明のため予約量を消費として計上しました",
         "summary_usage_unknown_reserved":"成功時usage不明のため予約量を消費として計上しました",
     }

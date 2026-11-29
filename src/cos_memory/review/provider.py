@@ -18,14 +18,6 @@ class Provider(Protocol):
 
 
 
-class BoundedProvider(Protocol):
-    """Optional capability; cap must include every generated token, including hidden reasoning."""
-    last_usage: tuple[int, int] | None
-
-    def complete_bounded(self, prompt: str, *, max_output_tokens: int) -> str:
-        """Complete only if total generated output stays within the hard token cap."""
-
-
 class ProviderError(RuntimeError):
     """実行役に依らない失敗。メッセージは理由コードだけ（応答本文・入力本文を残さない）。error_code は例外のクラス名。"""
     usage: tuple[int, int] | None = None
@@ -75,17 +67,6 @@ class FakeProvider:
         self.prompts.append(prompt)
         return self.response
 
-    def complete_bounded(self, prompt: str, *, max_output_tokens: int) -> str:
-        """Test-only hard-cap simulation; production providers must prove their own cap."""
-        if isinstance(max_output_tokens, bool) or not isinstance(max_output_tokens, int) or max_output_tokens < 1:
-            raise ValueError("max_output_tokens must be a positive integer")
-        # The fixture provider treats each UTF-8 byte as one output token, a
-        # conservative test contract that cannot silently exceed the requested cap.
-        if len(self.response.encode("utf-8")) > max_output_tokens:
-            raise ProviderNoResponse("fake_output_cap_exceeded")
-        self.prompts.append(prompt)
-        self.last_usage = (len(prompt.encode("utf-8")), len(self.response.encode("utf-8")))
-        return self.response
 
 
 def make_provider(name: str, *, fake_response: str | None = None, model: str | None = None,

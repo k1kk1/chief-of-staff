@@ -5,7 +5,7 @@ from unittest import mock
 
 from cos_memory.review import pipeline
 from cos_memory.review.pipeline import execute_review
-from cos_memory.review.provider import FakeProvider, ProviderNoResponse, make_provider
+from cos_memory.review.provider import FakeProvider, make_provider
 
 
 class ProviderTest(unittest.TestCase):
@@ -25,15 +25,6 @@ class ProviderTest(unittest.TestCase):
         self.assertIsInstance(provider, FakeProvider)
         self.assertEqual(provider.complete("prompt"), "fixed")
         self.assertEqual(provider.prompts, ["prompt"])
-
-    def test_fake_bounded_capability_enforces_response_ceiling_and_reports_usage(self):
-        provider=FakeProvider('safe')
-        self.assertEqual(provider.complete_bounded('prompt',max_output_tokens=16),'safe')
-        self.assertEqual(provider.last_usage,(len('prompt'.encode()),len('safe'.encode())))
-        oversized=FakeProvider('x'*17)
-        with self.assertRaises(ProviderNoResponse):
-            oversized.complete_bounded('prompt',max_output_tokens=16)
-        self.assertEqual(oversized.prompts,[])
 
     def test_fake_requires_explicit_response_and_rejects_unknown_provider(self):
         with self.assertRaises(ValueError):
