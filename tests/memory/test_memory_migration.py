@@ -240,6 +240,98 @@ class MigrationStagingTest(unittest.TestCase):
         with self.assertRaises(MigrationError):
             prepare_migration(legacy_home=self.old, destination=self.dest)
 
+    def test_repository_cos_relative_links_migrate_with_common_rules_readable(self):
+        repository = Path(__file__).resolve().parents[2]
+        source = repository / ".cos"
+        relative_links = [
+            ".hermes.md", "AGENTS.md", "CLAUDE.md", "config.example.toml",
+            "skills/cos-setup/SKILL.md",
+        ]
+        originals = {name: os.readlink(source / name) for name in relative_links}
+        # Avoid a deliberate same-name conflict with the fixture's legacy skills tree.
+        (self.old / "skills" / "sample.md").unlink()
+        (self.old / "skills").rmdir()
+        home = self.root / "synthetic-home"
+        home.mkdir()
+        destination = home / ".cos"
+        destination.symlink_to(source, target_is_directory=True)
+
+        staged = prepare_migration(legacy_home=self.old, destination=destination)
+        for name in ("AGENTS.md", "CLAUDE.md", "config.example.toml", "skills/cos-setup/SKILL.md"):
+            self.assertFalse((staged.staging / name).is_symlink(), name)
+            self.assertEqual((staged.staging / name).read_bytes(), (source / name).resolve().read_bytes())
+        self.assertTrue((staged.staging / ".hermes.md").is_symlink())
+        self.assertEqual(os.readlink(staged.staging / ".hermes.md"), "AGENTS.md")
+        self.assertEqual((staged.staging / ".hermes.md").read_bytes(), (source / "AGENTS.md").resolve().read_bytes())
+        self.assertEqual({name: os.readlink(source / name) for name in relative_links}, originals)
+
+        activate_staged_migration(staged)
+        self.assertFalse(destination.is_symlink())
+        self.assertTrue((home / ".cos.pre-v2").is_symlink())
+        self.assertEqual({name: os.readlink(source / name) for name in relative_links}, originals)
+        self.assertEqual((destination / "AGENTS.md").read_bytes(), (source / "AGENTS.md").resolve().read_bytes())
+
+    def test_relative_symlink_policy_preserves_internal_and_materializes_external(self):
+        self.dest.mkdir()
+        external = self.root / "repository" / "src" / "common.md"
+        external.parent.mkdir(parents=True)
+        external.write_text("shared common rules")
+        (self.dest / "common-link.md").symlink_to("../repository/src/common.md")
+        (self.dest / "local.md").write_text("local target")
+        (self.dest / "local-link.md").symlink_to("local.md")
+
+        staged = prepare_migration(legacy_home=self.old, destination=self.dest)
+        self.assertFalse((staged.staging / "common-link.md").is_symlink())
+        self.assertEqual((staged.staging / "common-link.md").read_text(), "shared common rules")
+        self.assertTrue((staged.staging / "local-link.md").is_symlink())
+        self.assertEqual(os.readlink(staged.staging / "local-link.md"), "local.md")
+        self.assertEqual((staged.staging / "local-link.md").read_text(), "local target")
+        self.assertEqual(os.readlink(self.dest / "common-link.md"), "../repository/src/common.md")
+        self.assertEqual(os.readlink(self.dest / "local-link.md"), "local.md")
+
+        activate_staged_migration(staged)
+        self.assertEqual((self.dest / "common-link.md").read_text(), "shared common rules")
+        self.assertTrue((self.dest / "local-link.md").is_symlink())
+        self.assertEqual((self.dest / "local-link.md").read_text(), "local target")
+        self.assertEqual(os.readlink(self.root / ".cos.pre-v2" / "common-link.md"), "../repository/src/common.md")
+
+    def test_broken_or_special_external_relative_symlink_is_refused(self):
+        self.dest.mkdir()
+        (self.dest / "broken.md").symlink_to("../missing.md")
+        with self.assertRaisesRegex(MigrationError, "broken or cyclic symlink"):
+            prepare_migration(legacy_home=self.old, destination=self.dest)
+        self.assertTrue((self.dest / "broken.md").is_symlink())
+        self.assertFalse((self.root / ".cos-memory.backup").exists())
+        (self.dest / "broken.md").unlink()
+
+        fifo = self.root / "unsupported"
+        os.mkfifo(fifo)
+        (self.dest / "special.md").symlink_to("../unsupported")
+        with self.assertRaisesRegex(MigrationError, "symlink target is not a regular file or directory"):
+            prepare_migration(legacy_home=self.old, destination=self.dest)
+        self.assertTrue((self.dest / "special.md").is_symlink())
+        self.assertFalse((self.root / ".cos-memory.backup").exists())
+        (self.dest / "special.md").unlink()
+        external_dir = self.root / "repository-dir"
+        external_dir.mkdir()
+        (external_dir / "child.md").write_text("child")
+        (self.dest / "directory-link").symlink_to("../repository-dir", target_is_directory=True)
+        with self.assertRaisesRegex(MigrationError, "external relative symlink target must be a regular file"):
+            prepare_migration(legacy_home=self.old, destination=self.dest)
+        self.assertTrue((self.dest / "directory-link").is_symlink())
+        self.assertFalse((self.root / ".cos-memory.backup").exists())
+
+    def test_existing_user_file_collision_with_common_rule_is_refused(self):
+        repository = Path(__file__).resolve().parents[2]
+        source = repository / ".cos"
+        self.dest.symlink_to(source, target_is_directory=True)
+        (self.old / "AGENTS.md").write_text("user-owned file")
+        with self.assertRaisesRegex(MigrationError, "destination collision"):
+            prepare_migration(legacy_home=self.old, destination=self.dest)
+        self.assertTrue(self.dest.is_symlink())
+        self.assertEqual((self.old / "AGENTS.md").read_text(), "user-owned file")
+        self.assertFalse((self.root / ".cos-memory.backup").exists())
+
     def test_destination_symlink_is_staged_and_retained_for_rollback(self):
         target = self.root / "cos-target"
         target.mkdir()

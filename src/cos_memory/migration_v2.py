@@ -123,24 +123,75 @@ def _copy_tree(source: Path, destination: Path, *, exclude: set[str] = frozenset
             raise MigrationError(f"unsupported special file: {child}")
 
 
+def _copy_relocated_entry(source: Path, destination: Path, relocation_root: Path,
+                          active_directories: set[Path]) -> None:
+    """Copy entries under a moved home without leaving broken relative links.
+
+    Internal relative links and valid absolute links keep their link text. An external
+    relative link to a regular file is materialized as a file. Broken/cyclic links,
+    external directory links, and links to special files are refused before cutover.
+    """
+    info = source.lstat()
+    if stat.S_ISLNK(info.st_mode):
+        link = os.readlink(source)
+        try:
+            resolved = source.resolve(strict=True)
+        except (OSError, RuntimeError):
+            raise MigrationError(f"broken or cyclic symlink cannot be migrated: {source}") from None
+        if not (resolved.is_file() or resolved.is_dir()):
+            raise MigrationError(f"symlink target is not a regular file or directory: {source}")
+        if Path(link).is_absolute():
+            destination.symlink_to(link, target_is_directory=resolved.is_dir())
+            return
+        raw_target = Path(os.path.normpath(source.parent / link))
+        # Canonicalize parent components only: resolving the leaf would follow another
+        # symlink (for example .hermes.md -> AGENTS.md) and misclassify an internal link.
+        lexical_target = Path(os.path.realpath(raw_target.parent)) / raw_target.name
+        try:
+            lexical_target.relative_to(relocation_root.resolve(strict=True))
+        except ValueError:
+            # A relative link leaving the moved tree would resolve elsewhere after cutover.
+            if resolved.is_file():
+                shutil.copy2(resolved, destination, follow_symlinks=True)
+                return
+            raise MigrationError(f"external relative symlink target must be a regular file: {source}")
+        destination.symlink_to(link, target_is_directory=resolved.is_dir())
+        return
+    if stat.S_ISDIR(info.st_mode):
+        _copy_relocated_tree(source, destination, relocation_root, active_directories)
+        os.chmod(destination, stat.S_IMODE(info.st_mode))
+    elif stat.S_ISREG(info.st_mode):
+        shutil.copy2(source, destination, follow_symlinks=False)
+    else:
+        raise MigrationError(f"unsupported special file: {source}")
+
+
+def _copy_relocated_tree(source: Path, destination: Path, relocation_root: Path,
+                         active_directories: set[Path] | None = None) -> None:
+    """Copy a moved directory tree, resolving only relative links that escape its root."""
+    active = set() if active_directories is None else active_directories
+    resolved_source = source.resolve(strict=True)
+    if resolved_source in active:
+        raise MigrationError(f"recursive directory symlink cannot be migrated: {source}")
+    active.add(resolved_source)
+    destination.mkdir(mode=0o700)
+    try:
+        for child in source.iterdir():
+            _copy_relocated_entry(child, destination / child.name, relocation_root, active)
+    finally:
+        active.remove(resolved_source)
+
+
 def _merge_copy(source: Path, destination: Path, *, exclude: set[str] = frozenset()) -> None:
+    """Merge a home tree, preserving internal links and fixing external relative links."""
+    root = source.resolve(strict=True)
     for child in source.iterdir():
         if child.name in exclude:
             continue
         target = destination / child.name
         if target.exists() or target.is_symlink():
             raise MigrationError(f"destination collision: {target}")
-        if child.is_symlink():
-            target.symlink_to(os.readlink(child), target_is_directory=child.is_dir())
-        elif child.is_dir():
-            _copy_tree(child, target)
-            os.chmod(target, stat.S_IMODE(child.stat().st_mode))
-        elif child.is_file():
-            shutil.copy2(child, target, follow_symlinks=False)
-            if child.name == "redact.key":
-                os.chmod(target, 0o600)
-        else:
-            raise MigrationError(f"unsupported special file: {child}")
+        _copy_relocated_entry(child, target, root, set())
 
 
 def _table_exists(conn: sqlite3.Connection, table: str) -> bool:
