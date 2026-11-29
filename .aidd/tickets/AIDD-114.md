@@ -1,6 +1,6 @@
 # AIDD-114：各エージェントで毎ターン記憶を受け取る
 
-- Status：BACKLOG / Type：feature / 重さ：normal
+- Status：READY / Type：feature / 重さ：normal
 - 依存：AIDD-112・113・117。仕様：`docs/orchestrator/memory-v2.md` §6・§13 M2-4
 - 目的：Pi・Claude Code・Codexにv2のviewを渡し、起動指示からindex.md依存を外す。
 - 受け入れ条件：
@@ -15,3 +15,4 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-29 | 起票 → BACKLOG | Manager | v2仕様 M2-4、木とMCP待ち |
+| 2026-11-29 | BACKLOG → READY | Manager | AIDD-112・113・117を統合 |
