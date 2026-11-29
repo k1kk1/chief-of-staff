@@ -363,6 +363,32 @@ class ChatIngestTests(unittest.TestCase):
         self.assertEqual([row[0] for row in self.db.execute('SELECT source_key FROM chat_sync_cursor')],['claude_code:'+str(sources[1][1].resolve())])
         self.assertEqual(self.db.execute('SELECT COUNT(*) FROM messages').fetchone()[0],2)
 
+    def test_sync_resumes_each_source_across_21_deadline_limited_calls(self):
+        from cos_memory.chat.ingest import sync
+        sources=[]
+        for source_index in range(7):
+            path=Path(self.tmp.name)/f'resume-{source_index}.jsonl'
+            path.write_text(''.join(json.dumps({'type':'user','uuid':f'u{source_index}-{i}','sessionId':f's{source_index}','message':{'content':f'{source_index}-{i}'}})+'\n' for i in range(3)))
+            sources.append(('claude_code',path))
+        for _ in range(21):
+            ticks=iter((0.0,0.0,0.0,2.0))
+            sync(self.db,sources,self.redactor,time_budget_seconds=1.0,clock=lambda:next(ticks,2.0))
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM messages').fetchone()[0],21)
+        self.assertEqual(self.db.execute('SELECT COUNT(DISTINCT source_uid) FROM messages').fetchone()[0],21)
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM chat_source_resume').fetchone()[0],0)
+
+    def test_sync_resume_resets_on_source_replacement_and_old_cursor_is_compatible(self):
+        from cos_memory.chat.ingest import sync
+        path=self.source('claude_code',json.dumps({'type':'user','uuid':'old','sessionId':'replace','message':{'content':'old'}})+'\n')
+        self.db.execute('CREATE TABLE chat_sync_cursor (cursor_id INTEGER PRIMARY KEY CHECK(cursor_id=1), source_key TEXT NOT NULL)')
+        self.db.execute('INSERT INTO chat_sync_cursor VALUES (1,?)',('claude_code:'+str(path.resolve()),))
+        ticks=iter((0.0,0.0,0.0,2.0))
+        sync(self.db,[('claude_code',path)],self.redactor,time_budget_seconds=1.0,clock=lambda:next(ticks,2.0))
+        path.write_text(json.dumps({'type':'user','uuid':'new','sessionId':'replace','message':{'content':'new'}})+'\n')
+        sync(self.db,[('claude_code',path)],self.redactor,time_budget_seconds=None)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM messages WHERE source_uid='new'").fetchone()[0],1)
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM messages').fetchone()[0],2)
+
     def test_native_hermes_sqlite_import_and_body_lookup(self):
         p=Path(self.tmp.name)/'hermes.sqlite3'
         src=sqlite3.connect(p)
