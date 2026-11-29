@@ -199,6 +199,11 @@ def cmd_init(args: argparse.Namespace) -> int:
         conn = connect(paths.db)
         try:
             version, action = _ensure_schema_with_backup(paths, conn)
+            # Fresh default homes are v2 from inception; only a staged legacy
+            # conversion marks an existing database during migration.
+            if paths.db.name == "cos.sqlite3" and not existed:
+                with write_transaction(conn):
+                    conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('memory_v2_migration','1')")
         finally:
             conn.close()
         state["db"] = "kept" if existed and action == "current" else ("migrated" if action == "migrated" else "created")
@@ -206,9 +211,9 @@ def cmd_init(args: argparse.Namespace) -> int:
 
     print("init: " + " ".join(f"{k}={v}" for k, v in state.items()) + f" projects={len(cfg.projects)}")
     print("許可 project: " + (", ".join(f"{p.id}={list(p.paths)}" for p in cfg.projects) if cfg.projects else
-                           "なし（config.toml の [[projects]] を編集するまで discover・ingest は拒否される）"))
+                           f"なし（{paths.config.name} の [[projects]] を編集するまで discover・ingest は拒否される）"))
     print("ログ root: " + ", ".join(f"{s.agent_kind}={s.root}" for s in cfg.sources if s.enabled))
-    print("次の手順：config.toml の [[projects]] を確認し cos learn --limit 5 で会話を取り込み 知識を作る（取り込みだけなら cos run）")
+    print(f"次の手順：{paths.config.name} の [[projects]] を確認し cos learn --limit 5 で会話を取り込み 知識を作る（取り込みだけなら cos run）")
     write_run_log(paths, cfg.timezone, "init", state, EXIT_OK)
     return EXIT_OK
 
@@ -686,6 +691,9 @@ def cmd_triage(args: argparse.Namespace) -> int:
     paths = resolve_paths()
     _require_home(paths)
     cfg = load_config(paths.config)
+    if _has_v2_migration_marker(paths.db):
+        print("triage: legacy digest pipeline is disabled for the v2 database")
+        return EXIT_OK
     with WriterLock(paths.lock):
         conn = _open_db(paths)
         try:
@@ -755,6 +763,21 @@ def _chat_summary_callbacks(cfg):
     return summarize, reserve
 
 
+def _has_v2_migration_marker(db_path: Path) -> bool:
+    if not Path(db_path).exists():
+        return False
+    try:
+        conn = sqlite3.connect(Path(db_path).resolve().as_uri() + "?mode=ro", uri=True)
+        try:
+            has_meta = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'").fetchone()
+            return bool(has_meta and conn.execute(
+                "SELECT 1 FROM meta WHERE key='memory_v2_migration' AND value='1'").fetchone())
+        finally:
+            conn.close()
+    except sqlite3.Error as exc:
+        raise ConfigError(f"migration marker cannot be verified for {db_path}: {type(exc).__name__}") from None
+
+
 def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
     from .chat.ingest import discover_sources, sync
     from .chat.segment import ensure_schema as ensure_segment_schema, triage_intervals
@@ -768,6 +791,16 @@ def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
         sources = discover_sources(Path.home(), cfg)
         sync(conn, sources, redactor, time_budget_seconds=2.0,
              hermes_sources=cfg.conversation.hermes_sources)
+        migrated = conn.execute("SELECT 1 FROM meta WHERE key='memory_v2_migration' AND value='1'").fetchone()
+        if migrated:
+            projects = tuple(project.id for project in cfg.projects)
+            if not projects:
+                return LearnReport(stopped="idle")
+            placeholders = ",".join("?" for _ in projects)
+            has_chat_logs = conn.execute(
+                f"SELECT 1 FROM logs WHERE project IN ({placeholders}) AND total>0 LIMIT 1", projects).fetchone()
+            if not has_chat_logs:
+                return LearnReport(stopped="idle")
         # Reuse the existing deterministic segment/triage decisions only; never create digests or review jobs here.
         found = discover(conn, cfg)
         reingest_stale(conn, cfg, redactor)
@@ -864,8 +897,9 @@ def cmd_learn(args: argparse.Namespace) -> int:
         except ValueError as exc:
             raise ConfigError(str(exc)) from None
     with WriterLock(paths.lock):
-        report = None if getattr(args, "legacy_digest", False) else _run_chat_learn_cli(
-            paths, cfg, provider, redactor, args.limit)
+        migrated = _has_v2_migration_marker(paths.db)
+        report = _run_chat_learn_cli(paths, cfg, provider, redactor, args.limit) \
+            if migrated or not getattr(args, "legacy_digest", False) else None
         if report is None:
             conn = _open_db(paths)
             try:
@@ -1360,6 +1394,8 @@ def cmd_schedule_run(args: argparse.Namespace) -> int:
     removed = schedule.prune_backups(paths.backups)
     print(f"schedule run: backup={dest.name} pruned={len(removed)}")
     learn_code = cmd_learn(argparse.Namespace(limit=args.limit, provider=None, model=None, effort=None))
+    if _has_v2_migration_marker(paths.db):
+        return learn_code
     sync_code = cmd_ct_sync(argparse.Namespace(limit=cfg.conversation.schedule_sync_limit))
     return learn_code if learn_code != EXIT_OK else sync_code
 
