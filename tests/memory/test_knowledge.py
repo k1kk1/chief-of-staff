@@ -43,14 +43,14 @@ class KnowledgeTest(unittest.TestCase):
         self.conn.execute("UPDATE knowledge_proposals SET state='pending_approval' WHERE proposal_id='pr'")
         self.conn.execute("DROP TABLE knowledge_quarantine")
         self.conn.execute("UPDATE meta SET value='5' WHERE key='schema_version'")
-        self.assertEqual(migrate.ensure_schema(self.conn), (10, 'migrated'))
+        self.assertEqual(migrate.ensure_schema(self.conn), (11, 'migrated'))
         self.assertEqual(self.conn.execute("SELECT reason FROM knowledge_quarantine WHERE proposal_id='pr'").fetchone()[0], 'legacy_pending_approval')
         self.assertEqual(self.conn.execute("SELECT state FROM knowledge_proposals WHERE proposal_id='pr'").fetchone()[0], 'pending_approval')
         # The legacy state alone is not trusted: even a passing checker cannot bypass quarantine.
         self.assertEqual(publish_proposal(self.conn, 'pr', redactor=REDACTOR,
                                           shared_eligibility=lambda **_: True), 'quarantined')
         self.assertEqual(self.conn.execute("SELECT count(*) FROM memory_entries").fetchone()[0], 0)
-        self.assertEqual(migrate.ensure_schema(self.conn), (10, 'current'))
+        self.assertEqual(migrate.ensure_schema(self.conn), (11, 'current'))
         self.assertEqual(self.conn.execute("SELECT count(*) FROM knowledge_proposals").fetchone()[0], 1)
 
     def test_schema_7_migration_backfills_auto_origins(self):
@@ -59,10 +59,10 @@ class KnowledgeTest(unittest.TestCase):
         self.conn.execute("INSERT INTO skill_versions VALUES('sk',1,'c','h','published','t')")
         self.conn.execute("DROP TABLE knowledge_origins")
         self.conn.execute("UPDATE meta SET value='6' WHERE key='schema_version'")
-        self.assertEqual(migrate.ensure_schema(self.conn), (10, 'migrated'))
+        self.assertEqual(migrate.ensure_schema(self.conn), (11, 'migrated'))
         rows = {r[0]: r[1] for r in self.conn.execute("SELECT knowledge_id,origin FROM knowledge_origins")}
         self.assertEqual(rows, {'mm': 'auto', 'sk': 'auto'})
-        self.assertEqual(migrate.ensure_schema(self.conn), (10, 'current'))
+        self.assertEqual(migrate.ensure_schema(self.conn), (11, 'current'))
 
     def test_publish_failure_is_atomic(self):
         self.conn.execute("UPDATE knowledge_proposals SET evidence_json='{}' WHERE proposal_id='pr'")

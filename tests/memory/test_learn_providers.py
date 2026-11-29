@@ -329,7 +329,7 @@ class OriginStorageTest(helpers.CompanionCase):
         old.execute("UPDATE meta SET value='7' WHERE key='schema_version'")
         old.execute("INSERT INTO memory_entries VALUES('m',1,'p','t','published','x')")
         old.execute("INSERT INTO knowledge_origins VALUES('m',1,'auto','auto',NULL,'x')")
-        self.assertEqual(migrate.ensure_schema(old), (10, "migrated"))
+        self.assertEqual(migrate.ensure_schema(old), (11, "migrated"))
         self.assertEqual([r[1] for r in old.execute("PRAGMA table_info(knowledge_origins)")], want)
         self.assertEqual(tuple(old.execute("SELECT provider,model,effort FROM knowledge_origins").fetchone()), (None, None, None))
         self.assertEqual(want[-3:], ["provider", "model", "effort"])
