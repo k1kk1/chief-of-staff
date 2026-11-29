@@ -22,8 +22,11 @@ def load(path: Path) -> dict:
     except (OSError, tomllib.TOMLDecodeError) as exc:
         raise ValueError(f"could not read {path}: {exc}") from None
 
-    if not isinstance(raw, dict) or set(raw) - {"default", "start", "delegate", "projects", "agents", "functions"}:
-        raise ValueError(f"{path}: expected only default, start, delegate, projects, agents, and functions tables")
+    # [orca] (stale_tab) is checked by cos_orchestrator.config
+    if not isinstance(raw, dict) or set(raw) - {"default", "start", "delegate", "projects", "agents", "functions",
+                                                "orca"}:
+        raise ValueError(f"{path}: expected only default, start, delegate, projects, agents, functions, "
+                         "and orca tables")
     result = {"default": "orca", "start": None, "delegate": None, "projects": {}, "functions": {}, "source": str(path)}
     for section in ("default", "start", "delegate"):
         table = raw.get(section, {})

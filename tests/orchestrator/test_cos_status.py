@@ -82,6 +82,12 @@ class StatusTest(unittest.TestCase):
         self.assertIn("cos setup --orchestrator-agent <ID>", text)
         self.assertIn("委任の codex が orca agent installed に無い", text)
 
+    def test_stale_tab_setting_is_shown(self):
+        self.assertIn("未設定（付け替えなし）", self.show())
+        with (self.home / "config.toml").open("a", encoding="utf-8") as out:
+            out.write('\n[orca]\nstale_tab = "旧 | {title} {until}まで"\n')
+        self.assertIn('[orca] stale_tab = "旧 | {title} {until}まで"', self.show())
+
     def test_projects_sessions_and_schedule(self):
         text = self.show()
         self.assertIn("全体  未起動", text)

@@ -148,7 +148,8 @@ def collect(home: Path, env: Mapping[str, str], probes: Probes | None = None) ->
         cfg = config.load(path)
         cfg_error = None
     except ValueError as exc:
-        cfg, cfg_error = {"default": {}, "agents": {}, "projects": {}, "functions": {}, "source": None}, str(exc)
+        cfg, cfg_error = {"default": {}, "agents": {}, "projects": {}, "functions": {}, "orca": {},
+                          "source": None}, str(exc)
     memory = (probes.memory or _memory_choices)(path, env)
     rows = [orchestrator_row(cfg, name) for name in ORDER[:2]]
     rows += [memory_row(name, memory.get(name, UNKNOWN), memory.get("_memory_config")) for name in MEMORY_FUNCTIONS]
@@ -204,7 +205,8 @@ def collect(home: Path, env: Mapping[str, str], probes: Probes | None = None) ->
         for project in projects.registered(home):
             if not projects.in_memory(project, allowed):
                 missing.append((f"{project.slug} が COS Memory の [[projects]] に無い", "cos setup"))
-    return {"rows": rows, "config": str(path), "global": _session(open_sessions, GLOBAL_TITLE),
+    return {"rows": rows, "config": str(path), "stale_tab": config.stale_tab(cfg),
+            "global": _session(open_sessions, GLOBAL_TITLE),
             "global_here": current[0] == "global", "projects": listed, "registry": str(projects.registry(home)),
             "unregistered_here": str(here) if current[0] == "unregistered" else None,
             "schedule": schedule, "missing": missing}
@@ -244,6 +246,9 @@ def render(data: dict) -> str:
             lines.append(f"  {label} {row.source}")
         if row.fix and (row.unset or row.agent is None):
             lines.append(f"  {' ' * width} 直し方: {row.fix}")
+    lines += ["", f"端末の設定（{data['config']}）",
+              f"  {_pad('古いタブの付け替え', width)} "
+              + (f"[orca] stale_tab = {json.dumps(data['stale_tab'], ensure_ascii=False)}" if data["stale_tab"] else "未設定（付け替えなし）")]
     lines += ["", f"プロジェクトとオーケストレーター（登録 {data['registry']}）",
               f"  全体  {data['global']}" + ("  ← 今のフォルダ" if data["global_here"] else "")]
     if not data["projects"]:

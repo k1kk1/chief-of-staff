@@ -5,12 +5,14 @@ import json
 import os
 from pathlib import Path
 import re
+import string
 from typing import Mapping
 import tomllib
 
 from cos_command import functions as function_choice
 
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
+STALE_FIELDS = frozenset({"title", "until"})
 NO_AGENT = "no default agent: run `cos setup` (picks from `orca agent installed`) or pass --agent"
 
 
@@ -36,15 +38,20 @@ def load(path: Path | None = None) -> dict:
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return {"default": {}, "agents": {}, "projects": {}, "functions": {}, "source": None}
+        return {"default": {}, "agents": {}, "projects": {}, "functions": {}, "orca": {}, "source": None}
     except (OSError, tomllib.TOMLDecodeError) as exc:
         raise ValueError(f"could not read {path}: {exc}") from None
     default = raw.get("default", {})
     agents = raw.get("agents", {})
     projects = raw.get("projects", {})
     functions = raw.get("functions", {})
-    if not all(isinstance(part, dict) for part in (default, agents, projects, functions)):
-        raise ValueError(f"{path}: default, agents, projects, functions must be tables")
+    orca = raw.get("orca", {})
+    if not all(isinstance(part, dict) for part in (default, agents, projects, functions, orca)):
+        raise ValueError(f"{path}: default, agents, projects, functions, orca must be tables")
+    if set(orca) - {"stale_tab"}:
+        raise ValueError(f"{path} [orca] takes stale_tab only")
+    if "stale_tab" in orca:
+        _stale_tab(orca["stale_tab"], f"{path} [orca] stale_tab")
     try:
         function_choice.validate(functions)
     except ValueError as exc:
@@ -63,7 +70,24 @@ def load(path: Path | None = None) -> dict:
         if "agent" in settings:
             _agent_id(settings["agent"], f"{path} [projects.{project}]")
     return {"default": default, "agents": agents, "projects": projects, "functions": functions,
-            "source": str(path)}
+            "orca": orca, "source": str(path)}
+
+
+def _stale_tab(value, where: str) -> str:
+    """The rename pattern for a replaced tab: a nonempty string using only {title} and {until}."""
+    try:
+        fields = {name for _, name, _, _ in string.Formatter().parse(value) if name is not None} \
+            if isinstance(value, str) and value.strip() else None
+    except ValueError:
+        fields = None
+    if fields is None or fields - STALE_FIELDS:
+        raise ValueError(f"{where} must be a nonempty string using only {{title}} and {{until}}")
+    return value
+
+
+def stale_tab(config: dict) -> str | None:
+    """[orca] stale_tab, or None: without it an old tab keeps its name (no rename)."""
+    return (config.get("orca") or {}).get("stale_tab")
 
 
 def resolve(config: dict, *, agent: str | None = None, project_ids: list[str] = (),
