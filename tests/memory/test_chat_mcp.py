@@ -29,6 +29,7 @@ class ChatMCPTests(unittest.TestCase):
         reqs = [
             {'jsonrpc':'2.0','id':1,'method':'initialize','params':{}},
             {'jsonrpc':'2.0','id':2,'method':'tools/list'},
+            {'jsonrpc':'2.0','id':999,'method':'notifications/initialized'},
             *[{'jsonrpc':'2.0','id':i+3,'method':'tools/call','params':{'name':name,'arguments':args}} for i,(name,args) in enumerate([
                 ('memory_view',{}),('memory_zoom',{'log':'own','id':0,'n':1}),('memory_date',{'log':'own','id':0}),
                 ('memory_logs',{}),('memory_search',{'query':'hello'}),('memory_origin',{'knowledge_id':'k'})])]
