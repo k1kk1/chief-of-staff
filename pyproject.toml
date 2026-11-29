@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "chief-of-staff"
 dynamic = ["version"]
-description = "Codex / Claude Code のログを取り込み 学習候補の元になる events を作る短命 CLI（P1：取込まで）"
+description = "AI エージェントへの作業の依頼と 会話から学んだ知識の再利用を行うツール"
 requires-python = ">=3.11"
 dependencies = []
 
