@@ -33,10 +33,11 @@ class ScheduleChatSyncTest(ScheduleBase):
 
     def test_schedule_env_overrides_are_isolated_and_parent_values_restored(self):
         self.ready()
-        keys = ("HOME", "COS_HOME", "COS_MEMORY_HOME", "AI_COMPANION_HOME")
+        keys = ("HOME", "COS_HOME", "COS_MEMORY_HOME", "CODEX_HOME", "AI_COMPANION_HOME")
         sentinels = {key: f"/external/sentinel/{key}" for key in keys}
         isolated = {"HOME": str(self.fake_home), "COS_HOME": str(self.root / "cos"),
-                    "COS_MEMORY_HOME": str(self.home), "AI_COMPANION_HOME": str(self.root / "legacy-home")}
+                    "COS_MEMORY_HOME": str(self.home), "CODEX_HOME": str(self.codex_root),
+                    "AI_COMPANION_HOME": str(self.root / "legacy-home")}
 
         def assert_isolated(_args):
             self.assertEqual({key: os.environ.get(key) for key in keys}, isolated)
