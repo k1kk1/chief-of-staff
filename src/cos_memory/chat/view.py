@@ -73,7 +73,7 @@ def _ensure_leaves(conn, log_id):
 def build_view(conn: sqlite3.Connection, log_id: str, budget: int, *, lower: int | None = None,
                summarize: Callable[[list[str]], tuple[str, int]] | None = None,
                reserve_tokens: Callable[[list[str]], int] | None = None,
-               daily_token_limit: int = 200_000) -> dict:
+               daily_token_limit: int = 200_000, saved_nodes_only: bool = False) -> dict:
     """Build a budget-bounded complete cover; summarize only siblings actually folded.
 
     summarize receives two lines and returns (summary, billed_tokens). If absent or
@@ -82,7 +82,8 @@ def build_view(conn: sqlite3.Connection, log_id: str, budget: int, *, lower: int
     if budget <= 0:
         raise ValueError("budget must be positive")
     ensure_schema(conn)
-    _ensure_leaves(conn, log_id)
+    if not saved_nodes_only:
+        _ensure_leaves(conn, log_id)
     total = conn.execute("SELECT COUNT(*) FROM messages WHERE log_id=?", (log_id,)).fetchone()[0]
     # Reject an impossible budget before any summary provider can be called.
     minimum_cover=[]
