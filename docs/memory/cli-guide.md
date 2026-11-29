@@ -1,6 +1,6 @@
 # COS Memory コマンドの詳細
 
-README から移した `cos-memory` の詳しい使い方。導入後は `cos <command>`（`cos launch` 以外は `cos-memory <command>` と同じ）で実行する。開発中のリポジトリでは `PYTHONPATH=src python3 -m cos_memory <command>` でも同じ。概要はリポジトリ直下の [README](../../README.md) を参照する。
+COS Memory の詳しい使い方。公開コマンドは `cos <command>` に統一しています。開発中のリポジトリでは `PYTHONPATH=src python3 -m cos_memory <command>` でも実行できます。旧 `cos-memory` 実行スクリプトは廃止され、実行時互換性はありません。既存の登録済み hook・launchd は自動変更されません。切替はオーナー承認後、指定手順で行ってください。概要はリポジトリ直下の [README](../../README.md) を参照してください。
 
 ## セッションログを chat に同期する
 
@@ -12,7 +12,18 @@ cos chat sync
 
 - `cos chat sync --help` に追加オプションはありません。同期は概ね2秒の処理予算で区切り、未処理分は次回に回します（入力ファイル全体の読込・解析時間を含む厳密な wall-clock 上限ではありません）。同一メッセージの再取込は重複しません。
 - `Task Workspace` の起動記録と返却記録は、session ID・作業ディレクトリ・返却本文が一意に対応するときだけ delegate / return の参照を結びます。曖昧・不足時は未結合で保持します。
-- これはログ取込・本文保存・参照付けの機能です。会話ツリー表示などの後続機能は含みません。各形式は合成データで確認しており、実ログでは未検証です。
+- これはログ取込・本文保存・参照付けの機能です。各形式は合成データで確認しており、実ログでは未検証です。
+
+## セッション会話の view を表示する
+
+`cos chat view <log>` は、同期済みの session log を指定予算内で全体を覆う view として表示します。既定予算は 65,536 UTF-8 bytes で、`--budget` で変更できます。
+
+```sh
+cos chat view 'session:claude_code:<session-id>'
+cos chat view 'session:pi:<session-id>' --budget 32768
+```
+
+予算を超えて枝を畳む場合は、`[functions].ct_summary` で選ばれた既存の実行役（サブスクリプション内のみ）を使い、日次 200,000 トークンを `chat_summary_usage` に記録します。この枠は `learn` の日次枠とは別です。呼出し前に入力byte数と512byte出力目標の保守的な予約をDBへ確定し、残量が足りなければ実行せず「未要約」の暫定行にします。失敗時やusage不明時は予約を消費として保持し、クラッシュしても予約が残るため同日の呼出しを繰り返しません。実usageが予約を超えた場合は超過分も記録し、その日の後続要約を止めますが、Providerが応答後にusageを返すため単一呼出しが残量を超える可能性はあります。`ct_summary` の実行役が無い場合も暫定行を返します。実ログ・実モデル・ネットワークは使わず、合成データ・一時 DB・Mockで確認しています。
 
 ## Pi の会話を登録して同期する
 

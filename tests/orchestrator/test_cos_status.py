@@ -128,7 +128,7 @@ class StatusTest(unittest.TestCase):
         overview.assert_called_once_with([])
         with patch("cos_memory.cli.main", return_value=0) as memory:
             dispatcher.main(["status", "--ingest", "--project", "x"])
-        memory.assert_called_once_with(["status", "--project", "x"])
+        memory.assert_called_once_with(["status", "--project", "x"], prog="cos")
 
 
 class SetupFunctionsTest(unittest.TestCase):

@@ -18,7 +18,7 @@
 
 ## 導入
 
-1コマンドで `cos` と `cos-memory` が入り `PYTHONPATH` なしでどこからでも動く（uv がなければ `brew install uv`）
+1コマンドで公開コマンド `cos` が入り `PYTHONPATH` なしでどこからでも動く（uv がなければ `brew install uv`）。旧 `cos-memory` 実行スクリプトは廃止され、実行時互換性はありません。
 
 ```sh
 uv tool install /path/to/chief-of-staff              # 通常の導入
@@ -28,7 +28,7 @@ cos --help
 
 - uv がない場合：`pipx install [--editable] <パス>` または `python3 -m pip install --user [-e] <パス>`
 - 更新：`uv tool install --reinstall <同じパス>`（`--editable` なら不要）
-- 以前の登録の切り替え：導入後に `cos hook install claude` と `cos schedule install` を実行し直すと 導入済みのコマンド（`PYTHONPATH` なし）で登録
+- 既存登録済み hook・launchd は自動変更しません。実登録の切替はオーナー承認後に指定担当が行います。
 - 導入しない場合：`bin/cos` を PATH に置く（symlink 可）
 
 ## はじめての設定
@@ -100,7 +100,7 @@ cos schedule install --hour 7 --minute 0 --limit 30   # 毎朝 7:00 に30件ま�
 - 開発規則：[`AGENTS.md`](AGENTS.md)（COS Memory の AIDD 開発）・[`.hermes.md`](.hermes.md)（オーケストレーターの開発）
 - 台帳とチケット：[`.aidd/README.md`](.aidd/README.md)
 - 統合確認：`./check.sh`
-- パッケージ：`cos_command`（`cos`）・`cos_memory`（`cos-memory`）・`cos_orchestrator`
+- パッケージ：`cos_command`（公開入口 `cos`）・`cos_memory`（内部実装）・`cos_orchestrator`
 
 仕様書の参照順（上ほど優先）
 

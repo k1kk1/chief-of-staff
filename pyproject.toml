@@ -11,7 +11,6 @@ dependencies = []
 
 [project.scripts]
 cos = "cos_command.dispatcher:main"
-cos-memory = "cos_memory.cli:main"
 
 [tool.setuptools.dynamic]
 version = { attr = "cos_memory.__version__" }

@@ -473,6 +473,69 @@ def cmd_chat_sync(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_chat_view(args: argparse.Namespace) -> int:
+    """指定した session log の view を合成し、機能選択で許可された実行役だけで要約する。"""
+    paths=resolve_paths(); _require_home(paths)
+    try:
+        with WriterLock(paths.lock):
+            conn=_open_db(paths)
+            try:
+                from .chat.view import SummaryNotInvoked, build_view
+                if conn.execute('SELECT 1 FROM logs WHERE log_id=?',(args.log,)).fetchone() is None:
+                    raise ValueError('unknown session log')
+                from .review.provider import make_provider
+                from .function_select import select_function
+                provider_state={"provider":None,"resolved":False}
+                def summarize(lines):
+                    if not provider_state["resolved"]:
+                        try:
+                            selection=select_function("ct_summary",load_config(paths.config,require_projects=False))
+                            provider_state["provider"]=make_provider(selection.provider,model=selection.model,effort=selection.effort,purpose="conversation_summary")
+                        except Exception:
+                            provider_state["warning"]="no_summary_provider_available"
+                            raise SummaryNotInvoked("summary provider could not be prepared") from None
+                        provider_state["resolved"]=True
+                    provider=provider_state["provider"]
+                    if provider is None:
+                        provider_state["warning"]="no_summary_provider_available"
+                        raise SummaryNotInvoked("summary provider unavailable")
+                    prompt=("Summarize these adjacent conversation lines in Japanese or their original language. "
+                            "Preserve useful facts, be concise, and keep the result within 512 UTF-8 bytes.\n" + "\n".join(lines))
+                    response=provider.complete(prompt)
+                    usage=getattr(provider,"last_usage",None)
+                    if not (isinstance(usage,tuple) and len(usage)==2 and all(isinstance(x,int) and not isinstance(x,bool) and x>=0 for x in usage)):
+                        return response,None
+                    return response,sum(usage)
+                def reserve_summary(lines):
+                    prompt=("Summarize these adjacent conversation lines in Japanese or their original language. "
+                            "Preserve useful facts, be concise, and keep the result within 512 UTF-8 bytes.\n" + "\n".join(lines))
+                    # Conservative input-byte estimate plus the desired 512-byte result.
+                    return len(prompt.encode("utf-8")) + 512
+                result=build_view(conn,args.log,args.budget,summarize=summarize,reserve_tokens=reserve_summary,daily_token_limit=200_000)
+                conn.commit()
+            finally:
+                conn.close()
+    except (ValueError,OSError,sqlite3.Error) as exc:
+        print(f"chat view: failed: {type(exc).__name__}",file=sys.stderr)
+        return EXIT_ERROR
+    warnings=set(result.get("summary_warnings",()))
+    if provider_state.get("warning"):
+        warnings.add(provider_state["warning"])
+    warning_text={
+        "no_summary_provider_available":"要約Providerが無いため未要約行を表示します",
+        "summary_provider_failed":"要約Providerが失敗したため未要約行を表示します",
+        "summary_provider_unavailable":"要約Providerが無いため未要約行を表示します",
+        "daily_summary_budget_insufficient_for_reservation":"要約日次枠の残量が保守的予約に足りないため未要約行を表示します",
+        "actual_summary_usage_exceeded_budget":"実usageが残量を超えたため消費を記録し当日以後の要約を停止しました",
+        "failed_summary_usage_unknown_reserved":"失敗時usage不明のため予約量を消費として計上しました",
+        "summary_usage_unknown_reserved":"成功時usage不明のため予約量を消費として計上しました",
+    }
+    for warning in sorted(warnings):
+        print("chat view: "+warning_text.get(warning,"要約できないため未要約行を表示します"),file=sys.stderr)
+    print(result['text'])
+    return EXIT_OK
+
+
 def cmd_ct_sync(args: argparse.Namespace) -> int:
     """取込・木の生成・view・index を順に更新する。"""
     paths = resolve_paths()
@@ -1384,9 +1447,9 @@ def build_parser(*, prog: str = "cos_memory", command_names: dict[str, str] | No
         ),
         epilog=(
             "Examples:\n"
-            "  cos-memory knowledge session "
+            "  cos knowledge session "
             "--database /explicit/path/knowledge.sqlite --project my-project --consumer codex\n"
-            "  cos-memory knowledge session "
+            "  cos knowledge session "
             "--database /explicit/path/knowledge.sqlite --project my-project --consumer claude_code\n"
             "Copy the output into that session's initial prompt. To compose a prompt in a shell, "
             "capture this command's output explicitly; the command itself never invokes an agent. "
@@ -1405,6 +1468,10 @@ def build_parser(*, prog: str = "cos_memory", command_names: dict[str, str] | No
     chat_actions=chat_parser.add_subparsers(dest="chat_command",required=True)
     chat_sync=chat_actions.add_parser("sync",help="発見したセッションログを冪等に取り込む")
     chat_sync.set_defaults(func=cmd_chat_sync)
+    chat_view=chat_actions.add_parser("view",help="session log の予算内 view を表示する（要約モデルは呼ばない）")
+    chat_view.add_argument("log",help="session:<agent>:<native-session-id>")
+    chat_view.add_argument("--budget",type=_positive_int,default=65536,help="view の UTF-8 byte 予算（既定: 65536）")
+    chat_view.set_defaults(func=cmd_chat_view)
 
     p = sub.add_parser("ct", help="管理役の会話を木（連番・葉・親）で扱う（COS Memory）")
     csub = p.add_subparsers(dest="ct_command", required=True, metavar="<action>")

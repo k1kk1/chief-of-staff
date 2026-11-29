@@ -17,6 +17,7 @@ class Provider(Protocol):
         """prompt text を受け取り raw response text を返す。"""
 
 
+
 class ProviderError(RuntimeError):
     """実行役に依らない失敗。メッセージは理由コードだけ（応答本文・入力本文を残さない）。error_code は例外のクラス名。"""
     usage: tuple[int, int] | None = None
@@ -65,6 +66,7 @@ class FakeProvider:
             raise TypeError("prompt は文字列でなければならない")
         self.prompts.append(prompt)
         return self.response
+
 
 
 def make_provider(name: str, *, fake_response: str | None = None, model: str | None = None,

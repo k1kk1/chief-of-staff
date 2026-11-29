@@ -1,7 +1,7 @@
 # COS コマンド統合 詳細設計書
 
 ## 1. 対象と構成
-実装は `bin/cos` と `pyproject.toml` scriptを入口に、dispatcherが既存CLIの `main(argv)` を呼ぶ。現行 `src/cos_orchestrator/__main__.py` はsetup/start/delegate/collect/verifyへ振分け、`src/cos_memory/cli.py` はargparseで各Memory機能を公開する。既存 `cos-memory` scriptだけがpyprojectにある。新しい入口はroutingだけを担い機能ロジックを複製しない。
+実装は `bin/cos` と `pyproject.toml` の `cos` scriptを入口に、dispatcherが既存CLIの `main(argv)` を呼ぶ。現行 `src/cos_orchestrator/__main__.py` はsetup/start/delegate/collect/verifyへ振分け、`src/cos_memory/cli.py` はargparseで各Memory機能を公開する。`cos-memory` scriptは廃止し、新しい入口はroutingだけを担い機能ロジックを複製しない。
 
 ## 2. コマンド契約
 | 入力 | 行先 | 条件 |
@@ -80,7 +80,7 @@ orcaの現行`start.py`は `orca agent launch`とタブrenameを直接実行す�
 本件設計/Mockではsetup実行・PATH書込・host接続・外部モデル呼出をしない。実利用者による `cos setup` のDB初期化・PATH配置、およびhost外部起動は明示確認が必要。従量課金は不可。既存hook/launchdは変更しない。
 
 ## 11. 現状確認済み事項
-- `pyproject.toml`には現状 `cos-memory = cos_memory.cli:main` のみ。`cos` entry未登録。
+- `pyproject.toml` の公開scriptは `cos = cos_command.dispatcher:main` のみ。旧 `cos-memory` 実行scriptに実行時互換性はない。
 - `cos_orchestrator.__main__`はsetup/start/delegate/collect/verifyだけをdispatch。
 - Memory helpはinit/project/discover/ingest/run/triage/learn/skills/knowledge/ct/start/hook/backup/schedule/hint/status/judge-reject/replayを提示。
 - `cos_orchestrator.start`はOrca直接起動、会話木indexを最大16000文字でpromptに含め、成功後tab renameを試す。
