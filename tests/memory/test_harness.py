@@ -41,8 +41,9 @@ class DependencyTest(unittest.TestCase):
         self.assertIn("store/schema.sql", self.pyproject["tool"]["setuptools"]["package-data"]["cos_memory"])
         self.assertTrue((SRC / "store" / "schema.sql").is_file())
 
-    def test_console_script_points_to_cli_main(self):
-        self.assertEqual(self.pyproject["project"]["scripts"]["cos-memory"], "cos_memory.cli:main")
+    def test_public_console_script_points_to_cos_dispatcher(self):
+        self.assertEqual(self.pyproject["project"]["scripts"],
+                         {"cos": "cos_command.dispatcher:main"})
 
     def test_source_imports_only_the_standard_library_and_itself(self):
         allowed = set(sys.stdlib_module_names) | {"cos_memory"}
