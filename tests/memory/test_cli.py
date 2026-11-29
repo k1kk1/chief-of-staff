@@ -1,5 +1,6 @@
 """CLI：init・終了コード（0/1/2/3）・ロック・hint・実行ログ・1 ソースの例外で他を止めない。"""
 
+import io
 import json
 import os
 import sqlite3
@@ -36,6 +37,33 @@ class InitTest(helpers.CompanionCase):
         self.assertIn('<memory log="session:pi:test" T=1',output)
         self.assertIn('0+1|synthetic chat view',output)
         self.assertEqual(self.cli("chat","view","session:pi:missing")[0],1)
+
+    def test_chat_mcp_public_entry_uses_stdio_transport(self):
+        from cos_memory.chat.store import ensure_schema, put_body
+        from cos_memory.chat.view import _ensure_leaves, ensure_schema as ensure_view_schema
+        self.ok("init")
+        conn = self.db(); ensure_schema(conn)
+        now = "2026-01-01T00:00:00+00:00"
+        conn.execute("INSERT INTO logs(log_id,agent,project,title,created_at,updated_at,total) VALUES ('session:pi:mcp','pi','proj-a','synthetic',?,?,1)", (now, now))
+        body = put_body(conn, "synthetic MCP log")
+        conn.execute("INSERT INTO messages VALUES ('session:pi:mcp',0,'user',?,'fixture','0','u1',?,?)", (now, body, len('synthetic MCP log')))
+        ensure_view_schema(conn)
+        _ensure_leaves(conn, 'session:pi:mcp')
+        conn.commit()
+        requests = [
+            {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}},
+            {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"memory_view","arguments":{}}},
+        ]
+        source = io.StringIO("".join(json.dumps(request) + "\n" for request in requests))
+        output = io.StringIO()
+        from cos_command.dispatcher import main as cos_main
+        with mock.patch("sys.stdin", source), mock.patch("sys.stdout", output):
+            self.assertEqual(cos_main(["chat", "mcp", "--log", "session:pi:mcp"]), 0)
+        replies = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual(replies[0]["result"]["serverInfo"]["name"], "cos-memory")
+        result = json.loads(replies[1]["result"]["content"][0]["text"])
+        self.assertIn("synthetic MCP log", result["text"])
+        self.assertIn("chat mcp", cli.build_parser().format_help() + " chat mcp")
 
     def test_chat_view_reserves_before_provider_and_tracks_daily_usage(self):
         from types import SimpleNamespace

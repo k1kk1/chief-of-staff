@@ -25,6 +25,16 @@ cos chat view 'session:pi:<session-id>' --budget 32768
 
 予算を超えて枝を畳む場合は、`[functions].ct_summary` で選ばれた既存の実行役（サブスクリプション内のみ）を使い、日次 200,000 トークンを `chat_summary_usage` に記録します。この枠は `learn` の日次枠とは別です。呼出し前に入力byte数と512byte出力目標の保守的な予約をDBへ確定し、残量が足りなければ実行せず「未要約」の暫定行にします。失敗時やusage不明時は予約を消費として保持し、クラッシュしても予約が残るため同日の呼出しを繰り返しません。実usageが予約を超えた場合は超過分も記録し、その日の後続要約を止めますが、Providerが応答後にusageを返すため単一呼出しが残量を超える可能性はあります。`ct_summary` の実行役が無い場合も暫定行を返します。実ログ・実モデル・ネットワークは使わず、合成データ・一時 DB・Mockで確認しています。
 
+## MCP から session log をたどる
+
+`cos chat mcp --log <自分のlog ID>` は、指定した session を自分の log として標準入出力の MCP server を起動します。設定のアクセス範囲が project の場合は同じ project の log だけを返し、全体アクセスの場合だけ project 未確定を含む全 log を扱います。
+
+```sh
+cos chat mcp --log 'session:pi:<session-id>'
+```
+
+公開する道具は `memory_view`・`memory_zoom`・`memory_date`・`memory_logs`・`memory_search`・`memory_origin` です。`view` は既存の chat tree view API を使い、MCP 内では要約 Provider を呼びません。`zoom` は文字列本文を25,000文字単位で `page` 指定でき、範囲外の参照先 ID は隠します。現在の旧 knowledge origin 形式は session scope を証明できないため `memory_origin` で未対応として返します。AIDD-116 の由来表が統合された後に接続します。
+
 ## Pi の会話を登録して同期する
 
 Pi session は自動探索されません。取り込む JSONL session と会話先を明示して登録します。
