@@ -1,5 +1,7 @@
 import sqlite3
 import unittest
+from types import SimpleNamespace
+from unittest import mock
 
 from cos_memory.chat.candidate_view import build_candidate_view, verify_candidate_view_binding
 from cos_memory.chat.segment import ensure_schema
@@ -201,6 +203,82 @@ class CandidateViewTests(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?",
                                         (date.today().isoformat(),)).fetchone()[0], 30)
 
+    def test_unknown_fallback_usage_keeps_full_reservation(self):
+        from datetime import date
+        from cos_memory.chat.view import SummaryResult
+        candidate = self._four_message_candidate()
+        calls = []
+        def summarize(children):
+            calls.append(children)
+            return SummaryResult("fallback estimate unavailable", None, provider_known=True, budget_exempt=False)
+        build_candidate_view(self.db, candidate, budget=300, summarize=summarize,
+                             reserve_tokens=lambda children: 10, daily_token_limit=30)
+        self.assertEqual(len(calls), 1)
+        day = date.today().isoformat()
+        self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?", (day,)).fetchone()[0], 30)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM chat_candidate_nodes WHERE method='summary_usage_unknown_reserved'").fetchone()[0], 1)
+        self.assertIsNone(self.db.execute("SELECT tokens FROM chat_summary_estimated_usage WHERE usage_date=?", (day,)).fetchone())
+
+    def test_local_fm_crash_keeps_before_call_reservation(self):
+        from datetime import date
+        class SimulatedCrash(BaseException):
+            pass
+        candidate = self._candidate_for_ids(["m0", "m1", "m3"])
+        def summarize(children):
+            raise SimulatedCrash()
+        summarize.budget_exempt = True
+        with self.assertRaises(SimulatedCrash):
+            build_candidate_view(self.db, candidate, budget=300, summarize=summarize,
+                                 reserve_tokens=lambda children: 10, daily_token_limit=100)
+        day = date.today().isoformat()
+        self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?", (day,)).fetchone()[0], 100)
+        self.assertIsNone(self.db.execute("SELECT tokens FROM chat_summary_estimated_usage WHERE usage_date=?", (day,)).fetchone())
+
+    def test_provider_without_usage_upper_bound_is_not_invoked(self):
+        candidate = self.candidate()
+        calls = []
+        result = build_candidate_view(self.db, candidate, budget=300,
+            summarize=lambda children: calls.append(children) or ("must not run", None),
+            reserve_tokens=lambda children: (_ for _ in ()).throw(ValueError("no bound")))
+        self.assertEqual(calls, [])
+        self.assertIn("summary_usage_bound_unavailable", result["warnings"])
+        self.assertIsNone(self.db.execute("SELECT tokens FROM chat_summary_usage").fetchone())
+
+    def test_local_fm_unknown_usage_is_exempt_and_estimate_is_separate(self):
+        from datetime import date
+        from cos_memory.chat.view import SummaryResult
+        candidate = self._four_message_candidate()
+        calls = []
+        def summarize(children):
+            calls.append(children)
+            return SummaryResult(f"local-{len(calls)}", None, provider_known=True, budget_exempt=True)
+        summarize.budget_exempt = True
+        result = build_candidate_view(self.db, candidate, budget=300, summarize=summarize,
+                                     reserve_tokens=lambda children: 12, daily_token_limit=0)
+        day = date.today().isoformat()
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?", (day,)).fetchone()[0], 0)
+        self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_estimated_usage WHERE usage_date=?", (day,)).fetchone()[0], 24)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM chat_candidate_nodes WHERE method='summary_fm_estimated'").fetchone()[0], 2)
+        self.assertIn("summary_usage_local_fm_exempt", result["warnings"])
+        self.assertNotIn("actual_summary_usage_exceeded_budget", result["warnings"])
+
+    def test_fallback_usage_known_remains_in_subscription_daily_budget(self):
+        from datetime import date
+        from cos_memory.chat.view import SummaryResult
+        candidate = self._four_message_candidate()
+        calls = []
+        def summarize(children):
+            calls.append(children)
+            return SummaryResult(f"fallback-{len(calls)}", 15, provider_known=True, budget_exempt=False)
+        summarize.budget_exempt = True
+        build_candidate_view(self.db, candidate, budget=300, summarize=summarize,
+                             reserve_tokens=lambda children: 10, daily_token_limit=100)
+        self.assertEqual(len(calls), 2)
+        day = date.today().isoformat()
+        self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?", (day,)).fetchone()[0], 30)
+        self.assertIsNone(self.db.execute("SELECT tokens FROM chat_summary_estimated_usage WHERE usage_date=?", (day,)).fetchone())
+
     def test_unknown_success_usage_keeps_full_reservation(self):
         from datetime import date
         calls = []
@@ -297,6 +375,62 @@ class CandidateViewTests(unittest.TestCase):
         self.assertIn('summary_provider_failed',first['warnings'])
         self.assertEqual(len(calls),1)
         self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?",(date.today().isoformat(),)).fetchone()[0],100)
+
+
+class ChatSummaryCallbackTests(unittest.TestCase):
+    def setUp(self):
+        from cos_memory.conversation.apple_fm import AppleFmError
+        self.apple_error = AppleFmError
+        self.selection = SimpleNamespace(provider="apple-fm", model="fm/system", effort="off")
+
+    def test_local_apple_fm_is_explicitly_exempt(self):
+        class LocalFm:
+            name, model, effort = "apple-fm", "fm/system", "off"
+            last_model = last_usage = None
+            def complete(self, prompt):
+                return "local summary"
+        class Pi:
+            name, model, effort = "pi", "gpt-test", "low"
+            last_model, last_usage = None, (2, 1)
+            def complete(self, prompt):
+                raise AssertionError("fallback must not be called")
+        with (mock.patch("cos_memory.function_select.select_function", return_value=self.selection),
+              mock.patch("cos_memory.conversation.apple_fm.AppleFmProvider", LocalFm),
+              mock.patch("cos_memory.review.provider.make_provider", return_value=Pi())):
+            from cos_memory.cli import _chat_summary_callbacks
+            summarize, reserve = _chat_summary_callbacks(SimpleNamespace())
+            result = summarize(["synthetic input"])
+        prompt = ("Summarize these adjacent conversation lines in Japanese or their original language. "
+                  "Preserve useful facts, be concise, and keep the result within 512 UTF-8 bytes.\nsynthetic input")
+        self.assertEqual(reserve(["synthetic input"]), len(prompt.encode("utf-8")) + 512)
+        self.assertTrue(summarize.budget_exempt)
+        self.assertTrue(result.provider_known)
+        self.assertTrue(result.budget_exempt)
+        self.assertIsNone(result.usage_tokens)
+
+    def test_fallback_pi_usage_is_not_marked_exempt(self):
+        class LocalFm:
+            name, model, effort = "apple-fm", "fm/system", "off"
+            last_model = last_usage = None
+            def complete(self, prompt):
+                raise self_error("synthetic local FM failure")
+        class Pi:
+            name, model, effort = "pi", "gpt-test", "low"
+            last_model, last_usage = None, (5, 2)
+            def complete(self, prompt):
+                return "pi fallback summary"
+        self_error = self.apple_error
+        pi = Pi()
+        with (mock.patch("cos_memory.function_select.select_function", return_value=self.selection),
+              mock.patch("cos_memory.conversation.apple_fm.AppleFmProvider", LocalFm),
+              mock.patch("cos_memory.review.provider.make_provider", return_value=pi)):
+            from cos_memory.cli import _chat_summary_callbacks
+            summarize, _ = _chat_summary_callbacks(SimpleNamespace())
+            summarize.fallback_allowed = True
+            result = summarize(["synthetic input"])
+        self.assertFalse(result.budget_exempt)
+        self.assertTrue(result.provider_known)
+        self.assertEqual(result.usage_tokens, 7)
 
 
 if __name__ == '__main__':
