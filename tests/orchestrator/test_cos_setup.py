@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -44,6 +45,26 @@ class SetupTests(unittest.TestCase):
         self.assertIn("config kept", out)
         self.assertEqual(before, (self.config.read_bytes(), (self.root / "mem" / "config.toml").read_bytes(),
                                   (self.root / "mem" / "redact.key").read_bytes()))
+
+    def test_hook_install_is_opt_in_from_setup(self):
+        code, out, err = self.run_setup("--hook-agent", "pi")
+        self.assertEqual(code, 0, err)
+        settings = self.root / ".pi/agent/settings.json"
+        data = json.loads(settings.read_text())
+        self.assertEqual(len(data["extensions"]), 1)
+        self.assertTrue(data["extensions"][0].endswith("cos-memory.ts"))
+        self.assertIn("hook install: agent=pi", out)
+        # A normal setup run does not install or rewrite any hook configuration.
+        before = settings.read_bytes()
+        self.assertEqual(self.run_setup()[0], 0)
+        self.assertEqual(settings.read_bytes(), before)
+
+    def test_codex_hook_is_rejected_before_setup_changes(self):
+        code, _, err = self.run_setup("--hook-agent", "codex")
+        self.assertEqual(code, 2)
+        self.assertIn("unsupported", err)
+        self.assertFalse(self.config.exists())
+        self.assertFalse(self.db.exists())
 
     def test_existing_config_is_not_replaced(self):
         self.config.parent.mkdir(parents=True)
