@@ -10,6 +10,7 @@ from cos_memory.chat.mcp import MemoryMCP, serve
 class ChatMCPTests(unittest.TestCase):
     def setUp(self):
         self.db = sqlite3.connect(':memory:')
+        self.addCleanup(self.db.close)
         store.ensure_schema(self.db)
         from cos_memory.chat.view import ensure_schema as ensure_view_schema
         ensure_view_schema(self.db)

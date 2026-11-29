@@ -40,12 +40,15 @@ class InitTest(helpers.CompanionCase):
 
     def test_chat_mcp_public_entry_uses_stdio_transport(self):
         from cos_memory.chat.store import ensure_schema, put_body
+        from cos_memory.chat.view import _ensure_leaves, ensure_schema as ensure_view_schema
         self.ok("init")
         conn = self.db(); ensure_schema(conn)
         now = "2026-01-01T00:00:00+00:00"
         conn.execute("INSERT INTO logs(log_id,agent,project,title,created_at,updated_at,total) VALUES ('session:pi:mcp','pi','proj-a','synthetic',?,?,1)", (now, now))
         body = put_body(conn, "synthetic MCP log")
         conn.execute("INSERT INTO messages VALUES ('session:pi:mcp',0,'user',?,'fixture','0','u1',?,?)", (now, body, len('synthetic MCP log')))
+        ensure_view_schema(conn)
+        _ensure_leaves(conn, 'session:pi:mcp')
         conn.commit()
         requests = [
             {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}},
