@@ -113,11 +113,15 @@ def reconcile_task_workspaces(conn, root: Path, redactor=None) -> int:
                                 conn.execute("DELETE FROM refs WHERE source_log_id=? AND source_seq=? AND target_log_id IS NULL AND ref_type='return'",(worker,first[0]))
                             linked+=1
                         elif worker:
-                            conn.execute("DELETE FROM refs WHERE target_log_id=? AND ref_type='return'",(worker,))
-                            first=conn.execute('SELECT seq FROM messages WHERE log_id=? ORDER BY seq LIMIT 1',(worker,)).fetchone()
-                            if first is not None:
-                                worker_session=worker.rsplit(':',1)[-1]
-                                attach(conn,worker,first[0],target_log=None,ref_type='return',candidate=f'session:{worker_session}')
+                            worker_session=worker.rsplit(':',1)[-1]
+                            if leaves:
+                                for source_log,source_seq in leaves:
+                                    # Candidate ambiguity cannot safely identify any old link to replace.
+                                    attach(conn,source_log,source_seq,target_log=None,ref_type='return',candidate=f'session:{worker_session}')
+                            else:
+                                first=conn.execute('SELECT seq FROM messages WHERE log_id=? ORDER BY seq LIMIT 1',(worker,)).fetchone()
+                                if first is not None:
+                                    attach(conn,worker,first[0],target_log=None,ref_type='return',candidate=f'session:{worker_session}')
     return linked
 
 

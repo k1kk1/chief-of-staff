@@ -109,14 +109,19 @@ class ChatIngestTests(unittest.TestCase):
         report='Repeated report text.'; record_return(workspace,'worker-ambiguous',report,verified=False)
         self.db.execute("INSERT INTO logs(log_id,agent,title,cwd,created_at,updated_at) VALUES ('session:codex:worker-ambiguous','codex','worker',?,'now','now')",(str(repo),))
         self.db.execute("INSERT INTO logs(log_id,agent,title,created_at,updated_at) VALUES ('session:claude_code:manager','claude_code','manager','now','now')")
-        body=put_body(self.db,report)
-        for seq in (0,1):
-            self.db.execute("INSERT INTO messages VALUES ('session:claude_code:manager',?,'return','2026-01-01T00:00:04+00:00','return-source',?,?,?,?)",(seq,str(seq),f'r{seq}',body,len(report.encode())))
+        known_report='Previously confirmed return.'
+        known_body=put_body(self.db,known_report); body=put_body(self.db,report)
+        for seq,text,body_id in ((0,known_report,known_body),(1,report,body),(2,report,body)):
+            self.db.execute("INSERT INTO messages VALUES ('session:claude_code:manager',?,'return','2026-01-01T00:00:04+00:00','return-source',?,?,?,?)",(seq,str(seq),f'r{seq}',body_id,len(text.encode())))
+        from cos_memory.chat.links import attach
+        attach(self.db,'session:claude_code:manager',0,target_log='session:codex:worker-ambiguous',ref_type='return')
         worker_body=put_body(self.db,'worker')
         self.db.execute("INSERT INTO messages VALUES ('session:codex:worker-ambiguous',0,'talk','2026-01-01T00:00:04+00:00','worker-source','1','w1',?,6)",(worker_body,))
         self.assertEqual(reconcile_task_workspaces(self.db,root,self.redactor),0)
-        self.assertEqual(to_worker(self.db,'session:codex:worker-ambiguous'),[])
-        self.assertEqual(from_leaf(self.db,'session:codex:worker-ambiguous',0)[0]['state'],'unlinked')
+        preserved=to_worker(self.db,'session:codex:worker-ambiguous')
+        self.assertEqual([(ref['source_seq'],ref['state']) for ref in preserved],[(0,'linked')])
+        self.assertEqual(from_leaf(self.db,'session:claude_code:manager',1)[0]['state'],'unlinked')
+        self.assertEqual(from_leaf(self.db,'session:claude_code:manager',2)[0]['state'],'unlinked')
 
     def test_return_sender_session_id_links_to_exact_worker_log(self):
         from cos_memory.chat.links import from_leaf
