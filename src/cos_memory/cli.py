@@ -473,6 +473,27 @@ def cmd_chat_sync(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_chat_view(args: argparse.Namespace) -> int:
+    """指定した session log の view を合成し stdout へ出す（要約モデルは呼ばない）。"""
+    paths=resolve_paths(); _require_home(paths)
+    try:
+        with WriterLock(paths.lock):
+            conn=_open_db(paths)
+            try:
+                from .chat.view import build_view
+                if conn.execute('SELECT 1 FROM logs WHERE log_id=?',(args.log,)).fetchone() is None:
+                    raise ValueError('unknown session log')
+                result=build_view(conn,args.log,args.budget)
+                conn.commit()
+            finally:
+                conn.close()
+    except (ValueError,OSError,sqlite3.Error) as exc:
+        print(f"chat view: failed: {type(exc).__name__}",file=sys.stderr)
+        return EXIT_ERROR
+    print(result['text'])
+    return EXIT_OK
+
+
 def cmd_ct_sync(args: argparse.Namespace) -> int:
     """取込・木の生成・view・index を順に更新する。"""
     paths = resolve_paths()
@@ -1405,6 +1426,10 @@ def build_parser(*, prog: str = "cos_memory", command_names: dict[str, str] | No
     chat_actions=chat_parser.add_subparsers(dest="chat_command",required=True)
     chat_sync=chat_actions.add_parser("sync",help="発見したセッションログを冪等に取り込む")
     chat_sync.set_defaults(func=cmd_chat_sync)
+    chat_view=chat_actions.add_parser("view",help="session log の予算内 view を表示する（要約モデルは呼ばない）")
+    chat_view.add_argument("log",help="session:<agent>:<native-session-id>")
+    chat_view.add_argument("--budget",type=_positive_int,default=65536,help="view の UTF-8 byte 予算（既定: 65536）")
+    chat_view.set_defaults(func=cmd_chat_view)
 
     p = sub.add_parser("ct", help="管理役の会話を木（連番・葉・親）で扱う（COS Memory）")
     csub = p.add_subparsers(dest="ct_command", required=True, metavar="<action>")

@@ -22,6 +22,21 @@ class InitTest(helpers.CompanionCase):
             self.assertEqual(cli.main(["start", "codex", "--", "--model", "x"]), 0)
         self.assertEqual(start.call_args.args[0].passthrough, ["--model", "x"])
 
+    def test_chat_view_command_renders_existing_session_log(self):
+        from cos_memory.chat.store import ensure_schema, put_body
+        self.ok("init")
+        conn=self.db()
+        ensure_schema(conn)
+        now="2026-01-01T00:00:00+00:00"
+        conn.execute("INSERT INTO logs(log_id,agent,title,created_at,updated_at,total) VALUES ('session:pi:test','pi','synthetic',?,?,1)",(now,now))
+        body=put_body(conn,"synthetic chat view")
+        conn.execute("INSERT INTO messages VALUES ('session:pi:test',0,'user',?,'fixture','0','u1',?,?)",(now,body,len('synthetic chat view')))
+        conn.commit()
+        output=self.ok("chat","view","session:pi:test","--budget","1024")
+        self.assertIn('<memory log="session:pi:test" T=1',output)
+        self.assertIn('0+1|synthetic chat view',output)
+        self.assertEqual(self.cli("chat","view","session:pi:missing")[0],1)
+
     def test_init_creates_the_home_layout(self):
         out = self.ok("init")
         self.assertIn("home=created", out)
@@ -112,7 +127,7 @@ class InitTest(helpers.CompanionCase):
 
     def test_schema_version_and_tables_after_init(self):
         self.ok("init")
-        self.assertEqual(self.scalar("SELECT value FROM meta WHERE key = 'schema_version'"), "12")
+        self.assertEqual(self.scalar("SELECT value FROM meta WHERE key = 'schema_version'"), "13")
         self.assertIn("lease_token", {row[1] for row in self.q("PRAGMA table_info(review_jobs)")})
         self.assertIsNotNone(self.scalar("SELECT 1 FROM sqlite_master WHERE name = 'triage_decisions'"))
         self.assertIsNone(self.scalar("SELECT 1 FROM sqlite_master WHERE name = 'search_index'"))

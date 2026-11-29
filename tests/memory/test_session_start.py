@@ -251,7 +251,7 @@ class ManualKnowledgeTest(StartBase):
         conn.close()
         out = self.ok("knowledge", "list")
         self.assertIn("自動", out)
-        self.assertEqual(self.scalar("SELECT value FROM meta WHERE key='schema_version'"), "12")
+        self.assertEqual(self.scalar("SELECT value FROM meta WHERE key='schema_version'"), "13")
         self.assertEqual(self.scalar("SELECT origin FROM knowledge_origins WHERE knowledge_id='old1'"), "auto")
 
     def test_schema6_db_start_print(self):
