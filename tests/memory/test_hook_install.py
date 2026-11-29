@@ -6,8 +6,9 @@ from unittest import mock
 from pathlib import Path
 
 from cos_memory import hook_install
-from cos_memory.hook_install import (ConcurrentUpdateError, InstallError, install, install_mcp,
-                                     status, status_mcp, uninstall)
+from cos_memory.hook_install import (CODEX_CONTEXT_LIMIT, CODEX_SESSION_MATCHERS,
+                                     ConcurrentUpdateError, InstallError, install, install_codex_mcp,
+                                     install_mcp, status, status_codex_mcp, status_mcp, uninstall)
 
 
 class HookInstallTest(unittest.TestCase):
@@ -56,9 +57,69 @@ class HookInstallTest(unittest.TestCase):
         self.assertTrue(uninstall("pi", home=self.home, pi_asset=self.asset))
         self.assertFalse(status("pi", home=self.home, pi_asset=self.asset))
 
+    def test_codex_project_hooks_merge_idempotently_and_preserve_existing_handlers(self):
+        path = self.project / ".codex/hooks.json"
+        path.parent.mkdir()
+        user_hook = {"type": "command", "command": "echo user"}
+        path.write_text(json.dumps({"hooks": {
+            "UserPromptSubmit": [{"hooks": [user_hook]}],
+            "OtherEvent": [{"hooks": [user_hook]}],
+        }, "preserve": True}), encoding="utf-8")
+        command = ["/synthetic/python", "-m", "cos_memory.chat.entry", "--hook", "--agent", "codex"]
+        for _ in range(2):
+            self.assertEqual(install("codex", home=self.home, project_dir=self.project,
+                                     hook_command=command), path.resolve())
+        self.assertTrue(status("codex", home=self.home, project_dir=self.project, hook_command=command))
+        data = json.loads(path.read_text())
+        self.assertTrue(data["preserve"])
+        self.assertEqual(data["hooks"]["OtherEvent"], [{"hooks": [user_hook]}])
+        self.assertEqual(data["hooks"]["UserPromptSubmit"][0]["hooks"][0], user_hook)
+        for matcher in CODEX_SESSION_MATCHERS:
+            [group] = [item for item in data["hooks"]["SessionStart"] if item.get("matcher") == matcher]
+            [handler] = [item for item in group["hooks"] if hook_install.MARKER in item.get("command", "")]
+            self.assertEqual(handler["type"], "command")
+            self.assertEqual(handler["additionalContextLimit"], CODEX_CONTEXT_LIMIT)
+            self.assertFalse(handler["async"])
+        self.assertTrue(uninstall("codex", home=self.home, project_dir=self.project))
+        self.assertFalse(status("codex", home=self.home, project_dir=self.project, hook_command=command))
+        self.assertEqual(json.loads(path.read_text())["hooks"]["OtherEvent"], [{"hooks": [user_hook]}])
+
+    def test_codex_project_mcp_toml_is_appended_and_conflicts_are_rejected(self):
+        path = self.project / ".codex/config.toml"
+        path.parent.mkdir()
+        original = '# user config\nmodel = "keep"\n[mcp_servers.user]\ncommand = "stay"\nargs = []\n'
+        path.write_text(original, encoding="utf-8")
+        command, args = "/synthetic/🐟/python", ["-m", "cos_memory.chat.scope_mcp", "--scope", "project",
+                                                     "--project", "alpha"]
+        env = {"COS_HOME": "/synthetic/cos", "COS_MEMORY_HOME": "/synthetic/🐟/memory"}
+        for _ in range(2):
+            self.assertEqual(install_codex_mcp(self.project, command=command, args=args, env=env), path.resolve())
+        self.assertTrue(status_codex_mcp(self.project, command=command, args=args, env=env))
+        text = path.read_text(encoding="utf-8")
+        self.assertTrue(text.startswith(original))
+        self.assertIn('[mcp_servers."cos-memory"]', text)
+        self.assertFalse((self.home / ".codex/config.toml").exists())
+
+        collision = self.project / "collision"
+        collision.mkdir()
+        (collision / ".codex").mkdir()
+        config = collision / ".codex/config.toml"
+        config.write_text('[mcp_servers."cos-memory"]\ncommand = "user"\nargs = []\n')
+        with self.assertRaises(InstallError):
+            install_codex_mcp(collision, command=command, args=args, env=env)
+        self.assertIn('command = "user"', config.read_text())
+
     def test_rejects_codex_malformed_settings_and_symlink_without_mutation(self):
         with self.assertRaises(InstallError):
             install("codex", home=self.home)
+        hooks_path = self.project / ".codex/hooks.json"
+        hooks_path.parent.mkdir(parents=True)
+        duplicate = '{"hooks":{"SessionStart":[],"SessionStart":[]}}'
+        hooks_path.write_text(duplicate, encoding="utf-8")
+        with self.assertRaises(InstallError):
+            install("codex", home=self.home, project_dir=self.project)
+        self.assertEqual(hooks_path.read_text(encoding="utf-8"), duplicate)
+        hooks_path.unlink()
         target = self.project / ".claude/settings.local.json"
         target.parent.mkdir()
         for content in ("{bad", "[]", '{"hooks": []}'):

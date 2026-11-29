@@ -4,8 +4,11 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import re
 import secrets
+import shlex
 import stat
+import tomllib
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
@@ -27,8 +30,8 @@ class ConcurrentUpdateError(InstallError):
 def _target(agent: str, home: Path, project_dir: str | Path | None) -> tuple[Path, Path]:
     if agent not in ("claude", "pi", "codex"):
         raise InstallError(f"unsupported agent: {agent}")
-    if agent == "codex":
-        raise InstallError("unsupported: Codex hook schema is not verified")
+    if agent == "codex" and project_dir is None:
+        raise InstallError("Codex hooks are supported only in a COS-owned project directory")
     # 選択されたHOME/project directory自体を信頼境界とし、上位のsymlinkは実体化して受け入れる。
     selected = Path(project_dir).expanduser() if project_dir is not None else home.expanduser()
     try:
@@ -37,8 +40,11 @@ def _target(agent: str, home: Path, project_dir: str | Path | None) -> tuple[Pat
         raise InstallError(f"scope directory is unavailable: {selected}") from exc
     if not base.is_dir():
         raise InstallError(f"scope is not a directory: {base}")
-    suffix = (Path(".claude/settings.local.json") if agent == "claude" else Path(".pi/settings.json")) if project_dir is not None else (
-        Path(".claude/settings.json") if agent == "claude" else Path(".pi/agent/settings.json"))
+    if agent == "codex":
+        suffix = Path(".codex/hooks.json")
+    else:
+        suffix = (Path(".claude/settings.local.json") if agent == "claude" else Path(".pi/settings.json")) if project_dir is not None else (
+            Path(".claude/settings.json") if agent == "claude" else Path(".pi/agent/settings.json"))
     return base / suffix, base
 
 
@@ -106,13 +112,22 @@ def _read_current(parent_fd: int, name: str, path: Path) -> tuple[bytes | None, 
         os.close(fd)
 
 
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON key: {key}")
+        result[key] = value
+    return result
+
+
 def _load(path: Path, parent_fd: int, name: str) -> tuple[dict[str, Any], int, tuple[bytes | None, tuple[int, ...] | None]]:
     raw, info = _read_current(parent_fd, name, path)
     snapshot = (raw, _fingerprint(info) if info is not None else None)
     if raw is None:
         return {}, 0o600, snapshot
     try:
-        value = json.loads(raw.decode("utf-8"))
+        value = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object)
     except (ValueError, UnicodeError) as exc:
         raise InstallError(f"invalid JSON settings: {path}") from exc
     if not isinstance(value, dict):
@@ -174,8 +189,76 @@ def _atomic(path: Path, parent_fd: int, name: str, value: dict[str, Any], mode: 
         raise
 
 
+CODEX_SESSION_MATCHERS = ("startup", "resume", "compact", "clear")
+CODEX_CONTEXT_LIMIT = 24_000
+
+
+def codex_hook_settings(command: list[str]) -> dict[str, list[dict[str, Any]]]:
+    """Build only the Codex project hooks whose schema was confirmed via app-server hooks/list."""
+    marked_command = shlex.join(command) + f" # {MARKER}"
+
+    def handler() -> dict[str, Any]:
+        return {"type": "command", "command": marked_command, "async": False,
+                "additionalContextLimit": CODEX_CONTEXT_LIMIT}
+
+    return {
+        "SessionStart": [{"matcher": matcher, "hooks": [handler()]}
+                         for matcher in CODEX_SESSION_MATCHERS],
+        "UserPromptSubmit": [{"hooks": [handler()]}],
+    }
+
+
+def _codex_owned(item: Any) -> bool:
+    return (isinstance(item, dict) and item.get("type") == "command"
+            and isinstance(item.get("command"), str) and MARKER in item["command"])
+
+
+def _merge_codex_hooks(old: Any, payload: dict[str, list[dict[str, Any]]], path: Path) -> dict[str, Any]:
+    if not isinstance(old, dict):
+        raise InstallError(f"unexpected Codex hooks schema: {path}")
+    updated = dict(old)
+    for event, additions in payload.items():
+        existing = old.get(event, [])
+        if not isinstance(existing, list) or any(not isinstance(group, dict) for group in existing):
+            raise InstallError(f"unexpected Codex {event} schema: {path}")
+        groups = list(existing)
+        for addition in additions:
+            matcher = addition.get("matcher")
+            handler = addition["hooks"][0]
+            matching = []
+            for index, group in enumerate(groups):
+                old_matcher = group.get("matcher")
+                if old_matcher is not None and not isinstance(old_matcher, str):
+                    raise InstallError(f"unexpected Codex {event} matcher: {path}")
+                old_handlers = group.get("hooks")
+                if not isinstance(old_handlers, list) or any(not isinstance(item, dict) for item in old_handlers):
+                    raise InstallError(f"unexpected Codex {event} handlers: {path}")
+                if old_matcher == matcher:
+                    matching.append(index)
+            if not matching:
+                groups.append(dict(addition))
+                continue
+            for position, index in enumerate(matching):
+                group = groups[index]
+                retained = [item for item in group["hooks"] if not _codex_owned(item)]
+                if position == 0:
+                    retained.append(handler)
+                merged_group = dict(group)
+                if matcher is None:
+                    merged_group.pop("matcher", None)
+                else:
+                    merged_group["matcher"] = matcher
+                merged_group["hooks"] = retained
+                groups[index] = merged_group
+        updated[event] = groups
+    return updated
+
+
 def _registration(agent: str, pi_asset: str | Path | None,
                   hook_command: list[str] | None = None) -> tuple[str, Any]:
+    if agent == "codex":
+        command = hook_command or ["python3", "-m", ENTRY_MODULE, "--hook", "--agent", "codex"]
+        return "hooks", codex_hook_settings(command)
     if agent == "claude":
         from .chat.entry import claude_settings
         command = hook_command or ["python3", "-m", ENTRY_MODULE, "--hook", "--agent", "claude_code"]
@@ -208,8 +291,10 @@ def install(agent: str, *, home: str | Path | None = None, project_dir: str | Pa
     key, payload = _registration(agent, pi_asset, hook_command)
     with _locked_target(path, base, create=True) as (parent_fd, name):
         data, mode, snapshot = _load(path, parent_fd, name)
-        old = data.get(key, {} if agent == "claude" else [])
-        if agent == "claude":
+        old = data.get(key, {} if agent in ("claude", "codex") else [])
+        if agent == "codex":
+            data[key] = _merge_codex_hooks(old, payload, path)
+        elif agent == "claude":
             if not isinstance(old, dict):
                 raise InstallError(f"unexpected hooks schema: {path}")
             hooks_config = dict(old)
@@ -219,7 +304,7 @@ def install(agent: str, *, home: str | Path | None = None, project_dir: str | Pa
                     raise InstallError(f"unexpected {event} schema: {path}")
                 hooks_config[event] = [x for x in existing if not _is_ours(agent, x)] + additions
             data[key] = hooks_config
-        else:
+        elif agent == "pi":
             if not isinstance(old, list) or any(not isinstance(x, str) for x in old):
                 raise InstallError(f"unexpected extensions schema: {path}")
             data[key] = [x for x in old if not _is_ours(agent, x, pi_asset)] + payload
@@ -299,22 +384,165 @@ def status_mcp(project_dir: str | Path, *, command: str, args: list[str],
             and all(server_env.get(key) == value for key, value in (env or {}).items()))
 
 
+def _atomic_raw(path: Path, parent_fd: int, name: str, raw: bytes, mode: int,
+                snapshot: tuple[bytes | None, tuple[int, ...] | None]) -> None:
+    temp = f".cos-config-{secrets.token_hex(12)}.tmp"
+    fd = -1
+    try:
+        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW, 0o600, dir_fd=parent_fd)
+        with os.fdopen(fd, "wb") as stream:
+            fd = -1
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(temp, mode, dir_fd=parent_fd, follow_symlinks=False)
+        _verify_snapshot(parent_fd, name, path, snapshot)
+        os.replace(temp, name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+    except BaseException:
+        if fd >= 0:
+            os.close(fd)
+        try:
+            os.unlink(temp, dir_fd=parent_fd)
+        except OSError:
+            pass
+        raise
+
+
+def _toml_string(value: str) -> str:
+    return json.dumps(value, ensure_ascii=False)
+
+
+def validate_codex_hooks(project_dir: str | Path, *, hook_command: list[str]) -> bool:
+    """Validate an existing hooks document before another project file is written."""
+    path, base = _target("codex", Path("/"), project_dir)
+    try:
+        with _locked_target(path, base, create=False) as (parent_fd, filename):
+            data, _, _ = _load(path, parent_fd, filename)
+    except FileNotFoundError:
+        return False
+    _merge_codex_hooks(data.get("hooks", {}), codex_hook_settings(hook_command), path)
+    return status("codex", home=base, project_dir=base, hook_command=hook_command)
+
+
+def validate_codex_mcp(project_dir: str | Path, *, command: str, args: list[str],
+                       env: dict[str, str], name: str = "cos-memory") -> bool:
+    """Refuse malformed or colliding project TOML before changing hooks.json."""
+    base = _scope_directory(project_dir)
+    path = base / ".codex/config.toml"
+    try:
+        with _locked_target(path, base, create=False) as (parent_fd, filename):
+            raw, _ = _read_current(parent_fd, filename, path)
+    except FileNotFoundError:
+        return False
+    original = raw.decode("utf-8") if raw is not None else ""
+    try:
+        parsed = tomllib.loads(original)
+    except (tomllib.TOMLDecodeError, UnicodeError) as exc:
+        raise InstallError(f"invalid Codex TOML settings: {path}") from exc
+    servers = parsed.get("mcp_servers", {})
+    if not isinstance(servers, dict):
+        raise InstallError(f"unexpected Codex mcp_servers schema: {path}")
+    current = servers.get(name)
+    expected = {"command": command, "args": list(args), "env": dict(env)}
+    if current is not None and current != expected:
+        raise InstallError(f"Codex MCP server name is already in use: {name}")
+    if current is None and re.search(r"(?m)^\s*mcp_servers\s*=", original):
+        raise InstallError(f"cannot safely merge inline Codex mcp_servers table: {path}")
+    return current == expected
+
+
+def install_codex_mcp(project_dir: str | Path, *, command: str, args: list[str],
+                      env: dict[str, str], name: str = "cos-memory") -> Path:
+    """Install the verified project-local Codex stdio MCP table without rewriting user TOML."""
+    base = _scope_directory(project_dir)
+    path = base / ".codex/config.toml"
+    expected = {"command": command, "args": list(args), "env": dict(env)}
+    with _locked_target(path, base, create=True) as (parent_fd, filename):
+        raw, info = _read_current(parent_fd, filename, path)
+        snapshot = (raw, _fingerprint(info) if info is not None else None)
+        original = raw.decode("utf-8") if raw is not None else ""
+        try:
+            parsed = tomllib.loads(original)
+        except (tomllib.TOMLDecodeError, UnicodeError) as exc:
+            raise InstallError(f"invalid Codex TOML settings: {path}") from exc
+        servers = parsed.get("mcp_servers", {})
+        if not isinstance(servers, dict):
+            raise InstallError(f"unexpected Codex mcp_servers schema: {path}")
+        current = servers.get(name)
+        if current == expected:
+            return path
+        if current is not None:
+            raise InstallError(f"Codex MCP server name is already in use: {name}")
+        if re.search(r"(?m)^\s*mcp_servers\s*=", original):
+            raise InstallError(f"cannot safely merge inline Codex mcp_servers table: {path}")
+        lines = [f"[mcp_servers.{_toml_string(name)}]", f"command = {_toml_string(command)}"]
+        lines.append("args = [" + ", ".join(_toml_string(arg) for arg in args) + "]")
+        env_items = ", ".join(f"{_toml_string(key)} = {_toml_string(value)}"
+                               for key, value in sorted(env.items()))
+        lines.append(f"env = {{ {env_items} }}")
+        appended = "\n" if original and not original.endswith("\n") else ""
+        appended += ("\n" if original.strip() else "") + "\n".join(lines) + "\n"
+        _atomic_raw(path, parent_fd, filename, (original + appended).encode("utf-8"),
+                    info.st_mode & 0o7777 if info else 0o600, snapshot)
+    return path
+
+
+def status_codex_mcp(project_dir: str | Path, *, command: str, args: list[str],
+                     env: dict[str, str], name: str = "cos-memory") -> bool:
+    base = _scope_directory(project_dir)
+    path = base / ".codex/config.toml"
+    try:
+        with _locked_target(path, base, create=False) as (parent_fd, filename):
+            raw, _ = _read_current(parent_fd, filename, path)
+    except FileNotFoundError:
+        return False
+    if raw is None:
+        return False
+    try:
+        parsed = tomllib.loads(raw.decode("utf-8"))
+    except (tomllib.TOMLDecodeError, UnicodeError) as exc:
+        raise InstallError(f"invalid Codex TOML settings: {path}") from exc
+    servers = parsed.get("mcp_servers", {})
+    expected = {"command": command, "args": list(args), "env": dict(env)}
+    return isinstance(servers, dict) and servers.get(name) == expected
+
+
 def status(agent: str, *, home: str | Path | None = None, project_dir: str | Path | None = None,
-           pi_asset: str | Path | None = None) -> bool:
+           pi_asset: str | Path | None = None, hook_command: list[str] | None = None) -> bool:
     root = Path(home or Path.home()).expanduser()
     path, base = _target(agent, root, project_dir)
-    key, _ = _registration(agent, pi_asset)
+    key, _ = _registration(agent, pi_asset, hook_command)
     try:
         with _locked_target(path, base, create=False) as (parent_fd, name):
             data, _, _ = _load(path, parent_fd, name)
     except FileNotFoundError:
         return False
-    if agent == "claude":
+    if agent in ("claude", "codex"):
         hooks = data.get(key, {})
+        if not isinstance(hooks, dict):
+            return False
+        if agent == "codex":
+            required = [("SessionStart", matcher) for matcher in CODEX_SESSION_MATCHERS]
+            required.append(("UserPromptSubmit", None))
+            for event, matcher in required:
+                groups = hooks.get(event)
+                if not isinstance(groups, list):
+                    return False
+                found = any(
+                    isinstance(group, dict) and group.get("matcher") == matcher
+                    and isinstance(group.get("hooks"), list)
+                    and any(_codex_owned(item)
+                            and item.get("additionalContextLimit") == CODEX_CONTEXT_LIMIT
+                            and item.get("async") is False
+                            for item in group["hooks"])
+                    for group in groups
+                )
+                if not found:
+                    return False
+            return True
         required = ("SessionStart", "UserPromptSubmit", "PreCompact")
-        return (isinstance(hooks, dict)
-                and all(isinstance(hooks.get(event), list)
-                        and any(_is_ours(agent, item) for item in hooks[event]) for event in required))
+        return all(isinstance(hooks.get(event), list)
+                   and any(_is_ours(agent, item) for item in hooks[event]) for event in required)
     extensions = data.get(key, [])
     return isinstance(extensions, list) and any(_is_ours(agent, x, pi_asset) for x in extensions)
 
@@ -330,23 +558,52 @@ def uninstall(agent: str, *, home: str | Path | None = None, project_dir: str | 
             if snapshot[0] is None:
                 return False
             old = data.get(key)
-            if agent == "claude":
+            if agent in ("claude", "codex"):
                 if old is None:
                     return False
                 if not isinstance(old, dict):
                     raise InstallError(f"unexpected hooks schema: {path}")
                 changed = False
-                for event in ("SessionStart", "UserPromptSubmit", "PreCompact"):
-                    previous = old.get(event, [])
-                    if not isinstance(previous, list):
-                        raise InstallError(f"unexpected {event} schema: {path}")
-                    new = [x for x in previous if not _is_ours(agent, x)]
-                    if len(new) != len(previous):
-                        changed = True
-                        if new:
-                            old[event] = new
-                        else:
-                            old.pop(event, None)
+                if agent == "codex":
+                    for event in ("SessionStart", "UserPromptSubmit"):
+                        previous = old.get(event, [])
+                        if not isinstance(previous, list) or any(not isinstance(group, dict) for group in previous):
+                            raise InstallError(f"unexpected Codex {event} schema: {path}")
+                        kept_groups = []
+                        for group in previous:
+                            handlers = group.get("hooks")
+                            if not isinstance(handlers, list) or any(not isinstance(item, dict) for item in handlers):
+                                raise InstallError(f"unexpected Codex {event} handlers: {path}")
+                            kept = [item for item in handlers if not _codex_owned(item)]
+                            if len(kept) != len(handlers):
+                                changed = True
+                                if kept:
+                                    updated = dict(group)
+                                    updated["hooks"] = kept
+                                    kept_groups.append(updated)
+                                elif set(group) - {"matcher", "hooks"}:
+                                    updated = dict(group)
+                                    updated["hooks"] = []
+                                    kept_groups.append(updated)
+                            else:
+                                kept_groups.append(group)
+                        if len(kept_groups) != len(previous) or changed:
+                            if kept_groups:
+                                old[event] = kept_groups
+                            else:
+                                old.pop(event, None)
+                else:
+                    for event in ("SessionStart", "UserPromptSubmit", "PreCompact"):
+                        previous = old.get(event, [])
+                        if not isinstance(previous, list):
+                            raise InstallError(f"unexpected {event} schema: {path}")
+                        new = [x for x in previous if not _is_ours(agent, x)]
+                        if len(new) != len(previous):
+                            changed = True
+                            if new:
+                                old[event] = new
+                            else:
+                                old.pop(event, None)
                 if changed and not old:
                     del data[key]
             else:

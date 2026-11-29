@@ -15,6 +15,13 @@ from cos_memory.chat.entry import (claude_settings, get_context, hook_mode, hook
 
 
 class MemoryEntryTest(unittest.TestCase):
+    def test_codex_session_and_prompt_hook_outputs_use_additional_context_wire_shape(self):
+        for event_name in ("SessionStart", "UserPromptSubmit"):
+            with self.subTest(event=event_name):
+                output = entry._hook_result({"hook_event_name": event_name}, "synthetic context")
+                self.assertEqual(output, {"hookSpecificOutput": {
+                    "hookEventName": event_name, "additionalContext": "synthetic context"}})
+
     def test_sync_precedes_view_and_uses_session_identifier(self):
         calls = []
 

@@ -20,7 +20,8 @@ from typing import Callable, Mapping
 from cos_orchestrator import config as agent_config
 from cos_orchestrator import projects
 from cos_orchestrator import start as legacy
-from cos_orchestrator.start import managed_memory_config, memory_project_id
+from cos_orchestrator.start import (MemoryEntryStatus, codex_trust_guidance,
+                                    managed_memory_config, memory_project_id)
 from cos_orchestrator import task_workspace
 from cos_orchestrator.function_launch import launch_choice
 
@@ -83,7 +84,8 @@ def main(argv: list[str] | None = None, *, restart: bool = False,
          adapter_for: Callable[[str], object] = get_adapter,
          sessions: Callable[[], dict | None] = legacy.sessions,
          orca_folder: Callable[[Path], None] = legacy.ensure_orca_folder,
-         cwd: Path | None = None, ask: Callable[[str], str] | None = None) -> int:
+         cwd: Path | None = None, ask: Callable[[str], str] | None = None,
+         trust_probe: Callable[[Path, str], bool] | None = None) -> int:
     environ = os.environ if env is None else env
     clock = clock or (lambda: datetime.now(timezone.utc))
     parser = argparse.ArgumentParser(prog="cos restart" if restart else "cos start",
@@ -161,16 +163,22 @@ def main(argv: list[str] | None = None, *, restart: bool = False,
             print(f"start: {exc}; nothing was started", file=sys.stderr)
             return 1
     try:
-        enabled = managed_memory_config(workdir, choice["agent"], project=slug,
-                                        memory_project=memory_project_id(project, environ),
-                                        install=not args.print, env=environ)
+        memory_status = managed_memory_config(
+            workdir, choice["agent"], project=slug, memory_project=memory_project_id(project, environ),
+            install=not args.print, env=environ, probe_trust=not args.print and host == "orca",
+            trust_probe=trust_probe)
     except (OSError, ValueError) as exc:
-        enabled = False
+        memory_status = MemoryEntryStatus()
         if not args.print:
             print(f"start: project memory settings were not installed ({type(exc).__name__}); "
                   "using legacy index entry", file=sys.stderr)
+    if memory_status.trust_pending:
+        note = codex_trust_guidance(print_mode=args.print)
+        print(f"{parser.prog}: {note}", file=sys.stderr)
     _, workdir, base = legacy.target(home, project, open_sessions, environ,
-                                     managed_entry=enabled, agent=choice["agent"])
+                                     managed_entry=memory_status.enabled,
+                                     trust_pending=memory_status.trust_pending,
+                                     print_mode=args.print, agent=choice["agent"])
     prompt = compose_prompt(base, last_line, pending_delegations(environ))
     request = LaunchRequest(agent=choice["agent"], prompt=prompt, options=tuple(agent_config.launch_options(choice)[2:]),
                             worktree=args.worktree or f"path:{workdir.resolve()}", cwd=workdir if workdir.is_dir() else None,
