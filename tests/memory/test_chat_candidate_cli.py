@@ -59,7 +59,7 @@ class CandidateLearnCliTests(helpers.CompanionCase):
             db.execute("INSERT INTO log_sources(source_id,agent_kind,path,session_id) VALUES (?,?,?,?)", (native,agent,path,f'{agent}-session'))
             db.execute("INSERT INTO chat_sources VALUES (?,?,?,?,0)", (native_log_id,source,path,f'fp-{source}'))
         for seq in range(4):
-            chat_source = 'source-a' if seq < 2 else 'source-b'
+            chat_source = 'source-a' if seq % 2 == 0 else 'source-b'
             uid = f'msg-{seq}'
             db.execute("UPDATE messages SET source_id=?,source_uid=? WHERE log_id=? AND seq=?", (chat_source,uid,native_log_id,seq))
             start = 10 + (seq % 2) * 10
@@ -91,7 +91,7 @@ class CandidateLearnCliTests(helpers.CompanionCase):
         self.assertTrue(all('candidate_id: chat-candidate:' in prompt for prompt in self.provider.prompts))
         with sqlite3.connect(self.home / 'companion.sqlite3') as db:
             origins = [json.loads(row[0]) for row in db.execute('SELECT message_ids_json FROM chat_origin_history ORDER BY start_seq')]
-            self.assertEqual(origins, [['msg-0','msg-1'],['msg-2','msg-3']])
+            self.assertEqual(origins, [['msg-0','msg-2'],['msg-1','msg-3']])
             jobs = db.execute('SELECT log_id,start_seq,end_seq,state FROM chat_learn_jobs').fetchall()
             self.assertEqual(len(jobs), 2)
             self.assertTrue(all(row[0].startswith('candidate-job:') and row[1:3] == (0,0) for row in jobs))
@@ -110,7 +110,7 @@ class CandidateLearnCliTests(helpers.CompanionCase):
         self.assertEqual(len(self.provider.prompts), 2)
         with sqlite3.connect(self.home / 'companion.sqlite3') as db:
             origins = [json.loads(row[0]) for row in db.execute('SELECT message_ids_json FROM chat_origin_history ORDER BY start_seq')]
-            self.assertEqual(origins, [['msg-0','msg-1'],['msg-2','msg-3']])
+            self.assertEqual(origins, [['msg-0','msg-2'],['msg-1','msg-3']])
             self.assertEqual(db.execute('SELECT COUNT(*) FROM chat_learn_jobs').fetchone()[0], 2)
         code, out, err = self.run_learn()
         self.assertEqual(code, 0, err)
@@ -118,6 +118,16 @@ class CandidateLearnCliTests(helpers.CompanionCase):
         with sqlite3.connect(self.home / 'companion.sqlite3') as db:
             self.assertEqual(db.execute('SELECT COUNT(*) FROM chat_origin_history').fetchone()[0], 2)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM memory_entries WHERE status='published'").fetchone()[0], 2)
+
+    def test_ambiguous_chat_source_path_rejects_native_candidate_mapping(self):
+        from cos_memory.chat.segment import extract_triage_candidates
+        from cos_memory.store.db import connect
+        self.prepare_native_source_log('codex')
+        with connect(self.home / 'companion.sqlite3') as db:
+            db.execute("INSERT INTO chat_sources VALUES ('session:pi:interleaved','ambiguous-source','/synthetic/codex-a.jsonl','other-fingerprint',0)")
+            candidates, errors = extract_triage_candidates(db, 'session:pi:interleaved', ())
+        self.assertEqual(candidates, [])
+        self.assertEqual(errors, ['candidate_source_lineage_ambiguous'])
 
     def test_interleaved_source_candidate_stops_at_daily_budget(self):
         from cos_memory.store.db import connect

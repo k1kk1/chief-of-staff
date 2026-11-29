@@ -228,6 +228,85 @@ def triage_intervals(conn: sqlite3.Connection, log_id: str, projects) -> tuple[l
     return intervals, errors
 
 
+def _extract_native_triage_candidates(conn: sqlite3.Connection, log_id: str, projects) -> tuple[list[dict], list[str]]:
+    """Resolve native Codex/Claude decisions to exact source IDs, even across interleaved seqs."""
+    from pathlib import Path
+    from ..store.digests import session_decisions
+    log = conn.execute("SELECT agent,project FROM logs WHERE log_id=?", (log_id,)).fetchone()
+    agent = log["agent"]
+    native_id = log_id[len(f"session:{agent}:"):] if log_id.startswith(f"session:{agent}:") else log_id
+    session = conn.execute("SELECT session_id,project_id FROM sessions WHERE agent_kind=? AND native_session_id=?",
+                           (agent, native_id)).fetchone()
+    if session is None or session["project_id"] != log["project"]:
+        return [], ["triage_session_unavailable"]
+    canonical = lambda value: str(Path(value).expanduser().resolve())
+    native_rows = conn.execute("SELECT source_id,path FROM log_sources WHERE session_id=?", (session["session_id"],)).fetchall()
+    chat_rows = conn.execute("SELECT source_path,source_id FROM chat_sources WHERE log_id=?", (log_id,)).fetchall()
+    native_paths = {row["source_id"]: canonical(row["path"]) for row in native_rows}
+    path_to_chat = {canonical(row["source_path"]): row["source_id"] for row in chat_rows}
+    if len(set(native_paths.values())) != len(native_rows) or len(path_to_chat) != len(chat_rows):
+        return [], ["candidate_source_lineage_ambiguous"]
+    candidates, errors = [], []
+    for decision_session, decision in session_decisions(conn, projects):
+        if decision_session["session_id"] != session["session_id"] or not decision["candidate"]:
+            continue
+        events = decision["events"]
+        stream_keys = {(event["source_id"], int(event["generation"])) for event in events}
+        if len(stream_keys) != 1:
+            errors.append("candidate_stream_ambiguous")
+            continue
+        native_source, generation = next(iter(stream_keys))
+        path = native_paths.get(native_source)
+        source_id = path_to_chat.get(path) if path else None
+        if source_id is None:
+            errors.append("candidate_source_lineage_missing")
+            continue
+        first, last = events[0], events[-1]
+        rows = conn.execute("""SELECT m.seq,m.source_id,m.source_uid,o.byte_start,o.byte_end
+            FROM messages m LEFT JOIN chat_message_offsets o
+            ON o.log_id=m.log_id AND o.source_id=m.source_id AND o.source_uid=m.source_uid
+            WHERE m.log_id=? AND m.source_id=? ORDER BY m.seq""", (log_id, source_id)).fetchall()
+        if any(row["source_uid"] is None or row["byte_start"] is None or row["byte_end"] is None for row in rows):
+            errors.append("chat_source_offsets_missing")
+            continue
+        covered = [row for row in rows if row["byte_end"] > first["byte_start"] and row["byte_start"] < last["byte_end"]]
+        if not covered:
+            errors.append("triage_segment_has_no_chat_messages")
+            continue
+        generations = {int(row[0]) for row in conn.execute(
+            "SELECT DISTINCT generation FROM events WHERE session_id=? AND source_id=? AND byte_end>? AND byte_start<?",
+            (session["session_id"], next(iter(stream_keys))[0], first["byte_start"], last["byte_end"]))}
+        if generations != {generation}:
+            errors.append("candidate_generation_ambiguous")
+            continue
+        ids = [str(row["source_uid"]) for row in covered]
+        if len(set(ids)) != len(ids):
+            errors.append("candidate_message_identity_ambiguous")
+            continue
+        encoded = json.dumps(ids, ensure_ascii=False, separators=(",", ":"))
+        digest = hashlib.sha256(encoded.encode()).hexdigest()
+        start, end = int(covered[0]["seq"]), int(covered[-1]["seq"])
+        candidate_id = "chat-candidate:" + hashlib.sha256(
+            f"{log_id}|{source_id}|{generation}|{digest}".encode()).hexdigest()[:24]
+        conn.execute("""INSERT INTO chat_triage_candidates VALUES (?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(candidate_id) DO UPDATE SET start_seq=excluded.start_seq,end_seq=excluded.end_seq,
+            message_ids_json=excluded.message_ids_json,message_ids_hash=excluded.message_ids_hash""",
+            (candidate_id, log_id, agent, source_id, generation, start, end, encoded, digest))
+        candidates.append({"candidate_id":candidate_id,"log_id":log_id,"agent":agent,"source_id":source_id,
+                           "generation":generation,"start_seq":start,"end_seq":end,
+                           "message_ids":ids,"message_ids_hash":digest})
+    if errors:
+        conn.execute("DELETE FROM chat_triage_candidates WHERE log_id=?", (log_id,))
+        return [], errors
+    keep = [candidate["candidate_id"] for candidate in candidates]
+    if keep:
+        marks = ",".join("?" for _ in keep)
+        conn.execute(f"DELETE FROM chat_triage_candidates WHERE log_id=? AND candidate_id NOT IN ({marks})", (log_id,*keep))
+    else:
+        conn.execute("DELETE FROM chat_triage_candidates WHERE log_id=?", (log_id,))
+    return candidates, []
+
+
 def extract_triage_candidates(conn: sqlite3.Connection, log_id: str, projects) -> tuple[list[dict], list[str]]:
     """Persist and return candidates with exact ordered message identities and source lineage.
 
@@ -235,6 +314,9 @@ def extract_triage_candidates(conn: sqlite3.Connection, log_id: str, projects) -
     Incomplete or cross-source intervals are rejected rather than broadened.
     """
     ensure_schema(conn)
+    log_row = conn.execute("SELECT agent FROM logs WHERE log_id=?", (log_id,)).fetchone()
+    if log_row is not None and log_row["agent"] in ("codex", "claude_code"):
+        return _extract_native_triage_candidates(conn, log_id, projects)
     intervals, errors = triage_intervals(conn, log_id, projects)
     if errors:
         # A stale, formerly exact candidate must not remain consumable after its source

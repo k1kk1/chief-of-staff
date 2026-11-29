@@ -19,7 +19,10 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE TABLE IF NOT EXISTS chat_summary_usage (usage_date TEXT PRIMARY KEY, tokens INTEGER NOT NULL DEFAULT 0)")
     conn.execute("""CREATE TABLE IF NOT EXISTS chat_candidate_views (
         candidate_id TEXT PRIMARY KEY, message_ids_hash TEXT NOT NULL,
-        rendered_view_hash TEXT NOT NULL)""")
+        rendered_view_hash TEXT NOT NULL, source_content_hash TEXT NOT NULL DEFAULT '')""")
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(chat_candidate_views)")}
+    if "source_content_hash" not in columns:
+        conn.execute("ALTER TABLE chat_candidate_views ADD COLUMN source_content_hash TEXT NOT NULL DEFAULT ''")
 
 
 def _clean(text: str) -> str:
@@ -37,16 +40,17 @@ def _placeholder(a: str, b: str) -> str:
 
 
 def _bind_view(conn: sqlite3.Connection, candidate_id: str, message_ids_hash: str,
-               text: str, warnings: list[str]) -> dict:
+               source_content_hash: str, text: str, warnings: list[str]) -> dict:
     view_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()
     conn.execute("""INSERT INTO chat_candidate_views
-        (candidate_id,message_ids_hash,rendered_view_hash) VALUES (?,?,?)
+        (candidate_id,message_ids_hash,rendered_view_hash,source_content_hash) VALUES (?,?,?,?)
         ON CONFLICT(candidate_id) DO UPDATE SET message_ids_hash=excluded.message_ids_hash,
-        rendered_view_hash=excluded.rendered_view_hash""",
-        (candidate_id, message_ids_hash, view_hash))
+        rendered_view_hash=excluded.rendered_view_hash,source_content_hash=excluded.source_content_hash""",
+        (candidate_id, message_ids_hash, view_hash, source_content_hash))
     conn.commit()
     return {"candidate_id": candidate_id, "message_ids_hash": message_ids_hash,
-            "rendered_view_hash": view_hash, "text": text, "chars": len(text), "warnings": warnings}
+            "rendered_view_hash": view_hash, "source_content_hash": source_content_hash,
+            "text": text, "chars": len(text), "warnings": warnings}
 
 
 def verify_candidate_view_binding(conn: sqlite3.Connection, *, candidate_id: str,
@@ -94,6 +98,7 @@ def build_candidate_view(conn: sqlite3.Connection, candidate: dict, *, budget: i
     if [str(by_uid[uid]["source_uid"]) for uid in message_ids] != message_ids:
         raise ValueError("candidate message order changed")
     raw_bodies = [str(by_uid[uid]["body"]) for uid in message_ids]
+    source_content_hash = hashlib.sha256(json.dumps(raw_bodies, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
     bodies = [_leaf(body) for body in raw_bodies]
     # Fold cache keys include the body snapshot while public bindings use the IDs hash.
     cache_hash = hashlib.sha256((digest + json.dumps(raw_bodies, ensure_ascii=False, separators=(",", ":"))).encode()).hexdigest()
@@ -101,7 +106,7 @@ def build_candidate_view(conn: sqlite3.Connection, candidate: dict, *, budget: i
     wrapper = lambda lines: f'<candidate id="{candidate_id}">\n' + "\n".join(lines) + "\n</candidate>"
     leaves = [f"{i}+1|{text}" for i, text in enumerate(bodies)]
     if len(wrapper(leaves)) <= budget:
-        return _bind_view(conn, candidate_id, digest, wrapper(leaves), [])
+        return _bind_view(conn, candidate_id, digest, source_content_hash, wrapper(leaves), [])
     # Build the dense binary hierarchy solely in this candidate's namespace.
     for i, text in enumerate(bodies):
         conn.execute("INSERT OR IGNORE INTO chat_candidate_nodes VALUES (?,?,?,?,?,?)", (candidate_id,cache_hash,0,i,text,"leaf"))
@@ -161,7 +166,7 @@ def build_candidate_view(conn: sqlite3.Connection, candidate: dict, *, budget: i
             lev,ix,w,text=chosen; cover.append(f"{pos}+{w}|{text}"); pos+=w
         rendered=wrapper(cover)
         if len(rendered)<=budget:
-            return _bind_view(conn, candidate_id, digest, rendered, sorted(warnings))
+            return _bind_view(conn, candidate_id, digest, source_content_hash, rendered, sorted(warnings))
         level += 1
     # All message identities remain represented; use succinct pending markers if no fold fits.
     markers=[]
@@ -173,4 +178,4 @@ def build_candidate_view(conn: sqlite3.Connection, candidate: dict, *, budget: i
     rendered=wrapper(markers)
     if len(rendered)>budget:
         raise ValueError("budget too small for complete candidate view")
-    return _bind_view(conn, candidate_id, digest, rendered, sorted(warnings | {"fold_pending"}))
+    return _bind_view(conn, candidate_id, digest, source_content_hash, rendered, sorted(warnings | {"fold_pending"}))
