@@ -54,13 +54,17 @@ def _rows(agent: str, path: Path, hermes_sources=('local',)):
         try: header=json.loads(path.read_bytes().splitlines()[0])
         except (ValueError,IndexError): header={}
         cwd=header.get('cwd') if isinstance(header,dict) else None
-        pending_calls={}; call_position={}; delegate_by_uid={}
+        pending_calls={}; call_position={}; call_turn={}; delegate_by_uid={}
         # Pi stores calls and results in message content blocks. Pair only by the
         # explicit call ID; never infer a result from neighboring entries.
+        turn_index=0
         for _,uid,role,stamp,text,pos in parsed:
             item=raw_records.get(uid,{})
             message=item.get('message') if isinstance(item.get('message'),dict) else {}
             content=message.get('content')
+            if role=='user':
+                is_tool_result=isinstance(content,list) and any(isinstance(b,dict) and b.get('type')=='toolResult' for b in content)
+                if not is_tool_result: turn_index+=1
             if role!='assistant' or not isinstance(content,list): continue
             for block in content:
                 if not isinstance(block,dict) or block.get('type')!='toolCall': continue
@@ -72,7 +76,7 @@ def _rows(agent: str, path: Path, hermes_sources=('local',)):
                     continue
                 if not isinstance(call_id,str) or not call_id: continue
                 call={'id':call_id,'name':str(block.get('name') or 'tool'),'input':args}
-                pending_calls[call_id]=call; call_position[call_id]=(uid,stamp,pos)
+                pending_calls[call_id]=call; call_position[call_id]=(uid,stamp,pos); call_turn[call_id]=turn_index
         for _,uid,role,stamp,text,pos in parsed:
             item=raw_records.get(uid,{})
             message=item.get('message') if isinstance(item.get('message'),dict) else {}
@@ -83,14 +87,18 @@ def _rows(agent: str, path: Path, hermes_sources=('local',)):
                 call_id=block.get('toolCallId') or block.get('toolCallID')
                 if isinstance(call_id,str) and call_id in pending_calls:
                     pending_calls[call_id]['result']=_utf8_limit(_text(block.get('content')))
-        tool_rows=[]
+        grouped_calls={}
         for call_id,call in pending_calls.items():
             uid,stamp,pos=call_position[call_id]
             call['input']=_utf8_limit(json.dumps(call['input'],ensure_ascii=False,separators=(',',':')) if not isinstance(call['input'],str) else call['input'])
             call.setdefault('result','')
-            tool_rows.append((pos,uid,stamp,call))
-        tool_by_uid={}
-        for pos,uid,stamp,call in tool_rows: tool_by_uid.setdefault(uid,[]).append(call)
+            grouped_calls.setdefault(call_turn[call_id],[]).append((pos,uid,stamp,call))
+        tool_by_uid={}; tool_call_uids=set()
+        for entries in grouped_calls.values():
+            entries.sort(key=lambda row:row[0])
+            _,first_uid,stamp,first_call=entries[0]
+            tool_by_uid[first_uid]=[row[3] for row in entries]
+            tool_call_uids.update(row[1] for row in entries)
         explicit_returns={}
         for _,uid,role,stamp,text,pos in parsed:
             item=raw_records.get(uid,{})
@@ -106,6 +114,7 @@ def _rows(agent: str, path: Path, hermes_sources=('local',)):
                 body=json.dumps({'calls':calls},ensure_ascii=False,separators=(',',':'))
                 yield 'tool:'+','.join(call['id'] for call in calls),'tool',_iso(stamp),body,pos,session,None,cwd
                 continue
+            if uid in tool_call_uids: continue
             if uid in delegate_by_uid:
                 body='\n'.join([text,*delegate_by_uid[uid]])
                 yield uid,'delegate',_iso(stamp),body,pos,session,None,cwd
