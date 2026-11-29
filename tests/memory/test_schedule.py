@@ -45,8 +45,11 @@ class ScheduleBase(LearnBase):
         self.fake_home = self.root / "fakehome"
         self.fake_home.mkdir()
         self.lc_log = self.root / "lc.log"
-        patcher = mock.patch.dict(os.environ, {"HOME": str(self.fake_home), "FAKE_LC_LOG": str(self.lc_log),
-                                               "FAKE_LC_MODE": "ok", "FAKE_PI_UNIQUE": "1"})
+        patcher = mock.patch.dict(os.environ, {"HOME": str(self.fake_home), "COS_HOME": str(self.root / "cos"),
+                                               "COS_MEMORY_HOME": str(self.home),
+                                               "AI_COMPANION_HOME": str(self.root / "legacy-home"),
+                                               "FAKE_LC_LOG": str(self.lc_log), "FAKE_LC_MODE": "ok",
+                                               "FAKE_PI_UNIQUE": "1"})
         patcher.start()
         self.addCleanup(patcher.stop)
         delay = mock.patch.object(schedule, "RETRY_DELAY", 0)
