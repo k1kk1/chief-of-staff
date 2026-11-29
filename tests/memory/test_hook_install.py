@@ -1,10 +1,12 @@
 import json
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 from pathlib import Path
 
-from cos_memory.hook_install import InstallError, install, status, uninstall
+from cos_memory import hook_install
+from cos_memory.hook_install import ConcurrentUpdateError, InstallError, install, status, uninstall
 
 
 class HookInstallTest(unittest.TestCase):
@@ -119,6 +121,38 @@ class HookInstallTest(unittest.TestCase):
         self.assertTrue(status("pi", home=self.home, project_dir=self.project, pi_asset=asset))
         self.assertTrue(uninstall("pi", home=self.home, project_dir=self.project, pi_asset=asset))
         self.assertTrue(settings.parent.is_dir())
+
+    def test_external_edit_after_load_aborts_install_and_uninstall_without_overwrite(self):
+        path = self.home / ".pi/agent/settings.json"
+        install("pi", home=self.home, pi_asset=self.asset)
+        real_load = hook_install._load
+
+        for operation in (install, uninstall):
+            with self.subTest(operation=operation.__name__):
+                changed = json.dumps({"externally": "changed", "extensions": [str(self.asset)]}) + "\n"
+
+                def load_then_external_edit(*args):
+                    result = real_load(*args)
+                    path.write_text(changed)
+                    return result
+
+                with mock.patch("cos_memory.hook_install._load", side_effect=load_then_external_edit):
+                    with self.assertRaises(ConcurrentUpdateError):
+                        operation("pi", home=self.home, pi_asset=self.asset)
+                self.assertEqual(path.read_text(), changed)
+                # Restore a valid installed document for the next operation.
+                install("pi", home=self.home, pi_asset=self.asset)
+
+    def test_concurrent_cos_installers_preserve_both_registrations(self):
+        asset_a = Path(self.tmp.name) / "a.ts"
+        asset_b = Path(self.tmp.name) / "b.ts"
+        asset_a.touch()
+        asset_b.touch()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda asset: install("pi", home=self.home, pi_asset=asset),
+                                    (asset_a, asset_b)))
+        data = json.loads(results[0].read_text())
+        self.assertEqual(set(data["extensions"]), {str(asset_a), str(asset_b)})
 
     def test_project_scope_does_not_touch_global_settings(self):
         global_path = self.home / ".claude/settings.json"

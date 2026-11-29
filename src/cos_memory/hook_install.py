@@ -1,12 +1,14 @@
 """可逆な通常セッション用hook登録。個人設定は明示的なAPI呼び出し時だけ変更する。"""
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import secrets
 import stat
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 MARKER = "cos-memory-managed-hook-v1"
 ENTRY_MODULE = "cos_memory.chat.entry"
@@ -18,13 +20,16 @@ class InstallError(ValueError):
     """設定が不正、衝突、または安全に変更できない。"""
 
 
+class ConcurrentUpdateError(InstallError):
+    """設定が読み込み後に変更された。上書きせず中止する。"""
+
+
 def _target(agent: str, home: Path, project_dir: str | Path | None) -> tuple[Path, Path]:
     if agent not in ("claude", "pi", "codex"):
         raise InstallError(f"unsupported agent: {agent}")
     if agent == "codex":
         raise InstallError("unsupported: Codex hook schema is not verified")
-    # 明示されたHOME/project directory自体を信頼境界とし、標準の /tmp -> /private/tmp
-    # など境界より上のsymlinkはrealpath化して受け入れる。境界より下は拒否する。
+    # 選択されたHOME/project directory自体を信頼境界とし、上位のsymlinkは実体化して受け入れる。
     selected = Path(project_dir).expanduser() if project_dir is not None else home.expanduser()
     try:
         base = selected.resolve(strict=True)
@@ -38,7 +43,7 @@ def _target(agent: str, home: Path, project_dir: str | Path | None) -> tuple[Pat
 
 
 def _open_parent(path: Path, base: Path, *, create: bool) -> tuple[int, str]:
-    """baseをfd境界にし、配下の各ディレクトリをO_NOFOLLOWで辿る。返却fdは呼出元が閉じる。"""
+    """baseをfd境界にし、配下の各ディレクトリをO_NOFOLLOWで辿る。"""
     try:
         parts = path.relative_to(base).parts
     except ValueError as exc:
@@ -71,40 +76,78 @@ def _open_parent(path: Path, base: Path, *, create: bool) -> tuple[int, str]:
         raise
 
 
-def _load(path: Path, base: Path) -> tuple[dict[str, Any], int]:
+def _fingerprint(info: os.stat_result) -> tuple[int, ...]:
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid,
+            info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def _read_current(parent_fd: int, name: str, path: Path) -> tuple[bytes | None, os.stat_result | None]:
     try:
-        parent_fd, name = _open_parent(path, base, create=False)
+        fd = os.open(name, os.O_RDONLY | _NOFOLLOW | getattr(os, "O_CLOEXEC", 0), dir_fd=parent_fd)
     except FileNotFoundError:
-        return {}, 0o600
+        return None, None
+    except OSError as exc:
+        raise InstallError(f"unsafe settings file: {path}") from exc
     try:
-        try:
-            fd = os.open(name, os.O_RDONLY | _NOFOLLOW | getattr(os, "O_CLOEXEC", 0), dir_fd=parent_fd)
-        except FileNotFoundError:
-            return {}, 0o600
-        except OSError as exc:
-            raise InstallError(f"unsafe settings file: {path}") from exc
-        try:
-            info = os.fstat(fd)
-            if not stat.S_ISREG(info.st_mode):
-                raise InstallError(f"settings is not a regular file: {path}")
-            with os.fdopen(fd, "r", encoding="utf-8") as stream:
-                fd = -1
-                value = json.load(stream)
-        except (OSError, ValueError, UnicodeError) as exc:
-            raise InstallError(f"invalid JSON settings: {path}") from exc
-        finally:
-            if fd >= 0:
-                os.close(fd)
-        if not isinstance(value, dict):
-            raise InstallError(f"settings must be an object: {path}")
-        return value, info.st_mode & 0o7777
+        before = os.fstat(fd)
+        if not stat.S_ISREG(before.st_mode):
+            raise InstallError(f"settings is not a regular file: {path}")
+        chunks = []
+        while True:
+            part = os.read(fd, 65536)
+            if not part:
+                break
+            chunks.append(part)
+        after = os.fstat(fd)
+        if _fingerprint(before) != _fingerprint(after):
+            raise ConcurrentUpdateError(f"settings changed while reading: {path}")
+        return b"".join(chunks), after
     finally:
-        os.close(parent_fd)
+        os.close(fd)
 
 
-def _atomic(path: Path, base: Path, value: dict[str, Any], mode: int) -> None:
-    # 再度fd経由で全構成要素を検査し、symlink差替え時はNOFOLLOWで拒否する。
-    parent_fd, name = _open_parent(path, base, create=True)
+def _load(path: Path, parent_fd: int, name: str) -> tuple[dict[str, Any], int, tuple[bytes | None, tuple[int, ...] | None]]:
+    raw, info = _read_current(parent_fd, name, path)
+    snapshot = (raw, _fingerprint(info) if info is not None else None)
+    if raw is None:
+        return {}, 0o600, snapshot
+    try:
+        value = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeError) as exc:
+        raise InstallError(f"invalid JSON settings: {path}") from exc
+    if not isinstance(value, dict):
+        raise InstallError(f"settings must be an object: {path}")
+    return value, info.st_mode & 0o7777, snapshot
+
+
+def _verify_snapshot(parent_fd: int, name: str, path: Path,
+                     snapshot: tuple[bytes | None, tuple[int, ...] | None]) -> None:
+    current_raw, current_info = _read_current(parent_fd, name, path)
+    expected_raw, expected_info = snapshot
+    current_fingerprint = _fingerprint(current_info) if current_info is not None else None
+    if current_raw != expected_raw or current_fingerprint != expected_info:
+        raise ConcurrentUpdateError(f"settings changed during update; refusing to overwrite: {path}")
+
+
+@contextmanager
+def _locked_target(path: Path, base: Path, *, create: bool) -> Iterator[tuple[int, str]]:
+    try:
+        parent_fd, name = _open_parent(path, base, create=create)
+    except FileNotFoundError:
+        raise
+    try:
+        # Directory inode lock serializes all COS writers without leaving a lock file in user settings.
+        fcntl.flock(parent_fd, fcntl.LOCK_EX)
+        yield parent_fd, name
+    finally:
+        try:
+            fcntl.flock(parent_fd, fcntl.LOCK_UN)
+        finally:
+            os.close(parent_fd)
+
+
+def _atomic(path: Path, parent_fd: int, name: str, value: dict[str, Any], mode: int,
+            snapshot: tuple[bytes | None, tuple[int, ...] | None]) -> None:
     temp = f".cos-hook-{secrets.token_hex(12)}.tmp"
     fd = -1
     try:
@@ -116,6 +159,10 @@ def _atomic(path: Path, base: Path, value: dict[str, Any], mode: int) -> None:
             stream.flush()
             os.fsync(stream.fileno())
         os.chmod(temp, mode, dir_fd=parent_fd, follow_symlinks=False)
+        # 同一dirfd上でrename直前にbyte contentとinode/metadataを再照合する。
+        # flockはCOS writer間のみ有効。外部writerはlockを無視でき、POSIX renameにCASはないため
+        # この照合直後からreplaceまでの短い競合窓は完全には閉じられない。
+        _verify_snapshot(parent_fd, name, path, snapshot)
         os.replace(temp, name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
     except BaseException:
         if fd >= 0:
@@ -125,8 +172,6 @@ def _atomic(path: Path, base: Path, value: dict[str, Any], mode: int) -> None:
         except OSError:
             pass
         raise
-    finally:
-        os.close(parent_fd)
 
 
 def _registration(agent: str, pi_asset: str | Path | None) -> tuple[str, Any]:
@@ -150,28 +195,28 @@ def _is_ours(agent: str, item: Any, pi_asset: str | Path | None = None) -> bool:
 
 def install(agent: str, *, home: str | Path | None = None, project_dir: str | Path | None = None,
             pi_asset: str | Path | None = None) -> Path:
-    """登録する。home/project_dirは呼出元が選択した信頼境界。"""
+    """登録する。外部変更を検出した場合は上書きせず中止する。"""
     root = Path(home or Path.home()).expanduser()
     path, base = _target(agent, root, project_dir)
     key, payload = _registration(agent, pi_asset)
-    data, mode = _load(path, base)
-    old = data.get(key, {} if agent == "claude" else [])
-    if agent == "claude":
-        if not isinstance(old, dict):
-            raise InstallError(f"unexpected hooks schema: {path}")
-        session = old.get("SessionStart", [])
-        if not isinstance(session, list) or any(not isinstance(x, dict) for x in session):
-            raise InstallError(f"unexpected SessionStart schema: {path}")
-        kept = [x for x in session if not _is_ours(agent, x)]
-        entry = payload["SessionStart"][0]
-        hooks_config = dict(old)
-        hooks_config["SessionStart"] = kept + [entry]
-        data[key] = hooks_config
-    else:
-        if not isinstance(old, list) or any(not isinstance(x, str) for x in old):
-            raise InstallError(f"unexpected extensions schema: {path}")
-        data[key] = [x for x in old if not _is_ours(agent, x, pi_asset)] + payload
-    _atomic(path, base, data, mode)
+    with _locked_target(path, base, create=True) as (parent_fd, name):
+        data, mode, snapshot = _load(path, parent_fd, name)
+        old = data.get(key, {} if agent == "claude" else [])
+        if agent == "claude":
+            if not isinstance(old, dict):
+                raise InstallError(f"unexpected hooks schema: {path}")
+            session = old.get("SessionStart", [])
+            if not isinstance(session, list) or any(not isinstance(x, dict) for x in session):
+                raise InstallError(f"unexpected SessionStart schema: {path}")
+            kept = [x for x in session if not _is_ours(agent, x)]
+            hooks_config = dict(old)
+            hooks_config["SessionStart"] = kept + [payload["SessionStart"][0]]
+            data[key] = hooks_config
+        else:
+            if not isinstance(old, list) or any(not isinstance(x, str) for x in old):
+                raise InstallError(f"unexpected extensions schema: {path}")
+            data[key] = [x for x in old if not _is_ours(agent, x, pi_asset)] + payload
+        _atomic(path, parent_fd, name, data, mode, snapshot)
     return path
 
 
@@ -180,7 +225,11 @@ def status(agent: str, *, home: str | Path | None = None, project_dir: str | Pat
     root = Path(home or Path.home()).expanduser()
     path, base = _target(agent, root, project_dir)
     key, _ = _registration(agent, pi_asset)
-    data, _ = _load(path, base)
+    try:
+        with _locked_target(path, base, create=False) as (parent_fd, name):
+            data, _, _ = _load(path, parent_fd, name)
+    except FileNotFoundError:
+        return False
     if agent == "claude":
         hooks = data.get(key, {})
         return isinstance(hooks, dict) and any(_is_ours(agent, x) for x in hooks.get("SessionStart", []))
@@ -193,36 +242,40 @@ def uninstall(agent: str, *, home: str | Path | None = None, project_dir: str | 
     root = Path(home or Path.home()).expanduser()
     path, base = _target(agent, root, project_dir)
     key, _ = _registration(agent, pi_asset)
-    data, mode = _load(path, base)
-    if not path.exists():
+    try:
+        with _locked_target(path, base, create=False) as (parent_fd, name):
+            data, mode, snapshot = _load(path, parent_fd, name)
+            if snapshot[0] is None:
+                return False
+            old = data.get(key)
+            if agent == "claude":
+                if old is None:
+                    return False
+                if not isinstance(old, dict) or not isinstance(old.get("SessionStart", []), list):
+                    raise InstallError(f"unexpected hooks schema: {path}")
+                new = [x for x in old.get("SessionStart", []) if not _is_ours(agent, x)]
+                changed = len(new) != len(old.get("SessionStart", []))
+                if changed:
+                    if new:
+                        old["SessionStart"] = new
+                    else:
+                        del old["SessionStart"]
+                    if not old:
+                        del data[key]
+            else:
+                if old is None:
+                    return False
+                if not isinstance(old, list) or any(not isinstance(x, str) for x in old):
+                    raise InstallError(f"unexpected extensions schema: {path}")
+                new = [x for x in old if not _is_ours(agent, x, pi_asset)]
+                changed = len(new) != len(old)
+                if changed:
+                    if new:
+                        data[key] = new
+                    else:
+                        del data[key]
+            if changed:
+                _atomic(path, parent_fd, name, data, mode, snapshot)
+            return changed
+    except FileNotFoundError:
         return False
-    old = data.get(key)
-    if agent == "claude":
-        if old is None:
-            return False
-        if not isinstance(old, dict) or not isinstance(old.get("SessionStart", []), list):
-            raise InstallError(f"unexpected hooks schema: {path}")
-        new = [x for x in old.get("SessionStart", []) if not _is_ours(agent, x)]
-        changed = len(new) != len(old.get("SessionStart", []))
-        if changed:
-            if new:
-                old["SessionStart"] = new
-            else:
-                del old["SessionStart"]
-            if not old:
-                del data[key]
-    else:
-        if old is None:
-            return False
-        if not isinstance(old, list) or any(not isinstance(x, str) for x in old):
-            raise InstallError(f"unexpected extensions schema: {path}")
-        new = [x for x in old if not _is_ours(agent, x, pi_asset)]
-        changed = len(new) != len(old)
-        if changed:
-            if new:
-                data[key] = new
-            else:
-                del data[key]
-    if changed:
-        _atomic(path, base, data, mode)
-    return changed
