@@ -73,7 +73,8 @@ def _ensure_leaves(conn, log_id):
 def build_view(conn: sqlite3.Connection, log_id: str, budget: int, *, lower: int | None = None,
                summarize: Callable[[list[str]], tuple[str, int]] | None = None,
                reserve_tokens: Callable[[list[str]], int] | None = None,
-               daily_token_limit: int = 200_000, saved_nodes_only: bool = False) -> dict:
+               daily_token_limit: int = 200_000, saved_nodes_only: bool = False,
+               interval: tuple[int, int] | None = None) -> dict:
     """Build a budget-bounded complete cover; summarize only siblings actually folded.
 
     summarize receives two lines and returns (summary, billed_tokens). If absent or
@@ -85,23 +86,30 @@ def build_view(conn: sqlite3.Connection, log_id: str, budget: int, *, lower: int
     if not saved_nodes_only:
         _ensure_leaves(conn, log_id)
     total = conn.execute("SELECT COUNT(*) FROM messages WHERE log_id=?", (log_id,)).fetchone()[0]
+    start, end = interval if interval is not None else (0, total - 1)
+    empty_full_view = interval is None and total == 0
+    if start < 0 or (end < start and not empty_full_view) or end >= total:
+        raise ValueError("invalid or incomplete view interval")
+    if [row[0] for row in conn.execute("SELECT seq FROM messages WHERE log_id=? AND seq BETWEEN ? AND ? ORDER BY seq",
+                                       (log_id, start, end))] != list(range(start, end + 1)):
+        raise ValueError("view interval is not fully present")
     # Reject an impossible budget before any summary provider can be called.
     minimum_cover=[]
-    start=0
-    remaining=total
+    cursor=start
+    remaining=end-start+1
     while remaining:
         level=remaining.bit_length()-1
-        while start % (1<<level):
+        while cursor % (1<<level):
             level-=1
         count=1<<level
-        minimum_cover.append((level,start//count))
-        start+=count; remaining-=count
+        minimum_cover.append((level,cursor//count))
+        cursor+=count; remaining-=count
     minimum_lines=[f"{index*(1<<level)}+{1<<level}|未要約" for level,index in minimum_cover]
     _,minimum_bytes=_render_output(log_id,total,"\n".join(minimum_lines))
     if budget < minimum_bytes:
         raise ValueError(f"view budget is too small; minimum is {minimum_bytes} UTF-8 bytes")
     # Build a gap-free cover from immutable cached nodes, folding the due-eldest pair.
-    cover = [(0, i) for i in range(total)]
+    cover = [(0, i) for i in range(start, end + 1)]
     def text(level, idx):
         row = conn.execute("SELECT text FROM chat_nodes WHERE log_id=? AND level=? AND node_index=?", (log_id, level, idx)).fetchone()
         return row[0] if row else None
@@ -203,5 +211,6 @@ def build_view(conn: sqlite3.Connection, log_id: str, budget: int, *, lower: int
         output,byte_count=render(cover,display)
     if byte_count>budget:
         raise ValueError(f"view budget is too small for a complete cover; minimum is {minimum_bytes} UTF-8 bytes")
-    conn.execute("INSERT INTO chat_views VALUES (?,?,?,?,?) ON CONFLICT(log_id,budget) DO UPDATE SET total=excluded.total,nodes=excluded.nodes,created_at=excluded.created_at", (log_id,budget,total,json.dumps(cover),now()))
+    if interval is None:
+        conn.execute("INSERT INTO chat_views VALUES (?,?,?,?,?) ON CONFLICT(log_id,budget) DO UPDATE SET total=excluded.total,nodes=excluded.nodes,created_at=excluded.created_at", (log_id,budget,total,json.dumps(cover),now()))
     return {"log_id":log_id,"total":total,"bytes":byte_count,"nodes":cover,"text":output,"summary_warnings":sorted(summary_warnings)}

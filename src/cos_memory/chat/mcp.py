@@ -135,6 +135,14 @@ class MemoryMCP:
             columns = {row[1] for row in self.conn.execute("PRAGMA table_info(chat_knowledge_origins)")}
             required = {"knowledge_id", "version", "log_id", "start_seq", "end_seq"}
             if not required.issubset(columns): return {"error": "出所の形式は未対応"}
+            if "chat_origin_history" in tables:
+                history_columns = {row[1] for row in self.conn.execute("PRAGMA table_info(chat_origin_history)")}
+                history_required = {"knowledge_id", "version", "log_id", "start_seq", "end_seq", "reason", "message_ids_json"}
+                if not history_required.issubset(history_columns): return {"error": "出所の形式は未対応"}
+                uncertain = self.conn.execute("SELECT log_id FROM chat_origin_history WHERE knowledge_id=? AND (? IS NULL OR version=?)",
+                                              (args["knowledge_id"], args.get("version"), args.get("version"))).fetchall()
+                if any(not self._visible(row["log_id"]) for row in uncertain): return {"error": "範囲外"}
+                if uncertain: return {"error": "出所が不確か"}
             rows = self.conn.execute("SELECT log_id,start_seq,end_seq,version FROM chat_knowledge_origins WHERE knowledge_id=? AND (? IS NULL OR version=?)", (args["knowledge_id"], args.get("version"), args.get("version"))).fetchall()
             if not rows and "knowledge_origins" in tables and self.conn.execute("SELECT 1 FROM knowledge_origins WHERE knowledge_id=? LIMIT 1", (args["knowledge_id"],)).fetchone():
                 return {"error": "出所の形式は未対応"}

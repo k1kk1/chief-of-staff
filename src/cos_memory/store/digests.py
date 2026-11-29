@@ -10,9 +10,8 @@ from ..util import normalize_cwd, now_iso, sha256_hex
 from .db import write_transaction
 
 
-def triage_events(conn: sqlite3.Connection, projects, *, policy_version: str = POLICY_VERSION) -> dict[str, int]:
-    """Process only persisted safe event payloads. Caller owns WriterLock."""
-    total = {"segments": 0, "candidates": 0, "skipped": 0, "jobs": 0}
+def session_decisions(conn: sqlite3.Connection, projects):
+    """Yield pure triage decisions for persisted event segments without writing digests or jobs."""
     def resolve(cwd):
         if cwd is None:
             return None
@@ -25,8 +24,7 @@ def triage_events(conn: sqlite3.Connection, projects, *, policy_version: str = P
         return max(matches)[1] if matches else None
 
     sessions = conn.execute("SELECT s.session_id,s.project_id,s.agent_kind,s.herdr_pane_id FROM sessions s ORDER BY s.session_id").fetchall()
-    with write_transaction(conn):
-        for session in sessions:
+    for session in sessions:
             db_events = conn.execute(
                 """SELECT e.event_id,e.kind,e.safe_payload,e.redaction_hits,e.byte_start,e.byte_end,
                           e.source_id,e.generation,e.occurred_at FROM events e WHERE e.session_id=? ORDER BY e.byte_start,e.event_id""",
@@ -36,6 +34,8 @@ def triage_events(conn: sqlite3.Connection, projects, *, policy_version: str = P
             for row in db_events:
                 payload = json.loads(row["safe_payload"])
                 events.append({"event_id": row["event_id"], "kind": row["kind"], "payload": payload,
+                               "byte_start": row["byte_start"], "byte_end": row["byte_end"],
+                               "source_id": row["source_id"], "generation": row["generation"],
                                "redaction_hits": row["redaction_hits"],
                                "occurred_at": row["occurred_at"],
                                "stream": (row["source_id"], row["generation"]),
@@ -72,6 +72,14 @@ def triage_events(conn: sqlite3.Connection, projects, *, policy_version: str = P
                     session_project_id=session["project_id"], resolve_project=resolve,
                     close_unfinished=timed_out or hinted))
             for decision in decisions:
+                yield session, decision
+
+
+def triage_events(conn: sqlite3.Connection, projects, *, policy_version: str = POLICY_VERSION) -> dict[str, int]:
+    """Process only persisted safe event payloads. Caller owns WriterLock."""
+    total = {"segments": 0, "candidates": 0, "skipped": 0, "jobs": 0}
+    with write_transaction(conn):
+        for session, decision in session_decisions(conn, projects):
                 segment = decision["events"]
                 first, last = segment[0]["event_id"], segment[-1]["event_id"]
                 key = sha256_hex(f'{session["session_id"]}|{first}|{last}|{policy_version}')

@@ -12,7 +12,7 @@ from typing import Callable, Mapping
 from ..conversation.schema import create_tables as _create_conversation_tables
 from .db import write_transaction
 
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 
 def _add_review_lease_token(conn: sqlite3.Connection) -> None:
     conn.execute("ALTER TABLE review_jobs ADD COLUMN lease_token TEXT")
@@ -114,6 +114,15 @@ def _add_chat_view_tables(conn: sqlite3.Connection) -> None:
     ensure_schema(conn)
 
 MIGRATIONS[13] = _add_chat_view_tables
+
+
+def _add_chat_learn_tables(conn: sqlite3.Connection) -> None:
+    from ..chat.store import ensure_schema as ensure_chat_schema
+    from ..chat.segment import ensure_schema as ensure_learn_schema
+    ensure_chat_schema(conn)
+    ensure_learn_schema(conn)
+
+MIGRATIONS[14] = _add_chat_learn_tables
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 
