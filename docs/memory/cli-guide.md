@@ -2,6 +2,21 @@
 
 README から移した `cos-memory` の詳しい使い方。導入後は `cos <command>`（`cos launch` 以外は `cos-memory <command>` と同じ）で実行する。開発中のリポジトリでは `PYTHONPATH=src python3 -m cos_memory <command>` でも同じ。概要はリポジトリ直下の [README](../../README.md) を参照する。
 
+## Pi の会話を登録して同期する
+
+Pi session は自動探索されません。取り込む JSONL session と会話先を明示して登録します。
+
+```sh
+cos ct pi register --session /path/to/session.jsonl --conversation main
+cos ct pi register --session /path/to/branch.jsonl --conversation cos-orchestrator:global --leaf ENTRY_ID
+cos ct sync
+```
+
+- `--conversation` は必須です。同じ session path は1つの会話にだけ登録でき、登録済み path の会話先や branch は変更できません。
+- branch が1つなら `--leaf` は省略できます。複数の leaf がある session は `--leaf ENTRY_ID` で現在の leaf を指定してください。登録時に session header・session ID・会話ID・leaf を検証し、不正な入力は登録しません。
+- 既定の `ct sync` は登録済み Pi session を増分取込し、その後に通常の同期処理を行います。追記は既存 branch 上に限り、登録した会話に追加されます。登録していない Pi session は同期対象になりません。
+- `ct ingest --pi-session PATH --conversation ID [--pi-leaf ENTRY_ID]` による従来の明示取込も引き続き使えます。Pi の session format は合成 JSONL で確認していますが、実ログでは未確認です。
+
 ## learn（会話から知識を作る）
 
 `learn` は取込・triage のあと、実行役（既定は Pi の `openai/gpt-6-luna`）に 1 件ずつ判定させ、検証を通った project の知識（memory）だけを公開します。`--limit` の既定は 5 件で、公開・学習なし・失敗の件数を表示します。`daily_token_budget`（`general.timezone` の 0:00 からの合計）に達すると停止します（終了コード 4）。失敗は種別（`<実行役>UsageLimit`・`Timeout`・`Unavailable`・`Exit`・`NoResponse`（例 `PiUsageLimit`・`ClaudeExit`）と `validation`）ごとの件数を表示します（応答本文・実行役のエラー文は出しません）。どの実行役でも利用上限では、その job を試行回数を増やさず queued に戻して次の job を呼ばずに停止し（終了コード 4）、上限の解除後に `learn` を再実行すると続きから再開します。
