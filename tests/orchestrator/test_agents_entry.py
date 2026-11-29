@@ -169,7 +169,7 @@ class AgentsEntryTest(unittest.TestCase):
         os.utime(path, (1_800_000_000, 1_800_000_000))
         return path
 
-    def test_start_ignores_legacy_index_and_names_the_tab(self):
+    def test_start_passes_index_time_and_state_and_names_the_tab(self):
         self.write_index()
         (self.cos / "config.toml").write_text('[default]\nagent = "codex"\n', encoding="utf-8")
         result = self.run_cli("start")
@@ -178,9 +178,10 @@ class AgentsEntryTest(unittest.TestCase):
         self.assertEqual(argv[2:4], ["--agent", "codex"])
         self.assertEqual(self.option(argv, "--worktree"), f"path:{self.cos.resolve()}")
         prompt = self.option(argv, "--prompt")
-        self.assertNotIn("index.md", prompt)
-        self.assertNotIn(INDEX.strip(), prompt)
-        self.assertIn("COS Memory", prompt)
+        self.assertIn(INDEX.strip(), prompt)
+        stamp = datetime.fromtimestamp(1_800_000_000, timezone.utc).astimezone().isoformat(timespec="seconds")
+        self.assertIn(f"- 入口の更新時刻: {stamp}", prompt)
+        self.assertIn("- 会話木の状態: 会話 main・件数 12・最新 view 3 (900 bytes)・未要約 4", prompt)
         renames = [call["argv"] for call in fake_orca.calls(self.orca) if call["argv"][1:2] == ["rename"]]
         self.assertEqual(renames, [["chat", "rename", "--session", "synthetic-pi",
                                     "--name", "COS Orchestrator | 全体", "--json"]])
@@ -193,18 +194,21 @@ class AgentsEntryTest(unittest.TestCase):
         self.assertEqual(renames, [["terminal", "rename", "--terminal", "term_synthetic",
                                     "--title", "COS Orchestrator | 全体", "--json"]])
 
-    def test_start_without_index_has_memory_guidance(self):
+    def test_start_without_index_says_unknown(self):
         result = self.run_cli("start")
         self.assertEqual(result.returncode, 0, result.stderr)
         [argv] = self.launches()
         self.assertEqual(argv[2:4], ["--agent", "pi"])
         prompt = self.option(argv, "--prompt")
-        self.assertNotIn("index.md", prompt)
-        self.assertIn("COS Memory", prompt)
+        self.assertIn("- 入口の更新時刻: 確認不能", prompt)
+        self.assertIn("- 会話木の状態: 確認不能", prompt)
 
-    def test_legacy_index_is_not_part_of_entry_prompt(self):
-        prompt = entry_prompt()
-        self.assertNotIn("index.md", prompt)
+    def test_index_without_state_lines_reports_unknown_state(self):
+        path = self.tmp / "index.md"
+        path.write_text("# empty\n", encoding="utf-8")
+        prompt = entry_prompt(path)
+        self.assertIn("- 会話木の状態: 確認不能", prompt)
+        self.assertNotIn("- 入口の更新時刻: 確認不能", prompt)
 
     def test_rename_failure_is_reported_without_a_second_launch(self):
         self.env["ORCA_RENAME_FAIL"] = "1"

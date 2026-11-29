@@ -226,8 +226,8 @@ class ProjectStartTest(Base):
         self.assertEqual((request.worktree, request.cwd, folders), (f"path:{workdir.resolve()}", workdir, [workdir]))
         self.assertIn("担当範囲:", request.prompt)
         self.assertIn("⚠ 担当範囲の外の作業です", request.prompt)
-        self.assertNotIn("index.md", request.prompt)
-        self.assertIn("COS Memory", request.prompt)
+        self.assertIn(str(Path(self.env["COS_MEMORY_HOME"]) / "conversation" / "projects" / "alpha" / "index.md"),
+                      request.prompt)
         self.assertEqual(adapter.renamed, ["COS Orchestrator | alpha"])
 
     def test_open_tab_is_reused_before_sync_and_record(self):

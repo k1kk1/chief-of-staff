@@ -1,16 +1,35 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { AgentMessage } from "@earendil-works/pi-agent-core";
 
 const MEMORY_RULES = "記憶：<memory> は今の会話の一覧。必要な情報は memory_zoom で原文を開き、他の会話は memory_search / memory_logs で探す。";
 
-type ContextMessage = { role?: string; content?: unknown; [key: string]: unknown };
+const MEMORY_MARKER = "[COS Memory view]";
 
-/** Replace only an earlier memory message; preserve the rest of the active transcript. */
-export function prependView(messages: ContextMessage[], view: string): ContextMessage[] {
-  const preserved = messages.filter((message) => message.customType !== "cos-memory-view");
-  return view ? [{ role: "user", customType: "cos-memory-view", content: view }, ...preserved] : preserved;
+/** Replace the prior view and project only the active run after its latest user message. */
+export function projectContext(messages: AgentMessage[], view: string): AgentMessage[] {
+  const withoutOldView = messages.filter((message) =>
+    !(message.role === "user" && typeof message.content === "string" && message.content.startsWith(MEMORY_MARKER)));
+  let lastUser = -1;
+  for (let i = withoutOldView.length - 1; i >= 0; i--) {
+    if (withoutOldView[i].role === "user") { lastUser = i; break; }
+  }
+  const currentRun = lastUser < 0 ? [] : withoutOldView.slice(lastUser);
+  return view ? [{ role: "user", content: `${MEMORY_MARKER}\n${view}` }, ...currentRun] : currentRun;
 }
 
 export default function (pi: ExtensionAPI) {
+  let mcpRegistered = false;
+  const registerMcp = (ctx: { sessionManager: { getSessionId(): string } }) => {
+    if (mcpRegistered) return;
+    const log = `session:pi:${ctx.sessionManager.getSessionId()}`;
+    pi.registerMcpServer("cos-memory", {
+      command: "python3",
+      args: ["-m", "cos_memory", "chat", "mcp", "--log", log],
+      cwd: process.cwd(),
+    });
+    mcpRegistered = true;
+  };
+
   const readView = async (ctx: { sessionManager: { getSessionId(): string } }): Promise<string> => {
     const session = ctx.sessionManager.getSessionId();
     const event = JSON.stringify({ session_id: session, agent: "pi", mode: "full" });
@@ -20,7 +39,9 @@ export default function (pi: ExtensionAPI) {
     if (result.code !== 0) return "";
     try {
       const parsed = JSON.parse(result.stdout) as { context?: unknown };
-      return typeof parsed.context === "string" ? parsed.context : "";
+      const view = typeof parsed.context === "string" ? parsed.context : "";
+      if (view) registerMcp(ctx);
+      return view;
     } catch { return ""; }
   };
 
@@ -30,20 +51,15 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("context", async (event, ctx) => {
     const view = await readView(ctx);
-    return { messages: prependView(event.messages as ContextMessage[], view) };
+    return { messages: projectContext(event.messages, view) };
   });
+
+  // The view bounds model input; preserve Pi's normal compaction behavior when it is needed.
+  pi.on("session_before_compact", () => ({ cancel: true }));
 
   // Import is idempotent; settling makes completed turns available to other sessions.
-  pi.on("agent_settled", async () => {
-    await pi.exec("python3", ["-m", "cos_memory", "chat", "sync"], { timeout: 10_000 });
-  });
-
-  pi.on("session_start", (_event, ctx) => {
-    const log = `session:pi:${ctx.sessionManager.getSessionId()}`;
-    pi.registerMcpServer("cos-memory", {
-      command: "python3",
-      args: ["-m", "cos_memory", "chat", "mcp", "--log", log],
-      cwd: process.cwd(),
-    });
+  pi.on("agent_settled", async (_event, ctx) => {
+    const result = await pi.exec("python3", ["-m", "cos_memory", "chat", "sync"], { timeout: 10_000 });
+    if (result.code === 0) registerMcp(ctx);
   });
 }

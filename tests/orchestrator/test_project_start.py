@@ -99,8 +99,8 @@ class ProjectStartTest(unittest.TestCase):
         self.assertIn("⚠ 担当範囲の外の作業です", prompt)
         self.assertIn(f"- このセッション：alpha（{self.repo}）", prompt)
         self.assertIn("読むだけ（参照・調査）は確認しない", prompt)
-        self.assertNotIn("index.md", prompt)
-        self.assertIn("COS Memory", prompt)
+        self.assertIn(f"- 会話木の入口: {self.memory / 'conversation' / 'projects' / 'alpha' / 'index.md'}", prompt)
+        self.assertIn("- 会話木の状態: 確認不能", prompt)
         self.assertEqual(self.renames(), [["chat", "rename", "--session", "synthetic-pi",
                                            "--name", "COS Orchestrator | alpha", "--json"]])
         rules = (workdir / "AGENTS.md").read_text(encoding="utf-8")
@@ -111,7 +111,7 @@ class ProjectStartTest(unittest.TestCase):
         self.assertEqual(self.calls("repo", "add"), [["repo", "add", "--path", str(workdir.resolve()),
                                                       "--kind", "folder", "--json"]])
 
-    def test_legacy_project_index_is_ignored_and_folder_is_not_added_again(self):
+    def test_project_entry_is_read_and_registered_folder_is_not_added_again(self):
         index = self.memory / "conversation" / "projects" / "alpha" / "index.md"
         index.parent.mkdir(parents=True)
         index.write_text("- 会話: alpha-main\n本文\n", encoding="utf-8")
@@ -119,8 +119,8 @@ class ProjectStartTest(unittest.TestCase):
         self.env["ORCA_WORKTREES"] = json.dumps([{"path": str((self.cos / "projects" / "alpha").resolve())}])
         self.assertEqual(self.run_cli("--project", "alpha").returncode, 0)
         prompt, _ = self.prompt()
-        self.assertNotIn("index.md", prompt)
-        self.assertIn("COS Memory", prompt)
+        self.assertIn("- 会話木の状態: 会話 alpha-main", prompt)
+        self.assertIn("本文", prompt)
         self.assertEqual(self.calls("repo", "add"), [])
 
     def test_open_session_with_the_same_title_is_reused_not_relaunched(self):
