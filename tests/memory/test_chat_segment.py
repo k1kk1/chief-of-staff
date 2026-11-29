@@ -87,6 +87,20 @@ class ChatSegmentTests(unittest.TestCase):
         self.db.execute("DELETE FROM events WHERE kind='turn_start'")
         self.assertEqual(triage_intervals(self.db,'l',projects), ([],['codex_turn_boundaries_missing']))
 
+    def test_candidate_identity_is_stable_and_exact_across_reruns(self):
+        from cos_memory.chat.segment import extract_triage_candidates
+        for seq, kind, stamp, text in ((0,'user','2026-01-01T00:00:00Z','Please remember this specific synthetic decision.'), (1,'talk','2026-01-01T00:00:01Z','I will remember this specific synthetic decision.')):
+            self.db.execute("UPDATE messages SET kind=?,occurred_at=? WHERE log_id='l' AND seq=?", (kind,stamp,seq))
+            self.db.execute("UPDATE chat_nodes SET text=? WHERE log_id='l' AND level=0 AND node_index=?", (text,seq))
+        first, errors = extract_triage_candidates(self.db, 'l', [])
+        second, errors2 = extract_triage_candidates(self.db, 'l', [])
+        self.assertEqual(errors, [])
+        self.assertEqual(errors2, [])
+        self.assertEqual(len(first), 1)
+        self.assertEqual(first[0]['message_ids'], ['0','1'])
+        self.assertEqual(first[0]['candidate_id'], second[0]['candidate_id'])
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM chat_triage_candidates").fetchone()[0], 1)
+
     def test_origins_store_inclusive_bounds_and_do_not_touch_other_tables(self):
         record_origin(self.db, 'k', 1, 'l', 0, 3)
         self.assertEqual(read_origins(self.db, 'k', 1), [('l', 0, 3)])

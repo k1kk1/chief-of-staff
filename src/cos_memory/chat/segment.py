@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import sqlite3
 
 MAX_SEGMENT_CHARS = 4000
@@ -32,6 +33,13 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
         reason TEXT NOT NULL, message_ids_json TEXT NOT NULL, message_ids_hash TEXT NOT NULL,
         recorded_at TEXT NOT NULL,
         UNIQUE(knowledge_id,version,log_id,start_seq,end_seq,reason,message_ids_hash))""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS chat_triage_candidates (
+        candidate_id TEXT PRIMARY KEY, log_id TEXT NOT NULL, agent TEXT NOT NULL,
+        source_id TEXT NOT NULL, generation INTEGER NOT NULL,
+        start_seq INTEGER NOT NULL, end_seq INTEGER NOT NULL,
+        message_ids_json TEXT NOT NULL, message_ids_hash TEXT NOT NULL,
+        UNIQUE(log_id,source_id,generation,message_ids_hash),
+        CHECK(start_seq <= end_seq))""")
 
 
 def interval_id(log_id: str, start_seq: int, end_seq: int) -> str:
@@ -218,6 +226,68 @@ def triage_intervals(conn: sqlite3.Connection, log_id: str, projects) -> tuple[l
             intervals = []
             break
     return intervals, errors
+
+
+def extract_triage_candidates(conn: sqlite3.Connection, log_id: str, projects) -> tuple[list[dict], list[str]]:
+    """Persist and return candidates with exact ordered message identities and source lineage.
+
+    IDs are content-stable over the source/generation/message identity set, not seq coordinates.
+    Incomplete or cross-source intervals are rejected rather than broadened.
+    """
+    ensure_schema(conn)
+    intervals, errors = triage_intervals(conn, log_id, projects)
+    if errors:
+        return [], errors
+    log = conn.execute("SELECT agent FROM logs WHERE log_id=?", (log_id,)).fetchone()
+    candidates = []
+    for start, end in intervals:
+        rows = conn.execute("""SELECT m.seq,m.source_id,m.source_uid,o.byte_start,o.byte_end
+            FROM messages m LEFT JOIN chat_message_offsets o
+            ON o.log_id=m.log_id AND o.source_id=m.source_id AND o.source_uid=m.source_uid
+            WHERE m.log_id=? AND m.seq BETWEEN ? AND ? ORDER BY m.seq""",
+            (log_id, start, end)).fetchall()
+        if len(rows) != end - start + 1 or len({r['source_id'] for r in rows}) != 1:
+            errors.append('candidate_source_or_message_set_incomplete')
+            continue
+        source_id = str(rows[0]['source_id'])
+        if any(r['source_uid'] is None for r in rows):
+            errors.append('candidate_message_identity_missing')
+            continue
+        # Generation is derived only when offsets map to one native event stream;
+        # chat-only sources (Pi/Hermes included) use generation zero.
+        generation = 0
+        if log['agent'] in ('codex', 'claude_code'):
+            source = conn.execute("""SELECT s.session_id,ls.source_id FROM chat_sources cs
+                JOIN logs l ON l.log_id=cs.log_id
+                JOIN sessions s ON s.agent_kind=l.agent AND s.native_session_id=substr(l.log_id,length('session:'||l.agent||':')+1)
+                JOIN log_sources ls ON ls.session_id=s.session_id
+                WHERE cs.log_id=? AND cs.source_id=? AND ls.path=cs.source_path""", (log_id, source_id)).fetchone()
+            if source is None:
+                errors.append('candidate_source_lineage_missing')
+                continue
+            generations = set()
+            if rows[0]['byte_start'] is None or rows[-1]['byte_end'] is None:
+                errors.append('candidate_source_offsets_missing')
+                continue
+            for event in conn.execute("SELECT generation,byte_start,byte_end FROM events WHERE session_id=? AND source_id=? AND byte_end>? AND byte_start<?",
+                                      (source['session_id'], source['source_id'], rows[0]['byte_start'], rows[-1]['byte_end'])):
+                generations.add(int(event['generation']))
+            if len(generations) != 1:
+                errors.append('candidate_generation_ambiguous')
+                continue
+            generation = generations.pop()
+        identities = [str(r['source_uid']) for r in rows]
+        encoded = json.dumps(identities, ensure_ascii=False, separators=(',', ':'))
+        digest = hashlib.sha256(encoded.encode()).hexdigest()
+        candidate_id = 'chat-candidate:' + hashlib.sha256(
+            f"{log_id}|{source_id}|{generation}|{digest}".encode()).hexdigest()[:24]
+        conn.execute("""INSERT INTO chat_triage_candidates VALUES (?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(candidate_id) DO UPDATE SET start_seq=excluded.start_seq,end_seq=excluded.end_seq""",
+            (candidate_id, log_id, log['agent'], source_id, generation, start, end, encoded, digest))
+        candidates.append({'candidate_id':candidate_id, 'log_id':log_id, 'agent':log['agent'],
+                           'source_id':source_id, 'generation':generation, 'start_seq':start,
+                           'end_seq':end, 'message_ids':identities, 'message_ids_hash':digest})
+    return candidates, errors
 
 
 def process_fold_queue(conn: sqlite3.Connection, log_id: str, summarize) -> bool:
