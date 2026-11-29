@@ -88,5 +88,15 @@ class ChatProjectionRegression(unittest.TestCase):
                     db.execute("DELETE FROM messages WHERE log_id='session:pi:interleaved' AND source_id=? AND source_uid=?", tuple(pair_rows[0]))
                     with self.assertRaisesRegex(ValueError, 'messages missing'):
                         generate(db, 'proj-a', include_evidence=True)
+                    db.execute("UPDATE projections SET state='planned' WHERE project_id='proj-a'")
+                from cos_memory.cli import _publish_planned_projections
+                from cos_memory.config import resolve_paths
+                import contextlib
+                import io
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output):
+                    self.assertEqual(_publish_planned_projections(resolve_paths()), 1)
+                self.assertIn('provenance messages missing', output.getvalue())
+                self.assertNotIn('msg-', output.getvalue())
             finally:
                 case.doCleanups()
