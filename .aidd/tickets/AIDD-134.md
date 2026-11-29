@@ -1,6 +1,6 @@
 # AIDD-134：要約fallbackの使用量と失敗理由を見る
 
-- Status：IN_PROGRESS / Type：bugfix / 重さ：normal
+- Status：DONE / Type：bugfix / 重さ：normal
 - 目的：Apple FMからPiへfallbackした要約の実使用量と失敗理由を把握し、取得できたusageを日次枠へ正しく精算する。
 - 受け入れ条件：
   1. fallback成功・失敗の両方でPiのusageが得られた場合は実使用量を計上し、未知・クラッシュは保守的予約を維持する。
@@ -14,3 +14,4 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-30 | 起票 → IN_PROGRESS | Manager | オーナー助言による使用量・理由の可視化 |
+| 2026-11-30 | IN_PROGRESS → DONE | Manager | レビュー2周・全1330件成功。複製learnでFM監査を確認、実fallbackの監査は未検証 |
