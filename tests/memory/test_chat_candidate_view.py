@@ -362,7 +362,7 @@ class CandidateViewTests(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?", (day,)).fetchone()[0], 30)
         self.assertIsNone(self.db.execute("SELECT tokens FROM chat_summary_estimated_usage WHERE usage_date=?", (day,)).fetchone())
 
-    def test_unknown_success_usage_keeps_full_reservation(self):
+    def test_explicit_zero_success_usage_settles_to_zero(self):
         from datetime import date
         calls = []
         def unknown_usage(children):
@@ -372,7 +372,9 @@ class CandidateViewTests(unittest.TestCase):
                              reserve_tokens=lambda children: 1, daily_token_limit=100)
         self.assertEqual(len(calls), 1)
         self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?",
-                                        (date.today().isoformat(),)).fetchone()[0], 100)
+                                        (date.today().isoformat(),)).fetchone()[0], 0)
+        self.assertEqual(self.db.execute("SELECT method FROM chat_candidate_nodes WHERE method='summary' LIMIT 1").fetchone()[0], "summary")
+        self.assertEqual(self.db.execute("SELECT usage_state FROM chat_summary_attempts LIMIT 1").fetchone()[0], "known")
 
     def test_provider_not_invoked_releases_reservation(self):
         from datetime import date

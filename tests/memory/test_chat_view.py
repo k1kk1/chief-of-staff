@@ -126,6 +126,22 @@ class ChatViewTests(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?", (day,)).fetchone()[0], 15 * len(calls))
         self.assertIsNone(self.db.execute("SELECT tokens FROM chat_summary_estimated_usage WHERE usage_date=?", (day,)).fetchone())
 
+    def test_explicit_zero_success_usage_settles_to_zero(self):
+        from datetime import date
+        from cos_memory.chat.view import SummaryResult
+        for i in range(4):
+            self.add("x" * 500 + str(i))
+        calls = []
+        def summarize(children):
+            calls.append(children)
+            return SummaryResult(f"zero-{len(calls)}", 0, provider_known=True, budget_exempt=False)
+        build_view(self.db, "session:pi:test", 1000, summarize=summarize,
+                   reserve_tokens=lambda children: 10, daily_token_limit=100)
+        self.assertTrue(calls)
+        self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?",
+                                         (date.today().isoformat(),)).fetchone()[0], 0)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM chat_summary_attempts WHERE usage_state='known' AND input_tokens=0").fetchone()[0], len(calls))
+
     def test_failed_fallback_with_known_usage_settles_reservation(self):
         from datetime import date
         for i in range(4):

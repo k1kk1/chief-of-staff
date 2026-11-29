@@ -298,7 +298,7 @@ def build_view(conn: sqlite3.Connection, log_id: str, budget: int, *, lower: int
                     if result is not None:
                         clean_result = bound_summary_text(result)
                         output_bounded = bool(clean_result)
-                        usage_known = isinstance(tokens,int) and not isinstance(tokens,bool) and tokens>0
+                        usage_known = isinstance(tokens,int) and not isinstance(tokens,bool) and tokens>=0
                         estimated = bool(budget_exempt and provider_known and not usage_known)
                         estimated_tokens = estimate_summary_usage_bound(reserve, result) if estimated else 0
                         actual = tokens if usage_known else (estimated_tokens if estimated else reservation)

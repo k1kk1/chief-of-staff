@@ -186,7 +186,7 @@ def _fold_body(conn: sqlite3.Connection, candidate_id: str, cache_hash: str, mes
                                 warnings.add("failed_summary_usage_unknown_reserved")
                     clean_summary = _bounded_summary_text(summary) if summary else ""
                     output_bounded = bool(clean_summary)
-                    usage_known = isinstance(tokens, int) and not isinstance(tokens, bool) and tokens > 0
+                    usage_known = isinstance(tokens, int) and not isinstance(tokens, bool) and tokens >= 0
                     estimated = bool(budget_exempt and provider_known and not usage_known)
                     estimated_tokens = _estimated_usage_bound(reserve, summary) if estimated else 0
                     actual = tokens if usage_known else (estimated_tokens if estimated else remaining)
@@ -390,7 +390,7 @@ def build_candidate_view(conn: sqlite3.Connection, candidate: dict, *, budget: i
                         summary, tokens = None, -1
                     clean_summary = _bounded_summary_text(summary) if summary else ""
                     output_bounded = bool(clean_summary)
-                    usage_known = isinstance(tokens,int) and not isinstance(tokens,bool) and tokens > 0
+                    usage_known = isinstance(tokens,int) and not isinstance(tokens,bool) and tokens >= 0
                     estimated = bool(budget_exempt and provider_known and not usage_known)
                     estimated_tokens = _estimated_usage_bound(reserve, summary) if estimated else 0
                     actual = tokens if usage_known else (estimated_tokens if estimated else remaining)
