@@ -19,6 +19,7 @@ import Tag from '../../components/Tag.astro';
 | 全体用 | 範囲に制限のないオーケストレーター（`COS Orchestrator \| 全体`） |
 | プロジェクト用 | 登録したプロジェクトだけを担当するオーケストレーター（`COS Orchestrator \| <slug>`） |
 | slug | プロジェクトの登録名（`~/.cos/projects/<slug>.md`） |
+| 目印 | 登録したルートの `.cos/project.toml`（slug・登録日） Git には出さない |
 | 4要素 | Goal・Context・Constraints・Done when |
 | Done when | 達成を確かめられる完了条件 |
 | 照合 | 返却を Done when と1件ずつ照らすこと |
@@ -87,7 +88,7 @@ import Tag from '../../components/Tag.astro';
 <details>
 <summary>別のプロジェクトを足したい</summary>
 
-- そのフォルダで `cos setup --register`
+- そのフォルダで `cos`（未登録なら自動で登録する 取り消しは `cos project remove <slug>`）
 
 </details>
 

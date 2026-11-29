@@ -9,8 +9,11 @@ from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
+from datetime import date
 import re
 import subprocess
+import tempfile
+import tomllib
 from typing import Mapping
 
 from . import task_workspace
@@ -22,6 +25,8 @@ QUEUE_SECTIONS = ("キュー", "READY", "WAITING_DIRECTOR", "承認待ち", "REP
                   "BLOCKED")
 GENERATED = "（`start --project` が起動のたびに生成する。編集は共通ルールと登録ファイルで行う）"
 HOME_TEMPLATE = Path(__file__).with_name("home")  # shipped as package data, so non-editable installs have it
+MARKER = Path(".cos") / "project.toml"  # <root>/.cos/project.toml: the folder was registered by cos
+TEMP_DIRS = ("/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp", "/var/folders", "/private/var/folders")
 RULE_FILES = ("AGENTS.md", "CLAUDE.md", "config.example.toml", "skills/cos-setup/SKILL.md")
 
 
@@ -124,6 +129,120 @@ def registration_root(cwd: Path) -> Path:
     return git[1] if git else Path(cwd).resolve()
 
 
+def _git_dir(root: Path) -> Path | None:
+    """The common Git directory of a checkout (where info/exclude lives); None outside Git."""
+    try:
+        out = subprocess.run(["git", "-C", str(root), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                             text=True, capture_output=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return Path(out) if out else None
+
+
+def _temp_roots(env: Mapping[str, str]) -> set[Path]:
+    found = {Path(tempfile.gettempdir())} | {Path(p) for p in TEMP_DIRS}
+    if env.get("TMPDIR"):
+        found.add(Path(env["TMPDIR"]))
+    return {p.resolve() for p in found}
+
+
+def not_registrable(home: Path, path: Path, env: Mapping[str, str] | None = None) -> str | None:
+    """Why a folder is never registered automatically (`/`, the home folder, ~/.cos, a temporary folder)."""
+    environ = os.environ if env is None else env
+    path = Path(path).resolve()
+    user_home = Path(environ.get("HOME") or Path.home()).resolve()
+    if path == Path(path.anchor):
+        return "ルート /"
+    if path == user_home:
+        return "ホームフォルダの直下"
+    cos = Path(home).resolve()
+    if _within(path, cos):
+        return f"COS の場所 {home}"
+    if not _within(path, user_home) and any(_within(path, temp) for temp in _temp_roots(environ)):
+        return "一時フォルダ"  # a HOME inside a temporary folder (tests) still counts as the home
+    return None
+
+
+def read_marker(root: Path) -> str | None:
+    """The slug written in <root>/.cos/project.toml, or None without a readable one."""
+    try:
+        data = tomllib.loads((Path(root) / MARKER).read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError, UnicodeDecodeError):
+        return None
+    slug = data.get("slug")
+    return slug if isinstance(slug, str) and SLUG.fullmatch(slug) else None
+
+
+def _exclude_line(root: Path) -> str:
+    """.cos/ when the repository does not track it, else only the marker (e.g. chief-of-staff's own .cos/)."""
+    try:
+        tracked = subprocess.run(["git", "-C", str(root), "ls-files", "--", ".cos"], text=True,
+                                 capture_output=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        tracked = ""
+    return MARKER.as_posix() if tracked else ".cos/"
+
+
+def mark(root: Path, slug: str, *, today: str | None = None) -> list[str]:
+    """Write <root>/.cos/project.toml and keep it out of Git through .git/info/exclude (never .gitignore).
+
+    Other files in an existing .cos/ are not touched. Returns what was written.
+    """
+    root = Path(root)
+    written = []
+    marker = root / MARKER
+    if read_marker(root) != slug:
+        marker.parent.mkdir(exist_ok=True)
+        marker.write_text(f'slug = "{slug}"\nregistered = "{today or date.today().isoformat()}"\n', encoding="utf-8")
+        written.append(str(marker))
+    git = _git_dir(root)
+    if git:
+        exclude = git / "info" / "exclude"
+        line = _exclude_line(root)
+        try:
+            text = exclude.read_text(encoding="utf-8")
+        except OSError:
+            text = ""
+        if line not in text.splitlines():
+            exclude.parent.mkdir(parents=True, exist_ok=True)
+            exclude.write_text(text + ("" if not text or text.endswith("\n") else "\n") + line + "\n", encoding="utf-8")
+            written.append(f"{exclude} に {line}")
+    return written
+
+
+def unmark(root: Path, slug: str) -> list[str]:
+    """Remove the marker (only when it names this slug), an emptied .cos/ and the exclude line it added."""
+    root = Path(root)
+    removed = []
+    if read_marker(root) == slug:
+        line = _exclude_line(root)
+        (root / MARKER).unlink()
+        removed.append(str(root / MARKER))
+        try:
+            (root / ".cos").rmdir()  # only when empty: files the project keeps there stay
+        except OSError:
+            pass
+        git = _git_dir(root)
+        exclude = git / "info" / "exclude" if git else None
+        try:
+            lines = exclude.read_text(encoding="utf-8").splitlines(keepends=True) if exclude else []
+        except OSError:
+            lines = []
+        if any(l.rstrip("\n") == line for l in lines):
+            exclude.write_text("".join(l for l in lines if l.rstrip("\n") != line), encoding="utf-8")
+            removed.append(f"{exclude} の {line}")
+    return removed
+
+
+def free_slug(home: Path, slug: str) -> str:
+    """slug, or slug-2, slug-3 … when another registration already uses it."""
+    candidate, n = slug, 1
+    while (registry(home) / f"{candidate}.md").exists():
+        n += 1
+        candidate = f"{slug[:60]}-{n}"
+    return candidate
+
+
 def suggest_slug(root: Path) -> str:
     slug = re.sub(r"[^a-z0-9._-]+", "-", root.name.lower()).strip("-._")[:64]
     return slug if SLUG.fullmatch(slug or "") else "project"
@@ -205,6 +324,76 @@ def sync_memory(project: Project, env: Mapping[str, str] | None = None) -> str:
     except (ConfigError, OSError) as exc:
         return f"COS Memory の [[projects]] に登録できない（{exc}）"
     return f"COS Memory の [[projects]] に {project.slug} を登録（{paths.config}）"
+
+
+def adopt(home: Path, cwd: Path, slug: str | None = None, *, note: str = "",
+          env: Mapping[str, str] | None = None) -> tuple[Project, list[str]]:
+    """Register the root of a folder, mark it and allow it in COS Memory; the slug comes from the argument,
+    then an existing marker, then the folder name, made unique against other registrations."""
+    root = registration_root(cwd)
+    slug = slug or free_slug(home, read_marker(root) or suggest_slug(root))
+    project = register(home, root, slug, note=note)
+    notes = [f"{root} を {slug} として登録（{project.registration}）"]
+    try:
+        mark(root, slug)
+    except OSError as exc:
+        notes.append(f"目印 {root / MARKER} を書けない（{exc}）。登録は有効")
+    notes.append(sync_memory(project, env))
+    return project, notes
+
+
+def ensure_marked(project: Project) -> str | None:
+    """Add the marker to a registration made before markers existed; a marker naming another slug is kept."""
+    if read_marker(project.root) is not None or (project.root / MARKER).exists() or not project.root.is_dir():
+        return None
+    try:
+        mark(project.root, project.slug)
+    except OSError as exc:
+        return f"目印 {project.root / MARKER} を書けない（{exc}）"
+    return f"登録済みの {project.slug} に目印 {project.root / MARKER} を付けた"
+
+
+def marker_state(project: Project) -> str | None:
+    """How the marker disagrees with the registration; None when they agree."""
+    found = read_marker(project.root)
+    if found == project.slug:
+        return None
+    if found is None:
+        return "目印なし（ルートで cos を打つと付く）" if not (project.root / MARKER).exists() else "目印を読めない"
+    return f"目印の slug が {found}"
+
+
+def unregister(home: Path, slug: str, env: Mapping[str, str] | None = None) -> list[str]:
+    """Undo a registration: the marker, ~/.cos/projects/<slug>.md and the matching [[projects]] entry.
+
+    Learned knowledge and imported conversations stay in COS Memory; the generated workspace
+    ~/.cos/projects/<slug>/ is kept too.
+    """
+    project = load(home, slug)
+    notes = [f"{item} を消した" for item in unmark(project.root, slug)]
+    project.registration.unlink()
+    notes.append(f"登録 {project.registration} を消した")
+    notes.append(remove_memory(project, env))
+    notes.append("学習済みの知識と取り込んだ会話の記録は残す（消すなら cos knowledge revoke）")
+    return notes
+
+
+def remove_memory(project: Project, env: Mapping[str, str] | None = None) -> str:
+    """Remove the [[projects]] entry named after the slug when it covers the root; any other is kept."""
+    from cos_memory import project_access
+    from cos_memory.config import ConfigError, resolve_paths
+    allowed = memory_projects(env)
+    if allowed is None:
+        return "COS Memory の設定を読めないため [[projects]] は変更なし"
+    if not any(pid == project.slug for pid, _ in allowed) or in_memory(project, [
+            (pid, paths) for pid, paths in allowed if pid == project.slug]) is None:
+        return f"COS Memory の [[projects]] に {project.slug}（{project.root}）は無い"
+    config = resolve_paths(None if env is None else dict(env)).config
+    try:
+        project_access.remove(config, project.slug)
+    except (ConfigError, OSError) as exc:
+        return f"COS Memory の [[projects]] {project.slug} を消せない（{exc}）"
+    return f"COS Memory の [[projects]] から {project.slug} を消した（{config}）"
 
 
 def tree_index(project: Project, env: Mapping[str, str] | None = None) -> Path:

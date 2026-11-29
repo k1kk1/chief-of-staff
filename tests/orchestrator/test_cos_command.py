@@ -10,10 +10,23 @@ from cos_command import dispatcher
 
 class DispatcherTests(unittest.TestCase):
     def test_memory_verbs_forward_argv_and_exit_code(self):
-        for verb in sorted(dispatcher.MEMORY_VERBS):
+        for verb in sorted(dispatcher.MEMORY_VERBS - {"project"}):
             with self.subTest(verb=verb), patch("cos_memory.cli.main", return_value=17) as run:
                 self.assertEqual(dispatcher.main([verb, "--some-option", "value"]), 17)
                 run.assert_called_once_with([verb, "--some-option", "value"], prog="cos")
+
+    def test_project_list_and_remove_are_cos_and_the_rest_is_memory(self):
+        """COS-019: one `cos project`; list and remove cover registrations, add/merge/access stay Memory's."""
+        for argv in (["project"], ["project", "list"], ["project", "remove", "x"]):
+            with self.subTest(argv=argv), patch("cos_command.project.main", return_value=5) as run, \
+                    patch("cos_memory.cli.main") as memory:
+                self.assertEqual(dispatcher.main(argv), 5)
+                run.assert_called_once_with(argv[1:])
+                memory.assert_not_called()
+        for action in ("add", "merge", "access"):
+            with self.subTest(action=action), patch("cos_memory.cli.main", return_value=17) as run:
+                self.assertEqual(dispatcher.main(["project", action, "v"]), 17)
+                run.assert_called_once_with(["project", action, "v"], prog="cos")
 
     def test_knowledge_reject_maps_to_top_level_judge_reject(self):
         with patch("cos_memory.cli.main", return_value=4) as run:

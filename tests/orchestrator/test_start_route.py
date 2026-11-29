@@ -1,8 +1,6 @@
 """COS-008: `cos start` picks the orchestrator from the directory it runs in; a fake orca, no agent is started."""
 from __future__ import annotations
 
-import contextlib
-import io
 import json
 import os
 from pathlib import Path
@@ -10,12 +8,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
 
 from cos_command import start
 from cos_orchestrator import projects
 from . import fake_orca
-from .test_cos_start import FakeAdapter
 
 ROOT = Path(__file__).resolve().parents[2]
 COS = ROOT / "bin" / "cos"
@@ -79,15 +75,14 @@ class StartRouteTest(unittest.TestCase):
         self.assertIn("s-9", done.stderr)
         self.assertEqual(self.calls("agent", "launch"), [])
 
-    def test_unregistered_folder_without_terminal_stops_with_guidance(self):
+    def test_unregistered_folder_is_registered_without_a_question(self):
         other = self.tmp / "elsewhere"
         other.mkdir()
         done = self.cos_start(other)
-        self.assertEqual(done.returncode, 2)
-        self.assertIn("cos start --register", done.stderr)
-        self.assertIn("cos start --global", done.stderr)
-        self.assertEqual((self.calls("agent", "launch"), sorted(p.name for p in (self.cos / "projects").iterdir())),
-                         ([], ["alpha.md"]))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("cos project remove elsewhere", done.stderr)
+        self.assertEqual(projects.load(self.cos, "elsewhere").root, other)
+        self.assertEqual(self.titles(), ["COS Orchestrator | elsewhere"])
 
     def test_global_flag_opens_global_even_inside_a_project(self):
         done = self.cos_start(self.repo, "--global")
@@ -111,61 +106,6 @@ class StartRouteTest(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(projects.load(self.cos, "gamma").root, other)
         self.assertEqual(self.titles(), ["COS Orchestrator | gamma"])
-
-
-class InteractiveRouteTest(unittest.TestCase):
-    """The question for an unregistered folder, answered by a scripted `ask`."""
-
-    def setUp(self):
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.tmp = Path(temp.name).resolve()
-        self.home = self.tmp / "cos"
-        self.home.mkdir()
-        (self.home / "config.toml").write_text('[default]\nagent = "pi"\n', encoding="utf-8")
-        self.env = {"HOME": str(self.tmp), "COS_HOME": str(self.home), "COS_MEMORY_HOME": str(self.tmp / "mem"),
-                    "CHIEF_OF_STAFF_WORKSPACE_ROOT": str(self.tmp / "ws")}
-        self.folder = self.tmp / "Delta App"
-        self.folder.mkdir()
-
-    def run_cos(self, answers):
-        answers = list(answers)
-        adapter = FakeAdapter()
-        with (patch.dict(os.environ, self.env, clear=True),
-              contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO())):
-            code = start.main([], env=self.env, adapter_for=lambda host: adapter, sessions=lambda: {},
-                              orca_folder=lambda path: None, cwd=self.folder, ask=lambda prompt: answers.pop(0))
-        return code, adapter
-
-    def test_answer_register_writes_registration_and_opens_project(self):
-        code, adapter = self.run_cos(["1", ""])
-        self.assertEqual(code, 0)
-        self.assertEqual(projects.load(self.home, "delta-app").root, self.folder)
-        self.assertEqual(adapter.renamed, ["COS Orchestrator | delta-app"])
-
-    def test_register_keeps_unrelated_outer_home_memory_sentinel_unchanged(self):
-        original = self.tmp / "original-home" / ".cos" / "memory.toml"
-        original.parent.mkdir(parents=True)
-        sentinel = '[[projects]]\nid = "protected"\npaths = ["/protected"]\nscope = "project"\n'
-        original.write_text(sentinel, encoding="utf-8")
-        memory = Path(self.env["COS_MEMORY_HOME"])
-        memory.mkdir()
-        (memory / "config.toml").write_text('[general]\ntimezone = "UTC"\n', encoding="utf-8")
-
-        code, _ = self.run_cos(["1", ""])
-
-        self.assertEqual(code, 0)
-        self.assertEqual(original.read_text(encoding="utf-8"), sentinel)
-        self.assertIn('id = "delta-app"', (memory / "config.toml").read_text(encoding="utf-8"))
-
-    def test_answer_global_opens_global_without_registering(self):
-        code, adapter = self.run_cos(["2"])
-        self.assertEqual((code, adapter.renamed), (0, ["COS Orchestrator | 全体"]))
-        self.assertFalse((self.home / "projects").exists())
-
-    def test_other_answer_starts_nothing(self):
-        code, adapter = self.run_cos(["q"])
-        self.assertEqual((code, adapter.started), (1, []))
 
 
 if __name__ == "__main__":

@@ -23,7 +23,7 @@
 
 | コマンド | setup が済んでいない | setup が済んでいる |
 | --- | --- | --- |
-| `cos`（引数なし）・`cos start`・`cos restart` | 端末なら `cos setup`（対話）→ 続けて起動 端末でない・`--print` は案内して終了コード 2（何も書かず 何も起動しない） | 質問せずに起動（未登録のフォルダだけは従来どおりたずねる） |
+| `cos`（引数なし）・`cos start`・`cos restart` | 端末なら `cos setup`（対話）→ 続けて起動 端末でない・`--print` は案内して終了コード 2（何も書かず 何も起動しない） | 質問せずに起動（未登録のフォルダは自動で登録して開く） |
 | `cos setup` | 作成する | 再実行で既定を変更できる（変えた表だけを書く） |
 
 - 「setup が済んでいる」の判定：`cos status` の「足りないもの」のうち `~/.cos/config.toml` とオーケストレーターのエージェント（`[default] agent` か `[functions.orchestrator]`）・共通ルール・COS Memory の設定の4つが無いこと
@@ -31,7 +31,7 @@
 - `cos` と `cos start` は同じ挙動（引数なしの `cos` は `cos start`）  `--project`・`--global`・`--new` などの指定は setup の後の起動にそのまま使う
 - 対話の途中で入力が終わった場合（Ctrl-D）：最初の質問より前は何も書かない それ以降は終わった段階を残し 続きは `cos` か `cos setup`
 
-1. 取り込みを許可するプロジェクトのフォルダで `cos`（または `cos start`）を実行（setup の質問に答えると そのまま起動する）  質問なしで済ませるなら `cos setup --register`（端末から `--register` なしで実行すると対話）
+1. 取り込みを許可するプロジェクトのフォルダで `cos`（または `cos start`）を実行（setup の質問に答えると そのまま起動する 未登録のフォルダはこのとき自動で登録）  質問なしで済ませるなら `cos setup --register`（端末から `--register` なしで実行すると対話）
 2. `~/.cos/config.toml`（既定のエージェント 対話では `orca agent installed` の一覧から選び Enter で Orca の既定）を作成
 3. 共通ルール `~/.cos/AGENTS.md`・`CLAUDE.md`・`.hermes.md`・`config.example.toml`・`skills/cos-setup/SKILL.md` を置く（パッケージに同梱 既存のファイル・リンクは上書きしない）
 4. COS Memory の `~/.cos-memory/`（DB・設定・鍵）を作成
@@ -40,7 +40,7 @@
 
 - 原本リポジトリを開発する端末：`~/.cos` を原本の `.cos/` へのリンクにしてもよい（`ln -s "$REPO/.cos" "$HOME/.cos"`）  その場合は共通ルールがすでにあるため置かない
 - プロジェクトの登録の連動：`cos setup` は `~/.cos/projects/` の登録をすべて COS Memory の `[[projects]]` にも登録する  ルートを含む `[[projects]]` があれば足さない  同じ ID で別のパスがあれば足さずに表示する  既存の記述は変えない
-- `cos start --register` で登録した場合も COS Memory に登録する  `~/.cos-memory/` が無い場合は案内だけを出し 次の `cos setup` で登録する
+- `cos` の自動登録・`cos start --register` で登録した場合も COS Memory に登録する  `~/.cos-memory/` が無い場合は案内だけを出し 次の `cos setup` で登録する
 - 非対話：`cos setup --yes`（Orca の既定のエージェント・モデルは指定なし）  別のエージェント：`cos setup --agent <ID> --model <モデルID> --effort high`
 - 既存の設定ファイルは上書きしない  作り直す場合は `~/.cos/config.toml` を消してから `cos setup`
 - `cos setup` の対話（端末から実行し `--yes` なしの場合）：`cos status` と同じ順に 機能ごとの LLM（オーケストレーター・委任・学習・会話木の要約 Enter で変更なし）→ プロジェクト登録（今のフォルダが未登録なら slug を入力して登録）
@@ -83,11 +83,18 @@
 | 登録済みプロジェクトのルートの中・そのリポジトリの worktree | そのプロジェクト用（`COS Orchestrator | <slug>`） |
 | `~/.cos/projects/<slug>/` | そのプロジェクト用 |
 | `~/.cos` の中（それ以外） | 全体用 |
-| 未登録のフォルダ | 登録するか全体用かをたずねる（1 で登録して開く 2 で全体用 それ以外は何もしない） |
+| 未登録のフォルダ | 質問せずに登録して そのプロジェクト用を開く（COS-019） |
+| ホームフォルダの直下・一時フォルダ（`/tmp`・`/private/var/folders` など）・`/` | 登録せず全体用 |
 
 - 同じタブ名のセッションが開いている場合：新しく起動せず そのセッション ID を表示
-- 未登録のフォルダで非対話（パイプ・`--print`）：案内を出して終了コード 2 で止まる  何も起動・登録しない
-- 登録して開く：`cos start --register`（slug は既定でフォルダ名 変えるなら `--project <slug>`）  登録先は `~/.cos/projects/<slug>.md`（ルートは Git の本体リポジトリ Git の外ならそのフォルダ）  既存の登録は上書きしない
+- 自動登録のルート：Git の中ならリポジトリのトップ（worktree なら本体リポジトリ） Git の外なら打ったフォルダ  slug は既定でフォルダ名（使用中なら `-2` などを付ける）  非対話でも登録する
+- 目印：ルートに `.cos/project.toml`（slug・登録日）を作る  既存の `.cos/` のファイルには触れない  Git には `.git/info/exclude` に `.cos/`（`.cos/` が追跡下なら `.cos/project.toml`）を足して出さない  利用者の `.gitignore` は変えない
+- 登録した結果：`~/.cos/projects/<slug>.md` と COS Memory の `[[projects]]`  登録したら1行で知らせ 取り消し方を併記する  2回目からは登録しない
+- 目印の無い既存の登録：そのまま開き 目印を足す  目印と登録の食い違いは `cos status` に「食い違い」として出る
+- 間違えて登録した：`cos project list` で確認し `cos project remove <slug>`  目印・登録ファイル・`[[projects]]` の行を消す  学習済みの知識と取り込んだ会話の記録・作業場所 `~/.cos/projects/<slug>/` は残す
+- `cos project add`・`merge`・`access` は COS Memory の `[[projects]]` の管理（従来どおり）  `cos project remove <ID>` は登録が無い ID なら `[[projects]]` の行だけを消す
+- `--print`：未登録のフォルダでは登録せず終了コード 2
+- 除外の場所でも登録する：`cos start --register`（slug を変えるなら `--project <slug>`）  既存の登録は上書きしない
 - 全体用：`cos start --global`  `--project <slug>` は従来どおりそのプロジェクト用
 - 対象：`cos`・`cos start`・`cos restart`
 

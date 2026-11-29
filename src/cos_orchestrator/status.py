@@ -229,7 +229,7 @@ def collect(home: Path, env: Mapping[str, str], probes: Probes | None = None) ->
     if allowed is not None:
         if not allowed:
             missing.append(("COS Memory の [[projects]] が無い（取り込みと学習が動かない）",
-                            "対象のフォルダで cos setup --register"))
+                            "対象のフォルダで cos"))
         for project in projects.registered(home):
             if not projects.in_memory(project, allowed):
                 missing.append((f"{project.slug} が COS Memory の [[projects]] に無い", "cos setup"))
@@ -240,6 +240,9 @@ def collect(home: Path, env: Mapping[str, str], probes: Probes | None = None) ->
             "global": _session(open_sessions, GLOBAL_TITLE),
             "global_here": current[0] == "global", "projects": listed, "registry": str(projects.registry(home)),
             "unregistered_here": str(here) if current[0] == "unregistered" else None,
+            "markers": {project.slug: projects.marker_state(project) for project, _, _ in listed},
+            "marker_here": projects.read_marker(projects.registration_root(here))
+            if current[0] == "unregistered" else None,
             "schedule": schedule, "missing": missing}
 
 
@@ -288,11 +291,18 @@ def render(data: dict) -> str:
     lines += ["", f"プロジェクトとオーケストレーター（登録 {data['registry']}）",
               f"  全体  {data['global']}" + ("  ← 今のフォルダ" if data["global_here"] else "")]
     if not data["projects"]:
-        lines.append("  登録済みプロジェクト: なし（cos start --register で今のフォルダを登録）")
+        lines.append("  登録済みプロジェクト: なし（プロジェクトのフォルダで cos を打つと登録される）")
+    markers = data.get("markers", {})
     for project, session, here in data["projects"]:
         lines.append(f"  {project.slug}  {project.root}  {session}" + ("  ← 今のフォルダ" if here else ""))
+        if markers.get(project.slug):  # COS-019: the marker in the root and the registration disagree
+            lines.append(f"    食い違い: {markers[project.slug]}")
     if data["unregistered_here"]:
-        lines.append(f"  今のフォルダ {data['unregistered_here']} は未登録（cos start --register か cos start --global）")
+        lines.append(f"  今のフォルダ {data['unregistered_here']} は未登録（cos で登録して開く 全体用は cos start --global）")
+        if data.get("marker_here"):
+            lines.append(f"    食い違い: 目印 {data['marker_here']} があるが登録に無い（cos で同じ slug で登録し直す）")
+    if data["projects"]:
+        lines.append("  間違えて登録したら: cos project list → cos project remove <slug>")
     lines += ["", "毎朝の定期実行（launchd）"]
     lines += [f"  {line}" for line in data["schedule"]] if data["schedule"] is not None else [f"  {UNKNOWN}"]
     if data["schedule"] and any("plist=なし" in line or "launchd=登録なし" in line for line in data["schedule"]):

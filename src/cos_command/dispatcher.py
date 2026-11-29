@@ -27,7 +27,8 @@ commands:
 
 Run `cos <command> --help` for command options. With no command, cos starts the orchestrator of the
 current directory's project. Before setup is done, cos and cos start run `cos setup` (on a terminal) and
-then start. `cos status` shows the overview; `cos status --ingest` is Memory's ingest status."""
+then start. A folder is registered when cos runs in it; `cos project list` and `cos project remove <slug>`
+undo a wrong one. `cos status` shows the overview; `cos status --ingest` is Memory's ingest status."""
 
 
 def _split_passthrough(rest: list[str]) -> tuple[list[str], str, list[str]]:
@@ -88,6 +89,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             from . import start
             return start.main(rest, restart=verb == "restart")
         return first_run(rest, restart=verb == "restart")
+    if verb == "project" and not (rest and rest[0] in ("add", "merge", "access")):  # COS-019: list・remove
+        from . import project
+        return project.main(rest)
     if verb == "status" and (not rest or rest[0] in ("-h", "--help")):
         from cos_orchestrator import status
         return status.main(rest)

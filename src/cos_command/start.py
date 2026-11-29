@@ -84,7 +84,7 @@ def main(argv: list[str] | None = None, *, restart: bool = False,
          adapter_for: Callable[[str], object] = get_adapter,
          sessions: Callable[[], dict | None] = legacy.sessions,
          orca_folder: Callable[[Path], None] = legacy.ensure_orca_folder,
-         cwd: Path | None = None, ask: Callable[[str], str] | None = None,
+         cwd: Path | None = None,
          trust_probe: Callable[[Path, str], bool] | None = None) -> int:
     environ = os.environ if env is None else env
     clock = clock or (lambda: datetime.now(timezone.utc))
@@ -95,7 +95,8 @@ def main(argv: list[str] | None = None, *, restart: bool = False,
                                            "omitted: chosen from the current directory")
     parser.add_argument("--global", dest="global_", action="store_true", help="start the 全体 orchestrator")
     parser.add_argument("--register", action="store_true",
-                        help="register the current folder (slug: --project or the folder name) and start it")
+                        help="register the current folder even where cos would not (home, temporary folders); "
+                             "slug: --project or the folder name")
     parser.add_argument("--agent", help="agent ID (default: config [default])")
     parser.add_argument("--model")
     parser.add_argument("--effort")
@@ -109,12 +110,9 @@ def main(argv: list[str] | None = None, *, restart: bool = False,
         parser.error("--global cannot be combined with --project or --register")
     if args.register and args.print:
         parser.error("--register writes a registration; run it without --print")
-    if args.register or not (args.project or args.global_):  # the directory decides (COS-008)
-        if ask is None and not args.print and sys.stdin.isatty():
-            ask = input
-        picked = legacy.route(home, Path.cwd() if cwd is None else cwd, ask=None if args.print else ask,
-                              register=args.register,
-                              slug=args.project, prog=parser.prog)
+    if args.register or not (args.project or args.global_):  # the directory decides (COS-008, COS-019)
+        picked = legacy.route(home, Path.cwd() if cwd is None else cwd, register=args.register,
+                              slug=args.project, dry_run=args.print, prog=parser.prog, env=environ)
         if isinstance(picked, int):
             return picked
         args.project = picked

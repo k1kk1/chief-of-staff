@@ -213,11 +213,13 @@ def register_here(home: Path, cwd: Path, slug: str | None) -> int:
         print(f"setup: {cwd} is inside {home}; run --register in the project folder", file=sys.stderr)
         return _stage_failed("project", 2)
     try:
-        project = projects.register(home, projects.registration_root(cwd), slug, note="cos setup で登録")
+        project, notes = projects.adopt(home, cwd, slug, note="cos setup で登録")
     except (OSError, ValueError) as exc:
         print(f"setup: {exc}", file=sys.stderr)
         return _stage_failed("project", 2)
-    print(f"setup: registered {project.registration}")
+    print(f"setup: registered {project.registration}（取り消し: cos project remove {project.slug}）")
+    for note in notes[1:-1]:  # the [[projects]] result is printed with the other registrations
+        print(f"setup: {project.slug}: {note}")
     return 0
 
 
@@ -236,10 +238,11 @@ def ask_project(home: Path, cwd: Path, ask) -> int:
     if answer.lower() == "n":
         return 0
     try:
-        project = projects.register(home, root, answer or slug, note="cos setup で登録")
+        project, notes = projects.adopt(home, cwd, answer or slug, note="cos setup で登録")
     except (OSError, ValueError) as exc:
         print(f"setup: {exc}", file=sys.stderr)
         return _stage_failed("project", 2)
-    print(f"setup: registered {project.registration}")
-    print(f"setup: {project.slug}: {projects.sync_memory(project)}")
+    print(f"setup: registered {project.registration}（取り消し: cos project remove {project.slug}）")
+    for note in notes[1:]:
+        print(f"setup: {project.slug}: {note}")
     return 0
