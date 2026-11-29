@@ -137,6 +137,51 @@ def _rows(agent: str, path: Path, hermes_sources=('local',)):
             file_session=meta_payload.get('session_id') or meta_payload.get('id') or file_session
             file_cwd=meta_payload.get('cwd') or file_cwd
             break
+    claude_tool_by_uid={}; claude_call_uids=set(); claude_tool_result_uids=set()
+    if agent=='claude_code':
+        records=[]; turn_index=0; calls={}; call_order={}; call_turn={}; pending_results=[]
+        for line_no,raw in enumerate(raw_lines,1):
+            try: record=json.loads(raw)
+            except (ValueError,UnicodeDecodeError): continue
+            if not isinstance(record,dict) or record.get('type') not in ('user','assistant'): continue
+            uid=record.get('uuid')
+            message=record.get('message') if isinstance(record.get('message'),dict) else {}
+            content=message.get('content')
+            blocks=content if isinstance(content,list) else []
+            result_blocks=[b for b in blocks if isinstance(b,dict) and b.get('type')=='tool_result']
+            user_text=any(isinstance(b,dict) and b.get('type')=='text' and isinstance(b.get('text'),str) and b['text'].strip() for b in blocks)
+            is_result=record.get('type')=='user' and bool(result_blocks) and not user_text
+            if record.get('type')=='user' and not is_result: turn_index+=1
+            if record.get('type')=='assistant':
+                for block in blocks:
+                    if not isinstance(block,dict) or block.get('type')!='tool_use': continue
+                    call_id=block.get('id')
+                    tool_input=block.get('input') if isinstance(block.get('input'),dict) else {}
+                    if _delegate_command(tool_input.get('command')): continue
+                    if not isinstance(call_id,str) or not call_id: continue
+                    calls[call_id]={'id':call_id,'name':str(block.get('name') or 'tool'),'input':block.get('input'),'result':''}
+                    call_order[call_id]=(line_no,uid)
+                    call_turn[call_id]=turn_index
+            elif is_result:
+                pending_results.extend((uid,block) for block in result_blocks)
+                records.append((uid, is_result))
+            else:
+                records.append((uid, False))
+        for result_uid,block in pending_results:
+            call_id=block.get('tool_use_id')
+            if isinstance(call_id,str) and call_id in calls:
+                calls[call_id]['result']=_utf8_limit(_text(block.get('content')))
+        grouped={}
+        for call_id,call in calls.items():
+            line_no,uid=call_order[call_id]
+            call['input']=_utf8_limit(json.dumps(call['input'],ensure_ascii=False,separators=(',',':')) if not isinstance(call['input'],str) else call['input'])
+            grouped.setdefault(call_turn[call_id],[]).append((line_no,uid,call))
+        for entries in grouped.values():
+            entries.sort(key=lambda entry:entry[0])
+            first_uid=entries[0][1]
+            claude_tool_by_uid[first_uid]=[entry[2] for entry in entries]
+            claude_call_uids.update(entry[1] for entry in entries)
+        claude_tool_result_uids={uid for uid,is_result in records if is_result and uid is not None}
     for line_no,raw in enumerate(raw_lines,1):
         try: rec=json.loads(raw)
         except (ValueError,UnicodeDecodeError): continue
@@ -169,6 +214,14 @@ def _rows(agent: str, path: Path, hermes_sources=('local',)):
             if rec.get('role') not in ('user','assistant'): continue
             role=rec['role']; text=_text(rec.get('content')); uid=uid or rec.get('message_uid')
         else: continue
+        if agent=='claude_code' and isinstance(uid,str):
+            session=rec.get('sessionId') or rec.get('session_id') or payload.get('session_id') or file_session
+            if uid in claude_tool_by_uid:
+                calls=claude_tool_by_uid[uid]
+                body=json.dumps({'calls':calls},ensure_ascii=False,separators=(',',':'))
+                yield 'tool:'+','.join(call['id'] for call in calls),'tool',_iso(stamp),body,line_no,str(session),None,cwd
+                continue
+            if uid in claude_call_uids or uid in claude_tool_result_uids: continue
         if role not in ('user','assistant') or not isinstance(uid,(str,int)) or not text.strip(): continue
         session=rec.get('sessionId') or rec.get('session_id') or payload.get('session_id') or (payload.get('id') if rec.get('type')=='session_meta' else None) or file_session
         reference=rec.get('cos_memory_ref') or payload.get('cos_memory_ref')
