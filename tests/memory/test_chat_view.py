@@ -58,7 +58,7 @@ class ChatViewTests(unittest.TestCase):
         view = build_view(self.db, 'session:pi:test', 1024, summarize=lambda lines: calls.append(lines) or ('summary', 200001))
         self.assertTrue(calls)
         self.assertIn('未要約', view['text'])
-        self.assertIsNone(self.db.execute('SELECT 1 FROM chat_summary_usage').fetchone())
+        self.assertEqual(self.db.execute('SELECT tokens FROM chat_summary_usage').fetchone()[0],200001)
 
 
 if __name__ == '__main__':

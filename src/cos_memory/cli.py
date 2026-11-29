@@ -474,7 +474,7 @@ def cmd_chat_sync(args: argparse.Namespace) -> int:
 
 
 def cmd_chat_view(args: argparse.Namespace) -> int:
-    """指定した session log の view を合成し stdout へ出す（要約モデルは呼ばない）。"""
+    """指定した session log の view を合成し、畳みが必要なら設定済み Provider を使う。"""
     paths=resolve_paths(); _require_home(paths)
     try:
         with WriterLock(paths.lock):
@@ -502,7 +502,13 @@ def cmd_chat_view(args: argparse.Namespace) -> int:
                         from .learn import estimate_tokens
                         usage=(estimate_tokens(prompt),estimate_tokens(response))
                     return response,sum(usage)
-                result=build_view(conn,args.log,args.budget,summarize=summarize,daily_token_limit=200_000)
+                def reserve_summary(lines):
+                    prompt=("Summarize these adjacent conversation lines in Japanese or their original language. "
+                            "Preserve useful facts, be concise, and keep the result within 512 UTF-8 bytes.\n" + "\n".join(lines))
+                    # Count UTF-8 bytes rather than optimistic token estimates and reserve
+                    # the full desired output size before any external execution.
+                    return len(prompt.encode("utf-8")) + 512
+                result=build_view(conn,args.log,args.budget,summarize=summarize,reserve_tokens=reserve_summary,daily_token_limit=200_000)
                 conn.commit()
             finally:
                 conn.close()

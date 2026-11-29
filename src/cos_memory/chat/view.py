@@ -55,6 +55,7 @@ def _ensure_leaves(conn, log_id):
 
 def build_view(conn: sqlite3.Connection, log_id: str, budget: int, *, lower: int | None = None,
                summarize: Callable[[list[str]], tuple[str, int]] | None = None,
+               reserve_tokens: Callable[[list[str]], int] | None = None,
                daily_token_limit: int = 200_000) -> dict:
     """Build a budget-bounded complete cover; summarize only siblings actually folded.
 
@@ -99,16 +100,31 @@ def build_view(conn: sqlite3.Connection, log_id: str, budget: int, *, lower: int
             if len(joined.encode()) > MAX_NODE_BYTES and summarize:
                 today = date.today().isoformat()
                 used = conn.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?", (today,)).fetchone()
-                if (used[0] if used else 0) < daily_token_limit:
+                remaining = daily_token_limit - (used[0] if used else 0)
+                children = [left or "", right or ""]
+                try:
+                    # Reserve conservative byte-count input plus the full 512-byte
+                    # target output before invoking a provider. Unknown failures keep
+                    # this reservation so repeated retries cannot spend without bound.
+                    reserve = reserve_tokens(children) if reserve_tokens else sum(len(x.encode("utf-8")) for x in children) + MAX_NODE_BYTES
+                except Exception:
+                    reserve = daily_token_limit + 1
+                if isinstance(reserve,int) and not isinstance(reserve,bool) and 0 <= reserve <= remaining:
+                    conn.execute("INSERT INTO chat_summary_usage VALUES (?,?) ON CONFLICT(usage_date) DO UPDATE SET tokens=tokens+excluded.tokens", (today, reserve))
                     try:
-                        result, tokens = summarize([left, right])
-                    except Exception:
+                        result, tokens = summarize(children)
+                    except Exception as exc:
+                        usage = getattr(exc, "usage", None)
+                        actual = sum(usage) if isinstance(usage, tuple) and len(usage)==2 and all(isinstance(x,int) and x>=0 for x in usage) else reserve
+                        conn.execute("UPDATE chat_summary_usage SET tokens=tokens+? WHERE usage_date=?", (max(reserve, actual)-reserve, today))
                         result, tokens = None, -1
-                    if result and tokens >= 0 and (used[0] if used else 0) + tokens <= daily_token_limit:
-                        raw = _clean(result).encode("utf-8")[:MAX_NODE_BYTES]
-                        parent = raw.decode("utf-8", "ignore")
-                        conn.execute("INSERT INTO chat_summary_usage VALUES (?,?) ON CONFLICT(usage_date) DO UPDATE SET tokens=tokens+excluded.tokens", (today, tokens))
-                        method = "summary"
+                    else:
+                        actual = tokens if isinstance(tokens,int) and tokens>=0 else reserve
+                        conn.execute("UPDATE chat_summary_usage SET tokens=tokens+? WHERE usage_date=?", (actual-reserve, today))
+                        if result and isinstance(tokens,int) and not isinstance(tokens,bool) and 0 <= tokens <= remaining:
+                            raw = _clean(result).encode("utf-8")[:MAX_NODE_BYTES]
+                            parent = raw.decode("utf-8", "ignore")
+                            method = "summary"
             if parent is None and len(joined.encode()) <= MAX_NODE_BYTES:
                 parent, method = joined, "concat"
             if parent is None:

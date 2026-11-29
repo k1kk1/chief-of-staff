@@ -68,16 +68,20 @@ class InitTest(helpers.CompanionCase):
         with mock.patch('cos_memory.function_select.select_function',return_value=selected), mock.patch('cos_memory.review.provider.make_provider',return_value=None):
             self.ok('chat','view','session:pi:retry','--budget','100')
         self.assertEqual(conn.execute("SELECT method FROM chat_nodes WHERE log_id='session:pi:retry' AND level=1 AND node_index=0").fetchone()[0],'provisional')
-        provider.complete.reset_mock(); provider.complete.side_effect=RuntimeError('synthetic failure')
+        provider.complete.reset_mock()
+        failure=RuntimeError('synthetic failure'); failure.usage=(900,100)
+        provider.complete.side_effect=failure
         with mock.patch('cos_memory.function_select.select_function',return_value=selected), mock.patch('cos_memory.review.provider.make_provider',return_value=provider):
             self.ok('chat','view','session:pi:retry','--budget','100')
         self.assertEqual(conn.execute("SELECT method FROM chat_nodes WHERE log_id='session:pi:retry' AND level=1 AND node_index=0").fetchone()[0],'provisional')
         self.assertEqual(provider.complete.call_count,1)
-        conn.execute('INSERT INTO chat_summary_usage VALUES (?,200000) ON CONFLICT(usage_date) DO UPDATE SET tokens=200000',(date.today().isoformat(),)); conn.commit()
+        self.assertGreaterEqual(conn.execute('SELECT tokens FROM chat_summary_usage WHERE usage_date=?',(date.today().isoformat(),)).fetchone()[0],1013)
+        conn.execute('UPDATE chat_summary_usage SET tokens=199999 WHERE usage_date=?',(date.today().isoformat(),)); conn.commit()
         with mock.patch('cos_memory.function_select.select_function',return_value=selected), mock.patch('cos_memory.review.provider.make_provider',return_value=provider) as make:
             self.ok('chat','view','session:pi:retry','--budget','100')
             self.assertEqual(make.call_count,0)
             self.assertEqual(provider.complete.call_count,1)
+        self.assertEqual(conn.execute('SELECT tokens FROM chat_summary_usage WHERE usage_date=?',(date.today().isoformat(),)).fetchone()[0],199999)
         conn.execute('DELETE FROM chat_summary_usage WHERE usage_date=?',(date.today().isoformat(),)); conn.commit()
         provider.complete.side_effect=None
         with mock.patch('cos_memory.function_select.select_function',return_value=selected), mock.patch('cos_memory.review.provider.make_provider',return_value=provider):
