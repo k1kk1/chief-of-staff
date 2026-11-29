@@ -246,7 +246,22 @@ def discover_sources(home: Path,cfg):
     return sorted(unique.values(),key=lambda x:(x[0],str(x[1])))
 
 
-def ingest_file(conn,agent,path,redactor,*,project=None,deadline=None,clock=time.monotonic,hermes_sources=('local',)):
+def _project_for_cwd(cwd,projects):
+    if not cwd: return None
+    try: resolved=Path(cwd).resolve()
+    except (OSError,RuntimeError): return None
+    matches=[]
+    for item in projects or ():
+        for root in getattr(item,'paths',()):
+            try:
+                candidate=Path(root).resolve()
+                if resolved==candidate or candidate in resolved.parents:
+                    matches.append((len(str(candidate)),item.id))
+            except (OSError,RuntimeError): continue
+    return max(matches)[1] if matches else None
+
+
+def ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=None,clock=time.monotonic,hermes_sources=('local',)):
     if agent not in {'pi','claude_code','codex','hermes'}: raise ValueError('unsupported agent')
     file=Path(path).expanduser(); source_id=f'{agent}:'+hashlib.sha256(str(file.resolve()).encode()).hexdigest()[:24]
     file_bytes=file.read_bytes(); fingerprint=hashlib.sha256(file_bytes).hexdigest()
@@ -267,9 +282,12 @@ def ingest_file(conn,agent,path,redactor,*,project=None,deadline=None,clock=time
                 pending=len(rows)-index
                 break
             log_id=f'session:{agent}:{session}'
-            conn.execute('INSERT OR IGNORE INTO logs(log_id,agent,project,title,cwd,created_at,updated_at) VALUES (?,?,?,?,?,?,?)',(log_id,agent,project,cwd,str(session),now,now))
-            if cwd:
-                conn.execute('UPDATE logs SET cwd=COALESCE(cwd,?) WHERE log_id=?',(cwd,log_id))
+            # The session ID is the stable display title; cwd comes from source metadata.
+            # Project is assigned only from an explicit ID or an allowed cwd match.
+            row_project=project or _project_for_cwd(cwd,projects)
+            conn.execute('INSERT OR IGNORE INTO logs(log_id,agent,project,title,cwd,created_at,updated_at) VALUES (?,?,?,?,?,?,?)',(log_id,agent,row_project,str(session),cwd,now,now))
+            conn.execute('UPDATE logs SET title=?,cwd=CASE WHEN ? IS NOT NULL THEN ? WHEN cwd=? THEN NULL ELSE cwd END,project=COALESCE(project,?) WHERE log_id=?',
+                         (str(session),cwd,cwd,str(session),row_project,log_id))
             conn.execute('INSERT OR IGNORE INTO chat_sources(log_id,source_id,source_path,fingerprint) VALUES (?,?,?,?)',(log_id,source_id,str(file),fingerprint))
             safe=redactor.redact_text(body)[0]; body_id=store.put_body(conn,safe)
             cur=conn.execute('INSERT OR IGNORE INTO messages(log_id,seq,kind,occurred_at,source_id,source_position,source_uid,body_id,byte_len) VALUES (?,(SELECT COALESCE(MAX(seq)+1,0) FROM messages WHERE log_id=?),?,?,?,?,?,?,?)',(log_id,log_id,kind,stamp,source_id,str(pos),uid,body_id,len(safe.encode())))
@@ -343,7 +361,7 @@ def ingest_file(conn,agent,path,redactor,*,project=None,deadline=None,clock=time
     return {'log_id':ids[0] if ids else None,'log_ids':ids,'added':added,'total':sum(conn.execute('SELECT COUNT(*) FROM messages WHERE log_id=?',(i,)).fetchone()[0] for i in ids),'pending':pending}
 
 
-def sync(conn,sources,redactor,*,time_budget_seconds=2.0,clock=time.monotonic,hermes_sources=('local',)):
+def sync(conn,sources,redactor,*,projects=(),time_budget_seconds=2.0,clock=time.monotonic,hermes_sources=('local',)):
     """Process source messages until budget expires; unprocessed records remain for next invocation."""
     deadline=clock()+max(0.0,time_budget_seconds) if time_budget_seconds is not None else None
     reports=[]
@@ -351,7 +369,7 @@ def sync(conn,sources,redactor,*,time_budget_seconds=2.0,clock=time.monotonic,he
         if deadline is not None and clock()>=deadline:
             reports.append({'log_id':None,'log_ids':[],'added':0,'total':0,'pending':None,'deferred':str(path)})
             continue
-        reports.append(ingest_file(conn,agent,path,redactor,deadline=deadline,clock=clock,hermes_sources=hermes_sources))
+        reports.append(ingest_file(conn,agent,path,redactor,projects=projects,deadline=deadline,clock=clock,hermes_sources=hermes_sources))
     from .links import default_workspace_roots,reconcile_task_workspaces
     for workspace_root in default_workspace_roots():
         reconcile_task_workspaces(conn,workspace_root,redactor)
