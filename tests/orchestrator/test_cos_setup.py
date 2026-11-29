@@ -59,6 +59,17 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(self.run_setup()[0], 0)
         self.assertEqual(settings.read_bytes(), before)
 
+    def test_setup_selects_new_claude_hook_without_replacing_legacy_project_file(self):
+        legacy = self.root / ".claude/settings.local.json"
+        legacy.parent.mkdir(parents=True)
+        legacy.write_text('{"hooks":{"SessionStart":[]},"permissions":{"allow":["keep"]}}')
+        code, out, err = self.run_setup("--hook-agent", "claude")
+        self.assertEqual(code, 0, err)
+        self.assertTrue((self.root / ".claude/settings.json").is_file())
+        self.assertEqual(json.loads(legacy.read_text()), {
+            "hooks": {"SessionStart": []}, "permissions": {"allow": ["keep"]}})
+        self.assertIn("hook install: agent=claude", out)
+
     def test_codex_hook_is_rejected_before_setup_changes(self):
         code, _, err = self.run_setup("--hook-agent", "codex")
         self.assertEqual(code, 2)

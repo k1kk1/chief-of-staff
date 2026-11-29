@@ -52,20 +52,20 @@ class CosHookCliTests(unittest.TestCase):
         project_settings = self.project / ".claude/settings.local.json"
         project_settings.parent.mkdir(parents=True)
         project_settings.write_text(json.dumps(original))
-        code, _, err = self.run_cos("hook", "install", "claude", "--project-dir", str(self.project))
+        code, _, err = self.run_cos("hook", "install", "claude", "--session", "--project-dir", str(self.project))
         self.assertEqual(code, 0, err)
         installed = json.loads(project_settings.read_text())
         self.assertEqual(installed["permissions"], original["permissions"])
         self.assertEqual(installed["env"], original["env"])
         self.assertEqual(installed["hooks"]["Stop"], original["hooks"]["Stop"])
         self.assertIn("installed=yes", self.run_cos("hook", "status", "claude", "--project-dir", str(self.project))[1])
-        self.assertEqual(self.run_cos("hook", "uninstall", "claude", "--project-dir", str(self.project))[0], 0)
+        self.assertEqual(self.run_cos("hook", "uninstall", "claude", "--session", "--project-dir", str(self.project))[0], 0)
         self.assertEqual(json.loads(project_settings.read_text()), original)
         self.assertEqual(json.loads(global_settings.read_text()), original)
 
     def test_installed_claude_command_targets_chat_entry_for_synthetic_events(self):
         from cos_memory.chat import entry
-        code, _, err = self.run_cos("hook", "install", "claude")
+        code, _, err = self.run_cos("hook", "install", "claude", "--session")
         self.assertEqual(code, 0, err)
         settings = json.loads((self.home / ".claude/settings.json").read_text())
         commands = [hook["command"] for event in settings["hooks"].values()

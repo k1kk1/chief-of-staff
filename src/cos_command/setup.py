@@ -156,6 +156,8 @@ def _main(argv: list[str] | None, *, prog: str) -> int:
         print(f"setup: {project.slug}: {projects.sync_memory(project)}")
     if args.hook_agent:
         hook_args = ["hook", "install", args.hook_agent]
+        if args.hook_agent == "claude":
+            hook_args.append("--session")
         if args.hook_project_dir:
             hook_args += ["--project-dir", str(args.hook_project_dir)]
         code = memory.main(hook_args)

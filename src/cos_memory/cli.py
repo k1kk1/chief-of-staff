@@ -1291,6 +1291,12 @@ def _hook_install_command() -> list[str]:
 
 
 def cmd_hook_install(args: argparse.Namespace) -> int:
+    if args.agent == "claude" and not args.session:
+        # Preserve the established project knowledge-hook command and its PYTHONPATH/COS_HOME.
+        from . import claude_hook
+        path = claude_hook.install(args.project_dir)
+        print(f"hook install: {path}")
+        return EXIT_OK
     from . import hook_install
     try:
         path = hook_install.install(args.agent, project_dir=args.project_dir,
@@ -1312,6 +1318,11 @@ def cmd_hook_status(args: argparse.Namespace) -> int:
 
 
 def cmd_hook_uninstall(args: argparse.Namespace) -> int:
+    if args.agent == "claude" and not args.session:
+        from . import claude_hook
+        path, removed = claude_hook.uninstall(args.project_dir)
+        print(f"hook uninstall: {path}" if removed else f"hook uninstall: 自分のフックは見つからない（変更なし）: {path}")
+        return EXIT_OK
     from . import hook_install
     try:
         removed = hook_install.uninstall(args.agent, project_dir=args.project_dir, pi_asset=_hook_asset())
@@ -1754,12 +1765,15 @@ def build_parser(*, prog: str = "cos_memory", command_names: dict[str, str] | No
     hp = hsub.add_parser("context", help="旧Claude SessionStart hookから呼ばれる互換入口")
     hp.add_argument("agent", choices=("claude",))
     hp.set_defaults(func=cmd_hook_context)
-    for name, fn, text in (("install", cmd_hook_install, "対象agentの通常セッション設定へCOS hookを追加する"),
-                           ("status", cmd_hook_status, "登録状態を表示する（読み取りのみ）"),
-                           ("uninstall", cmd_hook_uninstall, "COS管理のhookだけを解除する")):
+    for name, fn, text in (("install", cmd_hook_install, "Claudeの既存project hookを設定（通常セッション設定には--session）"),
+                           ("status", cmd_hook_status, "通常セッション設定の登録状態を表示する（読み取りのみ）"),
+                           ("uninstall", cmd_hook_uninstall, "Claude既存project hookを解除（通常セッションには--session）")):
         hp = hsub.add_parser(name, help=text)
         hp.add_argument("agent", choices=("claude", "codex", "pi"))
         hp.add_argument("--project-dir", metavar="PATH", help="project設定を対象にする（省略時はglobal設定）")
+        if name in ("install", "uninstall"):
+            hp.add_argument("--session", action="store_true",
+                            help="通常セッション用の新入口（Claudeは既存hook互換のため明示必須）")
         hp.set_defaults(func=fn)
 
     p = sub.add_parser("backup", help="DB のコピーを作る（SQLite backup API 権限 0600 既存ファイルは上書きしない）")
