@@ -1479,11 +1479,14 @@ def cmd_schedule_run(args: argparse.Namespace) -> int:
         conn.close()
     removed = schedule.prune_backups(paths.backups)
     print(f"schedule run: backup={dest.name} pruned={len(removed)}")
+    chat_sync_code = cmd_chat_sync(argparse.Namespace())
     learn_code = cmd_learn(argparse.Namespace(limit=args.limit, provider=None, model=None, effort=None))
-    if _has_v2_migration_marker(paths.db):
-        return learn_code
-    sync_code = cmd_ct_sync(argparse.Namespace(limit=cfg.conversation.schedule_sync_limit))
-    return learn_code if learn_code != EXIT_OK else sync_code
+    # Keep the legacy conversation-tree sync for databases not migrated to v2.
+    if not _has_v2_migration_marker(paths.db):
+        legacy_sync_code = cmd_ct_sync(argparse.Namespace(limit=cfg.conversation.schedule_sync_limit))
+        if learn_code == EXIT_OK:
+            learn_code = legacy_sync_code
+    return learn_code if learn_code != EXIT_OK else chat_sync_code
 
 
 # Provider は未承認・未実装。テストでのみ差し替え、製品実行時は常に未設定。
