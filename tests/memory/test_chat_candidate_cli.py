@@ -119,25 +119,62 @@ class CandidateLearnCliTests(helpers.CompanionCase):
             self.assertEqual(db.execute('SELECT COUNT(*) FROM chat_origin_history').fetchone()[0], 2)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM memory_entries WHERE status='published'").fetchone()[0], 2)
 
-    def test_nonmonotonic_source_offsets_reject_only_that_source_and_preserve_history(self):
+    def test_duplicate_uid_across_sources_remains_source_scoped(self):
+        from cos_memory.store.db import connect
+        self.prepare_native_source_log('claude_code')
+        with connect(self.home / 'companion.sqlite3') as db:
+            db.execute("UPDATE messages SET source_uid='msg-0' WHERE log_id='session:pi:interleaved' AND source_id='source-b' AND seq=1")
+            db.execute("UPDATE chat_message_offsets SET source_uid='msg-0' WHERE log_id='session:pi:interleaved' AND source_id='source-b' AND source_uid='msg-1'")
+        code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertIn('published=2', out)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            origins = {tuple(json.loads(row[0])) for row in db.execute('SELECT message_ids_json FROM chat_origin_history')}
+            self.assertEqual(origins, {('msg-0','msg-2'),('msg-0','msg-3')})
+
+    def test_complete_nonmonotonic_offsets_keep_late_tool_user_talk_candidate(self):
+        from cos_memory.chat.store import put_body
+        from cos_memory.store.db import connect
+        from helpers import PROJECT_A
+        self.prepare_native_source_log('codex')
+        with connect(self.home / 'companion.sqlite3') as db:
+            # Same timestamp, but late arrival/resequence puts the assistant before its
+            # byte-earlier tool messages in chat seq order (source pattern A,B,A,B,A).
+            tool_body = put_body(db, 'Synthetic tool output.')
+            assistant_text = 'Synthetic source A assistant response.'
+            assistant_body = put_body(db, assistant_text)
+            db.execute("UPDATE messages SET kind='talk',body_id=?,byte_len=? WHERE log_id='session:pi:interleaved' AND seq=2", (assistant_body,len(assistant_text.encode())))
+            db.execute("UPDATE chat_nodes SET text='Synthetic source A assistant response.' WHERE log_id='session:pi:interleaved' AND level=0 AND node_index=2")
+            db.execute("UPDATE chat_message_offsets SET byte_start=25,byte_end=30 WHERE log_id='session:pi:interleaved' AND source_id='source-a' AND source_uid='msg-2'")
+            db.execute("INSERT INTO messages VALUES ('session:pi:interleaved',4,'tool','2026-01-01T00:00:00Z','source-a','late-tool','msg-tool',?,22)", (tool_body,))
+            db.execute("INSERT INTO chat_nodes VALUES ('session:pi:interleaved',0,4,'Synthetic tool output.','original','now')")
+            db.execute("INSERT INTO chat_message_offsets VALUES ('session:pi:interleaved','source-a','msg-tool',20,25)")
+            db.execute("UPDATE logs SET total=5 WHERE log_id='session:pi:interleaved'")
+            db.execute("UPDATE events SET byte_start=25,byte_end=30 WHERE event_id='source-a-assistant'")
+            for event_id,kind,start,end,payload in (
+                ('source-a-tool-call','tool_call',20,22,{'call_id':'tool-1','name':'synthetic','args_summary':'fixture'}),
+                ('source-a-tool-result','tool_result',22,25,{'call_id':'tool-1','outcome':'success'})):
+                db.execute("INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                           (event_id,'codex-session','native-source-a',1,start,end,kind,'2026-01-01T00:00:00Z',json.dumps(payload),0,'1','synthetic'))
+        code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertIn('published=2', out)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            origins = {tuple(json.loads(row[0])) for row in db.execute('SELECT message_ids_json FROM chat_origin_history')}
+            self.assertEqual(origins, {('msg-0','msg-2','msg-tool'),('msg-1','msg-3')})
+
+    def test_nonmonotonic_complete_offsets_select_exact_messages_and_preserve_history(self):
         from cos_memory.store.db import connect
         self.prepare_native_source_log('codex')
         with connect(self.home / 'companion.sqlite3') as db:
-            db.execute("UPDATE chat_message_offsets SET byte_start=30,byte_end=40 WHERE log_id='session:pi:interleaved' AND source_id='source-a' AND source_uid='msg-0'")
+            # Seq order is not byte order, but every identity/offset is present and
+            # both source-A messages overlap its exact event byte interval.
+            db.execute("UPDATE chat_message_offsets SET byte_start=20,byte_end=30 WHERE log_id='session:pi:interleaved' AND source_id='source-a' AND source_uid='msg-0'")
             db.execute("UPDATE chat_message_offsets SET byte_start=10,byte_end=20 WHERE log_id='session:pi:interleaved' AND source_id='source-a' AND source_uid='msg-2'")
             db.execute("INSERT INTO chat_knowledge_origins VALUES ('historic',1,'historic-log',0,0)")
         code, out, err = self.run_learn()
         self.assertEqual(code, 0, err)
-        self.assertIn('published=1', out)
-        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
-            origins = {tuple(json.loads(row[0])) for row in db.execute('SELECT message_ids_json FROM chat_origin_history')}
-            self.assertEqual(origins, {('msg-1','msg-3')})
-            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_knowledge_origins WHERE knowledge_id='historic'").fetchone()[0], 1)
-            db.execute("UPDATE chat_message_offsets SET byte_start=10,byte_end=20 WHERE log_id='session:pi:interleaved' AND source_id='source-a' AND source_uid='msg-0'")
-            db.execute("UPDATE chat_message_offsets SET byte_start=20,byte_end=30 WHERE log_id='session:pi:interleaved' AND source_id='source-a' AND source_uid='msg-2'")
-        code, out, err = self.run_learn()
-        self.assertEqual(code, 0, err)
-        self.assertIn('published=1', out)
+        self.assertIn('published=2', out)
         with sqlite3.connect(self.home / 'companion.sqlite3') as db:
             origins = {tuple(json.loads(row[0])) for row in db.execute('SELECT message_ids_json FROM chat_origin_history')}
             self.assertEqual(origins, {('msg-0','msg-2'),('msg-1','msg-3')})

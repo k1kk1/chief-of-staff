@@ -270,7 +270,9 @@ def _extract_native_triage_candidates(conn: sqlite3.Connection, log_id: str, pro
         known = [row for row in rows if row["byte_start"] is not None and row["byte_end"] is not None]
         monotonic = all(a["byte_start"] <= b["byte_start"] and a["byte_end"] <= b["byte_end"]
                        for a, b in zip(known, known[1:]))
-        if not monotonic:
+        has_missing_offsets = any(row["source_uid"] is None or row["byte_start"] is None or row["byte_end"] is None
+                                  for row in rows)
+        if not monotonic and has_missing_offsets:
             errors.append("chat_source_offsets_nonmonotonic")
             continue
         unresolved = False
