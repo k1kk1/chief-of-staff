@@ -1,6 +1,6 @@
 # AIDD-116：会話の木の枝から知識を学ぶ
 
-- Status：BACKLOG / Type：feature / 重さ：normal
+- Status：READY / Type：feature / 重さ：normal
 - 依存：AIDD-111・112。仕様：`docs/orchestrator/memory-v2.md` §6・§13 M2-6
 - 目的：digestを作らず、viewと共用する木の枝をlearn入力として使う。
 - 受け入れ条件：
@@ -15,3 +15,4 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-29 | 起票 → BACKLOG | Manager | v2仕様 M2-6、取込と木待ち |
+| 2026-11-29 | BACKLOG → READY | Manager | AIDD-111・112をmainへ統合 |
