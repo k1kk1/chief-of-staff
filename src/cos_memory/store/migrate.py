@@ -95,7 +95,7 @@ MIGRATIONS[10] = _add_conversation_source_metadata
 
 
 def _add_pi_registry(conn: sqlite3.Connection) -> None:
-    conn.execute("""CREATE TABLE ct_pi_registry (
+    conn.execute("""CREATE TABLE IF NOT EXISTS ct_pi_registry (
         path TEXT PRIMARY KEY, conv_id TEXT NOT NULL, session_id TEXT NOT NULL, leaf_id TEXT,
         source_key TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL)""")
 

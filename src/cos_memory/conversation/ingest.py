@@ -303,15 +303,20 @@ def register_pi_session(conn, path: str | Path, conv_id: str, leaf_id: str | Non
 
 
 def sync_registered_pi(conn, cfg: Config, redactor: Redactor) -> None:
+    import json
     from . import pi_jsonl
     registrations = conn.execute("SELECT path,conv_id,session_id,leaf_id FROM ct_pi_registry ORDER BY path").fetchall()
     for item in registrations:
         path = Path(item["path"])
-        rows, _, fingerprint = pi_jsonl.read(str(path), 0, None, full=True, leaf_id=item["leaf_id"], strict_header=True)
-        # Identity/branch changes invalidate the registration; never silently reinterpret it.
-        if any(row[0] != item["session_id"] for row in rows) or pi_jsonl._previous_state(fingerprint)[2] != item["leaf_id"]:
+        current_leaf = pi_jsonl.registered_branch_leaf(str(path), item["leaf_id"])
+        if current_leaf is None:
             raise ValueError(f"registered Pi session identity or leaf changed: {path}")
-        ingest_pi_jsonl(conn, cfg, redactor, path, conv_id=item["conv_id"], leaf_id=item["leaf_id"])
+        rows, _, fingerprint = pi_jsonl.read(str(path), 0, None, full=True, leaf_id=current_leaf, strict_header=True)
+        header = json.loads(path.read_bytes().splitlines()[0])
+        # Identity/branch changes invalidate the registration; appends may extend its leaf.
+        if header.get("id") != item["session_id"] or any(row[0] != item["session_id"] for row in rows):
+            raise ValueError(f"registered Pi session identity changed: {path}")
+        ingest_pi_jsonl(conn, cfg, redactor, path, conv_id=item["conv_id"], leaf_id=current_leaf)
 
 
 def _store(conn, cfg: Config, key: str, seq: int, c: Candidate, *, late: bool, limit: int, now: str, stats: tree.TreeStats, conv_id: str = CONV_ID) -> None:

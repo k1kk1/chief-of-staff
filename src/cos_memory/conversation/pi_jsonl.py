@@ -40,6 +40,31 @@ def _previous_state(value: str | None):
         return None, None, None
 
 
+def registered_branch_leaf(path: str, ancestor_id: str) -> str | None:
+    """Return the unique current leaf following a registered branch point."""
+    parent_by_id = {}
+    for raw in Path(path).read_bytes().splitlines()[1:]:
+        try:
+            record = json.loads(raw)
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            continue
+        if isinstance(record, dict) and isinstance(record.get("id"), str):
+            parent_by_id.setdefault(record["id"], record.get("parentId"))
+    parents = {parent for parent in parent_by_id.values() if parent is not None}
+    leaves = [uid for uid in parent_by_id if uid not in parents]
+    matching = []
+    for leaf_id in leaves:
+        cursor = leaf_id
+        seen = set()
+        while cursor is not None and cursor not in seen:
+            if cursor == ancestor_id:
+                matching.append(leaf_id)
+                break
+            seen.add(cursor)
+            cursor = parent_by_id.get(cursor)
+    return matching[0] if len(matching) == 1 else None
+
+
 def read(path: str, offset: int, previous_fingerprint: str | None, *, full: bool = False, leaf_id: str | None = None, strict_header: bool = False):
     """Return (session, entry-id, role, timestamp, text, byte-position) rows.
 
