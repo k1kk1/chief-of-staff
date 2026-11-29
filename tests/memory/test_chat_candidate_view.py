@@ -44,6 +44,34 @@ class CandidateViewTests(unittest.TestCase):
         self.assertEqual(first['text'],second['text'])
         self.assertEqual(len(calls),1)
 
+    def test_complete_long_utf8_leaf_is_kept_when_candidate_fits(self):
+        originals = ["道具結果🙂" * 120, "talk-é" * 100, "user-λ" * 100]
+        for uid, text in zip(self.candidate()["message_ids"], originals):
+            body_id = put_body(self.db, text)
+            self.db.execute("UPDATE messages SET body_id=? WHERE source_uid=?", (body_id, uid))
+        self.db.commit()
+        view = build_candidate_view(self.db, self.candidate())
+        for text in originals:
+            self.assertIn(text, view["text"])
+        self.assertLessEqual(view["chars"], 4000)
+
+    def test_over_budget_long_bodies_fold_and_cached_retry_does_not_call_again(self):
+        for uid, text in zip(self.candidate()["message_ids"], ["道具結果🙂" * 400] * 3):
+            body_id = put_body(self.db, text)
+            self.db.execute("UPDATE messages SET body_id=? WHERE source_uid=?", (body_id, uid))
+        self.db.commit()
+        calls = []
+        def summarize(children):
+            calls.append(children)
+            return ("合成要約", 20)
+        first = build_candidate_view(self.db, self.candidate(), budget=300, summarize=summarize,
+                                     reserve_tokens=lambda children: 1)
+        second = build_candidate_view(self.db, self.candidate(), budget=300, summarize=summarize,
+                                      reserve_tokens=lambda children: 1)
+        self.assertLessEqual(first["chars"], 300)
+        self.assertEqual(first["text"], second["text"])
+        self.assertEqual(len(calls), 1)
+
     def test_message_change_invalidates_or_rejects_cache(self):
         changed=self.candidate(); changed['message_ids']=['m0','m1']
         with self.assertRaises(ValueError):

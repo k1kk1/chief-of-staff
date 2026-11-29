@@ -30,9 +30,10 @@ def _clean(text: str) -> str:
 
 
 def _leaf(text: str) -> str:
-    text = _clean(text)
-    encoded = text.encode("utf-8")
-    return text if len(encoded) <= MAX_NODE_BYTES else encoded[:400].decode("utf-8", "ignore") + f"… ({len(encoded)} bytes)"
+    # Candidate views have their own 4,000-character total budget. Keep each
+    # source body intact here; the fold hierarchy, not an arbitrary byte prefix,
+    # decides what can be shown when the complete view does not fit.
+    return _clean(text)
 
 
 def _placeholder(a: str, b: str) -> str:
