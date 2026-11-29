@@ -141,6 +141,18 @@ class CandidateViewTests(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?",
                                         (date.today().isoformat(),)).fetchone()[0], 30)
 
+    def test_unknown_success_usage_keeps_full_reservation(self):
+        from datetime import date
+        calls = []
+        def unknown_usage(children):
+            calls.append(children)
+            return ("summary with unknown usage", 0)
+        build_candidate_view(self.db, self.candidate(), budget=300, summarize=unknown_usage,
+                             reserve_tokens=lambda children: 1, daily_token_limit=100)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?",
+                                        (date.today().isoformat(),)).fetchone()[0], 100)
+
     def test_provider_not_invoked_releases_reservation(self):
         from datetime import date
         from cos_memory.chat.view import SummaryNotInvoked
