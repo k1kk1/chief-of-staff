@@ -87,8 +87,12 @@ def build_view(conn: sqlite3.Connection, log_id: str, budget: int, *, lower: int
             break
         _, pos, level, idx = max(candidates, key=lambda x:(x[0], -x[3]))
         left, right = text(level,idx), text(level,idx+1)
-        parent = text(level+1,idx//2)
-        method = "concat"
+        cached = conn.execute("SELECT text,method FROM chat_nodes WHERE log_id=? AND level=? AND node_index=?", (log_id,level+1,idx//2)).fetchone()
+        parent = cached[0] if cached else None
+        method = cached[1] if cached else "concat"
+        # A provisional row is a retry marker, not a completed immutable summary.
+        if cached and cached[1] == "provisional":
+            parent = None
         if parent is None:
             joined = f"{left} {right}"
             tokens = 0
@@ -96,16 +100,21 @@ def build_view(conn: sqlite3.Connection, log_id: str, budget: int, *, lower: int
                 today = date.today().isoformat()
                 used = conn.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?", (today,)).fetchone()
                 if (used[0] if used else 0) < daily_token_limit:
-                    result, tokens = summarize([left, right])
-                    if tokens >= 0 and (used[0] if used else 0) + tokens <= daily_token_limit:
-                        parent = _clean(result)[:MAX_NODE_BYTES]
+                    try:
+                        result, tokens = summarize([left, right])
+                    except Exception:
+                        result, tokens = None, -1
+                    if result and tokens >= 0 and (used[0] if used else 0) + tokens <= daily_token_limit:
+                        raw = _clean(result).encode("utf-8")[:MAX_NODE_BYTES]
+                        parent = raw.decode("utf-8", "ignore")
                         conn.execute("INSERT INTO chat_summary_usage VALUES (?,?) ON CONFLICT(usage_date) DO UPDATE SET tokens=tokens+excluded.tokens", (today, tokens))
                         method = "summary"
             if parent is None and len(joined.encode()) <= MAX_NODE_BYTES:
                 parent, method = joined, "concat"
             if parent is None:
                 parent, method = _placeholder(left or "", right or ""), "provisional"
-            _persist(conn, log_id, level+1, idx//2, parent, method)
+            from .store import now
+            conn.execute("INSERT INTO chat_nodes VALUES (?,?,?,?,?,?) ON CONFLICT(log_id,level,node_index) DO UPDATE SET text=excluded.text,method=excluded.method,created_at=excluded.created_at", (log_id,level+1,idx//2,parent,method,now()))
         cover[pos:pos+2] = [(level+1,idx//2)]
         if size(cover) <= target:
             break

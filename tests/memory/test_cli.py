@@ -37,6 +37,53 @@ class InitTest(helpers.CompanionCase):
         self.assertIn('0+1|synthetic chat view',output)
         self.assertEqual(self.cli("chat","view","session:pi:missing")[0],1)
 
+    def test_chat_view_lazy_summary_cache_failure_quota_and_retry(self):
+        from types import SimpleNamespace
+        from datetime import date
+        from cos_memory.chat.store import ensure_schema, put_body
+        self.ok("init")
+        conn=self.db(); ensure_schema(conn)
+        now="2026-01-01T00:00:00+00:00"
+        def add_log(log_id):
+            conn.execute("INSERT INTO logs(log_id,agent,title,created_at,updated_at,total) VALUES (?,'pi','synthetic',?,?,2)",(log_id,now,now))
+            for seq,body_text in enumerate(('a'*700,'b'*700)):
+                body=put_body(conn,body_text)
+                conn.execute("INSERT INTO messages VALUES (?,?,'user',?,'fixture',?, ?,?,?)",(log_id,seq,now,str(seq),f'{log_id}-{seq}',body,len(body_text)))
+            conn.commit()
+        add_log('session:pi:cached')
+        selected=SimpleNamespace(provider='pi',model='synthetic',effort=None)
+        provider=SimpleNamespace(last_usage=(10,3))
+        provider.complete=mock.Mock(return_value='synthetic summary')
+        with mock.patch('cos_memory.function_select.select_function',return_value=selected), mock.patch('cos_memory.review.provider.make_provider',return_value=provider) as make:
+            self.ok('chat','view','session:pi:cached','--budget','1000')
+            self.assertEqual(make.call_count,0)  # budget内ではproviderの解決も呼ばない
+            self.ok('chat','view','session:pi:cached','--budget','100')
+            self.assertEqual(provider.complete.call_count,1)
+            self.ok('chat','view','session:pi:cached','--budget','100')
+            self.assertEqual(provider.complete.call_count,1)
+        self.assertEqual(tuple(conn.execute("SELECT text,method FROM chat_nodes WHERE log_id='session:pi:cached' AND level=1 AND node_index=0").fetchone()),('synthetic summary','summary'))
+        self.assertEqual(conn.execute('SELECT tokens FROM chat_summary_usage WHERE usage_date=?',(date.today().isoformat(),)).fetchone()[0],13)
+
+        add_log('session:pi:retry')
+        with mock.patch('cos_memory.function_select.select_function',return_value=selected), mock.patch('cos_memory.review.provider.make_provider',return_value=None):
+            self.ok('chat','view','session:pi:retry','--budget','100')
+        self.assertEqual(conn.execute("SELECT method FROM chat_nodes WHERE log_id='session:pi:retry' AND level=1 AND node_index=0").fetchone()[0],'provisional')
+        provider.complete.reset_mock(); provider.complete.side_effect=RuntimeError('synthetic failure')
+        with mock.patch('cos_memory.function_select.select_function',return_value=selected), mock.patch('cos_memory.review.provider.make_provider',return_value=provider):
+            self.ok('chat','view','session:pi:retry','--budget','100')
+        self.assertEqual(conn.execute("SELECT method FROM chat_nodes WHERE log_id='session:pi:retry' AND level=1 AND node_index=0").fetchone()[0],'provisional')
+        self.assertEqual(provider.complete.call_count,1)
+        conn.execute('INSERT INTO chat_summary_usage VALUES (?,200000) ON CONFLICT(usage_date) DO UPDATE SET tokens=200000',(date.today().isoformat(),)); conn.commit()
+        with mock.patch('cos_memory.function_select.select_function',return_value=selected), mock.patch('cos_memory.review.provider.make_provider',return_value=provider) as make:
+            self.ok('chat','view','session:pi:retry','--budget','100')
+            self.assertEqual(make.call_count,0)
+            self.assertEqual(provider.complete.call_count,1)
+        conn.execute('DELETE FROM chat_summary_usage WHERE usage_date=?',(date.today().isoformat(),)); conn.commit()
+        provider.complete.side_effect=None
+        with mock.patch('cos_memory.function_select.select_function',return_value=selected), mock.patch('cos_memory.review.provider.make_provider',return_value=provider):
+            self.ok('chat','view','session:pi:retry','--budget','100')
+        self.assertEqual(conn.execute("SELECT method FROM chat_nodes WHERE log_id='session:pi:retry' AND level=1 AND node_index=0").fetchone()[0],'summary')
+
     def test_init_creates_the_home_layout(self):
         out = self.ok("init")
         self.assertIn("home=created", out)

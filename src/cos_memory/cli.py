@@ -483,7 +483,26 @@ def cmd_chat_view(args: argparse.Namespace) -> int:
                 from .chat.view import build_view
                 if conn.execute('SELECT 1 FROM logs WHERE log_id=?',(args.log,)).fetchone() is None:
                     raise ValueError('unknown session log')
-                result=build_view(conn,args.log,args.budget)
+                from .review.provider import make_provider
+                from .function_select import select_function
+                provider_state={"provider":None,"resolved":False}
+                def summarize(lines):
+                    if not provider_state["resolved"]:
+                        selection=select_function("ct_summary",load_config(paths.config,require_projects=False))
+                        provider_state["provider"]=make_provider(selection.provider,model=selection.model,effort=selection.effort,purpose="conversation_summary")
+                        provider_state["resolved"]=True
+                    provider=provider_state["provider"]
+                    if provider is None:
+                        raise RuntimeError("chat summary provider is unavailable")
+                    prompt=("Summarize these adjacent conversation lines in Japanese or their original language. "
+                            "Preserve useful facts, be concise, and keep the result within 512 UTF-8 bytes.\n" + "\n".join(lines))
+                    response=provider.complete(prompt)
+                    usage=getattr(provider,"last_usage",None)
+                    if not (isinstance(usage,tuple) and len(usage)==2 and all(isinstance(x,int) and x>=0 for x in usage)):
+                        from .learn import estimate_tokens
+                        usage=(estimate_tokens(prompt),estimate_tokens(response))
+                    return response,sum(usage)
+                result=build_view(conn,args.log,args.budget,summarize=summarize,daily_token_limit=200_000)
                 conn.commit()
             finally:
                 conn.close()
