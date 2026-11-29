@@ -69,6 +69,21 @@ class ChatIngestTests(unittest.TestCase):
         nested=SimpleNamespace(id='nested',paths=(cwd,))
         self.assertEqual(_project_for_cwd(cwd,(*projects,nested)),'nested')
 
+    def test_external_worktree_maps_only_by_unique_git_common_dir(self):
+        from cos_memory.chat.ingest import _project_for_cwd
+        base=Path(self.tmp.name)/'synthetic'; repo=base/'repo'; worktree=base/'orca'/'repo'/'ticket'
+        (repo/'.git').mkdir(parents=True); worktree.mkdir(parents=True)
+        common=repo/'.git'
+        gitdir=common/'worktrees'/'ticket'; gitdir.mkdir(parents=True)
+        (gitdir/'commondir').write_text('../..')
+        (worktree/'.git').write_text(f'gitdir: {gitdir}')
+        project=SimpleNamespace(id='allowed-repo',paths=(str(repo),))
+        self.assertEqual(_project_for_cwd(str(worktree), (project,)), 'allowed-repo')
+        other=SimpleNamespace(id='other',paths=(str(repo),))
+        self.assertIsNone(_project_for_cwd(str(worktree), (project,other)))
+        unlinked=base/'elsewhere'; unlinked.mkdir()
+        self.assertIsNone(_project_for_cwd(str(unlinked), (project,)))
+
     def test_metadata_sync_repairs_only_evidenced_fields_and_preserves_refs_and_origins(self):
         from cos_memory.chat.store import ensure_schema
         from cos_memory.chat.segment import ensure_schema as ensure_segment_schema

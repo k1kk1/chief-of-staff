@@ -246,6 +246,29 @@ def discover_sources(home: Path,cfg):
     return sorted(unique.values(),key=lambda x:(x[0],str(x[1])))
 
 
+def _git_common_dir(path):
+    """Return the repository's common git directory for a worktree path, if present."""
+    try:
+        current=Path(path).resolve()
+        for directory in (current,*current.parents):
+            marker=directory/'.git'
+            if marker.is_dir(): return marker.resolve()
+            if marker.is_file():
+                text=marker.read_text(encoding='utf-8').strip()
+                if not text.lower().startswith('gitdir:'): continue
+                gitdir=Path(text[7:].strip())
+                if not gitdir.is_absolute(): gitdir=marker.parent/gitdir
+                gitdir=gitdir.resolve()
+                common=gitdir/'commondir'
+                if common.is_file():
+                    target=Path(common.read_text(encoding='utf-8').strip())
+                    gitdir=(gitdir/target).resolve() if not target.is_absolute() else target.resolve()
+                return gitdir
+    except (OSError,RuntimeError,ValueError):
+        return None
+    return None
+
+
 def _project_for_cwd(cwd,projects):
     if not cwd: return None
     try: resolved=Path(cwd).resolve()
@@ -258,10 +281,23 @@ def _project_for_cwd(cwd,projects):
                 if resolved==candidate or candidate in resolved.parents:
                     matches.append((len(str(candidate)),item.id))
             except (OSError,RuntimeError): continue
-    if not matches: return None
-    longest=max(length for length,_ in matches)
-    winners={project_id for length,project_id in matches if length==longest}
-    return next(iter(winners)) if len(winners)==1 else None
+    if matches:
+        longest=max(length for length,_ in matches)
+        winners={project_id for length,project_id in matches if length==longest}
+        if len(winners)==1: return next(iter(winners))
+        return None
+    # Orca child worktrees commonly live outside the registered project path.
+    # Associate only when git metadata proves a unique common repository among
+    # explicitly allowed project roots; names and path fragments are not evidence.
+    cwd_repo=_git_common_dir(resolved)
+    if cwd_repo is None: return None
+    repo_matches=set()
+    for item in projects or ():
+        for root in getattr(item,'paths',()):
+            root_repo=_git_common_dir(root)
+            if root_repo is not None and root_repo==cwd_repo:
+                repo_matches.add(item.id)
+    return next(iter(repo_matches)) if len(repo_matches)==1 else None
 
 
 def ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=None,clock=time.monotonic,hermes_sources=('local',)):
