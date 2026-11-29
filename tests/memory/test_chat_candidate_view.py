@@ -225,6 +225,7 @@ class CandidateViewTests(unittest.TestCase):
         class Failed(Exception):
             usage = (4, 3)
         def summarize(children):
+            summarize.last_usage = (999, 999)
             raise Failed("secret must not be persisted")
         summarize.budget_exempt = True
         result = build_candidate_view(self.db, candidate, budget=300, summarize=summarize,
@@ -234,6 +235,24 @@ class CandidateViewTests(unittest.TestCase):
                                          (date.today().isoformat(),)).fetchone()[0], 14)
         audit = self.db.execute("SELECT scope,scope_id,outcome,usage_state,input_tokens,output_tokens FROM chat_summary_attempts LIMIT 1").fetchone()
         self.assertEqual(tuple(audit), ("candidate", candidate["candidate_id"], "failure", "known", 4, 3))
+
+    def test_callback_usage_settles_failed_call_and_does_not_reuse_stale_value(self):
+        from datetime import date
+        candidate = self._four_message_candidate()
+        calls = []
+        class Failed(Exception):
+            pass
+        def summarize(children):
+            self.assertIsNone(summarize.last_usage)
+            calls.append(children)
+            summarize.last_usage = (0, 0)
+            raise Failed("must not be logged")
+        summarize.last_usage = (999, 999)
+        build_candidate_view(self.db, candidate, budget=300, summarize=summarize,
+                             reserve_tokens=lambda children: 10, daily_token_limit=100)
+        day = date.today().isoformat()
+        self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?", (day,)).fetchone()[0], 0)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM chat_summary_attempts WHERE scope='candidate' AND usage_state='known' AND input_tokens=0 AND output_tokens=0").fetchone()[0], len(calls))
 
     def test_local_fm_crash_keeps_before_call_reservation(self):
         from datetime import date
@@ -484,6 +503,7 @@ class ChatSummaryCallbackTests(unittest.TestCase):
             name, model, effort = "pi", "gpt-test", "low"
             last_model, last_usage = None, (5, 2)
             def complete(self, prompt):
+                self.last_usage = (5, 2)
                 return "pi fallback summary"
         self_error = self.apple_error
         pi = Pi()

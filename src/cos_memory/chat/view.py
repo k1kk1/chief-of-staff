@@ -72,6 +72,19 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
         input_tokens INTEGER, output_tokens INTEGER, reserved_tokens INTEGER NOT NULL)""")
 
 
+def _clear_callback_usage(callback: Callable) -> bool:
+    try:
+        callback.last_usage = None
+        return True
+    except (AttributeError, TypeError):
+        return False
+
+
+def _valid_usage_tuple(usage: object) -> bool:
+    return isinstance(usage, tuple) and len(usage) == 2 and all(
+        isinstance(v, int) and not isinstance(v, bool) and v >= 0 for v in usage)
+
+
 def record_summary_attempt(conn: sqlite3.Connection, *, scope: str, scope_id: str,
                            interval: tuple[int, int] | None, outcome: str,
                            failure_kind: str = "none", usage: tuple[int, int] | None = None,
@@ -246,15 +259,18 @@ def build_view(conn: sqlite3.Connection, log_id: str, budget: int, *, lower: int
                     conn.execute("INSERT INTO chat_summary_usage VALUES (?,?) ON CONFLICT(usage_date) DO UPDATE SET tokens=tokens+excluded.tokens", (today, reservation))
                     conn.commit()
                     provider_known = budget_exempt = False
+                    callback_usage_cleared = _clear_callback_usage(summarize)
                     try:
                         result, tokens, provider_known, budget_exempt = _summary_fields(summarize(children))
-                        raw_usage = getattr(summarize, "last_usage", None)
+                        raw_usage = getattr(summarize, "last_usage", None) if callback_usage_cleared else None
                         record_summary_attempt(conn, scope="session", scope_id=log_id, interval=(start, end),
                                                outcome="success", failure_kind=getattr(summarize, "last_fm_failure_kind", "none"),
                                                usage=raw_usage if isinstance(raw_usage, tuple) else ((tokens, 0) if isinstance(tokens, int) and tokens >= 0 else None),
                                                reserved=reservation)
                     except Exception as exc:
                         exc_usage = getattr(exc, "usage", None)
+                        if not _valid_usage_tuple(exc_usage) and callback_usage_cleared:
+                            exc_usage = getattr(summarize, "last_usage", None)
                         name = type(exc).__name__.lower()
                         failure_kind = getattr(summarize, "last_fm_failure_kind", None) or (
                             "timeout" if "timeout" in name else "unavailable" if "unavailable" in name else
@@ -268,9 +284,8 @@ def build_view(conn: sqlite3.Connection, log_id: str, budget: int, *, lower: int
                             summary_warnings.add("summary_provider_unavailable")
                         else:
                             summary_warnings.add("summary_provider_failed")
-                            usage = getattr(exc, "usage", None)
-                            valid_usage = isinstance(usage, tuple) and len(usage) == 2 and all(
-                                isinstance(value, int) and not isinstance(value, bool) and value >= 0 for value in usage)
+                            usage = exc_usage
+                            valid_usage = _valid_usage_tuple(usage)
                             if valid_usage:
                                 actual_failed = sum(usage)
                                 conn.execute("UPDATE chat_summary_usage SET tokens=tokens+? WHERE usage_date=?",

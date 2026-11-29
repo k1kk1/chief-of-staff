@@ -82,8 +82,9 @@ class InitTest(helpers.CompanionCase):
             conn.commit()
         add_log('session:pi:cached')
         selected=SimpleNamespace(provider='pi',model='synthetic',effort=None)
-        provider=SimpleNamespace(last_usage=(10,3))
+        provider=SimpleNamespace(last_usage=(10,3),next_usage=(10,3))
         def complete(prompt):
+            provider.last_usage=provider.next_usage
             # A different SQLite connection can see the reservation before execution.
             other=sqlite3.connect(self.home/'companion.sqlite3')
             try:
@@ -106,7 +107,7 @@ class InitTest(helpers.CompanionCase):
 
         add_log('session:pi:overresponse')
         conn.execute('DELETE FROM chat_summary_usage WHERE usage_date=?',(date.today().isoformat(),)); conn.commit()
-        provider.complete.reset_mock(); provider.last_usage=(200001,1)
+        provider.complete.reset_mock(); provider.next_usage=(200001,1)
         with mock.patch('cos_memory.function_select.select_function',return_value=selected), mock.patch('cos_memory.review.provider.make_provider',return_value=provider):
             _,_,err=self.cli('chat','view','session:pi:overresponse','--budget','100')
         self.assertIn('実usageが残量を超えた',err)

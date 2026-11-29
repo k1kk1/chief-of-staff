@@ -140,18 +140,22 @@ def _fold_body(conn: sqlite3.Connection, candidate_id: str, cache_hash: str, mes
                     conn.commit()
                     release_reservation = False
                     provider_known = budget_exempt = False
+                    from .view import _clear_callback_usage
+                    callback_usage_cleared = _clear_callback_usage(summarize)
                     try:
                         summary, tokens, provider_known, budget_exempt = _summary_fields(summarize(children))
                         from .view import record_summary_attempt
-                        raw_usage = getattr(summarize, "last_usage", None)
+                        raw_usage = getattr(summarize, "last_usage", None) if callback_usage_cleared else None
                         record_summary_attempt(conn, scope="candidate", scope_id=candidate_id,
                                                interval=(message_index, message_index), outcome="success",
                                                failure_kind=getattr(summarize, "last_fm_failure_kind", "none"),
                                                usage=raw_usage if isinstance(raw_usage, tuple) else ((tokens, 0) if isinstance(tokens, int) and tokens >= 0 else None),
                                                reserved=remaining)
                     except Exception as exc:
-                        from .view import SummaryNotInvoked, record_summary_attempt
+                        from .view import SummaryNotInvoked, _valid_usage_tuple, record_summary_attempt
                         exc_usage = getattr(exc, "usage", None)
+                        if not _valid_usage_tuple(exc_usage) and callback_usage_cleared:
+                            exc_usage = getattr(summarize, "last_usage", None)
                         name = type(exc).__name__.lower()
                         failure_kind = getattr(summarize, "last_fm_failure_kind", None) or (
                             "timeout" if "timeout" in name else "unavailable" if "unavailable" in name else
@@ -169,9 +173,9 @@ def _fold_body(conn: sqlite3.Connection, candidate_id: str, cache_hash: str, mes
                             warnings.add("summary_provider_unavailable")
                         else:
                             warnings.add("summary_provider_failed")
-                            usage = getattr(exc, "usage", None)
-                            valid_usage = isinstance(usage, tuple) and len(usage) == 2 and all(
-                                isinstance(value, int) and not isinstance(value, bool) and value >= 0 for value in usage)
+                            usage = exc_usage
+                            from .view import _valid_usage_tuple
+                            valid_usage = _valid_usage_tuple(usage)
                             if valid_usage:
                                 actual_failed = sum(usage)
                                 conn.execute("UPDATE chat_summary_usage SET tokens=tokens+? WHERE usage_date=?",
@@ -341,18 +345,22 @@ def build_candidate_view(conn: sqlite3.Connection, candidate: dict, *, budget: i
                     conn.execute("INSERT INTO chat_summary_usage VALUES (?,?) ON CONFLICT(usage_date) DO UPDATE SET tokens=tokens+excluded.tokens",(today,remaining)); conn.commit()
                     release_reservation = False
                     provider_known = budget_exempt = False
+                    from .view import _clear_callback_usage
+                    callback_usage_cleared = _clear_callback_usage(summarize)
                     try:
                         summary, tokens, provider_known, budget_exempt = _summary_fields(summarize(children))
                         from .view import record_summary_attempt
-                        raw_usage = getattr(summarize, "last_usage", None)
+                        raw_usage = getattr(summarize, "last_usage", None) if callback_usage_cleared else None
                         record_summary_attempt(conn, scope="candidate", scope_id=candidate_id,
                                                interval=(0, total - 1), outcome="success",
                                                failure_kind=getattr(summarize, "last_fm_failure_kind", "none"),
                                                usage=raw_usage if isinstance(raw_usage, tuple) else ((tokens, 0) if isinstance(tokens, int) and tokens >= 0 else None),
                                                reserved=remaining)
                     except Exception as exc:
-                        from .view import SummaryNotInvoked, record_summary_attempt
+                        from .view import SummaryNotInvoked, _valid_usage_tuple, record_summary_attempt
                         exc_usage = getattr(exc, "usage", None)
+                        if not _valid_usage_tuple(exc_usage) and callback_usage_cleared:
+                            exc_usage = getattr(summarize, "last_usage", None)
                         name = type(exc).__name__.lower()
                         failure_kind = getattr(summarize, "last_fm_failure_kind", None) or (
                             "timeout" if "timeout" in name else "unavailable" if "unavailable" in name else
@@ -368,9 +376,9 @@ def build_candidate_view(conn: sqlite3.Connection, candidate: dict, *, budget: i
                             warnings.add("summary_provider_unavailable")
                         else:
                             warnings.add("summary_provider_failed")
-                            usage = getattr(exc, "usage", None)
-                            valid_usage = isinstance(usage, tuple) and len(usage) == 2 and all(
-                                isinstance(value, int) and not isinstance(value, bool) and value >= 0 for value in usage)
+                            usage = exc_usage
+                            from .view import _valid_usage_tuple
+                            valid_usage = _valid_usage_tuple(usage)
                             if valid_usage:
                                 actual_failed = sum(usage)
                                 conn.execute("UPDATE chat_summary_usage SET tokens=tokens+? WHERE usage_date=?",

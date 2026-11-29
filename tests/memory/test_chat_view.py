@@ -133,6 +133,7 @@ class ChatViewTests(unittest.TestCase):
         class Failed(Exception):
             usage = (4, 3)
         def summarize(children):
+            summarize.last_usage = (999, 999)
             raise Failed("secret must not be persisted")
         summarize.budget_exempt = True
         view = build_view(self.db, "session:pi:test", 1000, summarize=summarize,
@@ -140,6 +141,25 @@ class ChatViewTests(unittest.TestCase):
         self.assertIn("fold_pending", view["summary_warnings"])
         self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?",
                                          (date.today().isoformat(),)).fetchone()[0], 14)
+
+    def test_callback_usage_settles_failed_call_and_does_not_reuse_stale_value(self):
+        from datetime import date
+        for i in range(2):
+            self.add("x" * 700 + str(i))
+        calls = []
+        class Failed(Exception):
+            pass
+        def summarize(children):
+            self.assertIsNone(summarize.last_usage)
+            calls.append(children)
+            summarize.last_usage = (7, 0)
+            raise Failed("not persisted")
+        summarize.last_usage = (999, 999)
+        build_view(self.db, "session:pi:test", 500, summarize=summarize,
+                   reserve_tokens=lambda children: 10, daily_token_limit=100)
+        day = date.today().isoformat()
+        self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?", (day,)).fetchone()[0], 7 * len(calls))
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM chat_summary_attempts WHERE usage_state='known' AND input_tokens=7 AND output_tokens=0").fetchone()[0], len(calls))
 
     def test_summary_attempt_audit_is_secret_free_and_survives_reopen(self):
         import os, tempfile
