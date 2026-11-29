@@ -1,0 +1,145 @@
+"""Source-isolated temporary views for exact triage candidates."""
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+from datetime import date
+from typing import Callable
+
+MAX_VIEW_CHARS = 4000
+MAX_NODE_BYTES = 512
+
+
+def ensure_schema(conn: sqlite3.Connection) -> None:
+    conn.execute("""CREATE TABLE IF NOT EXISTS chat_candidate_nodes (
+        candidate_id TEXT NOT NULL, message_hash TEXT NOT NULL, level INTEGER NOT NULL,
+        node_index INTEGER NOT NULL, text TEXT NOT NULL, method TEXT NOT NULL,
+        PRIMARY KEY(candidate_id,message_hash,level,node_index))""")
+    conn.execute("CREATE TABLE IF NOT EXISTS chat_summary_usage (usage_date TEXT PRIMARY KEY, tokens INTEGER NOT NULL DEFAULT 0)")
+
+
+def _clean(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _leaf(text: str) -> str:
+    text = _clean(text)
+    encoded = text.encode("utf-8")
+    return text if len(encoded) <= MAX_NODE_BYTES else encoded[:400].decode("utf-8", "ignore") + f"… ({len(encoded)} bytes)"
+
+
+def _placeholder(a: str, b: str) -> str:
+    return f"{a[:240]} {b[:240]} [未要約]"
+
+
+def build_candidate_view(conn: sqlite3.Connection, candidate: dict, *, budget: int = MAX_VIEW_CHARS,
+                         summarize: Callable[[list[str]], tuple[str, int]] | None = None,
+                         reserve_tokens: Callable[[list[str]], int] | None = None,
+                         daily_token_limit: int = 200_000) -> dict:
+    """Build/reuse an exact-source candidate view. None text outside its IDs is read."""
+    if not isinstance(budget, int) or isinstance(budget, bool) or budget <= 0 or budget > MAX_VIEW_CHARS:
+        raise ValueError("budget must be between 1 and 4000 characters")
+    try:
+        candidate_id = str(candidate["candidate_id"])
+        log_id = str(candidate["log_id"])
+        message_ids = list(candidate["message_ids"])
+        source_id = str(candidate["source_id"])
+    except (KeyError, TypeError) as exc:
+        raise ValueError("invalid candidate") from exc
+    if not message_ids or any(not isinstance(uid, str) for uid in message_ids):
+        raise ValueError("candidate has no exact message identity set")
+    # Resolve the candidate from durable candidate state, never a caller-supplied broad range.
+    saved = conn.execute("SELECT log_id,source_id,message_ids_json,message_ids_hash FROM chat_triage_candidates WHERE candidate_id=?", (candidate_id,)).fetchone()
+    encoded = json.dumps(message_ids, ensure_ascii=False, separators=(",", ":"))
+    digest = hashlib.sha256(encoded.encode()).hexdigest()
+    if saved is not None and (saved[0] != log_id or saved[1] != source_id or saved[2] != encoded or saved[3] != digest):
+        raise ValueError("candidate identity does not match persisted candidate")
+    ensure_schema(conn)
+    placeholders = ",".join("?" for _ in message_ids)
+    rows = conn.execute(f"""SELECT m.seq,m.source_id,m.source_uid,b.body FROM messages m
+        JOIN message_bodies b ON b.body_id=m.body_id WHERE m.log_id=? AND m.source_id=?
+        AND m.source_uid IN ({placeholders})""", (log_id, source_id, *message_ids)).fetchall()
+    by_uid = {str(row["source_uid"]): row for row in rows}
+    if len(by_uid) != len(message_ids) or any(uid not in by_uid for uid in message_ids):
+        raise ValueError("candidate messages changed or are incomplete")
+    if [str(by_uid[uid]["source_uid"]) for uid in message_ids] != message_ids:
+        raise ValueError("candidate message order changed")
+    bodies = [_leaf(str(by_uid[uid]["body"])) for uid in message_ids]
+    total = len(bodies)
+    wrapper = lambda lines: f'<candidate id="{candidate_id}">\n' + "\n".join(lines) + "\n</candidate>"
+    leaves = [f"{i}+1|{text}" for i, text in enumerate(bodies)]
+    if len(wrapper(leaves)) <= budget:
+        return {"candidate_id": candidate_id, "message_ids_hash": digest, "text": wrapper(leaves), "chars": len(wrapper(leaves)), "warnings": []}
+    # Build the dense binary hierarchy solely in this candidate's namespace.
+    for i, text in enumerate(bodies):
+        conn.execute("INSERT OR IGNORE INTO chat_candidate_nodes VALUES (?,?,?,?,?,?)", (candidate_id,digest,0,i,text,"leaf"))
+    warnings: set[str] = set()
+    level = 0
+    while len(wrapper([f"{i}+1|{v}" for i,v in enumerate(bodies)])) > budget and (1 << level) < total:
+        width = 1 << level
+        for idx in range(0, total // (width * 2)):
+            cached = conn.execute("SELECT text,method FROM chat_candidate_nodes WHERE candidate_id=? AND message_hash=? AND level=? AND node_index=?", (candidate_id,digest,level+1,idx)).fetchone()
+            if cached and cached[1] != "provisional":
+                continue
+            left = conn.execute("SELECT text FROM chat_candidate_nodes WHERE candidate_id=? AND message_hash=? AND level=? AND node_index=?",(candidate_id,digest,level,idx*2)).fetchone()[0]
+            right = conn.execute("SELECT text FROM chat_candidate_nodes WHERE candidate_id=? AND message_hash=? AND level=? AND node_index=?",(candidate_id,digest,level,idx*2+1)).fetchone()[0]
+            joined = left + " " + right
+            result, method = None, "provisional"
+            if len(joined.encode()) <= MAX_NODE_BYTES:
+                result, method = joined, "concat"
+            elif summarize:
+                today = date.today().isoformat()
+                used_row = conn.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?",(today,)).fetchone()
+                used = used_row[0] if used_row else 0
+                remaining = daily_token_limit - used
+                children = [left,right]
+                try:
+                    reserve = reserve_tokens(children) if reserve_tokens else sum(len(x.encode()) for x in children)+MAX_NODE_BYTES
+                except Exception:
+                    reserve = daily_token_limit + 1
+                if isinstance(reserve,int) and not isinstance(reserve,bool) and 0 <= reserve <= remaining:
+                    conn.execute("INSERT INTO chat_summary_usage VALUES (?,?) ON CONFLICT(usage_date) DO UPDATE SET tokens=tokens+excluded.tokens",(today,remaining)); conn.commit()
+                    try:
+                        summary, tokens = summarize(children)
+                    except Exception:
+                        warnings.add("summary_provider_failed")
+                        summary, tokens = None, -1
+                    actual = tokens if isinstance(tokens,int) and not isinstance(tokens,bool) and tokens > 0 else remaining
+                    if actual > remaining: warnings.add("actual_summary_usage_exceeded_budget")
+                    conn.execute("UPDATE chat_summary_usage SET tokens=tokens+? WHERE usage_date=?",(max(remaining,actual)-remaining,today))
+                    if summary and actual <= remaining:
+                        result, method = _leaf(summary), "summary"
+                else:
+                    warnings.add("daily_summary_budget_insufficient_for_reservation")
+            if result is None:
+                result, method = _placeholder(left,right), "provisional"
+                warnings.add("fold_pending")
+            conn.execute("INSERT OR REPLACE INTO chat_candidate_nodes VALUES (?,?,?,?,?,?)",(candidate_id,digest,level+1,idx,result,method))
+        # Render the widest complete binary cover, retaining odd fringe leaves.
+        cover=[]; pos=0
+        while pos < total:
+            chosen=None
+            for lev in range(level+1,-1,-1):
+                w=1<<lev
+                if pos % w == 0 and pos+w <= total:
+                    ix=pos//w
+                    row=conn.execute("SELECT text,method FROM chat_candidate_nodes WHERE candidate_id=? AND message_hash=? AND level=? AND node_index=?",(candidate_id,digest,lev,ix)).fetchone()
+                    if row and row[1] != "provisional": chosen=(lev,ix,w,row[0]); break
+            if chosen is None: chosen=(0,pos,1,bodies[pos])
+            lev,ix,w,text=chosen; cover.append(f"{pos}+{w}|{text}"); pos+=w
+        rendered=wrapper(cover)
+        if len(rendered)<=budget:
+            return {"candidate_id":candidate_id,"message_ids_hash":digest,"text":rendered,"chars":len(rendered),"warnings":sorted(warnings)}
+        level += 1
+    # All message identities remain represented; use succinct pending markers if no fold fits.
+    markers=[]
+    pos=0
+    while pos<total:
+        width=min(1 << max(level-1,0), total-pos)
+        markers.append(f"{pos}+{width}|未要約")
+        pos+=width
+    rendered=wrapper(markers)
+    if len(rendered)>budget:
+        raise ValueError("budget too small for complete candidate view")
+    return {"candidate_id":candidate_id,"message_ids_hash":digest,"text":rendered,"chars":len(rendered),"warnings":sorted(warnings | {"fold_pending"})}
