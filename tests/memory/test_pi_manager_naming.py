@@ -38,6 +38,13 @@ class NamingTests(unittest.TestCase):
             directory = Path(directory)
             mock = directory / "orca"
             log = directory / "calls.log"
+            home = directory / "home"
+            skill = home / ".claude" / "skills" / "aidd-dev"
+            setup = home / ".claude" / "skills" / "aidd-setup" / "references"
+            skill.mkdir(parents=True)
+            setup.mkdir(parents=True)
+            (skill / "SKILL.md").write_text("synthetic skill", encoding="utf-8")
+            (setup / "adapters.md").write_text("synthetic adapter", encoding="utf-8")
             mock.write_text("""#!/bin/sh
 printf '%s\\n' "$*" >> "$ORCA_CALL_LOG"
 case "$1 $2" in
@@ -47,7 +54,9 @@ case "$1 $2" in
 esac
 """)
             mock.chmod(0o755)
-            env = dict(os.environ, PATH=f"{directory}:{os.environ['PATH']}", ORCA_CALL_LOG=str(log))
+            env = dict(os.environ, HOME=str(home), COS_HOME=str(home / ".cos"),
+                       COS_MEMORY_HOME=str(home / ".memory"), PATH=f"{directory}:{os.environ['PATH']}",
+                       ORCA_CALL_LOG=str(log))
             result = subprocess.run(["bash", str(ROOT / ".aidd/scripts/pi-manager.sh"), "AIDD-9: test"], cwd=ROOT, env=env, text=True, capture_output=True, check=True)
             self.assertEqual(result.stdout, '{"result":{"outcome":{"kind":"structured","sessionId":"new-session","handle":"structured-agent-session-new-session"}}}\n')
             calls = log.read_text().splitlines()

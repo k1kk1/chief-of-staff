@@ -7,5 +7,25 @@ cd "$(dirname "$0")"
 
 export PYTHONPATH="src${PYTHONPATH:+:${PYTHONPATH}}"
 
+# The complete test suite must never inherit paths to a user's COS settings or data.
+TEST_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cos-check.XXXXXX")"
+cleanup() {
+  local status=$?
+  trap - EXIT HUP INT TERM
+  rm -rf -- "$TEST_ROOT"
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+unset AI_COMPANION_HOME XDG_DATA_HOME CHIEF_OF_STAFF_WORKSPACE_ROOT
+export HOME="$TEST_ROOT/home"
+export COS_HOME="$TEST_ROOT/cos"
+export COS_MEMORY_HOME="$TEST_ROOT/memory"
+export CODEX_HOME="$TEST_ROOT/codex"
+mkdir -p "$HOME" "$COS_HOME" "$COS_MEMORY_HOME"
+
 python3 -m compileall -q src
 python3 -m unittest discover -s tests

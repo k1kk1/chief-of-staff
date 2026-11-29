@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from cos_command import start
 from cos_orchestrator import projects
@@ -130,7 +131,8 @@ class InteractiveRouteTest(unittest.TestCase):
     def run_cos(self, answers):
         answers = list(answers)
         adapter = FakeAdapter()
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        with (patch.dict(os.environ, self.env, clear=True),
+              contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO())):
             code = start.main([], env=self.env, adapter_for=lambda host: adapter, sessions=lambda: {},
                               orca_folder=lambda path: None, cwd=self.folder, ask=lambda prompt: answers.pop(0))
         return code, adapter
@@ -140,6 +142,21 @@ class InteractiveRouteTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(projects.load(self.home, "delta-app").root, self.folder)
         self.assertEqual(adapter.renamed, ["COS Orchestrator | delta-app"])
+
+    def test_register_keeps_unrelated_outer_home_memory_sentinel_unchanged(self):
+        original = self.tmp / "original-home" / ".cos" / "memory.toml"
+        original.parent.mkdir(parents=True)
+        sentinel = '[[projects]]\nid = "protected"\npaths = ["/protected"]\nscope = "project"\n'
+        original.write_text(sentinel, encoding="utf-8")
+        memory = Path(self.env["COS_MEMORY_HOME"])
+        memory.mkdir()
+        (memory / "config.toml").write_text('[general]\ntimezone = "UTC"\n', encoding="utf-8")
+
+        code, _ = self.run_cos(["1", ""])
+
+        self.assertEqual(code, 0)
+        self.assertEqual(original.read_text(encoding="utf-8"), sentinel)
+        self.assertIn('id = "delta-app"', (memory / "config.toml").read_text(encoding="utf-8"))
 
     def test_answer_global_opens_global_without_registering(self):
         code, adapter = self.run_cos(["2"])
