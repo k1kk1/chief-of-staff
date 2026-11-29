@@ -1,6 +1,6 @@
 # AIDD-137：上限時に別モデルでManagerを再開する
 
-- Status：IN_PROGRESS / Type：feature / 重さ：light
+- Status：DONE / Type：feature / 重さ：light
 - 目的：既定モデルの上限時にPi Managerを別モデルで起動し、台帳から引き継げる。
 - 受け入れ条件：
   1. `.aidd/scripts/pi-manager.sh --model <provider/model>` が指定モデルをOrcaへ渡し、既定モデルも維持する。
@@ -13,3 +13,4 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-30 | 起票 → IN_PROGRESS | Manager | オーナー承認による上限時の引き継ぎ手段 |
+| 2026-11-30 | IN_PROGRESS → DONE | Manager | luna上限のためterra mediumで代替起動・独立レビュー、Mock 9件成功。実起動未検証 |
