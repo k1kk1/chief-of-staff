@@ -97,6 +97,18 @@ class ChatLearnCommandTest(helpers.CompanionCase):
         finally:
             conn.close()
 
+    def test_learn_resyncs_chat_after_event_ingestion(self):
+        from cos_memory.chat.ingest import sync as real_sync
+        calls = []
+        def tracked_sync(*args, **kwargs):
+            calls.append(len(calls) + 1)
+            return real_sync(*args, **kwargs)
+        with mock.patch('cos_memory.chat.ingest.sync', side_effect=tracked_sync):
+            code, out, err = self._run_command('learn', '--limit', '5')
+        self.assertEqual(code, 0, err)
+        self.assertEqual(calls, [1, 2])
+        self.assertIn('published=2', out)
+
     def test_waiting_fold_resumes_and_preserves_interval_boundaries(self):
         conn=sqlite3.connect(self.home / 'companion.sqlite3')
         conn.execute("UPDATE chat_nodes SET text=substr(text || ?,1,10000) WHERE log_id='session:pi:v2'", (' x'*5200,))

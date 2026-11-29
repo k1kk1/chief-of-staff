@@ -873,6 +873,10 @@ def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
         found = discover(conn, cfg)
         reingest_stale(conn, cfg, redactor)
         ingested = run_ingest(conn, cfg, redactor)
+        # Event ingestion can expose decisions whose chat messages were absent during
+        # the first sync. Give chat sources one more cooperative sync window before triage.
+        sync(conn, sources, redactor, projects=cfg.projects, time_budget_seconds=2.0,
+             hermes_sources=cfg.conversation.hermes_sources)
         conn.commit()
         projects = tuple(project.id for project in cfg.projects)
         if not projects:
@@ -888,6 +892,7 @@ def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
         pending = []
         candidates_pending = []
         interval_errors = {}
+        sync_pending = 0
         for row in logs:
             source_count = conn.execute("SELECT COUNT(DISTINCT source_id) FROM messages WHERE log_id=?", (row["log_id"],)).fetchone()[0]
             candidates, errors = extract_triage_candidates(conn, row["log_id"], cfg.projects) if source_count > 1 else ([], [])
@@ -902,6 +907,9 @@ def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
             if candidates:
                 range_errors = [error for error in range_errors if error != "triage_segments_interleave_chat_sources"]
             for error in range_errors:
+                if error == "triage_chat_sync_pending":
+                    sync_pending += 1
+                    continue
                 interval_errors[error] = interval_errors.get(error, 0) + 1
             candidate_ranges = {(c["start_seq"], c["end_seq"]) for c in candidates}
             for start_seq, end_seq in ranges:
@@ -911,12 +919,12 @@ def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
                                     (row["log_id"], start_seq, end_seq)).fetchone()
                 if not done:
                     pending.append((row["log_id"], start_seq, end_seq))
-        report = LearnReport(stopped="limit")
+        report = LearnReport(stopped="waiting_chat_sync" if sync_pending else "limit")
         report.failed = sum(interval_errors.values())
         report.failures.update(interval_errors)
         if not pending and not candidates_pending:
             if has_chat_logs:
-                report.stopped = "interval_error" if interval_errors else "idle"
+                report.stopped = "interval_error" if interval_errors else ("waiting_chat_sync" if sync_pending else "idle")
                 return report
             return None
         if provider is None:

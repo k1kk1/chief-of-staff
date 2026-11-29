@@ -210,7 +210,13 @@ def triage_intervals(conn: sqlite3.Connection, log_id: str, projects) -> tuple[l
         covered = [row for row in rows if row["byte_end"] > first["byte_start"]
                    and row["byte_start"] < last["byte_end"]]
         if not covered:
-            errors.append("triage_segment_has_no_chat_messages")
+            source_path = next((row["path"] for row in sources if row["source_id"] == next(iter(paths))), None)
+            resume_key = f"{log['agent']}:{source_path}" if source_path else None
+            has_resume_table = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='chat_source_resume'").fetchone()
+            has_pending_sync = bool(resume_key and has_resume_table and conn.execute(
+                "SELECT 1 FROM chat_source_resume WHERE source_key=?", (resume_key,)).fetchone())
+            errors.append("triage_chat_sync_pending" if has_pending_sync else "triage_segment_has_no_chat_messages")
             continue
         start, end = min(row["seq"] for row in covered), max(row["seq"] for row in covered)
         mixed = conn.execute("SELECT 1 FROM messages WHERE log_id=? AND seq BETWEEN ? AND ? AND source_id<>? LIMIT 1",
