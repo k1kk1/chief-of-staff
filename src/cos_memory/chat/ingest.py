@@ -365,7 +365,15 @@ def ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=Non
 
 
 def sync(conn,sources,redactor,*,projects=(),time_budget_seconds=2.0,clock=time.monotonic,hermes_sources=('local',)):
-    """Process source messages until budget expires; unprocessed records remain for next invocation."""
+    """Process source messages until budget expires; rotate the first source between invocations."""
+    sources=list(sources)
+    if sources:
+        conn.execute('CREATE TABLE IF NOT EXISTS chat_sync_cursor (cursor_id INTEGER PRIMARY KEY CHECK(cursor_id=1), source_key TEXT NOT NULL)')
+        previous=conn.execute('SELECT source_key FROM chat_sync_cursor WHERE cursor_id=1').fetchone()
+        keys=[f'{agent}:{Path(path).expanduser().resolve()}' for agent,path in sources]
+        start=(keys.index(previous[0])+1) % len(keys) if previous and previous[0] in keys else 0
+        sources=sources[start:]+sources[:start]
+        conn.execute('INSERT INTO chat_sync_cursor(cursor_id,source_key) VALUES (1,?) ON CONFLICT(cursor_id) DO UPDATE SET source_key=excluded.source_key',(keys[start],))
     deadline=clock()+max(0.0,time_budget_seconds) if time_budget_seconds is not None else None
     reports=[]
     for agent,path in sources:
