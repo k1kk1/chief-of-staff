@@ -320,6 +320,23 @@ class RunTest(ScheduleBase):
 
 
 class StatusTest(ScheduleBase):
+    def assert_last_learn_fields(self, output):
+        lines = [line for line in output.splitlines() if line.startswith("前回の learn: ")]
+        self.assertEqual(len(lines), 1)
+        self.assertRegex(lines[0], r"^前回の learn: at=\d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC(?: |$)")
+        fields = dict(part.split("=", 1) for part in lines[0].split() if "=" in part)
+        for key, value in {"exit_code": "0", "published": "1", "no_learn": "0", "failed": "0",
+                           "duplicate": "0", "processed": "1", "tokens": "150"}.items():
+            self.assertEqual(fields.get(key), value, key)
+
+    def test_last_learn_fields_allow_extra_and_reordered_fields(self):
+        prefix = "前回の learn: at=2026-01-01 09:00:00 UTC "
+        fields = "tokens=150 processed=1 duplicate=0 failed=0 no_learn=0 published=1 exit_code=0"
+        self.assert_last_learn_fields(prefix + "extra=42 " + fields)
+        for changed in (fields.replace("processed=1 ", ""), fields.replace("processed=1", "processed=10")):
+            with self.assertRaises(AssertionError):
+                self.assert_last_learn_fields(prefix + changed)
+
     def test_plist_home_tracks_unset_legacy_fallback_and_migration(self):
         legacy = self.root / ".cos-memory"
         legacy.mkdir()
@@ -384,7 +401,12 @@ class StatusTest(ScheduleBase):
             out = self.ok("schedule", "status")
             self.assertIn("plist=あり time=08:05 limit=10", out)
             self.assertIn("launchd=登録あり", out)
-        self.assertRegex(self.ok("schedule", "status"), r"前回の learn: at=\d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC (?:exit_code=0 )?published=1 no_learn=0 failed=0 duplicate=0 tokens=150")
+        # 同秒では DB のミリ秒精度が秒精度のログより新しいため、ログ側を確実に選ぶ。
+        conn = self.db()
+        conn.execute("UPDATE audit_metrics SET recorded_at='2000-01-01T00:00:00+00:00' WHERE job_kind='learn_run'")
+        conn.commit()
+        conn.close()
+        self.assert_last_learn_fields(self.ok("schedule", "status"))
         self.assertIn("自動 schedule run: 記録なし", self.ok("schedule", "status"))
         self.ok("schedule", "run", "--limit", "1")
         self.assertRegex(self.ok("schedule", "status"), r"自動 schedule run: at=\d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC exit_code=0")
