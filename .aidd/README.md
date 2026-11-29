@@ -7,7 +7,7 @@
 
 ## 次の一手
 
-**AIDD-078・106・109は区切り済み。skill本番公開は0件で未確認**
+**AIDD-110：Pi sessionを明示登録して同期。skill本番公開は0件で未確認**
 
 2026-11-27 本番会話木を再作成し351件を取込 修正済み build は5件成功・失敗0件 未要約141件 朝7時・limit 30 の定期実行を再登録。事前のDB全体控えは `/Users/kikki/.cos-memory/backups/companion-pre-ct-rebuild-20261126T152315Z.sqlite3`。詳細は `AIDD-072.md`。
 
@@ -21,6 +21,8 @@ AIDD-054 の混入要約再作成後は学習待ち153件・公開中の知識22
 
 ## キュー
 
+
+- AIDD-110：登録したPi会話を自動で同期する
 
 ## 承認待ち
 
@@ -42,7 +44,7 @@ AIDD-054 の混入要約再作成後は学習待ち153件・公開中の知識22
 
 ## BACKLOG
 
-- AIDD-094：Pi 管理役 session の自動発見と同期は未対応（現在は明示 path のみ）
+- AIDD-094：Pi 管理役 session の推測による自動発見は未対応。明示登録による同期はAIDD-110で対応
 - AIDD-095：複製DBの実FM学習1件は validation 拒否、実学習成功は未確認
 - AIDD-091 レビュー MINOR：help 横取り・サブコマンド prog 名・全 verb Mock 網羅・src 不在時の挙動
 - AIDD-083 レビュー MINOR：partial merge テスト名と実際の全移動経路の不一致
