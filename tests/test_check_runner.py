@@ -29,7 +29,7 @@ class CheckRunnerIsolationTests(unittest.TestCase):
                 f"#!{os.sys.executable}\n"
                 "import json, os, sys\n"
                 f"with open({str(capture)!r}, 'a', encoding='utf-8') as f:\n"
-                " json.dump({k: os.environ.get(k) for k in ('HOME','COS_HOME','COS_MEMORY_HOME','AI_COMPANION_HOME','XDG_DATA_HOME','CHIEF_OF_STAFF_WORKSPACE_ROOT','PYTHONPATH')}, f); f.write('\\n')\n"
+                " json.dump({k: os.environ.get(k) for k in ('HOME','COS_HOME','COS_MEMORY_HOME','CODEX_HOME','AI_COMPANION_HOME','XDG_DATA_HOME','CHIEF_OF_STAFF_WORKSPACE_ROOT','PYTHONPATH')}, f); f.write('\\n')\n"
                 + ("os.kill(os.getppid(), 15)\n" if interrupt else f"sys.exit({status})\n"),
                 encoding="utf-8",
             )
@@ -39,6 +39,7 @@ class CheckRunnerIsolationTests(unittest.TestCase):
                 "HOME": str(original_home),
                 "COS_HOME": str(original_home / ".cos"),
                 "COS_MEMORY_HOME": str(original_home / ".cos"),
+                "CODEX_HOME": str(original_home / ".codex"),
                 "AI_COMPANION_HOME": str(original_home / ".legacy"),
                 "XDG_DATA_HOME": str(original_home / ".local" / "share"),
                 "CHIEF_OF_STAFF_WORKSPACE_ROOT": str(original_home / "workspaces"),
@@ -55,7 +56,7 @@ class CheckRunnerIsolationTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(len(rows), 2)
         for row in rows:
-            for key in ("HOME", "COS_HOME", "COS_MEMORY_HOME"):
+            for key in ("HOME", "COS_HOME", "COS_MEMORY_HOME", "CODEX_HOME"):
                 self.assertTrue(row[key])
                 self.assertNotIn("original-home", row[key])
             for key in ("AI_COMPANION_HOME", "XDG_DATA_HOME", "CHIEF_OF_STAFF_WORKSPACE_ROOT"):

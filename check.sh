@@ -24,6 +24,7 @@ unset AI_COMPANION_HOME XDG_DATA_HOME CHIEF_OF_STAFF_WORKSPACE_ROOT
 export HOME="$TEST_ROOT/home"
 export COS_HOME="$TEST_ROOT/cos"
 export COS_MEMORY_HOME="$TEST_ROOT/memory"
+export CODEX_HOME="$TEST_ROOT/codex"
 mkdir -p "$HOME" "$COS_HOME" "$COS_MEMORY_HOME"
 
 python3 -m compileall -q src
