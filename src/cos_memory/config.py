@@ -15,7 +15,7 @@ from .util import normalize_cwd, normalize_path, path_within, sha256_hex
 
 ENV_HOME = "COS_MEMORY_HOME"
 LEGACY_ENV_HOME = "AI_COMPANION_HOME"  # 旧名（当面の互換として読む ENV_HOME を優先）
-DEFAULT_HOME = "~/.cos-memory"
+DEFAULT_HOME = "~/.cos"
 
 SCOPES = ("project", "global")
 
@@ -184,14 +184,23 @@ def home_override(environ) -> str | None:
 
 
 def resolve_paths(env: dict | None = None) -> Paths:
-    """$COS_MEMORY_HOME（既定 ~/.cos-memory）から各パスを決める。"""
+    """$COS_MEMORY_HOME（既定 ~/.cos）から各パスを決める。明示された旧homeは旧ファイル名を保つ。"""
     environ = os.environ if env is None else env
-    raw = home_override(environ) or DEFAULT_HOME
+    override = home_override(environ)
+    raw = override or DEFAULT_HOME
     home = Path(os.path.abspath(os.path.expanduser(raw)))
+    # Until `cos setup` performs the staged move, an existing legacy default is
+    # still readable. Explicit overrides always retain their original layout.
+    if override is None:
+        legacy_home = Path(os.path.abspath(os.path.expanduser("~/.cos-memory")))
+        if not (home / "cos.sqlite3").exists() and (legacy_home / "companion.sqlite3").exists():
+            home = legacy_home
+    # Explicit legacy home overrides and the compatibility fallback keep old filenames.
+    legacy_layout = override is not None or home.name == ".cos-memory"
     return Paths(
         home=home,
-        config=home / "config.toml",
-        db=home / "companion.sqlite3",
+        config=home / ("config.toml" if legacy_layout else "memory.toml"),
+        db=home / ("companion.sqlite3" if legacy_layout else "cos.sqlite3"),
         lock=home / "lock",
         redact_key=home / "redact.key",
         logs=home / "logs",
@@ -447,16 +456,16 @@ def _parse_ingest(data: dict) -> IngestDef:
 
 
 def load_config(path: Path, *, require_projects: bool = True) -> Config:
-    """config.toml を読んで検証する。"""
+    """記憶設定を読んで検証する。"""
     try:
         with open(path, "rb") as fh:
             data = tomllib.load(fh)
     except FileNotFoundError:
-        raise ConfigError("config.toml が無い（先に init を実行する）") from None
+        raise ConfigError(f"{Path(path).name} が無い（先に init を実行する）") from None
     except tomllib.TOMLDecodeError as exc:
-        raise ConfigError(f"config.toml を解析できない: {exc}") from None
+        raise ConfigError(f"{Path(path).name} を解析できない: {exc}") from None
     except OSError as exc:
-        raise ConfigError(f"config.toml を読めない: {exc.strerror}") from None
+        raise ConfigError(f"{Path(path).name} を読めない: {exc.strerror}") from None
     return parse_config(data, require_projects=require_projects)
 
 
