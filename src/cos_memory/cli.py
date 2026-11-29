@@ -199,6 +199,11 @@ def cmd_init(args: argparse.Namespace) -> int:
         conn = connect(paths.db)
         try:
             version, action = _ensure_schema_with_backup(paths, conn)
+            # Fresh default homes are v2 from inception; only a staged legacy
+            # conversion marks an existing database during migration.
+            if paths.db.name == "cos.sqlite3" and not existed:
+                with write_transaction(conn):
+                    conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('memory_v2_migration','1')")
         finally:
             conn.close()
         state["db"] = "kept" if existed and action == "current" else ("migrated" if action == "migrated" else "created")
@@ -206,9 +211,9 @@ def cmd_init(args: argparse.Namespace) -> int:
 
     print("init: " + " ".join(f"{k}={v}" for k, v in state.items()) + f" projects={len(cfg.projects)}")
     print("許可 project: " + (", ".join(f"{p.id}={list(p.paths)}" for p in cfg.projects) if cfg.projects else
-                           "なし（config.toml の [[projects]] を編集するまで discover・ingest は拒否される）"))
+                           f"なし（{paths.config.name} の [[projects]] を編集するまで discover・ingest は拒否される）"))
     print("ログ root: " + ", ".join(f"{s.agent_kind}={s.root}" for s in cfg.sources if s.enabled))
-    print("次の手順：config.toml の [[projects]] を確認し cos learn --limit 5 で会話を取り込み 知識を作る（取り込みだけなら cos run）")
+    print(f"次の手順：{paths.config.name} の [[projects]] を確認し cos learn --limit 5 で会話を取り込み 知識を作る（取り込みだけなら cos run）")
     write_run_log(paths, cfg.timezone, "init", state, EXIT_OK)
     return EXIT_OK
 
@@ -686,6 +691,9 @@ def cmd_triage(args: argparse.Namespace) -> int:
     paths = resolve_paths()
     _require_home(paths)
     cfg = load_config(paths.config)
+    if _has_v2_migration_marker(paths.db):
+        print("triage: legacy digest pipeline is disabled for the v2 database")
+        return EXIT_OK
     with WriterLock(paths.lock):
         conn = _open_db(paths)
         try:
@@ -755,6 +763,21 @@ def _chat_summary_callbacks(cfg):
     return summarize, reserve
 
 
+def _has_v2_migration_marker(db_path: Path) -> bool:
+    if not Path(db_path).exists():
+        return False
+    try:
+        conn = sqlite3.connect(Path(db_path).resolve().as_uri() + "?mode=ro", uri=True)
+        try:
+            has_meta = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'").fetchone()
+            return bool(has_meta and conn.execute(
+                "SELECT 1 FROM meta WHERE key='memory_v2_migration' AND value='1'").fetchone())
+        finally:
+            conn.close()
+    except sqlite3.Error as exc:
+        raise ConfigError(f"migration marker cannot be verified for {db_path}: {type(exc).__name__}") from None
+
+
 def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
     from .chat.ingest import discover_sources, sync
     from .chat.segment import ensure_schema as ensure_segment_schema, triage_intervals
@@ -768,6 +791,16 @@ def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
         sources = discover_sources(Path.home(), cfg)
         sync(conn, sources, redactor, time_budget_seconds=2.0,
              hermes_sources=cfg.conversation.hermes_sources)
+        migrated = conn.execute("SELECT 1 FROM meta WHERE key='memory_v2_migration' AND value='1'").fetchone()
+        if migrated:
+            projects = tuple(project.id for project in cfg.projects)
+            if not projects:
+                return LearnReport(stopped="idle")
+            placeholders = ",".join("?" for _ in projects)
+            has_chat_logs = conn.execute(
+                f"SELECT 1 FROM logs WHERE project IN ({placeholders}) AND total>0 LIMIT 1", projects).fetchone()
+            if not has_chat_logs:
+                return LearnReport(stopped="idle")
         # Reuse the existing deterministic segment/triage decisions only; never create digests or review jobs here.
         found = discover(conn, cfg)
         reingest_stale(conn, cfg, redactor)
@@ -864,8 +897,9 @@ def cmd_learn(args: argparse.Namespace) -> int:
         except ValueError as exc:
             raise ConfigError(str(exc)) from None
     with WriterLock(paths.lock):
-        report = None if getattr(args, "legacy_digest", False) else _run_chat_learn_cli(
-            paths, cfg, provider, redactor, args.limit)
+        migrated = _has_v2_migration_marker(paths.db)
+        report = _run_chat_learn_cli(paths, cfg, provider, redactor, args.limit) \
+            if migrated or not getattr(args, "legacy_digest", False) else None
         if report is None:
             conn = _open_db(paths)
             try:
@@ -1248,17 +1282,103 @@ def cmd_hook_context(args: argparse.Namespace) -> int:
     return claude_hook.run_context()
 
 
+def _hook_asset() -> Path:
+    return Path(__file__).resolve().parent / "chat" / "cos-memory.ts"
+
+
+def _hook_install_command(agent: str = "claude_code") -> list[str]:
+    return [sys.executable, "-m", "cos_memory.chat.entry", "--hook", "--agent", agent,
+            "--entry-role", "worker"]
+
+
+def _codex_mcp_spec() -> tuple[str, list[str], dict[str, str]]:
+    paths = resolve_paths()
+    env = {"COS_MEMORY_HOME": str(paths.home)}
+    if os.environ.get("COS_HOME"):
+        env["COS_HOME"] = os.environ["COS_HOME"]
+    return sys.executable, ["-m", "cos_memory.chat.scope_mcp", "--scope", "full"], env
+
+
+def _codex_trust_guidance() -> str:
+    return ("Codex内で /hooks を開き、COS Memory hookを確認して承認してください。"
+            "信頼されないhookは実行されません。")
+
+
 def cmd_hook_install(args: argparse.Namespace) -> int:
-    from . import claude_hook
-    path = claude_hook.install(args.project_dir)
-    print(f"hook install: {path}")
+    if args.agent == "claude" and not args.session:
+        # Preserve the established project knowledge-hook command and its PYTHONPATH/COS_HOME.
+        from . import claude_hook
+        path = claude_hook.install(args.project_dir)
+        print(f"hook install: {path}")
+        return EXIT_OK
+    from . import hook_install
+    try:
+        entry_agent = "codex" if args.agent == "codex" else "claude_code"
+        command = _hook_install_command(entry_agent)
+        if args.agent == "codex":
+            mcp_command, mcp_args, mcp_env = _codex_mcp_spec()
+            hook_install.validate_codex_hooks(args.project_dir, home=Path.home(), hook_command=command)
+            hook_install.validate_codex_mcp(args.project_dir, home=Path.home(), command=mcp_command,
+                                            args=mcp_args, env=mcp_env)
+            hook_install.install_codex_mcp(args.project_dir, home=Path.home(), command=mcp_command,
+                                           args=mcp_args, env=mcp_env, managed=True)
+        path = hook_install.install(args.agent, home=Path.home(), project_dir=args.project_dir,
+                                    pi_asset=_hook_asset(), hook_command=command)
+    except hook_install.InstallError as exc:
+        raise ConfigError(str(exc)) from None
+    print(f"hook install: agent={args.agent} path={path}")
+    if args.agent == "codex":
+        print(_codex_trust_guidance())
+    return EXIT_OK
+
+
+def cmd_hook_status(args: argparse.Namespace) -> int:
+    from . import hook_install
+    try:
+        installed = hook_install.status(args.agent, project_dir=args.project_dir, pi_asset=_hook_asset())
+        if not installed and args.agent in ("claude", "codex"):
+            entry_agent = "codex" if args.agent == "codex" else "claude_code"
+            installed = hook_install.status(args.agent, project_dir=args.project_dir, pi_asset=_hook_asset(),
+                                            hook_command=_hook_install_command(entry_agent))
+        mcp_available = False
+        if args.agent == "codex":
+            mcp_command, mcp_args, mcp_env = _codex_mcp_spec()
+            mcp_available = hook_install.status_codex_mcp(args.project_dir, home=Path.home(),
+                                                           command=mcp_command, args=mcp_args, env=mcp_env)
+    except hook_install.InstallError as exc:
+        raise ConfigError(str(exc)) from None
+    if args.agent == "codex":
+        print(f"hook status: agent=codex installed={'yes' if installed else 'no'} mcp={'yes' if mcp_available else 'no'}")
+        print(_codex_trust_guidance())
+    else:
+        print(f"hook status: agent={args.agent} installed={'yes' if installed else 'no'}")
     return EXIT_OK
 
 
 def cmd_hook_uninstall(args: argparse.Namespace) -> int:
-    from . import claude_hook
-    path, removed = claude_hook.uninstall(args.project_dir)
-    print(f"hook uninstall: {path}" if removed else f"hook uninstall: 自分のフックは見つからない（変更なし）: {path}")
+    if args.agent == "claude" and not args.session:
+        from . import claude_hook
+        path, removed = claude_hook.uninstall(args.project_dir)
+        print(f"hook uninstall: {path}" if removed else f"hook uninstall: 自分のフックは見つからない（変更なし）: {path}")
+        return EXIT_OK
+    from . import hook_install
+    try:
+        removed_mcp = False
+        if args.agent == "codex":
+            mcp_command, mcp_args, mcp_env = _codex_mcp_spec()
+            hook_command = _hook_install_command("codex")
+            hook_install.status("codex", home=Path.home(), project_dir=args.project_dir,
+                                hook_command=hook_command)
+            hook_install.status_codex_mcp(args.project_dir, home=Path.home(),
+                                          command=mcp_command, args=mcp_args, env=mcp_env)
+            removed_mcp = hook_install.uninstall_codex_mcp(args.project_dir, home=Path.home(),
+                                                           command=mcp_command, args=mcp_args, env=mcp_env)
+        removed_hook = hook_install.uninstall(args.agent, home=Path.home(), project_dir=args.project_dir,
+                                              pi_asset=_hook_asset())
+        removed = removed_mcp or removed_hook
+    except hook_install.InstallError as exc:
+        raise ConfigError(str(exc)) from None
+    print(f"hook uninstall: agent={args.agent} removed={'yes' if removed else 'no'}")
     return EXIT_OK
 
 
@@ -1360,6 +1480,8 @@ def cmd_schedule_run(args: argparse.Namespace) -> int:
     removed = schedule.prune_backups(paths.backups)
     print(f"schedule run: backup={dest.name} pruned={len(removed)}")
     learn_code = cmd_learn(argparse.Namespace(limit=args.limit, provider=None, model=None, effort=None))
+    if _has_v2_migration_marker(paths.db):
+        return learn_code
     sync_code = cmd_ct_sync(argparse.Namespace(limit=cfg.conversation.schedule_sync_limit))
     return learn_code if learn_code != EXIT_OK else sync_code
 
@@ -1688,16 +1810,20 @@ def build_parser(*, prog: str = "cos_memory", command_names: dict[str, str] | No
     sp.add_argument("--print", dest="print_only", action="store_true", help="渡す内容を表示して起動しない")
     sp.set_defaults(func=cmd_start)
 
-    p = sub.add_parser("hook", help="Claude Code の SessionStart フックで project 知識を渡す（install / uninstall / context）")
+    p = sub.add_parser("hook", help="通常セッション用hookを明示的に設定・確認・解除する")
     hsub = p.add_subparsers(dest="hook_action", required=True, metavar="<action>")
-    hp = hsub.add_parser("context", help="フックから呼ばれる：公開中の知識を SessionStart の JSON で出す（失敗しても何も出さない）")
+    hp = hsub.add_parser("context", help="旧Claude SessionStart hookから呼ばれる互換入口")
     hp.add_argument("agent", choices=("claude",))
     hp.set_defaults(func=cmd_hook_context)
-    for name, fn, text in (("install", cmd_hook_install, "<project>/.claude/settings.local.json へフックを追加する"),
-                           ("uninstall", cmd_hook_uninstall, "自分のフックだけを外す")):
+    for name, fn, text in (("install", cmd_hook_install, "通常セッションhookを設定（Codexはglobal既定、--project-dirでproject。Claude既存hookには--session）"),
+                           ("status", cmd_hook_status, "通常セッション設定の登録状態を表示する（読み取りのみ）"),
+                           ("uninstall", cmd_hook_uninstall, "Claude既存project hookを解除（通常セッションには--session）")):
         hp = hsub.add_parser(name, help=text)
-        hp.add_argument("agent", choices=("claude",))
-        hp.add_argument("--project-dir", metavar="PATH", help="対象のフォルダ（既定は cwd）")
+        hp.add_argument("agent", choices=("claude", "codex", "pi"))
+        hp.add_argument("--project-dir", metavar="PATH", help="project設定を対象にする（省略時はglobal設定）")
+        if name in ("install", "uninstall"):
+            hp.add_argument("--session", action="store_true",
+                            help="通常セッション用の新入口（Claudeは既存hook互換のため明示必須）")
         hp.set_defaults(func=fn)
 
     p = sub.add_parser("backup", help="DB のコピーを作る（SQLite backup API 権限 0600 既存ファイルは上書きしない）")
@@ -1746,6 +1872,9 @@ def main(argv: list[str] | None = None, *, prog: str = "cos_memory",
          command_names: dict[str, str] | None = None) -> int:
     parser = build_parser(prog=prog, command_names=command_names)
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] == "hint":
+        print("cos hint: 廃止。代わりの手順はありません。旧処理は実行しない", file=sys.stderr)
+        return 2
     passthrough: list[str] = []
     if "--" in argv:
         index = argv.index("--")

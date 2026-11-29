@@ -19,6 +19,36 @@ from cos_orchestrator import config as agent_config
 from cos_orchestrator import projects
 
 
+def _migrate_legacy_memory() -> None:
+    """Move the default legacy Memory home only after creating and verifying a backup."""
+    if os.environ.get("COS_MEMORY_HOME") or os.environ.get("AI_COMPANION_HOME"):
+        print("setup: Memory migration skipped (explicit COS_MEMORY_HOME/AI_COMPANION_HOME remains active; no environment settings changed)")
+        return  # Explicit Memory routing remains compatible and is not rewritten here.
+    old_home = Path.home() / ".cos-memory"
+    home = Path.home() / ".cos"
+    if not old_home.exists() and not old_home.is_symlink():
+        return
+    target = home / "cos.sqlite3"
+    if target.exists():
+        import sqlite3
+        try:
+            conn = sqlite3.connect(target.resolve().as_uri() + "?mode=ro", uri=True)
+            try:
+                complete = conn.execute("SELECT value FROM meta WHERE key='memory_v2_migration'").fetchone()
+            finally:
+                conn.close()
+        except sqlite3.Error as exc:
+            raise RuntimeError(f"既存 {target} を移行DBとして確認できない: {type(exc).__name__}") from None
+        if complete and complete[0] == "1":
+            if home.is_symlink() or target.is_symlink():
+                raise RuntimeError("v2 database/home is still a symlink; refusing setup until it is a normal directory and file")
+            return
+        raise RuntimeError(f"既存DBが未移行のため自動上書きしない: {target}")
+    from cos_memory.migration_v2 import activate_staged_migration, prepare_migration
+    staged = prepare_migration(legacy_home=old_home, destination=home)
+    activate_staged_migration(staged)
+
+
 def _stage_failed(name: str, code: int) -> int:
     sys.stdout.flush()  # the finished stages' stdout first, so the failure is the last line
     print(f"setup: stage '{name}' failed (exit {code}); fix it and run `cos setup` again "
@@ -52,7 +82,16 @@ def _main(argv: list[str] | None, *, prog: str) -> int:
                         help="register the current folder as a project (COS and Memory) without asking")
     parser.add_argument("--slug", help="project slug for --register (default: the folder name)")
     parser.add_argument("--yes", action="store_true", help="do not ask; use flags and defaults")
+    parser.add_argument("--hook-agent", choices=("claude", "codex", "pi"),
+                        help="opt in to installing a normal-session hook after setup")
+    parser.add_argument("--hook-project-dir", type=Path,
+                        help="install the hook in this project's settings instead of the global settings")
     args = parser.parse_args(argv)
+    if args.hook_project_dir and not args.hook_agent:
+        parser.error("--hook-project-dir requires --hook-agent")
+    if args.hook_agent == "codex":
+        print("setup: Codex hooks are unsupported until the provider schema is verified", file=sys.stderr)
+        return 2
 
     path = args.config or agent_config.config_path()
     interactive = not args.yes and sys.stdin.isatty()
@@ -92,6 +131,11 @@ def _main(argv: list[str] | None, *, prog: str) -> int:
 
     home = agent_config.cos_home()
     try:
+        _migrate_legacy_memory()
+    except Exception as exc:  # migration primitives always preserve the source on failure
+        print(f"setup: Memory migration failed safely: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return _stage_failed("memory-migration", 1)
+    try:
         placed = projects.place_rules(home)
     except OSError as exc:
         print(f"setup: could not place the shared rules in {home}: {exc}", file=sys.stderr)
@@ -110,6 +154,15 @@ def _main(argv: list[str] | None, *, prog: str) -> int:
             return code
     for project in projects.registered(home):
         print(f"setup: {project.slug}: {projects.sync_memory(project)}")
+    if args.hook_agent:
+        hook_args = ["hook", "install", args.hook_agent]
+        if args.hook_agent == "claude":
+            hook_args.append("--session")
+        if args.hook_project_dir:
+            hook_args += ["--project-dir", str(args.hook_project_dir)]
+        code = memory.main(hook_args)
+        if code:
+            return _stage_failed("hook-install", code)
     if interactive:
         code = ask_functions(path, input) or (0 if args.register else ask_project(home, Path.cwd(), input))
         if code:

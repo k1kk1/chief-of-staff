@@ -24,9 +24,9 @@ def load(path: Path) -> dict:
 
     # [orca] (stale_tab) is checked by cos_orchestrator.config
     if not isinstance(raw, dict) or set(raw) - {"default", "start", "delegate", "projects", "agents", "functions",
-                                                "orca"}:
+                                                "orca", "memory_entry"}:
         raise ValueError(f"{path}: expected only default, start, delegate, projects, agents, functions, "
-                         "and orca tables")
+                         "orca, and memory_entry tables")
     result = {"default": "orca", "start": None, "delegate": None, "projects": {}, "functions": {}, "source": str(path)}
     for section in ("default", "start", "delegate"):
         table = raw.get(section, {})

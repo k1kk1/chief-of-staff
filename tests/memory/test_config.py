@@ -192,7 +192,21 @@ class PathsTest(unittest.TestCase):
     def test_default_home(self):
         with mock.patch.dict(os.environ, {"HOME": "/home/tester"}):
             paths = config.resolve_paths({})
-        self.assertEqual(str(paths.home), "/home/tester/.cos-memory")
+        self.assertEqual(str(paths.home), "/home/tester/.cos")
+        self.assertEqual(paths.db.name, "cos.sqlite3")
+        self.assertEqual(paths.config.name, "memory.toml")
+
+    def test_existing_legacy_default_remains_usable_until_setup_migrates(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            legacy = root / ".cos-memory"
+            legacy.mkdir()
+            (legacy / "companion.sqlite3").write_bytes(b"synthetic")
+            with mock.patch.dict(os.environ, {"HOME": str(root)}):
+                paths = config.resolve_paths({})
+            self.assertEqual(paths.home, legacy)
+            self.assertEqual(paths.db.name, "companion.sqlite3")
+            self.assertEqual(paths.config.name, "config.toml")
 
     def test_home_rejects_insecure_type_mode_and_symlink(self):
         with tempfile.TemporaryDirectory() as temp:

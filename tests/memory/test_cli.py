@@ -1,5 +1,6 @@
 """CLI：init・終了コード（0/1/2/3）・ロック・hint・実行ログ・1 ソースの例外で他を止めない。"""
 
+import argparse
 import io
 import json
 import os
@@ -238,7 +239,7 @@ class InitTest(helpers.CompanionCase):
 
 class ExitCodeTest(helpers.CompanionCase):
     def test_commands_before_init_exit_with_2(self):
-        for command in (["discover"], ["ingest"], ["run"], ["status"], ["replay", "--source", "x"], ["hint", "pane.created"]):
+        for command in (["discover"], ["ingest"], ["run"], ["status"], ["replay", "--source", "x"]):
             code, _, err = self.cli(*command)
             self.assertEqual(code, 2, command)
             self.assertIn("init", err)
@@ -310,7 +311,7 @@ class ExitCodeTest(helpers.CompanionCase):
         self.assertIn("Chief of Staff", out[1] + out[2])
         self.assertIn(__version__, out[1] + out[2])
 
-    def test_locked_writers_exit_with_3_but_hint_and_status_still_work(self):
+    def test_locked_writers_exit_with_3_retired_hint_warns_and_status_still_works(self):
         self.init()
         self.stage_claude("claude_basic.jsonl")
         self.ok("run")
@@ -320,7 +321,10 @@ class ExitCodeTest(helpers.CompanionCase):
                 code, _, err = self.cli(*command)
                 self.assertEqual(code, 3, command)
                 self.assertIn("ロック", err)
-            self.assertEqual(self.cli("hint", "pane.agent_detected", "--pane", "w1:p1")[0], 0)   # ロックを取らない
+            hint = self.cli("hint", "pane.agent_detected", "--pane", "w1:p1")
+            self.assertEqual(hint[0], 2)
+            self.assertIn("廃止", hint[2])
+            self.assertEqual(self.scalar("SELECT count(*) FROM hints"), 0)
             self.assertEqual(self.cli("status")[0], 0)
         self.assertEqual(self.cli("run")[0], 0)                                                  # 解放後は実行できる
 
@@ -352,43 +356,42 @@ class HintTest(helpers.CompanionCase):
         return [(r["origin"], r["name"], json.loads(r["detail"]) if r["detail"] else None, r["consumed_at"])
                 for r in self.q("SELECT * FROM hints ORDER BY hint_id")]
 
-    def test_hint_appends_with_dotted_names(self):
-        self.ok("hint", "pane.agent_status_changed", "--pane", "w1:p1", "--detail", '{"agent_status":"idle"}')
-        self.ok("hint", "schedule.tick")
-        self.assertEqual(self.hints(), [
-            ("herdr", "pane.agent_status_changed", {"agent_status": "idle", "pane_id": "w1:p1"}, None),
-            ("manual", "schedule.tick", None, None)])
+    def add_hint(self, name, pane=None, detail=None):
+        return cli.cmd_hint(argparse.Namespace(name=name, pane=pane, detail=detail))
 
-    def test_event_form_names_are_recorded_in_dot_notation(self):
+    def test_retired_cli_hint_warns_without_writing_but_internal_writer_still_works(self):
+        code, out, err = self.cli("hint", "pane.agent_status_changed", "--pane", "w1:p1")
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("廃止", err)
+        self.assertIn("ありません", err)
+        self.assertEqual(self.hints(), [])
+        self.add_hint("pane.agent_status_changed", "w1:p1", '{"agent_status":"idle"}')
+        self.assertEqual(self.hints(), [("herdr", "pane.agent_status_changed", {"agent_status": "idle", "pane_id": "w1:p1"}, None)])
+
+    def test_internal_writer_normalizes_event_names(self):
         for given in ("pane_agent_detected", "pane_agent_status_changed", "workspace_metadata_updated", "tab_created",
                       "layout_updated", "worktree_opened"):
-            self.ok("hint", given)
-        names = [h[1] for h in self.hints()]
-        self.assertEqual(names, ["pane.agent_detected", "pane.agent_status_changed", "workspace.metadata_updated",
-                                 "tab.created", "layout.updated", "worktree.opened"])
-        self.assertTrue(all(h[0] == "herdr" for h in self.hints()))
-        self.ok("hint", "pane.agent_detected")                              # 既にドット表記ならそのまま
-        self.assertEqual(self.hints()[-1][1], "pane.agent_detected")
-        self.ok("hint", "custom_event")                                      # herdr の名前空間でなければそのまま
-        self.assertEqual(self.hints()[-1][:2], ("manual", "custom_event"))
+            self.add_hint(given)
+        self.assertEqual([h[1] for h in self.hints()], ["pane.agent_detected", "pane.agent_status_changed",
+                         "workspace.metadata_updated", "tab.created", "layout.updated", "worktree.opened"])
 
-    def test_invalid_detail_is_a_configuration_error(self):
+    def test_internal_writer_rejects_invalid_detail_without_writing(self):
         for bad in ("not json", "[1, 2]", '"text"', "123"):
-            code, _, err = self.cli("hint", "pane.created", "--detail", bad)
-            self.assertEqual(code, 2, bad)
+            with self.assertRaises(cli.ConfigError):
+                self.add_hint("pane.created", detail=bad)
         self.assertEqual(self.hints(), [])
 
-    def test_hint_changes_no_other_table(self):
+    def test_internal_writer_changes_no_other_table(self):
         self.stage_claude("claude_basic.jsonl")
         self.ok("run")
         tables = ("events", "sessions", "log_sources", "watermarks", "quarantine", "ingest_stats", "meta", "projects")
         before = {t: [tuple(r) for r in self.db().execute(f"SELECT * FROM {t}")] for t in tables}
-        self.ok("hint", "pane.agent_detected", "--pane", "w1:p2")
+        self.add_hint("pane.agent_detected", "w1:p2")
         after = {t: [tuple(r) for r in self.db().execute(f"SELECT * FROM {t}")] for t in tables}
         self.assertEqual(after, before)
 
-    def test_run_does_not_consume_hints_in_p1(self):
-        self.ok("hint", "pane.agent_detected")
+    def test_run_does_not_consume_internal_hints(self):
+        self.add_hint("pane.agent_detected")
         self.ok("run")
         self.assertIsNone(self.hints()[0][3])
 

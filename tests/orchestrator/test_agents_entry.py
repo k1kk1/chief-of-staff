@@ -103,56 +103,33 @@ class AgentsEntryTest(unittest.TestCase):
                             "--constraints", BRIEF["Constraints"], "--done-when", BRIEF["Done when"],
                             "--workspace", str(workspace), "--repo-alias", "main", *extra)
 
-    def test_delegate_uses_the_configured_project_agent_and_records_it(self):
-        (self.cos / "config.toml").write_text(
-            '[default]\nagent = "pi"\n[agents.codex]\nmodel = "gpt-6-astra"\neffort = "high"\n'
-            '[projects.synthetic]\nagent = "codex"\n', encoding="utf-8")
+    def test_delegate_and_collect_do_not_start_or_mutate_a_workspace(self):
         workspace = self.make_workspace()
+        before = (workspace / "task" / "overview.md").read_text()
         result = self.delegate(workspace)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        [argv] = self.launches()
-        self.assertEqual(argv[2:8], ["--agent", "codex", "--model", "gpt-6-astra", "--effort", "high"])
-        prompt = self.option(argv, "--prompt")
-        self.assertFalse(prompt.startswith("/skill:"))
-        self.assertIn(str(self.cos / "local" / "skills" / "pi-research" / "SKILL.md"), prompt)
-        receipt = json.loads((workspace / "task" / "launches" / "synthetic-pi.json").read_text())
-        self.assertEqual(receipt["agent"], "codex")
-        self.assertIn("state: delegated", (workspace / "task" / "overview.md").read_text())
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("廃止", result.stderr)
+        self.assertIn("task-brief", result.stderr)
+        self.assertEqual(self.launches(), [])
         collected = self.run_cli("collect", "--workspace", str(workspace), "--session", "synthetic-pi")
-        self.assertEqual(collected.returncode, 0, collected.stderr)
-        self.assertIn("state: awaiting_verification", (workspace / "task" / "overview.md").read_text())
+        self.assertEqual(collected.returncode, 2)
+        self.assertIn("returns/", collected.stderr)
+        self.assertEqual((workspace / "task" / "overview.md").read_text(), before)
+        self.assertFalse((workspace / "task" / "launch-pending.json").exists())
 
-    def test_delegate_accepts_agent_independent_style_without_front_matter(self):
-        style = ROOT / "config" / "orchestrator" / "styles" / "research.md"
-        local_style = self.cos / "local" / "styles" / "research.md"
-        local_style.parent.mkdir(parents=True, exist_ok=True)
-        workspace = self.make_workspace()
-        local_style.write_text(style.read_text(encoding="utf-8"), encoding="utf-8")
-        result = self.delegate(workspace)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        [argv] = self.launches()
-        prompt = self.option(argv, "--prompt")
-        self.assertIn(str(local_style), prompt)
-        self.assertNotIn("/skill:", prompt)
-        self.assertNotIn("作業の手順", prompt)
+    def test_delegate_help_prints_replacement_instead_of_old_cli_help(self):
+        result = self.run_cli("delegate", "--help")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("廃止", result.stderr)
+        self.assertIn("task-brief", result.stderr)
+        self.assertEqual(self.launches(), [])
 
-    def test_delegate_flag_overrides_config_and_no_agent_is_an_error(self):
-        workspace = self.make_workspace()
-        self.assertEqual(self.delegate(workspace, "--agent", "claude").returncode, 0)
-        [argv] = self.launches()
-        self.assertEqual(argv[2:5], ["--agent", "claude", "--worktree"])  # no model configured for claude
-        self.assertEqual(json.loads((workspace / "task" / "launches" / "synthetic-pi.json").read_text())["agent"],
-                         "claude")
-        result = self.run_cli("delegate", "--style", "research", "--goal", "g", "--context", "c",
+    def test_delegate_ignores_legacy_agent_options_without_launching(self):
+        result = self.run_cli("delegate", "--agent", "claude", "--goal", "g", "--context", "c",
                               "--constraints", "x", "--done-when", "d")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        argv = self.launches()[-1]
-        self.assertEqual(argv[2:5], ["--agent", "pi", "--worktree"])  # no model: the agent's own default
-        (self.cos / "config.toml").unlink()
-        result = self.run_cli("delegate", "--goal", "g", "--context", "c", "--constraints", "x", "--done-when", "d")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("cos setup", result.stderr)
-        self.assertEqual(len(self.launches()), 2)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("task-brief", result.stderr)
+        self.assertEqual(self.launches(), [])
 
     def test_invalid_config_does_not_launch(self):
         (self.cos / "config.toml").write_text('[default]\nagent = "../x"\n', encoding="utf-8")
@@ -194,14 +171,16 @@ class AgentsEntryTest(unittest.TestCase):
         self.assertEqual(renames, [["terminal", "rename", "--terminal", "term_synthetic",
                                     "--title", "COS Orchestrator | 全体", "--json"]])
 
-    def test_start_without_index_says_unknown(self):
+    def test_start_without_index_uses_managed_project_entry(self):
         result = self.run_cli("start")
         self.assertEqual(result.returncode, 0, result.stderr)
         [argv] = self.launches()
         self.assertEqual(argv[2:4], ["--agent", "pi"])
         prompt = self.option(argv, "--prompt")
-        self.assertIn("- 入口の更新時刻: 確認不能", prompt)
-        self.assertIn("- 会話木の状態: 確認不能", prompt)
+        self.assertIn("Pi project extension", prompt)
+        self.assertNotIn("index.md", prompt)
+        self.assertTrue((self.cos / ".pi" / "settings.json").is_file())
+        self.assertTrue((self.cos / ".pi" / "mcp.json").is_file())
 
     def test_index_without_state_lines_reports_unknown_state(self):
         path = self.tmp / "index.md"
