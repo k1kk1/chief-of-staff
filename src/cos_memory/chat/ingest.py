@@ -180,6 +180,10 @@ def ingest_file(conn,agent,path,redactor,*,project=None,deadline=None,clock=time
             safe=redactor.redact_text(body)[0]; body_id=store.put_body(conn,safe)
             cur=conn.execute('INSERT OR IGNORE INTO messages(log_id,seq,kind,occurred_at,source_id,source_position,source_uid,body_id,byte_len) VALUES (?,(SELECT COALESCE(MAX(seq)+1,0) FROM messages WHERE log_id=?),?,?,?,?,?,?,?)',(log_id,log_id,kind,stamp,source_id,str(pos),uid,body_id,len(safe.encode())))
             added+=cur.rowcount; totals[log_id]=True
+            if cur.rowcount:
+                from .view import ensure_schema as ensure_view_schema, _leaf, _persist
+                ensure_view_schema(conn)
+                _persist(conn, log_id, 0, conn.execute('SELECT seq FROM messages WHERE log_id=? AND source_id=? AND source_uid=?', (log_id, source_id, uid)).fetchone()[0], _leaf(safe), 'excerpt' if len(safe.encode()) > 512 else 'original')
             if cur.rowcount and isinstance(reference,dict):
                 from .links import attach
                 seq=conn.execute('SELECT seq FROM messages WHERE source_id=? AND source_uid=?',(source_id,uid)).fetchone()[0]

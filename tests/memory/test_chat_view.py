@@ -1,0 +1,58 @@
+import sqlite3
+import unittest
+
+from cos_memory.chat import store
+from cos_memory.chat.view import build_view, ensure_schema
+
+
+class ChatViewTests(unittest.TestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:")
+        store.ensure_schema(self.db)
+        ensure_schema(self.db)
+        now = store.now()
+        self.db.execute("INSERT INTO logs(log_id,agent,created_at,updated_at,total) VALUES ('session:pi:test','pi',?,?,0)", (now, now))
+
+    def tearDown(self):
+        self.db.close()
+
+    def add(self, body):
+        seq = self.db.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
+        bid = store.put_body(self.db, body)
+        self.db.execute("INSERT INTO messages VALUES (?,?,?,?,?,?,?,?,?)", ('session:pi:test',seq,'talk',None,'source',str(seq),str(seq),bid,len(body.encode())))
+        self.db.execute("UPDATE logs SET total=total+1 WHERE log_id='session:pi:test'")
+        from cos_memory.chat.view import _leaf, _persist
+        _persist(self.db, 'session:pi:test', 0, seq, _leaf(body), 'original')
+
+    def test_view_covers_all_and_never_reads_body_during_draw(self):
+        for i in range(1000):
+            self.add(f"synthetic message {i} " + ("x" * 490))
+        self.db.commit()
+        self.db.execute("DROP TABLE message_bodies")
+        view = build_view(self.db, 'session:pi:test', 4096)
+        self.assertLessEqual(view['bytes'], 4096)
+        covered = []
+        for level, index in view['nodes']:
+            covered.extend(range(index * 2**level, (index+1) * 2**level))
+        self.assertEqual(covered, list(range(1000)))
+
+    def test_under_budget_does_not_call_summarizer(self):
+        self.add('short one')
+        self.add('short two')
+        calls = []
+        result = build_view(self.db, 'session:pi:test', 2048, summarize=lambda lines: calls.append(lines))
+        self.assertEqual(calls, [])
+        self.assertEqual(result['nodes'], [(0, 0), (0, 1)])
+
+    def test_missing_summary_falls_back_and_quota_is_separate(self):
+        for i in range(4):
+            self.add('x' * 500 + str(i))
+        calls = []
+        view = build_view(self.db, 'session:pi:test', 1024, summarize=lambda lines: calls.append(lines) or ('summary', 200001))
+        self.assertTrue(calls)
+        self.assertIn('未要約', view['text'])
+        self.assertIsNone(self.db.execute('SELECT 1 FROM chat_summary_usage').fetchone())
+
+
+if __name__ == '__main__':
+    unittest.main()
