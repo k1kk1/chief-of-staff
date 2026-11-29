@@ -172,6 +172,11 @@ def _verify_candidate_origin(conn, knowledge_id, version, log_id, ids, digest):
     matches = 0
     for source in sources:
         generations = {r[0] for r in conn.execute("SELECT generation FROM chat_triage_candidates WHERE log_id=? AND source_id=? AND message_ids_hash=?", (log_id, source, digest))}
+        # Chat-only candidates have generation zero by construction.
+        # Require the persisted log kind and source registration, not a guess
+        # based only on the source ID or on a now-prunable candidate row.
+        if conn.execute("SELECT 1 FROM logs l JOIN chat_sources s ON s.log_id=l.log_id WHERE l.log_id=? AND l.agent IN ('pi','hermes') AND s.source_id=?", (log_id, source)).fetchone():
+            generations.add(0)
         generations.update(r[0] for r in conn.execute("SELECT DISTINCT e.generation FROM chat_sources c JOIN log_sources s ON s.path=c.source_path JOIN events e ON e.source_id=s.source_id WHERE c.log_id=? AND c.source_id=?", (log_id, source)))
         for generation in generations:
             candidate = 'chat-candidate:' + hashlib.sha256(f'{log_id}|{source}|{generation}|{digest}'.encode()).hexdigest()[:24]

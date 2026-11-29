@@ -775,6 +775,7 @@ def _publish_planned_projections(paths: Paths) -> int:
                     "invalid chat provenance",
                     "invalid chat candidate identities",
                     "invalid historic chat identities",
+                    "published knowledge has no verified provenance",
                 }
                 if isinstance(exc, ValueError) and str(exc) in safe_reasons:
                     print(f"projection: {exc}")
