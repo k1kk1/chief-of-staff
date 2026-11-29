@@ -547,8 +547,23 @@ def cmd_chat_view(args: argparse.Namespace) -> int:
                         raise SummaryNotInvoked("summary provider unavailable")
                     prompt=("Summarize these adjacent conversation lines in Japanese or their original language. "
                             "Preserve useful facts, be concise, and keep the result within 512 UTF-8 bytes.\n" + "\n".join(lines))
-                    response=provider.complete(prompt)
-                    usage=getattr(provider,"last_usage",None)
+                    summarize.last_usage = None
+                    usage_cleared = True
+                    for active_provider in (provider, getattr(provider, "primary", None), getattr(provider, "fallback", None)):
+                        if active_provider is not None:
+                            try:
+                                active_provider.last_usage = None
+                            except (AttributeError, TypeError):
+                                usage_cleared = False
+                    try:
+                        response=provider.complete(prompt)
+                    except Exception:
+                        summarize.last_usage = getattr(provider, "last_usage", None) if usage_cleared else None
+                        summarize.last_fm_failure_kind = getattr(provider, "last_fm_failure_kind", "none")
+                        raise
+                    usage=getattr(provider,"last_usage",None) if usage_cleared else None
+                    summarize.last_usage = usage
+                    summarize.last_fm_failure_kind = getattr(provider, "last_fm_failure_kind", "none")
                     usage_tokens=sum(usage) if isinstance(usage,tuple) and len(usage)==2 and all(isinstance(x,int) and not isinstance(x,bool) and x>=0 for x in usage) else None
                     from .chat.view import SummaryResult
                     exempt=getattr(provider,"last_exempt",getattr(provider,"budget_exempt",False)) is True
@@ -784,8 +799,23 @@ def _chat_summary_callbacks(cfg):
             raise SummaryNotInvoked("summary provider unavailable")
         prompt = ("Summarize these adjacent conversation lines in Japanese or their original language. "
                   "Preserve useful facts, be concise, and keep the result within 512 UTF-8 bytes.\n" + "\n".join(lines))
-        response = provider.complete(prompt)
-        usage = getattr(provider, "last_usage", None)
+        summarize.last_usage = None
+        usage_cleared = True
+        for active_provider in (provider, getattr(provider, "primary", None), getattr(provider, "fallback", None)):
+            if active_provider is not None:
+                try:
+                    active_provider.last_usage = None
+                except (AttributeError, TypeError):
+                    usage_cleared = False
+        try:
+            response = provider.complete(prompt)
+        except Exception:
+            summarize.last_usage = getattr(provider, "last_usage", None) if usage_cleared else None
+            summarize.last_fm_failure_kind = getattr(provider, "last_fm_failure_kind", "none")
+            raise
+        usage = getattr(provider, "last_usage", None) if usage_cleared else None
+        summarize.last_usage = usage
+        summarize.last_fm_failure_kind = getattr(provider, "last_fm_failure_kind", "none")
         usage_tokens = sum(usage) if isinstance(usage, tuple) and len(usage) == 2 and all(
             isinstance(value, int) and not isinstance(value, bool) and value >= 0 for value in usage) else None
         from .chat.view import SummaryResult

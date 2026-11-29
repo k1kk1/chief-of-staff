@@ -219,6 +219,41 @@ class CandidateViewTests(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM chat_candidate_nodes WHERE method='summary_usage_unknown_reserved'").fetchone()[0], 1)
         self.assertIsNone(self.db.execute("SELECT tokens FROM chat_summary_estimated_usage WHERE usage_date=?", (day,)).fetchone())
 
+    def test_failed_fallback_with_known_usage_settles_reservation(self):
+        from datetime import date
+        candidate = self._four_message_candidate()
+        class Failed(Exception):
+            usage = (4, 3)
+        def summarize(children):
+            summarize.last_usage = (999, 999)
+            raise Failed("secret must not be persisted")
+        summarize.budget_exempt = True
+        result = build_candidate_view(self.db, candidate, budget=300, summarize=summarize,
+                                      reserve_tokens=lambda children: 10, daily_token_limit=100)
+        self.assertIn("fold_pending", result["warnings"])
+        self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?",
+                                         (date.today().isoformat(),)).fetchone()[0], 14)
+        audit = self.db.execute("SELECT scope,scope_id,outcome,usage_state,input_tokens,output_tokens FROM chat_summary_attempts LIMIT 1").fetchone()
+        self.assertEqual(tuple(audit), ("candidate", candidate["candidate_id"], "failure", "known", 4, 3))
+
+    def test_callback_usage_settles_failed_call_and_does_not_reuse_stale_value(self):
+        from datetime import date
+        candidate = self._four_message_candidate()
+        calls = []
+        class Failed(Exception):
+            pass
+        def summarize(children):
+            self.assertIsNone(summarize.last_usage)
+            calls.append(children)
+            summarize.last_usage = (0, 0)
+            raise Failed("must not be logged")
+        summarize.last_usage = (999, 999)
+        build_candidate_view(self.db, candidate, budget=300, summarize=summarize,
+                             reserve_tokens=lambda children: 10, daily_token_limit=100)
+        day = date.today().isoformat()
+        self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?", (day,)).fetchone()[0], 0)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM chat_summary_attempts WHERE scope='candidate' AND usage_state='known' AND input_tokens=0 AND output_tokens=0").fetchone()[0], len(calls))
+
     def test_local_fm_crash_keeps_before_call_reservation(self):
         from datetime import date
         class SimulatedCrash(BaseException):
@@ -327,7 +362,7 @@ class CandidateViewTests(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?", (day,)).fetchone()[0], 30)
         self.assertIsNone(self.db.execute("SELECT tokens FROM chat_summary_estimated_usage WHERE usage_date=?", (day,)).fetchone())
 
-    def test_unknown_success_usage_keeps_full_reservation(self):
+    def test_explicit_zero_success_usage_settles_to_zero(self):
         from datetime import date
         calls = []
         def unknown_usage(children):
@@ -337,7 +372,9 @@ class CandidateViewTests(unittest.TestCase):
                              reserve_tokens=lambda children: 1, daily_token_limit=100)
         self.assertEqual(len(calls), 1)
         self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?",
-                                        (date.today().isoformat(),)).fetchone()[0], 100)
+                                        (date.today().isoformat(),)).fetchone()[0], 0)
+        self.assertEqual(self.db.execute("SELECT method FROM chat_candidate_nodes WHERE method='summary' LIMIT 1").fetchone()[0], "summary")
+        self.assertEqual(self.db.execute("SELECT usage_state FROM chat_summary_attempts LIMIT 1").fetchone()[0], "known")
 
     def test_provider_not_invoked_releases_reservation(self):
         from datetime import date
@@ -468,6 +505,7 @@ class ChatSummaryCallbackTests(unittest.TestCase):
             name, model, effort = "pi", "gpt-test", "low"
             last_model, last_usage = None, (5, 2)
             def complete(self, prompt):
+                self.last_usage = (5, 2)
                 return "pi fallback summary"
         self_error = self.apple_error
         pi = Pi()

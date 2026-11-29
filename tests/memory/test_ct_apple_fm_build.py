@@ -109,7 +109,7 @@ class AppleFmBuildTest(unittest.TestCase):
 
     def test_timeout_falls_back_for_that_item_only(self):
         fm, luna = Fm(["fm1", AppleFmTimeout("60"), "fm3"]), Luna()
-        _, result = self.build(fm, luna)
+        provider, result = self.build(fm, luna)
         self.assertEqual(result.failures, 0)
         self.assertEqual(len(luna.calls), 1)
         self.assertEqual(len(fm.calls), 3)            # 後続1件も FM で処理された
@@ -119,13 +119,23 @@ class AppleFmBuildTest(unittest.TestCase):
         self.assertEqual(self.leaf(2)["provider"], "apple-fm")
         self.assertEqual(self.kinds(), ["ct_summary_fm", "ct_summary", "ct_summary_fm"])
         self.assertEqual(tokens_used_today(self.db, "UTC"), 120)   # luna の分だけ日次上限に入る
+        self.assertEqual(provider.last_fm_failure_kind, "none")  # 後続のFM成功で最新呼出状態へ戻る
 
     def test_error_and_rejected_output_fall_back(self):
         fm = Fm([AppleFmRejected("json"), AppleFmError("exit"), "fm3"])
         luna = Luna()
-        self.build(fm, luna)
+        provider, _ = self.build(fm, luna)
         self.assertEqual(len(luna.calls), 2)
+        self.assertEqual(provider.last_fm_failure_kind, "none")
         self.assertEqual([self.leaf(i)["line"] for i in range(3)], ["luna 要約", "luna 要約", "fm3"])
+
+    def test_fallback_exposes_allowlisted_apple_failure_kind(self):
+        provider = FallbackSummaryProvider(Fm([AppleFmTimeout("private"), "unused"]), Luna())
+        provider.complete("synthetic prompt")
+        self.assertEqual(provider.last_fm_failure_kind, "timeout")
+        provider = FallbackSummaryProvider(Fm([AppleFmRejected("private"), "unused"]), Luna())
+        provider.complete("synthetic prompt")
+        self.assertEqual(provider.last_fm_failure_kind, "rejected")
 
     def test_fallback_failure_fails_only_that_item(self):
         class BadLuna(Luna):

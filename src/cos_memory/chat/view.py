@@ -65,6 +65,42 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     for sql in DDL:
         conn.execute(sql)
     conn.execute("CREATE TABLE IF NOT EXISTS chat_summary_estimated_usage (usage_date TEXT PRIMARY KEY, tokens INTEGER NOT NULL DEFAULT 0)")
+    conn.execute("""CREATE TABLE IF NOT EXISTS chat_summary_attempts (
+        attempt_id INTEGER PRIMARY KEY, usage_date TEXT NOT NULL, scope TEXT NOT NULL,
+        scope_id TEXT NOT NULL, interval_start INTEGER, interval_end INTEGER,
+        outcome TEXT NOT NULL, failure_kind TEXT NOT NULL, usage_state TEXT NOT NULL,
+        input_tokens INTEGER, output_tokens INTEGER, reserved_tokens INTEGER NOT NULL)""")
+
+
+def _clear_callback_usage(callback: Callable) -> bool:
+    try:
+        callback.last_usage = None
+        return True
+    except (AttributeError, TypeError):
+        return False
+
+
+def _valid_usage_tuple(usage: object) -> bool:
+    return isinstance(usage, tuple) and len(usage) == 2 and all(
+        isinstance(v, int) and not isinstance(v, bool) and v >= 0 for v in usage)
+
+
+def record_summary_attempt(conn: sqlite3.Connection, *, scope: str, scope_id: str,
+                           interval: tuple[int, int] | None, outcome: str,
+                           failure_kind: str = "none", usage: tuple[int, int] | None = None,
+                           reserved: int = 0) -> None:
+    """Persist allowlisted accounting metadata only; never exception/provider text."""
+    valid = isinstance(usage, tuple) and len(usage) == 2 and all(
+        isinstance(v, int) and not isinstance(v, bool) and v >= 0 for v in usage)
+    conn.execute("""INSERT INTO chat_summary_attempts
+        (usage_date,scope,scope_id,interval_start,interval_end,outcome,failure_kind,
+         usage_state,input_tokens,output_tokens,reserved_tokens)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+        (date.today().isoformat(), scope, scope_id,
+         interval[0] if interval else None, interval[1] if interval else None,
+         outcome, failure_kind if failure_kind in {"timeout", "rejected", "unavailable", "exit", "provider_error", "none"} else "provider_error",
+         "known" if valid else "unknown", usage[0] if valid else None, usage[1] if valid else None,
+         max(0, reserved)))
 
 
 def _clean(text: str) -> str:
@@ -223,24 +259,46 @@ def build_view(conn: sqlite3.Connection, log_id: str, budget: int, *, lower: int
                     conn.execute("INSERT INTO chat_summary_usage VALUES (?,?) ON CONFLICT(usage_date) DO UPDATE SET tokens=tokens+excluded.tokens", (today, reservation))
                     conn.commit()
                     provider_known = budget_exempt = False
+                    callback_usage_cleared = _clear_callback_usage(summarize)
                     try:
                         result, tokens, provider_known, budget_exempt = _summary_fields(summarize(children))
+                        raw_usage = getattr(summarize, "last_usage", None) if callback_usage_cleared else None
+                        record_summary_attempt(conn, scope="session", scope_id=log_id, interval=(start, end),
+                                               outcome="success", failure_kind=getattr(summarize, "last_fm_failure_kind", "none"),
+                                               usage=raw_usage if isinstance(raw_usage, tuple) else ((tokens, 0) if isinstance(tokens, int) and tokens >= 0 else None),
+                                               reserved=reservation)
                     except Exception as exc:
+                        exc_usage = getattr(exc, "usage", None)
+                        if not _valid_usage_tuple(exc_usage) and callback_usage_cleared:
+                            exc_usage = getattr(summarize, "last_usage", None)
+                        name = type(exc).__name__.lower()
+                        failure_kind = getattr(summarize, "last_fm_failure_kind", None) or (
+                            "timeout" if "timeout" in name else "unavailable" if "unavailable" in name else
+                            "exit" if "exit" in name else "rejected" if "rejected" in name else
+                            "provider_error" if not isinstance(exc, SummaryNotInvoked) else "unavailable")
+                        record_summary_attempt(conn, scope="session", scope_id=log_id, interval=(start, end),
+                                               outcome="not_invoked" if isinstance(exc, SummaryNotInvoked) else "failure",
+                                               failure_kind=failure_kind, usage=exc_usage, reserved=reservation)
                         if isinstance(exc, SummaryNotInvoked):
                             conn.execute("UPDATE chat_summary_usage SET tokens=tokens-? WHERE usage_date=?", (reservation,today))
                             summary_warnings.add("summary_provider_unavailable")
                         else:
                             summary_warnings.add("summary_provider_failed")
-                            usage = getattr(exc, "usage", None)
-                            valid_usage = isinstance(usage, tuple) and len(usage) == 2 and all(
-                                isinstance(value, int) and not isinstance(value, bool) and value >= 0 for value in usage)
-                            if not valid_usage:
+                            usage = exc_usage
+                            valid_usage = _valid_usage_tuple(usage)
+                            if valid_usage:
+                                actual_failed = sum(usage)
+                                conn.execute("UPDATE chat_summary_usage SET tokens=tokens+? WHERE usage_date=?",
+                                             (actual_failed - reservation, today))
+                                if actual_failed > remaining:
+                                    summary_warnings.add("actual_summary_usage_exceeded_budget")
+                            else:
                                 summary_warnings.add("failed_summary_usage_unknown_reserved")
                         result, tokens = None, -1
                     if result is not None:
                         clean_result = bound_summary_text(result)
                         output_bounded = bool(clean_result)
-                        usage_known = isinstance(tokens,int) and not isinstance(tokens,bool) and tokens>0
+                        usage_known = isinstance(tokens,int) and not isinstance(tokens,bool) and tokens>=0
                         estimated = bool(budget_exempt and provider_known and not usage_known)
                         estimated_tokens = estimate_summary_usage_bound(reserve, result) if estimated else 0
                         actual = tokens if usage_known else (estimated_tokens if estimated else reservation)
@@ -260,6 +318,7 @@ def build_view(conn: sqlite3.Connection, log_id: str, budget: int, *, lower: int
                         if output_bounded and ((budget_exempt and provider_known) or actual <= remaining):
                             parent = clean_result
                             method = method if (budget_exempt and provider_known) else ("summary_usage_unknown_reserved" if not usage_known else "summary")
+                    conn.commit()
                 else:
                     summary_warnings.add("daily_summary_budget_insufficient_for_reservation" if reserve_valid else "summary_usage_bound_unavailable")
             elif len(joined.encode()) > MAX_NODE_BYTES:
