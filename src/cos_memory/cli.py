@@ -473,6 +473,30 @@ def cmd_chat_sync(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_chat_mcp(args: argparse.Namespace) -> int:
+    """Serve read-only stdio MCP tools for one registered chat log."""
+    paths = resolve_paths(); _require_home(paths)
+    try:
+        cfg = load_config(paths.config, require_projects=False)
+        with WriterLock(paths.lock):
+            conn = _open_db(paths)
+            try:
+                row = conn.execute("SELECT project FROM logs WHERE log_id=?", (args.log,)).fetchone()
+                if row is None:
+                    raise ValueError("unknown session log")
+                from .chat.mcp import MemoryMCP, serve
+                project = row["project"] if hasattr(row, "keys") else row[0]
+                access = "full" if cfg.access == "full" else "project"
+                server = MemoryMCP(conn, own_log=args.log, scope=access, project=project)
+                serve(server)
+            finally:
+                conn.close()
+    except (ValueError, OSError, sqlite3.Error, ConfigError) as exc:
+        print(f"chat mcp: failed: {type(exc).__name__}", file=sys.stderr)
+        return EXIT_ERROR
+    return EXIT_OK
+
+
 def cmd_chat_view(args: argparse.Namespace) -> int:
     """指定した session log の view を合成し、機能選択で許可された実行役だけで要約する。"""
     paths=resolve_paths(); _require_home(paths)
@@ -1472,6 +1496,9 @@ def build_parser(*, prog: str = "cos_memory", command_names: dict[str, str] | No
     chat_view.add_argument("log",help="session:<agent>:<native-session-id>")
     chat_view.add_argument("--budget",type=_positive_int,default=65536,help="view の UTF-8 byte 予算（既定: 65536）")
     chat_view.set_defaults(func=cmd_chat_view)
+    chat_mcp=chat_actions.add_parser("mcp",help="session log の記憶を stdio MCP server として提供する")
+    chat_mcp.add_argument("--log",required=True,help="自分の session log ID")
+    chat_mcp.set_defaults(func=cmd_chat_mcp)
 
     p = sub.add_parser("ct", help="管理役の会話を木（連番・葉・親）で扱う（COS Memory）")
     csub = p.add_subparsers(dest="ct_command", required=True, metavar="<action>")
