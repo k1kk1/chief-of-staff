@@ -244,28 +244,53 @@ class CandidateViewTests(unittest.TestCase):
         self.assertIn("summary_usage_bound_unavailable", result["warnings"])
         self.assertIsNone(self.db.execute("SELECT tokens FROM chat_summary_usage").fetchone())
 
-    def test_local_fm_invalid_success_is_exempt_but_pending(self):
+    def test_summary_output_is_utf8_capped_without_losing_usage_accounting(self):
+        import hashlib, json
         from datetime import date
         from cos_memory.chat.view import SummaryResult
-        candidate = self.candidate()
         ensure_candidate_schema(self.db)
-        def summarize(children):
-            return SummaryResult(self.response, None, provider_known=True, budget_exempt=True)
-        summarize.budget_exempt = True
-        for response, estimate in (("", 512), ("z" * 600, 600)):
-            with self.subTest(response_bytes=len(response.encode("utf-8"))):
-                self.response = response
+        body_id = put_body(self.db, "x" * 1024)
+        self.db.execute("UPDATE messages SET body_id=? WHERE source_uid='m0'", (body_id,))
+        ids = ["m0"]
+        encoded = json.dumps(ids, separators=(",", ":"))
+        digest = hashlib.sha256(encoded.encode()).hexdigest()
+        self.db.execute("INSERT INTO chat_triage_candidates VALUES (?,?,?,?,?,?,?,?,?)",
+                        ("single", "l", "pi", "a", 0, 0, 0, encoded, digest))
+        candidate = {"candidate_id": "single", "log_id": "l", "source_id": "a", "message_ids": ids}
+        cases = (
+            ("", None, True, True, 0, 512, True),
+            ("z" * 600, None, True, True, 0, 600, False),
+            ("日" * 200, 15, True, False, 1000, None, False),
+            ("f" * 600, None, False, False, 512, None, False),
+            ("o" * 600, 200000, True, False, 512, None, True),
+        )
+        for response, usage, known, exempt, daily_limit, estimate, pending in cases:
+            with self.subTest(response_bytes=len(response.encode("utf-8")), usage=usage, provider_known=known):
+                self.db.execute("DELETE FROM chat_candidate_nodes WHERE candidate_id='single'")
                 self.db.execute("DELETE FROM chat_summary_usage")
                 self.db.execute("DELETE FROM chat_summary_estimated_usage")
-                view = build_candidate_view(self.db, candidate, budget=300, summarize=summarize,
-                                            reserve_tokens=lambda children: 512, daily_token_limit=0)
+                calls = []
+                def summarize(children):
+                    calls.append(children)
+                    return SummaryResult(response, usage, provider_known=known, budget_exempt=exempt)
+                summarize.budget_exempt = exempt
+                view = build_candidate_view(self.db, candidate, budget=1000, summarize=summarize,
+                                            reserve_tokens=lambda children: 512, daily_token_limit=daily_limit)
                 day = date.today().isoformat()
-                self.assertIn("fold_pending", view["warnings"])
-                self.assertIn("summary_usage_local_fm_exempt", view["warnings"])
-                if response:
+                self.assertEqual("fold_pending" in view["warnings"], pending)
+                if response and not pending:
+                    self.assertIn("…[省略]", view["text"])
+                    self.assertLessEqual(max(len(row[0].encode("utf-8")) for row in self.db.execute(
+                        "SELECT text FROM chat_candidate_nodes WHERE candidate_id='single' AND method LIKE 'summary%'")), 512)
                     self.assertNotIn(response, view["text"])
-                self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?", (day,)).fetchone()[0], 0)
-                self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_estimated_usage WHERE usage_date=?", (day,)).fetchone()[0], estimate)
+                daily = self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?", (day,)).fetchone()[0]
+                expected_daily = (200000 if usage == 200000 else 512 if not known and response else 15 * len(calls) if usage == 15 else 0)
+                self.assertEqual(daily, expected_daily)
+                recorded_estimate = self.db.execute("SELECT tokens FROM chat_summary_estimated_usage WHERE usage_date=?", (day,)).fetchone()
+                if estimate is None:
+                    self.assertIsNone(recorded_estimate)
+                else:
+                    self.assertEqual(recorded_estimate[0], estimate * len(calls))
 
     def test_local_fm_unknown_usage_is_exempt_and_estimate_is_separate(self):
         from datetime import date
