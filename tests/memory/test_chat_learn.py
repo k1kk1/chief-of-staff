@@ -124,7 +124,11 @@ class ChatLearnTests(unittest.TestCase):
         with connect(self.path) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM memory_entries").fetchone()[0], 0)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM approvals").fetchone()[0], 0)
-            self.assertEqual(db.execute("SELECT state FROM chat_learn_jobs").fetchone()[0], 'failed')
+            job = db.execute("SELECT job_id,state FROM chat_learn_jobs").fetchone()
+            self.assertEqual(job['state'], 'failed')
+            audit = db.execute("SELECT job_ref,recorded_at FROM audit_metrics WHERE job_kind='learn'").fetchone()
+            self.assertEqual(audit['job_ref'], f"chat-job:{job['job_id']}:failed")
+            self.assertTrue(audit['recorded_at'])
 
     def test_daily_learn_budget_blocks_before_provider_call(self):
         from cos_memory.util import now_iso

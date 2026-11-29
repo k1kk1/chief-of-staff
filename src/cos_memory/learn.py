@@ -230,7 +230,7 @@ def run_chat_learn(db_path: Path | str, cfg: Config, provider: Provider, redacto
         with closing(connect(db_path, create=False)) as conn, write_transaction(conn):
             conn.execute("UPDATE chat_learn_jobs SET state=?,result=? WHERE log_id=? AND start_seq=? AND end_seq=?",
                          ("queued" if usage_limit else "failed", type(exc).__name__, log_id, start_seq, end_seq))
-            _record_conn(conn, "learn", f"chat-interval:{interval}:{'usage_limit' if usage_limit else 'failed'}",
+            _record_conn(conn, "learn", f"chat-job:{job_id}:{'usage_limit' if usage_limit else 'failed'}",
                          measured.input_tokens, measured.output_tokens, 0 if usage_limit else 1, measured.elapsed_ms)
     return report
 
@@ -331,8 +331,11 @@ def run_chat_candidate_learn(db_path: Path | str, cfg: Config, provider: Provide
         report.failed = 1
         report.failures[type(exc).__name__] = 1
         report.stopped = "provider_error" if isinstance(exc, ProviderError) else "validation_error"
+        report.input_tokens, report.output_tokens, report.elapsed_ms = measured.input_tokens, measured.output_tokens, measured.elapsed_ms
         with closing(connect(db_path, create=False)) as conn, write_transaction(conn):
             conn.execute("UPDATE chat_learn_jobs SET state='failed',result=? WHERE job_id=?", (type(exc).__name__,job_id))
+            _record_conn(conn, "learn", f"candidate:{candidate_id}:failed", measured.input_tokens,
+                         measured.output_tokens, 1, measured.elapsed_ms)
     return report
 
 

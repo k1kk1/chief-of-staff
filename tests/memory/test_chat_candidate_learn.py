@@ -75,6 +75,11 @@ class ChatCandidateLearnTests(unittest.TestCase):
         self.assertEqual(failed.failed, 1)
         with connect(self.path) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM memory_entries").fetchone()[0], 0)
+            audit = db.execute("SELECT job_ref,input_tokens,recorded_at FROM audit_metrics WHERE job_kind='learn'").fetchone()
+            self.assertEqual(audit['job_ref'], 'candidate:' + self.candidate_id + ':failed')
+            self.assertGreater(audit['input_tokens'], 0)
+            self.assertTrue(audit['recorded_at'])
+            self.assertEqual(failed.input_tokens, audit['input_tokens'])
             self.assertEqual(tuple(db.execute("SELECT knowledge_id,version,log_id,start_seq,end_seq FROM chat_knowledge_origins").fetchone()),
                              ('existing',1,'other-log',4,5))
             db.execute("DROP TRIGGER fail_candidate_origin")
