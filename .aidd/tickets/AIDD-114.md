@@ -9,6 +9,7 @@
   3. オーケストレーターへの各メッセージで `cos chat sync` の全session差分取込を開始し、時間上限（目安2秒）で未処理を次回に残す。毎朝の定期実行でも取り込むことをMockと合成データで確認する。
 - 制約：既存の個人設定と実hook・launchdの登録変更、実DB・実ログ・実モデル・ネットワークは禁止。作業フォルダの設定は合成環境で確認する。Codexのproject hookは要検証。
 - 承認：2026-11-29 オーナー承認済みv2仕様。
+- 進捗：Pi・Claude Codeの作業フォルダ入口をmainへ統合し、全1160件成功。Codexのproject hook・MCPは未確認で旧入口を維持。実hook・実agentは未検証。
 
 ## 状態の履歴
 
@@ -18,3 +19,4 @@
 | 2026-11-29 | BACKLOG → READY | Manager | AIDD-112・113・117を統合 |
 | 2026-11-29 | READY → IN_PROGRESS | Manager | 子worktreeでhookと起動方法を計画 |
 | 2026-11-29 | IN_PROGRESS | Manager | Orcaが任意のnative引数を受けないため、COS担当が提案したCOS所有フォルダ内の設定方式に変更 |
+| 2026-11-29 | IN_PROGRESS | Manager | Pi・Claude Codeを部分統合。Codexは引き続き対応 |

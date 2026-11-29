@@ -1,0 +1,19 @@
+---
+// 「今」「予定」「未検証」「例」の印 色は全ページで固定する
+import { Badge } from '@astrojs/starlight/components';
+
+const variants = {
+	今: 'success',
+	予定: 'caution',
+	未検証: 'danger',
+	例: 'note',
+} as const;
+
+interface Props {
+	t: keyof typeof variants;
+}
+
+const { t } = Astro.props;
+---
+
+<Badge text={t} variant={variants[t]} />

@@ -91,6 +91,10 @@ class ProjectStartTest(unittest.TestCase):
         result = self.run_cli("--project", "alpha")
         self.assertEqual(result.returncode, 0, result.stderr)
         prompt, argv = self.prompt()
+        for unsupported in ("-e", "--settings", "--mcp-config"):
+            self.assertNotIn(unsupported, argv)
+        self.assertFalse((self.tmp / ".pi" / "agent" / "settings.json").exists())
+        self.assertFalse((self.tmp / ".claude" / "settings.json").exists())
         workdir = self.cos / "projects" / "alpha"
         self.assertEqual(argv[argv.index("--worktree") + 1], f"path:{workdir.resolve()}")
         self.assertIn("担当範囲:", prompt)
@@ -99,8 +103,17 @@ class ProjectStartTest(unittest.TestCase):
         self.assertIn("⚠ 担当範囲の外の作業です", prompt)
         self.assertIn(f"- このセッション：alpha（{self.repo}）", prompt)
         self.assertIn("読むだけ（参照・調査）は確認しない", prompt)
-        self.assertIn(f"- 会話木の入口: {self.memory / 'conversation' / 'projects' / 'alpha' / 'index.md'}", prompt)
-        self.assertIn("- 会話木の状態: 確認不能", prompt)
+        self.assertIn("Pi project extension", prompt)
+        self.assertIn("project `alpha` の会話だけ", prompt)
+        self.assertIn("初回はこのCOS作業folderを信頼", prompt)
+        self.assertNotIn("index.md", prompt)
+        workdir = self.cos / "projects" / "alpha"
+        pi_settings = json.loads((workdir / ".pi" / "settings.json").read_text())
+        self.assertTrue(any(item.endswith("/cos-memory.ts") for item in pi_settings["extensions"]))
+        pi_mcp = json.loads((workdir / ".pi" / "mcp.json").read_text())
+        self.assertEqual(pi_mcp["mcpServers"]["cos-memory"]["args"],
+                         ["-m", "cos_memory.chat.scope_mcp", "--scope", "project", "--project", "alpha"])
+        self.assertFalse((workdir / ".mcp.json").exists())
         self.assertEqual(self.renames(), [["chat", "rename", "--session", "synthetic-pi",
                                            "--name", "COS Orchestrator | alpha", "--json"]])
         rules = (workdir / "AGENTS.md").read_text(encoding="utf-8")
@@ -111,7 +124,8 @@ class ProjectStartTest(unittest.TestCase):
         self.assertEqual(self.calls("repo", "add"), [["repo", "add", "--path", str(workdir.resolve()),
                                                       "--kind", "folder", "--json"]])
 
-    def test_project_entry_is_read_and_registered_folder_is_not_added_again(self):
+    def test_unsupported_agent_keeps_legacy_index_and_registered_folder_is_not_added_again(self):
+        (self.cos / "config.toml").write_text('[default]\nagent = "codex"\n', encoding="utf-8")
         index = self.memory / "conversation" / "projects" / "alpha" / "index.md"
         index.parent.mkdir(parents=True)
         index.write_text("- 会話: alpha-main\n本文\n", encoding="utf-8")
@@ -156,6 +170,11 @@ class ProjectStartTest(unittest.TestCase):
         prompt, argv = self.prompt()
         self.assertEqual(argv[argv.index("--worktree") + 1], f"path:{self.cos.resolve()}")
         self.assertIn("登録済みプロジェクト（2 件", prompt)
+        self.assertIn("Pi project extension", prompt)
+        self.assertNotIn("index.md", prompt)
+        self.assertEqual(json.loads((self.cos / ".pi" / "mcp.json").read_text())
+                         ["mcpServers"]["cos-memory"]["args"],
+                         ["-m", "cos_memory.chat.scope_mcp", "--scope", "full"])
         alpha, beta_part = prompt.split("## Alpha App（alpha）")[1].split("## Beta（beta）")
         self.assertIn("- プロジェクト用セッション: 未起動", alpha)
         self.assertIn("- 台帳のキュー: 確認不能", alpha)
@@ -184,6 +203,44 @@ class ProjectStartTest(unittest.TestCase):
         (self.cos / "projects" / "alpha.md").unlink()
         self.assertEqual(self.run_cli().returncode, 0)
         self.assertIn("登録済みプロジェクト: なし", self.prompt()[0])
+
+    def test_memory_project_id_is_resolved_from_the_registered_root(self):
+        (self.memory / "config.toml").write_text(
+            f'[[projects]]\nid = "memory-alpha"\npaths = [{json.dumps(str(self.repo))}]\nscope = "project"\n',
+            encoding="utf-8")
+        result = self.run_cli("--project", "alpha")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        config = json.loads((self.cos / "projects" / "alpha" / ".pi" / "mcp.json").read_text())
+        args = config["mcpServers"]["cos-memory"]["args"]
+        self.assertEqual(args[args.index("--project") + 1], "memory-alpha")
+
+    def test_print_is_side_effect_free_before_project_settings_install(self):
+        workdir = self.cos / "projects" / "alpha"
+        result = self.run_cli("--project", "alpha", "--print")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(workdir.exists())
+        self.assertEqual(self.calls("agent", "launch"), [])
+        printed = json.loads(result.stdout)["argv"]
+        prompt = printed[printed.index("--prompt") + 1]
+        self.assertNotIn("Pi project extension", prompt)
+
+    def test_claude_project_settings_merge_and_legacy_index_waits_for_complete_install(self):
+        (self.cos / "config.toml").write_text('[default]\nagent = "claude"\n', encoding="utf-8")
+        result = self.run_cli("--project", "alpha")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        prompt, _ = self.prompt()
+        self.assertIn("Claude project hook", prompt)
+        self.assertNotIn("index.md", prompt)
+        workdir = self.cos / "projects" / "alpha"
+        settings = json.loads((workdir / ".claude" / "settings.local.json").read_text())
+        self.assertEqual(set(settings["hooks"]), {"SessionStart", "UserPromptSubmit", "PreCompact"})
+        command = settings["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]
+        self.assertIn("--memory-scope project --memory-project alpha", command)
+        mcp = json.loads((workdir / ".mcp.json").read_text())
+        self.assertEqual(mcp["mcpServers"]["cos-memory"]["args"],
+                         ["-m", "cos_memory.chat.scope_mcp", "--scope", "project", "--project", "alpha"])
+        self.assertFalse((self.cos / ".claude" / "settings.json").exists())
+        self.assertFalse((self.tmp / ".claude" / "settings.json").exists())
 
 
 class CosCommandTest(ProjectStartTest):

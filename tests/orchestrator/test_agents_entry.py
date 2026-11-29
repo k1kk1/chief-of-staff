@@ -194,14 +194,16 @@ class AgentsEntryTest(unittest.TestCase):
         self.assertEqual(renames, [["terminal", "rename", "--terminal", "term_synthetic",
                                     "--title", "COS Orchestrator | 全体", "--json"]])
 
-    def test_start_without_index_says_unknown(self):
+    def test_start_without_index_uses_managed_project_entry(self):
         result = self.run_cli("start")
         self.assertEqual(result.returncode, 0, result.stderr)
         [argv] = self.launches()
         self.assertEqual(argv[2:4], ["--agent", "pi"])
         prompt = self.option(argv, "--prompt")
-        self.assertIn("- 入口の更新時刻: 確認不能", prompt)
-        self.assertIn("- 会話木の状態: 確認不能", prompt)
+        self.assertIn("Pi project extension", prompt)
+        self.assertNotIn("index.md", prompt)
+        self.assertTrue((self.cos / ".pi" / "settings.json").is_file())
+        self.assertTrue((self.cos / ".pi" / "mcp.json").is_file())
 
     def test_index_without_state_lines_reports_unknown_state(self):
         path = self.tmp / "index.md"

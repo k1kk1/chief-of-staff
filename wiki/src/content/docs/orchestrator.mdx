@@ -1,0 +1,65 @@
+---
+title: オーケストレーター
+description: 依頼の流れ・共通ルール・範囲・委任の約束
+---
+
+import { Aside, Card, CardGrid } from '@astrojs/starlight/components';
+import Tag from '../../components/Tag.astro';
+
+**依頼を4要素に整理して委任し 返却を Done when と照合して報告する**
+
+## 依頼の流れ
+
+**範囲外ならオーナーに確認してから委任する**
+
+```mermaid
+flowchart TB
+  A[依頼] --> B[4要素に整理]
+  B --> C{範囲内か}
+  C -->|範囲外| Q[オーナーに確認]
+  C -->|範囲内| D[作業エージェントへ委任]
+  Q --> D
+```
+
+```mermaid
+flowchart TB
+  D[委任] --> E[返却]
+  E --> F[Done when と照合]
+  F --> G[報告]
+```
+
+## 共通ルール
+
+**`~/.cos/AGENTS.md` に置き 全端末で同じ**
+
+- 着手前に対象・成果・変更範囲・完了条件を確認
+- 委任では Goal・Context・Constraints・Done when を渡す
+- 返却を各 Done when に照らし 未検証は未検証と報告
+- 不可逆な操作はオーナーの承認
+- 端末ごとの `AGENTS.local.md` があれば最初に読む
+
+## 範囲
+
+**全体用は制限なし プロジェクト用は登録したプロジェクトの中だけ**
+
+<CardGrid>
+	<Card title="全体用">
+		- タブ名：`COS Orchestrator | 全体`
+		- 範囲：制限なし
+	</Card>
+	<Card title="プロジェクト用">
+		- タブ名：`COS Orchestrator | <slug>`
+		- 範囲：登録したルート・その worktree・そのプロジェクトの Task Workspace
+	</Card>
+</CardGrid>
+
+<Aside type="caution">
+範囲外への書き込み・委任・コマンド実行の前に確認 読むだけは確認しない
+</Aside>
+
+## 委任の約束
+
+**依頼文の4要素と返却の照合**
+
+- <Tag t="今" /> `cos delegate`・`cos collect`・`cos verify` も利用可能
+- <Tag t="予定" /> 上の3つを廃止し ルールと task-brief スキルで委任 返却は作業フォルダの `returns/` のファイル（COS-015）
