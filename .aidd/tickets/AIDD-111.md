@@ -1,6 +1,6 @@
 # AIDD-111：各セッションを記憶へ取り込む
 
-- Status：READY / Type：feature / 重さ：normal
+- Status：IN_PROGRESS / Type：feature / 重さ：normal
 - Manager：Pi / Implementer：aidd_dev_mid / Reviewer：aidd_reviewer
 - 仕様：`docs/orchestrator/memory-v2.md` §6・§13 M2-1
 - 目的：Pi・Claude Code・Codex・Hermes のセッションを、v2のセッション単位の記憶へ取り込む。
@@ -25,13 +25,14 @@
 
 ## 作業・検証の結果
 
-未着手。合成fixture・一時DBで検証する。
+子worktree `~/orca/workspaces/chief-of-staff/AIDD-111` で実装中。合成fixture・一時DBで検証し、実DBの移行は行わない。
 
 ## 状態の履歴
 
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-29 | BACKLOG → READY | Manager | オーナー承認済みv2仕様と依存計画 |
+| 2026-11-29 | READY → IN_PROGRESS | Manager | 子worktreeの担当に実装を委任 |
 
 ## 完了判定
 
