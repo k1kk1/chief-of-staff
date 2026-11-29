@@ -377,6 +377,65 @@ class ChatIngestTests(unittest.TestCase):
         self.assertEqual(self.db.execute('SELECT COUNT(DISTINCT source_uid) FROM messages').fetchone()[0],21)
         self.assertEqual(self.db.execute('SELECT COUNT(*) FROM chat_source_resume').fetchone()[0],0)
 
+    def test_deadline_resume_survives_append_and_restarts_after_prefix_edit(self):
+        from cos_memory.chat.ingest import sync
+        path=self.source('claude_code','')
+        def append(uid, body):
+            with path.open('a', encoding='utf-8') as stream:
+                stream.write(json.dumps({'type':'user','uuid':uid,'sessionId':'growing','message':{'content':body}})+'\n')
+        for index in range(6):
+            append(f'u{index}',f'body-{index}')
+            ticks=iter((0.0,0.0,0.0,2.0))
+            sync(self.db,[('claude_code',path)],self.redactor,time_budget_seconds=1.0,clock=lambda:next(ticks,2.0))
+        sync(self.db,[('claude_code',path)],self.redactor,time_budget_seconds=None)
+        rows=self.db.execute("SELECT source_uid FROM messages WHERE log_id='session:claude_code:growing' ORDER BY seq").fetchall()
+        self.assertEqual([row[0] for row in rows],[f'u{i}' for i in range(6)])
+        # A same-length edit in the already-consumed prefix invalidates the cursor.
+        content=path.read_text(encoding='utf-8').replace('body-0','edit-0',1)
+        path.write_text(content,encoding='utf-8')
+        sync(self.db,[('claude_code',path)],self.redactor,time_budget_seconds=None)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM messages WHERE log_id='session:claude_code:growing'").fetchone()[0],6)
+
+    def test_deadline_append_resume_for_pi_claude_and_codex(self):
+        from cos_memory.chat.ingest import sync
+        for agent in ('pi','claude_code','codex'):
+            path=Path(self.tmp.name)/f'growing-{agent}.jsonl'
+            if agent=='pi':
+                path.write_text(json.dumps({'type':'session','id':f'{agent}-session'})+'\n')
+            else: path.write_text('')
+            for index in range(3):
+                uid=f'{agent}-{index}'
+                if agent=='pi':
+                    item={'type':'message','id':uid,'parentId':None if index==0 else f'{agent}-{index-1}','timestamp':'2026-01-01','message':{'role':'user','content':uid}}
+                elif agent=='claude_code': item={'type':'user','uuid':uid,'sessionId':f'{agent}-session','message':{'content':uid}}
+                else: item={'type':'response_item','payload':{'type':'message','id':uid,'role':'user','content':uid}}
+                with path.open('a',encoding='utf-8') as stream: stream.write(json.dumps(item)+'\n')
+                ticks=iter((0.0,0.0,0.0,2.0))
+                sync(self.db,[(agent,path)],self.redactor,time_budget_seconds=1.0,clock=lambda:next(ticks,2.0))
+            sync(self.db,[(agent,path)],self.redactor,time_budget_seconds=None)
+            self.assertEqual(self.db.execute('SELECT COUNT(*) FROM messages WHERE source_id=?',(f'{agent}:'+__import__('hashlib').sha256(str(path.resolve()).encode()).hexdigest()[:24],)).fetchone()[0],3,agent)
+
+    def test_late_claude_tool_result_updates_existing_body_and_leaf(self):
+        from cos_memory.chat.ingest import sync
+        path=Path(self.tmp.name)/'late-tool.jsonl'
+        records=[{'type':'user','uuid':'u','sessionId':'late','message':{'content':'go'}},
+                 {'type':'assistant','uuid':'a','sessionId':'late','message':{'content':[{'type':'tool_use','id':'call-1','name':'read','input':{'path':'x'}}]}}]
+        path.write_text(''.join(json.dumps(record)+'\n' for record in records))
+        ticks=iter((0.0,0.0,0.0,0.0,2.0))
+        sync(self.db,[('claude_code',path)],self.redactor,time_budget_seconds=1.0,clock=lambda:next(ticks,2.0))
+        log='session:claude_code:late'
+        row=self.db.execute("SELECT m.seq,m.body_id,b.body FROM messages m JOIN message_bodies b USING(body_id) WHERE m.source_uid='tool:call-1'").fetchone()
+        self.assertIsNotNone(row)
+        old_body_id=row['body_id']
+        result={'type':'user','uuid':'r','sessionId':'late','message':{'content':[{'type':'tool_result','tool_use_id':'call-1','content':'done'}]}}
+        with path.open('a',encoding='utf-8') as stream: stream.write(json.dumps(result)+'\n')
+        sync(self.db,[('claude_code',path)],self.redactor,time_budget_seconds=None)
+        updated=self.db.execute("SELECT m.seq,m.body_id,m.byte_len,b.body FROM messages m JOIN message_bodies b USING(body_id) WHERE m.source_uid='tool:call-1'").fetchone()
+        self.assertNotEqual(updated['body_id'],old_body_id)
+        self.assertIn('done',updated['body'])
+        leaf=self.db.execute('SELECT text FROM chat_nodes WHERE log_id=? AND level=0 AND node_index=?',(log,updated['seq'])).fetchone()
+        self.assertIn('done',leaf['text'])
+
     def test_sync_resume_resets_on_source_replacement_and_old_cursor_is_compatible(self):
         from cos_memory.chat.ingest import sync
         path=self.source('claude_code',json.dumps({'type':'user','uuid':'old','sessionId':'replace','message':{'content':'old'}})+'\n')
