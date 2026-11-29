@@ -19,7 +19,19 @@
 
 ## 初回設定：setup と設定ファイル
 
-1. 取り込みを許可するプロジェクトのフォルダで `cos setup --register` を実行（端末から `--register` なしで実行すると対話）
+`cos setup` は起動時の既定（既定のエージェント・機能ごとの LLM・プロジェクト登録）を決める場所 `cos start` はその既定でそのまま起動する（COS-013）
+
+| コマンド | setup が済んでいない | setup が済んでいる |
+| --- | --- | --- |
+| `cos`（引数なし）・`cos start`・`cos restart` | 端末なら `cos setup`（対話）→ 続けて起動 端末でない・`--print` は案内して終了コード 2（何も書かず 何も起動しない） | 質問せずに起動（未登録のフォルダだけは従来どおりたずねる） |
+| `cos setup` | 作成する | 再実行で既定を変更できる（変えた表だけを書く） |
+
+- 「setup が済んでいる」の判定：`cos status` の「足りないもの」のうち `~/.cos/config.toml` とオーケストレーターのエージェント（`[default] agent` か `[functions.orchestrator]`）・共通ルール・COS Memory の設定の4つが無いこと
+- 設定ファイルを読めない場合：`cos` も setup を始めず 案内だけを出す（直し方は「ファイルを直す」）
+- `cos` と `cos start` は同じ挙動（引数なしの `cos` は `cos start`）  `--project`・`--global`・`--new` などの指定は setup の後の起動にそのまま使う
+- 対話の途中で入力が終わった場合（Ctrl-D）：最初の質問より前は何も書かない それ以降は終わった段階を残し 続きは `cos` か `cos setup`
+
+1. 取り込みを許可するプロジェクトのフォルダで `cos`（または `cos start`）を実行（setup の質問に答えると そのまま起動する）  質問なしで済ませるなら `cos setup --register`（端末から `--register` なしで実行すると対話）
 2. `~/.cos/config.toml`（既定のエージェント 対話では `orca agent installed` の一覧から選び Enter で Orca の既定）を作成
 3. 共通ルール `~/.cos/AGENTS.md`・`CLAUDE.md`・`.hermes.md`・`config.example.toml`・`skills/cos-setup/SKILL.md` を置く（パッケージに同梱 既存のファイル・リンクは上書きしない）
 4. COS Memory の `~/.cos-memory/`（DB・設定・鍵）を作成
@@ -64,7 +76,7 @@
 
 ## 振り分け：cos と cos start
 
-`cos`（引数なし）と `cos start` は実行した場所から開くオーケストレーターを決める（COS-008）
+`cos`（引数なし）と `cos start` は実行した場所から開くオーケストレーターを決める（COS-008）  setup が済んでいなければ どちらも振り分けの前に setup から始める（端末でなければ止まる）
 
 | 実行した場所 | 開くもの |
 | --- | --- |

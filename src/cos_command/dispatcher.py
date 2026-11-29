@@ -22,7 +22,8 @@ commands:
   """ + " | ".join(sorted(MEMORY_VERBS - {"status"})) + """
 
 Run `cos <command> --help` for command options. With no command, cos starts the orchestrator of the
-current directory's project. `cos status` shows the overview; `cos status --ingest` is Memory's ingest status."""
+current directory's project. Before setup is done, cos and cos start run `cos setup` (on a terminal) and
+then start. `cos status` shows the overview; `cos status --ingest` is Memory's ingest status."""
 
 
 def _split_passthrough(rest: list[str]) -> tuple[list[str], str, list[str]]:
@@ -30,6 +31,36 @@ def _split_passthrough(rest: list[str]) -> tuple[list[str], str, list[str]]:
         return rest, "", []
     index = rest.index("--")
     return rest[:index], "--", rest[index + 1:]
+
+
+def _setup_gaps() -> list[tuple[str, str]]:
+    import os
+    from cos_orchestrator import config, status
+    return status.setup_gaps(config.cos_home(), os.environ)
+
+
+def first_run(rest: list[str], *, restart: bool = False) -> int:
+    """`cos` and `cos start`: start with the setup defaults; before setup is done, `cos setup` asks first.
+
+    Without a terminal (or with --print) an unfinished setup stops with guidance and writes nothing.
+    """
+    from cos_orchestrator import status
+    from . import setup, start
+    prog = "cos restart" if restart else "cos start"
+    gaps = _setup_gaps()
+    if gaps:
+        if not sys.stdin.isatty() or "--print" in rest or any(fix != "cos setup" for _, fix in gaps):
+            print(status.setup_guidance(gaps, prog), file=sys.stderr)
+            return 2
+        print("cos: 初回の設定（cos setup）から始める。終わったら続けて起動する")
+        code = setup.main([])
+        if code:
+            return code
+        gaps = _setup_gaps()
+        if gaps:
+            print(status.setup_guidance(gaps, prog), file=sys.stderr)
+            return 2
+    return start.main(rest, restart=restart)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -52,8 +83,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return memory.main(launch_args, prog="cos launch",
                            command_names={"start": "launch"}) if command_help else memory.main(launch_args)
     if verb in ("start", "restart"):
-        from . import start
-        return start.main(rest, restart=verb == "restart")
+        if command_help:
+            from . import start
+            return start.main(rest, restart=verb == "restart")
+        return first_run(rest, restart=verb == "restart")
     if verb == "status" and (not rest or rest[0] in ("-h", "--help")):
         from cos_orchestrator import status
         return status.main(rest)

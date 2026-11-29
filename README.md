@@ -33,12 +33,15 @@ cos --help
 
 ## はじめての設定
 
-1. 取り込みを許可するプロジェクトのフォルダで `cos setup --register` を実行
+1. 取り込みを許可するプロジェクトのフォルダで `cos`（`cos start` も同じ）を実行
+   - 初回は `cos setup` の質問（既定のエージェント・機能ごとの LLM・プロジェクト登録）に答えると 続けてオーケストレーターを開く
    - `~/.cos/config.toml`（既定のエージェント）・`~/.cos/AGENTS.md`（共通ルール）・`~/.cos-memory/`（DB と設定）を作成
    - 今のフォルダを `~/.cos/projects/<slug>.md` と `~/.cos-memory/config.toml` の `[[projects]]` に登録
-   - 端末から `--register` なしで実行すると 機能ごとの LLM とプロジェクト登録を対話でたずねる
 2. `cos status`：設定と状態を確認 「足りないもの」が「なし」なら完了
 
+- 2回目からの `cos`・`cos start`：設定済みの既定で質問せずに開く
+- 既定を変える：`cos setup` をもう一度（変えた項目だけを書き換え ほかの設定は残す）
+- 質問なしで設定する：`cos setup --register`（端末でない場所では `cos` と `cos start` は案内を出して止まる）
 - 別のプロジェクトを足す：そのフォルダで `cos setup --register`（slug を変えるなら `--slug <slug>`）か `cos start --register`
 - 既存のファイルと登録は上書きしない 何度実行しても同じ登録は増えない
 - 許可するプロジェクトが無い間は 取り込みと学習は動かない

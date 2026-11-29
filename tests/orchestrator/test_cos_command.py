@@ -49,19 +49,22 @@ class DispatcherTests(unittest.TestCase):
         for argv, restart in ((["start", "--print", "--host", "orca"], False),
                               (["restart", "--agent", "codex"], True)):
             with self.subTest(argv=argv), patch("cos_command.start.main", return_value=9) as run, \
+                    patch("cos_command.dispatcher._setup_gaps", return_value=[]), \
                     patch("cos_orchestrator.__main__.main") as legacy:
                 self.assertEqual(dispatcher.main(argv), 9)
             run.assert_called_once_with(argv[1:], restart=restart)
             legacy.assert_not_called()
 
     def test_bare_cos_starts_without_restart(self):
-        with patch("cos_command.start.main", return_value=0) as run:
+        with patch("cos_command.start.main", return_value=0) as run, \
+                patch("cos_command.dispatcher._setup_gaps", return_value=[]):
             self.assertEqual(dispatcher.main([]), 0)
         run.assert_called_once_with([], restart=False)
 
     def test_start_exit_values_pass_through(self):
         for code in (0, 1, 2, 3):
-            with self.subTest(code=code), patch("cos_command.start.main", return_value=code):
+            with self.subTest(code=code), patch("cos_command.start.main", return_value=code), \
+                    patch("cos_command.dispatcher._setup_gaps", return_value=[]):
                 self.assertEqual(dispatcher.main(["restart"]), code)
 
     def test_legacy_orchestrator_start_entry_is_unchanged(self):
