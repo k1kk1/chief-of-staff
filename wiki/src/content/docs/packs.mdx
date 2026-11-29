@@ -1,0 +1,112 @@
+---
+title: パックと拡張
+description: 同梱の対応ツールと拡張・予定のパックの形と返却の共通形
+---
+
+import { Steps, TabItem, Tabs } from '@astrojs/starlight/components';
+import Tag from '../../components/Tag.astro';
+
+**道具ごとの処理はパックへ分け 範囲外のエージェントと道具は同じ形の拡張で足す 拡張は本体の保証外**
+
+- サポート範囲と今の Orca での動き：[連携](integrations.mdx)
+
+## 同梱の対応ツールと拡張（予定 COS-017）
+
+**Orca・herdr・here は本体が保守する同梱分 範囲外は同じ形の拡張で足し 本体の保証外**
+
+<Tabs>
+<TabItem label="エージェント拡張">
+
+| 項目 | 内容 |
+| --- | --- |
+| 置き場所 | `~/.cos/agents/<名前>/` |
+| 見つけ方 | `cos` が実行のたびに `agent.toml` を読む |
+| 必須の能力 | 起動の引数・原ログの読み取り |
+| 任意の能力 | 入口の導入・MCP の接続 |
+| 共通テスト | `tests.contract.test_agent_ext` |
+
+</TabItem>
+<TabItem label="ツール拡張">
+
+| 項目 | 内容 |
+| --- | --- |
+| 置き場所 | `~/.cos/hosts/<名前>/` |
+| 見つけ方 | `cos` が実行のたびに `pack.toml` を読む |
+| 必須の能力 | 起動ルール（`AGENTS.md`）・`pack.toml` |
+| 任意の能力 | 起動の補助・タブ名・作業場所の作成・返却の知らせ・`cos status` の行 |
+| 共通テスト | `tests.contract.test_host_ext` |
+
+</TabItem>
+</Tabs>
+
+- 同梱と拡張の違いは保証だけ（置き場所の読み方・能力の宣言・共通テストは同じ）
+- `cos status`：「同梱」と「拡張（保証外）」を分けて表示し 拡張の直近の失敗を出す
+- 拡張が失敗しても取込・入口・起動は止まらない（その拡張だけを飛ばす）
+- 拡張の細部（置き場所・能力名・共通テスト）は確定（2026-11-29 オーナー承認）
+
+## パック（予定 COS-015）
+
+**1つの道具＝1つのパック `~/.cos/hosts/<名前>/` 入れ替えはフォルダの差し替え**
+
+読む順
+
+<Steps>
+1. 共通ルール `~/.cos/AGENTS.md`
+2. パックの起動ルール `~/.cos/hosts/*/AGENTS.md`
+3. `AGENTS.local.md`
+</Steps>
+
+### Orca パック
+
+- 子ワークスペースでワーカーを起動（`orca worktree create` → `orca agent launch`）
+- タブ名の役割接頭辞
+- 開き直し時の古いタブの付け替え
+- 返却の追加の届け方：`returns/` に書いた後 `orca orchestration send` で知らせる
+- `cos start`：Orca のタブを開いて名前を付ける近道
+
+### herdr パック
+
+- herdr のペインでワーカーを起動（`herdr pane split` → `agent start` → `agent prompt`）
+- 返却は共通形（`returns/`）だけ
+- <Tag t="未検証" /> 要検証：herdr 0.9.5 の実機で未確認
+
+### ほかのツール用パックの作り方
+
+**共通ルールと委任の約束は上書きせず 届け方だけを足す**
+
+<details>
+<summary>フォルダの形</summary>
+
+```text
+~/.cos/hosts/<名前>/
+  AGENTS.md   起動ルール（ワーカーの起動・返却の届け方・タブ名）
+  pack.toml   名前・版・必要な CLI・補助コマンドの一覧
+  skills/     道具を使う手順のスキル（任意）
+  bin/        補助コマンド（任意 決まった処理だけ）
+```
+
+</details>
+
+- 共通ルールに製品名を書かない
+- 委任の約束（4要素・返却の共通形・照合）はパックで上書きしない パックは届け方を足すだけ
+- 利用者が作るパックはツール拡張 本体の保証外（[同梱の対応ツールと拡張](#同梱の対応ツールと拡張予定-cos-017)）
+- 入れ方：`cos setup --host <名前>`（既存のファイルは残す）
+- 外し方：`cos setup --host <名前> --remove`
+- 置き場所の細部・ファイル名は推奨案（未承認）
+
+### 返却の共通形
+
+**置き場所は `<作業フォルダ>/returns/<YYYYMMDD-HHMM>-<件名>.md`（推奨案）**
+
+<details>
+<summary>中身</summary>
+
+```text
+結論:
+完了条件: 1 済 / 2 済 / 3 未（理由）
+ブランチとコミット:
+未検証:
+オーナーに決めてほしいこと:
+```
+
+</details>
