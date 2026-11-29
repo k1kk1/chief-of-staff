@@ -1,6 +1,6 @@
 # AIDD-135：初期設定から会話の取込と学習まで使う
 
-- Status：IN_PROGRESS / Type：bugfix / 重さ：normal
+- Status：DONE / Type：bugfix / 重さ：normal
 - 目的：新規利用者が公開コマンドだけでMemoryを初期設定し、合成会話の同期・学習結果を確認できる。
 - 受け入れ条件：
   1. 一時HOMEで `cos setup`・登録・`cos status`・会話同期が実行でき、合成会話が登録プロジェクトに取り込まれる。
@@ -13,3 +13,4 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-30 | 起票 → IN_PROGRESS | Manager | オーナーから初期設定から実行までのsandbox確認を依頼 |
+| 2026-11-30 | IN_PROGRESS → DONE | Manager | terra medium代替起動、独立レビュー2周・全1350件成功。合成setup→同期→学習→投影・定期実行を確認 |

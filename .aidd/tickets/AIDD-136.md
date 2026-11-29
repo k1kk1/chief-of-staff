@@ -1,6 +1,6 @@
 # AIDD-136：取込待ちの会話を失敗に数えず学習する
 
-- Status：IN_PROGRESS / Type：bugfix / 重さ：normal
+- Status：DONE / Type：bugfix / 重さ：normal
 - 目的：定期実行で先にeventだけ取り込まれた会話について、message同期を進めてから学習する。
 - 受け入れ条件：
   1. 合成のevent・message双方を段階的に取り込む定期実行で、対応待ちを失敗に数えず次回以降に学習できる。
@@ -13,3 +13,4 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-30 | 起票 → IN_PROGRESS | Manager | 同一65候補が複製同期後に全件対応したことを確認 |
+| 2026-11-30 | IN_PROGRESS → DONE | Manager | terra medium代替起動・レビュー2周・全1350件成功。複製Mockと実DB控え後のlearnを確認 |
