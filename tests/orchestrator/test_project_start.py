@@ -91,7 +91,7 @@ class ProjectStartTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         prompt, argv = self.prompt()
         workdir = self.cos / "projects" / "alpha"
-        self.assertEqual(argv[argv.index("--worktree") + 1], f"path:{workdir}")
+        self.assertEqual(argv[argv.index("--worktree") + 1], f"path:{workdir.resolve()}")
         self.assertIn("担当範囲:", prompt)
         self.assertIn(f"- ルート: {self.repo}", prompt)
         self.assertIn(f"  - {self.repo.resolve()}", prompt)  # git worktree list of the root
@@ -153,7 +153,7 @@ class ProjectStartTest(unittest.TestCase):
         result = self.run_cli()
         self.assertEqual(result.returncode, 0, result.stderr)
         prompt, argv = self.prompt()
-        self.assertEqual(argv[argv.index("--worktree") + 1], f"path:{self.cos}")
+        self.assertEqual(argv[argv.index("--worktree") + 1], f"path:{self.cos.resolve()}")
         self.assertIn("登録済みプロジェクト（2 件", prompt)
         alpha, beta_part = prompt.split("## Alpha App（alpha）")[1].split("## Beta（beta）")
         self.assertIn("- プロジェクト用セッション: 未起動", alpha)

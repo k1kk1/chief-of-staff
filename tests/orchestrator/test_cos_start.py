@@ -223,7 +223,7 @@ class ProjectStartTest(Base):
         self.assertEqual(code, 0, err)
         request = adapter.started[0]
         workdir = self.home / "projects" / "alpha"
-        self.assertEqual((request.worktree, request.cwd, folders), (f"path:{workdir}", workdir, [workdir]))
+        self.assertEqual((request.worktree, request.cwd, folders), (f"path:{workdir.resolve()}", workdir, [workdir]))
         self.assertIn("担当範囲:", request.prompt)
         self.assertIn("⚠ 担当範囲の外の作業です", request.prompt)
         self.assertIn(str(Path(self.env["COS_MEMORY_HOME"]) / "conversation" / "projects" / "alpha" / "index.md"),

@@ -159,7 +159,7 @@ def main(argv: list[str] | None = None, *, restart: bool = False,
             print(f"start: {exc}; nothing was started", file=sys.stderr)
             return 1
     request = LaunchRequest(agent=choice["agent"], prompt=prompt, options=tuple(agent_config.launch_options(choice)[2:]),
-                            worktree=args.worktree or f"path:{workdir}", cwd=workdir if workdir.is_dir() else None,
+                            worktree=args.worktree or f"path:{workdir.resolve()}", cwd=workdir if workdir.is_dir() else None,
                             model=choice["model"], effort=choice["effort"])
     try:
         adapter = adapter_for(host)

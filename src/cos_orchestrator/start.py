@@ -207,7 +207,7 @@ def main(argv: list[str] | None = None, *, prog: str = "cos_orchestrator start")
     adapter = OrcaAdapter()
     if args.print:
         request = LaunchRequest(agent=choice["agent"], prompt=prompt, options=tuple(config.launch_options(choice)[2:]),
-                                worktree=args.worktree or f"path:{workdir}", cwd=None)
+                                worktree=args.worktree or f"path:{workdir.resolve()}", cwd=None)
         print(json.dumps({"title": title, "workdir": str(workdir), "argv": adapter.launch_argv(request)},
                          ensure_ascii=False, indent=2))
         return 0
@@ -222,7 +222,7 @@ def main(argv: list[str] | None = None, *, prog: str = "cos_orchestrator start")
             print(f"start: {exc}; nothing was started", file=sys.stderr)
             return 1
     request = LaunchRequest(agent=choice["agent"], prompt=prompt, options=tuple(config.launch_options(choice)[2:]),
-                            worktree=args.worktree or f"path:{workdir}", cwd=workdir if workdir.is_dir() else None)
+                            worktree=args.worktree or f"path:{workdir.resolve()}", cwd=workdir if workdir.is_dir() else None)
     try:
         receipt = adapter.start(request)
     except LaunchFailed as exc:

@@ -176,7 +176,7 @@ class AgentsEntryTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         [argv] = self.launches()
         self.assertEqual(argv[2:4], ["--agent", "codex"])
-        self.assertEqual(self.option(argv, "--worktree"), f"path:{self.cos}")
+        self.assertEqual(self.option(argv, "--worktree"), f"path:{self.cos.resolve()}")
         prompt = self.option(argv, "--prompt")
         self.assertIn(INDEX.strip(), prompt)
         stamp = datetime.fromtimestamp(1_800_000_000, timezone.utc).astimezone().isoformat(timespec="seconds")
