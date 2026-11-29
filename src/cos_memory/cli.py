@@ -515,12 +515,28 @@ def cmd_chat_view(args: argparse.Namespace) -> int:
                     raise ValueError('unknown session log')
                 from .review.provider import make_provider
                 from .function_select import select_function
+                try:
+                    summary_selection=select_function("ct_summary",load_config(paths.config,require_projects=False))
+                    planned_local_fm=(summary_selection.provider=="apple-fm" and summary_selection.model=="fm/system" and summary_selection.effort in (None,"off"))
+                except Exception:
+                    summary_selection=None
+                    planned_local_fm=False
                 provider_state={"provider":None,"resolved":False}
                 def summarize(lines):
                     if not provider_state["resolved"]:
                         try:
-                            selection=select_function("ct_summary",load_config(paths.config,require_projects=False))
-                            provider_state["provider"]=make_provider(selection.provider,model=selection.model,effort=selection.effort,purpose="conversation_summary")
+                            selection=summary_selection
+                            if selection is None:
+                                raise ValueError("summary provider selection unavailable")
+                            local_fm=(selection.provider=="apple-fm" and selection.model=="fm/system" and selection.effort in (None,"off"))
+                            if local_fm:
+                                from .conversation.apple_fm import AppleFmProvider, FallbackSummaryProvider
+                                provider=FallbackSummaryProvider(AppleFmProvider(),make_provider("pi",purpose="conversation_summary"))
+                                provider.fallback_gate=lambda: bool(getattr(summarize,"fallback_allowed",False))
+                                provider_state["provider"]=provider
+                            else:
+                                provider_state["provider"]=make_provider(selection.provider,model=selection.model,effort=selection.effort,purpose="conversation_summary")
+                            summarize.budget_exempt=local_fm
                         except Exception:
                             provider_state["warning"]="no_summary_provider_available"
                             raise SummaryNotInvoked("summary provider could not be prepared") from None
@@ -533,9 +549,12 @@ def cmd_chat_view(args: argparse.Namespace) -> int:
                             "Preserve useful facts, be concise, and keep the result within 512 UTF-8 bytes.\n" + "\n".join(lines))
                     response=provider.complete(prompt)
                     usage=getattr(provider,"last_usage",None)
-                    if not (isinstance(usage,tuple) and len(usage)==2 and all(isinstance(x,int) and not isinstance(x,bool) and x>=0 for x in usage)):
-                        return response,None
-                    return response,sum(usage)
+                    usage_tokens=sum(usage) if isinstance(usage,tuple) and len(usage)==2 and all(isinstance(x,int) and not isinstance(x,bool) and x>=0 for x in usage) else None
+                    from .chat.view import SummaryResult
+                    exempt=getattr(provider,"last_exempt",getattr(provider,"budget_exempt",False)) is True
+                    known=isinstance(getattr(provider,"name",None),str) and bool(provider.name)
+                    return SummaryResult(response,usage_tokens,provider_known=known,budget_exempt=exempt)
+                summarize.budget_exempt=planned_local_fm
                 def reserve_summary(lines):
                     prompt=("Summarize these adjacent conversation lines in Japanese or their original language. "
                             "Preserve useful facts, be concise, and keep the result within 512 UTF-8 bytes.\n" + "\n".join(lines))
@@ -558,7 +577,10 @@ def cmd_chat_view(args: argparse.Namespace) -> int:
         "daily_summary_budget_insufficient_for_reservation":"要約日次枠の残量が保守的予約に足りないため未要約行を表示します",
         "actual_summary_usage_exceeded_budget":"実usageが残量を超えたため消費を記録し当日以後の要約を停止しました",
         "failed_summary_usage_unknown_reserved":"失敗時usage不明のため予約量を消費として計上しました",
-        "summary_usage_unknown_reserved":"成功時usage不明のため予約量を消費として計上しました",
+        "summary_usage_unknown_reserved":"実行役またはusageが不明のため保守的予約を消費として計上しました",
+        "summary_usage_estimated_from_utf8_upper_bound":"usage不明の成功をUTF-8 byte上界で見積もり計上しました",
+        "summary_usage_local_fm_exempt":"Apple FMは日次サブスクリプション枠から除外し推定usageを別記録しました",
+        "summary_usage_bound_unavailable":"安全なusage上界を設定できないため要約を実行しません",
     }
     for warning in sorted(warnings):
         print("chat view: "+warning_text.get(warning,"要約できないため未要約行を表示します"),file=sys.stderr)
@@ -740,13 +762,21 @@ def _publish_planned_projections(paths: Paths) -> int:
 
 
 def _chat_summary_callbacks(cfg):
+    from .function_select import select_function
+    selected = select_function("ct_summary", cfg)
+    local_fm = selected.provider == "apple-fm" and selected.model == "fm/system" and selected.effort in (None, "off")
     state = {"resolved": False, "provider": None}
     def summarize(lines):
         if not state["resolved"]:
             from .review.provider import make_provider
-            selected = select_function("ct_summary", cfg)
-            state["provider"] = make_provider(selected.provider, model=selected.model,
-                                               effort=selected.effort, purpose="conversation_summary")
+            if local_fm:
+                from .conversation.apple_fm import AppleFmProvider, FallbackSummaryProvider
+                provider = FallbackSummaryProvider(AppleFmProvider(), make_provider("pi", purpose="conversation_summary"))
+                provider.fallback_gate = lambda: bool(getattr(summarize, "fallback_allowed", False))
+                state["provider"] = provider
+            else:
+                state["provider"] = make_provider(selected.provider, model=selected.model,
+                                                   effort=selected.effort, purpose="conversation_summary")
             state["resolved"] = True
         provider = state["provider"]
         if provider is None:
@@ -756,7 +786,13 @@ def _chat_summary_callbacks(cfg):
                   "Preserve useful facts, be concise, and keep the result within 512 UTF-8 bytes.\n" + "\n".join(lines))
         response = provider.complete(prompt)
         usage = getattr(provider, "last_usage", None)
-        return (response, sum(usage)) if isinstance(usage, tuple) and len(usage) == 2 else (response, None)
+        usage_tokens = sum(usage) if isinstance(usage, tuple) and len(usage) == 2 and all(
+            isinstance(value, int) and not isinstance(value, bool) and value >= 0 for value in usage) else None
+        from .chat.view import SummaryResult
+        exempt = getattr(provider, "last_exempt", getattr(provider, "budget_exempt", False)) is True
+        known = isinstance(getattr(provider, "name", None), str) and bool(provider.name)
+        return SummaryResult(response, usage_tokens, provider_known=known, budget_exempt=exempt)
+    summarize.budget_exempt = local_fm
     def reserve(lines):
         prompt = ("Summarize these adjacent conversation lines in Japanese or their original language. "
                   "Preserve useful facts, be concise, and keep the result within 512 UTF-8 bytes.\n" + "\n".join(lines))

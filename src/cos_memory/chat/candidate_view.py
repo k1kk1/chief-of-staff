@@ -17,6 +17,7 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
         node_index INTEGER NOT NULL, text TEXT NOT NULL, method TEXT NOT NULL,
         PRIMARY KEY(candidate_id,message_hash,level,node_index))""")
     conn.execute("CREATE TABLE IF NOT EXISTS chat_summary_usage (usage_date TEXT PRIMARY KEY, tokens INTEGER NOT NULL DEFAULT 0)")
+    conn.execute("CREATE TABLE IF NOT EXISTS chat_summary_estimated_usage (usage_date TEXT PRIMARY KEY, tokens INTEGER NOT NULL DEFAULT 0)")
     conn.execute("""CREATE TABLE IF NOT EXISTS chat_candidate_views (
         candidate_id TEXT PRIMARY KEY, message_ids_hash TEXT NOT NULL,
         rendered_view_hash TEXT NOT NULL, source_content_hash TEXT NOT NULL DEFAULT '')""")
@@ -38,6 +39,19 @@ def _leaf(text: str) -> str:
 
 def _placeholder(a: str, b: str) -> str:
     return f"{a[:240]} {b[:240]} [未要約]"
+
+
+def _summary_fields(value):
+    from .view import SummaryResult
+    if isinstance(value, SummaryResult):
+        return value.text, value.usage_tokens, value.provider_known, value.budget_exempt
+    summary, usage = value
+    return summary, usage, False, False
+
+
+def _record_estimated_usage(conn: sqlite3.Connection, usage_date: str, tokens: int) -> None:
+    conn.execute("INSERT INTO chat_summary_estimated_usage VALUES (?,?) ON CONFLICT(usage_date) DO UPDATE SET tokens=tokens+excluded.tokens",
+                 (usage_date, tokens))
 
 
 def _utf8_chunks(text: str, limit: int = MAX_NODE_BYTES) -> list[str]:
@@ -90,6 +104,7 @@ def _fold_body(conn: sqlite3.Connection, candidate_id: str, cache_hash: str, mes
                 return "未要約"
             joined = left[0] + " " + right[0]
             release_reservation = False
+            provider_not_invoked = False
             result, method = (joined, "concat") if len(joined.encode("utf-8")) <= MAX_NODE_BYTES else (None, "provisional")
             if result is None and summarize:
                 today = date.today().isoformat()
@@ -99,34 +114,55 @@ def _fold_body(conn: sqlite3.Connection, candidate_id: str, cache_hash: str, mes
                 children = [left[0], right[0]]
                 try:
                     reserve = reserve_tokens(children) if reserve_tokens else sum(len(x.encode("utf-8")) for x in children) + MAX_NODE_BYTES
+                    reserve_valid = isinstance(reserve, int) and not isinstance(reserve, bool) and reserve >= 0
                 except Exception:
-                    reserve = daily_token_limit + 1
-                if isinstance(reserve, int) and not isinstance(reserve, bool) and 0 <= reserve <= remaining:
+                    reserve, reserve_valid = daily_token_limit + 1, False
+                expected_exempt = getattr(summarize, "budget_exempt", False) is True
+                if reserve_valid and (reserve <= remaining or expected_exempt):
+                    try:
+                        summarize.fallback_allowed = reserve <= remaining
+                    except (AttributeError, TypeError):
+                        pass
                     conn.execute("INSERT INTO chat_summary_usage VALUES (?,?) ON CONFLICT(usage_date) DO UPDATE SET tokens=tokens+excluded.tokens",
                                  (today, remaining))
                     conn.commit()
                     release_reservation = False
+                    provider_known = budget_exempt = False
                     try:
-                        summary, tokens = summarize(children)
+                        summary, tokens, provider_known, budget_exempt = _summary_fields(summarize(children))
                     except Exception as exc:
                         from .view import SummaryNotInvoked
                         summary, tokens = None, -1
                         if isinstance(exc, SummaryNotInvoked):
                             release_reservation = True
+                            provider_not_invoked = True
                             conn.execute("UPDATE chat_summary_usage SET tokens=tokens-? WHERE usage_date=?", (remaining, today))
                             warnings.add("summary_provider_unavailable")
                         else:
                             warnings.add("summary_provider_failed")
-                    actual = tokens if isinstance(tokens, int) and not isinstance(tokens, bool) and tokens > 0 else remaining
-                    if actual > remaining:
+                    clean_summary = _clean(summary) if summary else ""
+                    output_bounded = bool(clean_summary and len(clean_summary.encode("utf-8")) <= MAX_NODE_BYTES)
+                    usage_known = isinstance(tokens, int) and not isinstance(tokens, bool) and tokens > 0
+                    estimated = bool(budget_exempt and provider_known and output_bounded and not usage_known)
+                    actual = tokens if usage_known else (reserve if estimated else remaining)
+                    if estimated:
+                        warnings.add("summary_usage_estimated_from_utf8_upper_bound")
+                        _record_estimated_usage(conn, today, reserve)
+                    if budget_exempt and provider_known and output_bounded:
+                        conn.execute("UPDATE chat_summary_usage SET tokens=tokens-? WHERE usage_date=?", (remaining, today))
+                        release_reservation = True
+                        warnings.add("summary_usage_local_fm_exempt")
+                    elif not usage_known and not estimated:
+                        warnings.add("summary_usage_unknown_reserved")
+                    if actual > remaining and not (budget_exempt and provider_known and output_bounded):
                         warnings.add("actual_summary_usage_exceeded_budget")
                     if not release_reservation:
                         conn.execute("UPDATE chat_summary_usage SET tokens=tokens+? WHERE usage_date=?", (actual - remaining, today))
-                    clean_summary = _clean(summary) if summary else ""
-                    if clean_summary and len(clean_summary.encode("utf-8")) <= MAX_NODE_BYTES and actual <= remaining:
-                        result, method = clean_summary, "summary"
+                    if output_bounded and (budget_exempt or actual <= remaining):
+                        method = ("summary_fm_estimated" if estimated else "summary_fm") if budget_exempt else ("summary_usage_unknown_reserved" if not usage_known else "summary")
+                        result = clean_summary
                 else:
-                    warnings.add("daily_summary_budget_insufficient_for_reservation")
+                    warnings.add("daily_summary_budget_insufficient_for_reservation" if reserve_valid else "summary_usage_bound_unavailable")
             if result is None:
                 conn.execute("INSERT OR REPLACE INTO chat_candidate_nodes VALUES (?,?,?,?,?,?)",
                              (candidate_id, namespace, level + 1, index, "未要約", "provisional"))
@@ -134,7 +170,7 @@ def _fold_body(conn: sqlite3.Connection, candidate_id: str, cache_hash: str, mes
                 return "未要約"
             conn.execute("INSERT OR REPLACE INTO chat_candidate_nodes VALUES (?,?,?,?,?,?)",
                          (candidate_id, namespace, level + 1, index, result, method))
-            if release_reservation:
+            if provider_not_invoked:
                 warnings.add("fold_pending")
                 return "未要約"
         count, level = next_count, level + 1
@@ -251,13 +287,20 @@ def build_candidate_view(conn: sqlite3.Connection, candidate: dict, *, budget: i
                 children = [left,right]
                 try:
                     reserve = reserve_tokens(children) if reserve_tokens else sum(len(x.encode()) for x in children)+MAX_NODE_BYTES
+                    reserve_valid = isinstance(reserve,int) and not isinstance(reserve,bool) and reserve >= 0
                 except Exception:
-                    reserve = daily_token_limit + 1
-                if isinstance(reserve,int) and not isinstance(reserve,bool) and 0 <= reserve <= remaining:
+                    reserve, reserve_valid = daily_token_limit + 1, False
+                expected_exempt = getattr(summarize, "budget_exempt", False) is True
+                if reserve_valid and (reserve <= remaining or expected_exempt):
+                    try:
+                        summarize.fallback_allowed = reserve <= remaining
+                    except (AttributeError, TypeError):
+                        pass
                     conn.execute("INSERT INTO chat_summary_usage VALUES (?,?) ON CONFLICT(usage_date) DO UPDATE SET tokens=tokens+excluded.tokens",(today,remaining)); conn.commit()
                     release_reservation = False
+                    provider_known = budget_exempt = False
                     try:
-                        summary, tokens = summarize(children)
+                        summary, tokens, provider_known, budget_exempt = _summary_fields(summarize(children))
                     except Exception as exc:
                         from .view import SummaryNotInvoked
                         if isinstance(exc, SummaryNotInvoked):
@@ -267,18 +310,29 @@ def build_candidate_view(conn: sqlite3.Connection, candidate: dict, *, budget: i
                         else:
                             warnings.add("summary_provider_failed")
                         summary, tokens = None, -1
-                    actual = tokens if isinstance(tokens,int) and not isinstance(tokens,bool) and tokens > 0 else remaining
-                    if actual > remaining: warnings.add("actual_summary_usage_exceeded_budget")
-                    # The entire remaining allowance was reserved before the call.
-                    # On success, retain only billed usage; unknown usage and failures
-                    # conservatively keep that reservation (except an uninvoked provider).
+                    clean_summary = _leaf(summary) if summary else ""
+                    output_bounded = bool(clean_summary and len(clean_summary.encode("utf-8")) <= MAX_NODE_BYTES)
+                    usage_known = isinstance(tokens,int) and not isinstance(tokens,bool) and tokens > 0
+                    estimated = bool(budget_exempt and provider_known and output_bounded and not usage_known)
+                    actual = tokens if usage_known else (reserve if estimated else remaining)
+                    if estimated:
+                        warnings.add("summary_usage_estimated_from_utf8_upper_bound")
+                        _record_estimated_usage(conn, today, reserve)
+                    if budget_exempt and provider_known and output_bounded:
+                        conn.execute("UPDATE chat_summary_usage SET tokens=tokens-? WHERE usage_date=?",(remaining,today))
+                        release_reservation = True
+                        warnings.add("summary_usage_local_fm_exempt")
+                    elif not usage_known and not estimated:
+                        warnings.add("summary_usage_unknown_reserved")
+                    if actual > remaining and not (budget_exempt and provider_known and output_bounded):
+                        warnings.add("actual_summary_usage_exceeded_budget")
                     if not release_reservation:
                         conn.execute("UPDATE chat_summary_usage SET tokens=tokens+? WHERE usage_date=?",(actual-remaining,today))
-                    clean_summary = _leaf(summary) if summary else ""
-                    if clean_summary and len(clean_summary.encode("utf-8")) <= MAX_NODE_BYTES and actual <= remaining:
-                        result, method = clean_summary, "summary"
+                    if output_bounded and (budget_exempt or actual <= remaining):
+                        result = clean_summary
+                        method = ("summary_fm_estimated" if estimated else "summary_fm") if budget_exempt else ("summary_usage_unknown_reserved" if not usage_known else "summary")
                 else:
-                    warnings.add("daily_summary_budget_insufficient_for_reservation")
+                    warnings.add("daily_summary_budget_insufficient_for_reservation" if reserve_valid else "summary_usage_bound_unavailable")
             if result is None:
                 result, method = _placeholder(left,right), "provisional"
                 warnings.add("fold_pending")
