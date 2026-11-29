@@ -1,10 +1,12 @@
 # cos の範囲と拡張パック 仕様書
 
-> **版**：v0.2（COS-015 2026-11-29 オーナー決定：返却の置き場所・here を残す・未検証の委任の一覧を廃止）
+> **版**：v0.3（COS-017 2026-11-29 オーナー決定：サポート範囲・拡張の約束・同梱の対応ツール）
+> **更新日**：2026-11-29
 > **作成日**：2026-11-29
 > **決定区分**
 > - 確定方針：3層・コマンドを残す基準・廃止する5つ・cos start の扱い・Orca パックの中身・返却の共通形・委任と記憶の対応付け・返却を `~/.cos/tasks/` に置く・here を機能に残す・未検証の委任の一覧の廃止（2026-11-29 オーナー承認 COS オーケストレーター経由）
-> - 推奨案：パックの置き場所の細部・ファイル名・移行の手順・チケット案 未承認
+> - 確定方針（COS-017）：対応エージェント（Claude Code・Codex・Pi・Hermes）・対応ツール（herdr・Orca・ターミナル起動 here）・範囲外は拡張で足し ベストエフォート（2026-11-29 オーナー決定）
+> - 推奨案：パックの置き場所の細部・ファイル名・移行の手順・チケット案・拡張の約束の細部（§15・§16 の置き場所・能力名・共通テスト） 未承認
 > - 要検証：herdr パックの起動手順（herdr 0.9.5 の実機で未確認）
 > **関連**：`docs/orchestrator/memory-v2.md`（AIDD-111〜118）・`docs/orchestrator/cos-command-*.md`（cos コマンドの旧設計）
 
@@ -16,6 +18,7 @@
 - 返却はリポジトリの外の `~/.cos/tasks/<task>/returns/` のファイル 委任と記憶は作業フォルダ（cwd）で自動に結ぶ
 - 既定の開き方は hook＋今のターミナル（here）で どのツールでも使える Orca・herdr はパック
 - 廃止：`delegate`・`collect`・`verify`・`launch`・`hint`
+- サポート範囲：エージェントは Claude Code・Codex・Pi・Hermes ツールは herdr・Orca・ターミナル起動（here） それ以外は拡張で足し 本体の保証外（§14〜§16）
 
 ## 1. before / after
 
@@ -38,7 +41,7 @@
 | 層 | 中身 | 置き場所 | 追跡 |
 | --- | --- | --- | --- |
 | cos の機能 | 記憶（取込・木・MCP・learn・知識）・入口の導入（hook）・既定の開き方（今のターミナル here）・委任の約束（依頼文の4要素・返却の共通形・照合）・登録／設定／状態 | `src/cos_memory/`・`src/cos_command/`・共通ルール `~/.cos/AGENTS.md`・`~/.cos/skills/`・委任の置き場所 `~/.cos/tasks/` | リポジトリ（`~/.cos/tasks/` は端末） |
-| 拡張パック | Orca・herdr など道具ごとの起動・返却の届け方・タブ名 | `~/.cos/hosts/<名前>/`（原本は `src/cos_packs/<名前>/` 推奨案） | 原本はリポジトリ 置いたものは端末 |
+| 拡張パック | 道具ごとの起動・返却の届け方・タブ名 同梱（Orca・herdr 保証の対象）と利用者の拡張（保証外）の2種（§16） | `~/.cos/hosts/<名前>/`（原本は `src/cos_packs/<名前>/` 推奨案） | 原本はリポジトリ 置いたものは端末 |
 | カスタム | 文章の書き方・task-brief の書き癖・エージェントとモデルの選択 | `~/.cos/AGENTS.local.md`・`~/.cos/local/`（styles・skills）・`~/.cos/config.toml` の値 | 追跡外 |
 
 境目の判定
@@ -123,6 +126,7 @@
 - 原本：`src/cos_packs/<名前>/`（リポジトリで追跡 推奨案）
 - 置いたもの：端末ごと 追跡外
 - 複数のパックを同時に置いてよい どれを使うかは開いた場所で決まる（Orca の中なら Orca パック）
+- 同梱パック（Orca・herdr）と利用者の拡張は同じ形 違いは保証だけ（§15・§16）
 
 ### 6.2 共通ルールとの関係
 
@@ -140,6 +144,8 @@
 - `cos setup`（引数なし）：`orca` が PATH にあれば Orca パックを入れるかを1問だけ聞く
 
 ## 7. Orca パックと herdr パック
+
+- どちらも本体が保守する同梱の対応ツール（§16 2026-11-29 オーナー決定） 利用者が足すツールは同じ形の拡張（§15）
 
 ### 7.1 Orca パックの中身
 
@@ -275,6 +281,7 @@
 | S-2 | `cos setup --host orca` で Orca パックが入り `cos start` がそれを使う | `src/cos_packs/orca/**`・`src/cos_command/{start,setup}.py`・`src/cos_command/hosts/`・`src/cos_orchestrator/{start,setup}.py`・`tests/orchestrator/test_packs.py` | AIDD-114（`cos_orchestrator/start.py`）・AIDD-115（`cos_command/setup.py`） |
 | S-3 | 共通ルールと task-brief スキルだけで委任し `~/.cos/tasks/<task>/returns/` で返却を受け取れる | `src/cos_orchestrator/home/AGENTS.md`・`src/cos_orchestrator/home/skills/task-brief/**`・`src/cos_packs/herdr/**`・`docs/orchestrator/cos-orchestrator-setup.md` | S-2（パックの読む順）・AIDD-115（`~/.cos` が普通のフォルダ） |
 | S-4 | `cos chat sync` で委任とワーカーの記憶が作業フォルダで結ばれる | `src/cos_memory/chat/links.py`・`tests/memory/test_chat_links.py`・fixtures | AIDD-115（`refs` の schema を変えない範囲で並列可） |
+| S-5 | `cos status` で同梱と拡張（保証外）が分かれて表示され 拡張が失敗しても取込と起動が続く | `src/cos_orchestrator/status.py`・`src/cos_command/extensions.py`（新規）・`src/cos_memory/chat/ingest.py` の拡張の読込部分・`tests/contract/**` | S-2（パックの形）・S-4（`chat/ingest.py` を同時に編集しない） |
 
 受け入れ条件
 
@@ -302,7 +309,142 @@ S-4
 2. cwd がプロジェクトの本体のフォルダのワーカーは `unlinked` のまま
 3. `PYTHONPATH=src python3 -m unittest tests.memory.test_chat_links` が成功
 
-## 14. 未検証
+S-5
 
+1. 一時 HOME の `~/.cos/agents/x/`（`bin/read-log` が終了コード 1）で `cos chat sync` が成功し 同梱 4種の取込件数が変わらない
+2. 同じ一時 HOME で `cos status` に「拡張（保証外）」の節と `x` の直近の失敗が出る
+3. `PYTHONPATH=src python3 -m unittest tests.contract.test_agent_ext tests.contract.test_host_ext` が同梱分で成功
+
+## 14. サポート範囲
+
+**本体が保証するのは 4つのエージェントと 3つのツールだけ それ以外は拡張で足し ベストエフォート（2026-11-29 オーナー決定）**
+
+- 対応エージェント：Claude Code・Codex・Pi・Hermes
+- 対応ツール（セッションを開く道具）：herdr・Orca・ターミナル起動（`cos start --host here`）
+- 範囲外のエージェント・ツール：§15 の約束で拡張として足す 動かなくても本体の不具合として扱わない
+- 対応の範囲は「同梱の実装を本体が保守する」の意味 各マスの動作の確認状況は下の表の印で示す
+
+表の印
+
+- 今：2026-11-29 の main で動く（合成データ・Mock での確認を含む）
+- 予定：チケットで作る（AIDD-111〜118 は `docs/orchestrator/memory-v2.md` S-1〜S-4 は §13）
+- 未検証：仕組みの有無・形が確認できていない 確認までは作らない・約束しない
+- 対象外：その組み合わせでは意味を持たない
+
+### 14.1 エージェント × 機能
+
+| エージェント | 会話の取り込み | 知識の受け渡し | 毎ターンの入口 | 道具（MCP） | 起動 |
+| --- | --- | --- | --- | --- | --- |
+| Claude Code | 今（`cos chat sync` AIDD-111 `cos ingest` も可） | 今（`cos hook install claude` の SessionStart） | 予定（AIDD-114 起動時の `--settings`・AIDD-118 普段のセッション） | 予定（AIDD-114 の `--mcp-config` で接続 サーバーは AIDD-113 で今） | 今（`src/cos_command/agents.py:53`） |
+| Codex | 今（`cos chat sync` AIDD-111 `cos ingest` も可） | 今（`cos launch` の起動の指示）→ 予定（AIDD-118 `cos hook install codex` launch は S-1 で廃止） | 予定（AIDD-114 `-c` での hook の追加は未検証 `memory-v2.md` §6.6） | 予定（AIDD-114 で接続 出力の上限は未検証） | 今（`agents.py:48`） |
+| Pi | 今（`~/.pi/agent/sessions/` を `cos chat sync` が探す AIDD-111） | 予定（AIDD-114 の Pi 拡張 `~/.cos/pi/cos-memory.ts`・AIDD-118 `cos hook install pi`） | 予定（AIDD-114 Pi 拡張の `context`） | 予定（AIDD-114 道具名は `-` を `_` へ置換 `memory-v2.md` §7.1） | 今（`agents.py:58`） |
+| Hermes | 今（`~/.hermes/state.db` の新しいセッション AIDD-111 旧会話は取り込まない） | 未検証（受け渡しの仕組みが未確認） | 未検証（入口の仕組みが未確認 `memory-v2.md` §6.6 は作らないとしている） | 未検証（MCP クライアントの有無と設定方法が未確認） | 今（`agents.py:63` `--help` での確認だけ 実起動は未検証） |
+
+- 実ログでの取込は 4種とも未検証（AIDD-111 は合成ログで確認）
+- herdr での起動は Codex だけ（`agents.py` の `herdr_kind` Claude Code・Pi・Hermes は herdr の種類が未確認）
+
+### 14.2 ツール × 機能
+
+| ツール | 起動 | タブ名 | 作業場所 | 返却 |
+| --- | --- | --- | --- | --- |
+| Orca | 今（`cos start --host orca` `src/cos_command/hosts/orca.py`）→ 予定（S-2 で同梱パックへ） | 今（`COS Orchestrator \| <範囲>` `cos_orchestrator/start.py:72` 古いタブの付け替え `[orca] stale_tab`）→ 予定（S-2） | 今（`cos delegate` の worktree）→ 予定（S-3 起動ルールの `orca worktree create`） | 今（`orca orchestration send` ルールだけ）→ 予定（S-3 `~/.cos/tasks/<task>/returns/` に置き send で知らせる） |
+| herdr | 未検証（`hosts/herdr.py` は `herdr --skill` 0.9.5 の記述だけ 実機未確認）→ 予定（S-2・S-3 で同梱パックへ） | 未検証（改名の引数が未確認 今は改名を拒否 `hosts/herdr.py:70`） | 未検証（`pane split --cwd` で今のフォルダの横に開く 実機未確認） | 予定（S-3 共通形だけ herdr 固有の通知は持たない） |
+| ターミナル起動（here） | 今（`src/cos_command/hosts/here.py`） | 対象外（タブを持たない） | 今（今のフォルダで開く） | 予定（S-3 共通形） |
+
+- here は機能の層に残す（§11） 本体の保証の対象で パックの形にはしない
+- 返却の共通形（§8）はツールに依らない ツールは届いたことを知らせる手段だけを足す
+
+## 15. 拡張の約束
+
+**範囲外のエージェント・ツールは 決まった置き場所に決まった能力を置けば本体が見つけて使う 失敗しても本体は止まらない（推奨案）**
+
+### 15.1 エージェント拡張とツール拡張
+
+| 項目 | エージェント拡張 | ツール拡張 |
+| --- | --- | --- |
+| 足すもの | 新しいエージェント（例 Gemini CLI） | 新しいセッションを開く道具（例 tmux・Zellij） |
+| 置き場所 | `~/.cos/agents/<名前>/`（`agent.toml`・`bin/`・`fixtures/`） | `~/.cos/hosts/<名前>/`（`pack.toml`・`AGENTS.md`・`skills/`・`bin/` §6.1 と同じ） |
+| 見つけ方 | `cos` が実行のたびに `~/.cos/agents/*/agent.toml` を読む | `cos` が実行のたびに `~/.cos/hosts/*/pack.toml` を読む |
+| 同梱と同じ名前 | 読まない（`cos status` に「同梱と重複」と出す） | 読まない（同じ扱い） |
+| 必須の能力 | 起動の引数・原ログの読み取り | 起動ルール（`AGENTS.md`）・`pack.toml` の名前・版・必要な CLI |
+| 任意の能力 | 入口の導入・道具（MCP）の接続 | 起動の補助（`cos start --host <名前>`）・タブ名・作業場所の作成・返却の知らせ・`cos status` の行 |
+| 共通テスト | `tests/contract/test_agent_ext.py`（§15.4） | `tests/contract/test_host_ext.py`（§15.4） |
+| 入れ方 | フォルダを置く（`cos setup` は置かない） | `cos setup --host <名前>`（§6.3）かフォルダを置く |
+
+- 能力は `agent.toml`・`pack.toml` の `[capabilities]` に宣言する 宣言の無い能力は呼ばない
+- 拡張は共通ルール `~/.cos/AGENTS.md` と委任の約束（4要素・返却の共通形・照合）を上書きしない
+
+### 15.2 エージェント拡張の能力
+
+| 能力 | 区分 | 形（推奨案） | 本体の使い方 |
+| --- | --- | --- | --- |
+| 起動の引数 | 必須 | `agent.toml` の `[launch]`：`interactive`・`oneshot` の引数の並び（`{model}`・`{effort}`・`{prompt}` を置換） | `cos start` と各ツールが `agents.py` の同梱分と同じ形で使う |
+| 原ログの読み取り | 必須 | `[logs]` の `glob`（原ログの場所）と `bin/read-log <path>`：標準出力へ1行1発言の JSONL（`session`・`seq`・`role`・`text`・`ts`・`cwd`） | `cos chat sync` が秘匿化してから取り込む 原ログは読み取り専用 |
+| 入口の導入 | 任意 | `bin/entry install\|status\|uninstall [--project-dir]` | `cos hook <動作> <名前>` が呼ぶ（AIDD-118 と同じ動作名） |
+| 道具（MCP）の接続 | 任意 | `[mcp]` に設定ファイルの書き方（起動時の引数か設定ファイルのパス） | 入口の導入・起動時に `cos-memory` サーバーを渡す |
+
+- 起動の引数で `-` で始まる依頼文を渡せない形は拒否する（`agents.py:41` と同じ規則）
+- 秘匿化・project の範囲・取込の冪等は本体が行う 拡張は原ログを JSONL にするだけ
+
+### 15.3 ツール拡張の能力
+
+| 能力 | 区分 | 形（推奨案） | 本体の使い方 |
+| --- | --- | --- | --- |
+| 起動ルール | 必須 | `AGENTS.md`（ワーカーの起動・返却の届け方） | 共通ルールの後に読む（§6.2） |
+| `pack.toml` | 必須 | 名前・版・必要な CLI・`[capabilities]` | `cos status` が表示 必要な CLI が無ければ使わない |
+| 起動の補助 | 任意 | `bin/start --agent <a> --cwd <d> --title <t> [--print]`：`--print` は起動せずに引数を出す | `cos start --host <名前>` が呼ぶ |
+| タブ名 | 任意 | `bin/rename <session> <title>` | `cos start` が起動の後に呼ぶ 失敗しても起動は取り消さず 名前が付かなかったことを出す（今の扱い `cos_command/start.py:220-225`） |
+| 作業場所の作成 | 任意 | 起動ルールに手順を書く（例 `orca worktree create`） | 委任する側のエージェントが読む |
+| 返却の知らせ | 任意 | 起動ルールに手順を書く 本文は `returns/` のファイル | 照合は `returns/` のファイルで行う 知らせが無くても照合できる |
+| `cos status` の行 | 任意 | `bin/status`：1行の表示 | `cos status` の拡張の節に出す |
+
+### 15.4 共通テスト
+
+**同梱と拡張に同じ検査を当てる 同梱は `./check.sh` で毎回 拡張は利用者が置いた後に1回（推奨案）**
+
+- 実行：`PYTHONPATH=src python3 -m unittest tests.contract.test_agent_ext tests.contract.test_host_ext`
+- 対象：既定は同梱分 `COS_EXT_DIR=<dir>` を付けるとそのフォルダの拡張
+- エージェント拡張の検査
+  - `agent.toml` が読め 必須の能力を宣言している
+  - `[launch]` の置換の結果が引数の並びになり `-` で始まる依頼文を拒否する
+  - `bin/read-log` が `fixtures/` の見本から決まった JSONL を出し 2回目も同じ結果（冪等）
+- ツール拡張の検査
+  - `pack.toml` が読め `AGENTS.md` がある
+  - `AGENTS.md` が返却の置き場所（`~/.cos/tasks/<task>/returns/`）を別の場所に変えていない
+  - 起動の補助を宣言していれば Mock の CLI で `bin/start --print` が終了コード 0 で引数を出す
+- 本物のエージェント・ツールは起動しない（Mock だけ）
+
+### 15.5 ベストエフォートの扱い
+
+**拡張は本体の保証外 失敗は記録して飛ばし 本体の動きを止めない**
+
+- `cos status`：「拡張（保証外）」の節に 名前・版・種類・宣言した能力・必要な CLI の有無・直近の失敗を出す 同梱分は「同梱」の節
+- 取込：`bin/read-log` の失敗・時間切れ（取込の時間予算 `sync` の `time_budget_seconds` の中）・不正な行は その拡張だけを飛ばし `cos status` に記録 ほかのエージェントの取込は続ける
+- 入口：拡張の hook が失敗したら何も渡さず終了コード 0（エージェントの起動を止めない）
+- 起動：`cos start --host <拡張>` が失敗したら原因を出して止まる here での開き方を案内する 自動で別のツールへ切り替えない
+- 不具合の扱い：拡張の失敗は本体のチケットにしない 共通テストの不足・本体の約束の誤りだけを本体の改善にする
+
+## 16. 同梱の対応ツールとエージェント
+
+**Orca・herdr・here と 4つのエージェントは本体が保守する同梱分 拡張の約束と同じ形で作り 保証の対象にする（2026-11-29 オーナー決定 形の細部は推奨案）**
+
+| 同梱分 | 形 | 原本 | 保証 |
+| --- | --- | --- | --- |
+| Orca | ツール拡張と同じ形のパック | `src/cos_packs/orca/`（S-2） | 本体の保守 共通テストを `./check.sh` で毎回 |
+| herdr | ツール拡張と同じ形のパック | `src/cos_packs/herdr/`（S-3） | 本体の保守 起動手順は実機で未検証（§17） |
+| here | 機能の層のまま（§11） | `src/cos_command/hosts/here.py` | 本体の保守 パックにしない |
+| Claude Code・Codex・Pi・Hermes | エージェント拡張と同じ能力の区分（起動の引数・原ログの読み取り・入口・MCP） | `src/cos_command/agents.py`・`src/cos_memory/chat/ingest.py`（今の位置のまま） | 本体の保守 未検証のマス（§14.1）は確認まで約束しない |
+
+- 同梱と拡張の違いは保証だけ 置き場所の読み方・能力の宣言・共通テストは同じ
+- 同梱分の失敗は本体の不具合（チケットにする） 拡張の失敗は本体の不具合にしない（§15.5）
+- 同梱のエージェントは今の Python の実装のまま `agent.toml` を作らない 共通テストは同梱分を同じ能力の区分で検査する（推奨案）
+- `cos setup --host orca|herdr` は同梱パックを置く 利用者の拡張は置かない
+
+## 17. 未検証
+
+- Hermes の知識の受け渡し・毎ターンの入口・MCP の接続（§14.1）
+- herdr の起動・タブ名・作業場所（§14.2）と Claude Code・Pi・Hermes の herdr での種類
+- Codex の `-c` での hook の追加と MCP の出力の上限（`memory-v2.md` §15）
+- 4種の原ログでの取込（合成ログだけで確認）
 - herdr パックの起動手順（herdr 0.9.5 の Pi では未確認 `hosts/herdr.py` の `herdr --skill` の記述だけ）
 - Claude Code・Codex・Pi の原ログが cwd を常に持つか（Pi は `~/.pi/agent/sessions/<cwd を変換した名前>/` で確認済み Codex・Claude Code は `memory-v2.md` §8 の記述だけ）

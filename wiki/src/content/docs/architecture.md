@@ -20,8 +20,9 @@ flowchart TB
     C3[config.toml の値]
   end
   subgraph P[拡張パック]
-    P1[Orca パック]
-    P2[herdr パック]
+    P1[Orca パック 同梱]
+    P2[herdr パック 同梱]
+    P3[利用者の拡張 保証外]
   end
   subgraph F[cos の機能]
     F1[記憶]
@@ -40,6 +41,8 @@ flowchart TB
 
 - パックを `~/.cos/hosts/<名前>/` に分離
 - 読む順：共通ルール → パックの起動ルール → `AGENTS.local.md`
+- Orca・herdr は本体が保守する同梱パック 範囲外のツール・エージェントは同じ形の拡張（ベストエフォート COS-017）
+- サポート範囲：[連携](integrations.md#サポート範囲)
 - 詳細：[連携](integrations.md)
 
 ## 記憶の流れ
