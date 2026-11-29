@@ -257,7 +257,7 @@ def extract_triage_candidates(conn: sqlite3.Connection, log_id: str, projects) -
             errors.append('candidate_message_identity_missing')
             continue
         # Generation is derived only when offsets map to one native event stream;
-        # chat-only sources (Pi/Hermes included) use generation zero.
+        # Chat-only sources use generation zero.
         generation = 0
         if log['agent'] in ('codex', 'claude_code'):
             native_prefix = f"session:{log['agent']}:"
