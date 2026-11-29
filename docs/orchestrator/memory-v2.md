@@ -188,6 +188,7 @@ https://gist.github.com/VictorTaelin/91837951a5ce5b38f341ec1ba1df6449/3c190e06f3
 | M2-FR-14 | 確定 | 記憶の書き手は1つ | 同時に2つの取込を起動しても連番に欠落・重複がない |
 | M2-FR-15 | 確定 | 置き場所は `~/.cos/memory` `~/.cos` は普通のフォルダ 共通ルールは `cos setup` が置く | setup の後 `~/.cos` がリンクでない |
 | M2-FR-16 | 推奨 | ログに秘匿化した本文を保存し `zoom(id,1)` は原ログが消えても返す | 原ログを消した後も zoom(id,1) が本文を返す |
+| M2-FR-18 | 確定（2026-11-29 オーナー承認） | セッションの木は独立のまま ログ間の参照を持つ（委任・返却の葉 ⇔ ワーカーの log）両向きに引ける 決められない参照は未リンクとして残す | 委任の見本で delegate の葉から委任先の log へ ワーカーの log から起動元の葉へ移れる 対応の無い見本は未リンクと表示 |
 | M2-FR-17 | 推奨 | 要約は既存の実行役（サブスクリプション内）だけ 日次の上限で止まり 従量課金を使わない | 上限に達すると要約の呼び出しが止まり 未要約の行で view が出る |
 | M2-NFR-01 | 推奨 | 入口の処理（取込＋view の描画）はモデルを呼ばず 1 秒以内（682 件規模） | 計測の値 |
 | M2-NFR-02 | 推奨 | ログ・木・view は原ログから作り直せる（本文の保存後は記憶の DB だけから作り直せる） | 作り直した view が同じ |
@@ -232,7 +233,7 @@ https://gist.github.com/VictorTaelin/91837951a5ce5b38f341ec1ba1df6449/3c190e06f3
 | `log_sources` | log_id ⇔ 原ログ（Pi JSONL・Claude Code JSONL・Codex rollout・Hermes DB）の対応と取込位置（バイト位置か rowid） オーケストレーター会話は複数のセッションが1本へ |
 | `messages` | (log_id, i)・kind・日時・秘匿化した本文・バイト数・原ログの位置と識別情報 |
 | `nodes` | (log_id, l, i)・行（512B 以内）・作成の方法（原文・抜粋・要約）・モデル・作成日時 一度作ったら書き換えない |
-| `refs` | (log_id, i) → 知識 ID＋版・タスク ID |
+| `refs` | (log_id, i) → 知識 ID＋版・タスク ID・log（参照先の log_id 未リンクは状態 `unlinked`）§6.9 |
 | `views` | log_id・予算・行の並び（(l,i) の列）・T・作成日時 最新だけ使う |
 | `fold_queue` | 畳みに要る要約の要求（log_id, l, i）・優先度・試行・次回・失敗理由 |
 | `messages_fts` | 本文の全文検索（FTS5） |
@@ -391,7 +392,32 @@ Hermes
 - project が決まらない log は全体用だけが読める
 - id は log ごと 道具は必ず log を受ける（他プロジェクトの id と取り違えない index.md 廃止の理由）
 
-### 6.9 知識 DB との関係
+### 6.9 ログ間の参照
+
+**木はセッションごとに独立のまま 委任・返却の葉と委任先のログを両向きの参照でつなぐ（2026-11-29 オーナー承認）**
+
+参照の形
+
+- 向き：オーケストレーターの `delegate`・`return` の葉 →（委任先ワーカーの log_id）
+- 逆向き：ワーカーの log → 起動元の log と葉 同じ `refs` の行を参照先の log_id で引く（索引を張る 別の表は作らない）
+- 1つの葉が複数の log を指してよい（再開・並列の委任）
+
+決め方（自動 モデルなし）
+
+1. `cos delegate` の起動記録を読む：Orca の session id・Task Workspace（`src/cos_orchestrator/delegate.py:200-201` `record_launch(workspace, session_id, agent)`）
+2. 取り込んだセッションの識別（Orca の session id・cwd＝Task Workspace・開始時刻）と照合して log_id を決める
+3. 起動記録と委任の葉は 同じ Task Workspace・起動時刻の近い delegate の葉で対応づける
+4. 返却（`return`）の葉は 送り主の Orca の session id から同じ log へつなぐ
+5. 決められない参照は `unlinked`（候補の Task Workspace と session id を残す） 次の取込で再判定する
+
+道具での移り方
+
+- `memory_zoom(log,id,1)` で葉を開くと 参照先の log_id と状態（リンク済み・未リンク）を返す
+- `memory_view(log=<参照先>)` で参照先の view へ移る
+- `memory_logs` の各 log に起動元（log と葉の id）を出す ワーカーの log からは起動元へ `memory_zoom(<起動元 log>, id, 1)` で戻る
+- 範囲（§6.8）は参照でも変わらない 範囲外の参照先は「範囲外」
+
+### 6.10 知識 DB との関係
 
 - 知識 DB（`companion.sqlite3`）は変えない 木へ知識本文を入れない
 - 葉の参照 `refs` に知識 ID と版を持つ（会話から作られた知識の出所）
@@ -405,9 +431,9 @@ Hermes
 | 道具 | 引数 | 返すもの |
 | --- | --- | --- |
 | `memory_view` | `log?`（既定は自分）・`budget?` | その log の view（§6.4 の形式） |
-| `memory_zoom` | `log`・`id`・`n` | n>1：子2行（`id+n/2` 2つ） n=1：発言の全文（25,000 字ごとのページ `page?`） |
+| `memory_zoom` | `log`・`id`・`n` | n>1：子2行（`id+n/2` 2つ） n=1：発言の全文（25,000 字ごとのページ `page?`）と参照（知識・log 先の log_id と状態 §6.9） |
 | `memory_date` | `log`・`id` | 発言 id の日時（ISO 8601 現地時刻） |
-| `memory_logs` | `query?`・`project?`・`agent?`・`since?`・`limit?` | 範囲内の log の一覧（log・agent・project・題名・期間・T・最新の1行） |
+| `memory_logs` | `query?`・`project?`・`agent?`・`since?`・`limit?` | 範囲内の log の一覧（log・agent・project・題名・期間・T・最新の1行・起動元の log と葉） |
 | `memory_search` | `query`・`log?`・`limit?` | 全文検索の一致（log・id・日時・抜粋） 新しい順 |
 | `memory_origin` | `knowledge_id`・`version?` | 出所の log と id |
 
@@ -543,7 +569,7 @@ Mock の E2E
 
 | 案 | 題名（利用者の操作） | 所有ファイル | 依存 |
 | --- | --- | --- | --- |
-| M2-1 | `cos-memory chat sync` で Pi・Claude Code・Codex・Hermes の全セッションが log として入る | `src/cos_memory/chat/{store,ingest,sources}.py`・`tests/memory/test_chat_ingest.py`・fixtures | なし（Pi の取込を含む AIDD-094 を吸収） |
+| M2-1 | `cos-memory chat sync` で Pi・Claude Code・Codex・Hermes の全セッションが log として入る | `src/cos_memory/chat/{store,ingest,sources,links}.py`・`tests/memory/test_chat_ingest.py`・fixtures | なし（Pi の取込を含む AIDD-094 を吸収） |
 | M2-2 | `cos-memory chat view` で予算内の view が出て 畳むときだけ要約が作られる | `src/cos_memory/chat/{tree,view,fold}.py`・`tests/memory/test_chat_view.py` | M2-1 の store |
 | M2-3 | MCP の道具でセッションをまたいで view・zoom・date・検索ができる | `src/cos_memory/chat/mcp.py`・`tests/memory/test_chat_mcp.py` | M2-1 |
 | M2-4 | Pi・Claude Code・Codex のオーケストレーターが毎ターン view を受け取る | `src/cos_memory/chat/entry.py`・`.cos/pi/cos-memory.ts`・`src/cos_orchestrator/start.py`・`tests/orchestrator/test_memory_entry.py` | M2-2・M2-3 の CLI 契約 |
@@ -553,7 +579,7 @@ Mock の E2E
 
 M2-1
 
-1. `PYTHONPATH=src python3 -m unittest tests.memory.test_chat_ingest` が成功（4 種の見本でセッション数・件数・冪等）
+1. `PYTHONPATH=src python3 -m unittest tests.memory.test_chat_ingest` が成功（4 種の見本でセッション数・件数・冪等 委任の見本で delegate の葉 ⇔ ワーカーの log の参照が両向きに付き 対応の無い見本は `unlinked`）
 2. 同テストの秘匿化の確認が成功（見本の秘密の文字列が `messages` にない）
 3. `./check.sh` が成功
 
@@ -565,7 +591,7 @@ M2-2
 
 M2-3
 
-1. `PYTHONPATH=src python3 -m unittest tests.memory.test_chat_mcp` が成功（6 道具を偽のクライアントで呼ぶ）
+1. `PYTHONPATH=src python3 -m unittest tests.memory.test_chat_mcp` が成功（6 道具を偽のクライアントで呼ぶ delegate の葉の zoom から参照先の log_id が返り その log の view が引ける）
 2. 同テストで プロジェクト用の範囲から他 project の log が「範囲外」
 3. `./check.sh` が成功
 
