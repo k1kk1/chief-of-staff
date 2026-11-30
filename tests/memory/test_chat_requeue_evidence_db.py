@@ -102,6 +102,87 @@ class BackupEvidenceTests(unittest.TestCase):
         with connect(self.db) as db, write_transaction(db):
             self.assertEqual(enqueue(db, self.select(self.backup), 'no_learn'), 24)
 
+    def prepare_legacy_native_backup(self):
+        with sqlite3.connect(self.backup) as old:
+            candidates = old.execute('SELECT * FROM chat_triage_candidates').fetchall()
+        with connect(self.db) as db:
+            db.executemany('INSERT INTO chat_triage_candidates VALUES (?,?,?,?,?,?,?,?,?)', candidates)
+            db.execute("UPDATE logs SET agent='codex' WHERE log_id='log'")
+            db.execute("UPDATE chat_triage_candidates SET agent='codex',generation=1")
+            db.execute("UPDATE chat_sources SET fingerprint='source-fingerprint' WHERE log_id='log'")
+            db.execute("INSERT INTO sessions(session_id,agent_kind,native_session_id,project_id,first_seen_at,last_seen_at) VALUES ('session','codex','log','p','now','now')")
+            db.execute("INSERT INTO log_sources(source_id,agent_kind,path,session_id) VALUES ('native','codex','/synthetic/source','session')")
+            db.execute("INSERT INTO watermarks VALUES ('native',1,'inode','dev',64,?,1000,'v1','now')", ('a'*64,))
+            db.execute("INSERT INTO chat_source_generation_state VALUES ('source',1)")
+            db.execute("INSERT INTO chat_source_generation_proofs VALUES ('source','native',1,1000,'source-fingerprint')")
+            for i in range(27):
+                start, end = 10*i, 10*i+10
+                db.execute("INSERT INTO chat_message_offsets VALUES ('log','source',?,?,?)", (f'msg-{i}',start,end))
+                db.execute("INSERT INTO chat_message_generations VALUES ('log','source',?,1)", (f'msg-{i}',))
+                db.execute("INSERT INTO events VALUES (?,'session','native',1,?,?,'user_message','now','{}',0,'1','v1')", (f'event-{i}',start,end))
+            with sqlite3.connect(self.backup) as target:
+                db.backup(target)
+            db.execute('DELETE FROM chat_triage_candidates')
+        db.close()
+        with sqlite3.connect(self.backup) as db:
+            db.execute('DROP TABLE chat_message_generations')
+            db.execute('DROP TABLE chat_source_generation_state')
+            db.execute('DROP TABLE chat_source_generation_proofs')
+
+    def test_legacy_native_backup_proves_27_and_rolls_back(self):
+        self.prepare_legacy_native_backup()
+        before = self.backup.read_bytes()
+        result = self.select(self.backup)
+        self.assertEqual((result['matched'], result['evidence_mismatch']), (27, 0))
+        self.assertEqual(before, self.backup.read_bytes())
+        with connect(self.db) as db:
+            with self.assertRaisesRegex(RuntimeError, 'rollback'):
+                with write_transaction(db):
+                    self.assertEqual(enqueue(db, result, 'no_learn'), 27)
+                    raise RuntimeError('rollback')
+            self.assertIsNone(db.execute("SELECT 1 FROM sqlite_master WHERE name='chat_retry_requests'").fetchone())
+            with write_transaction(db):
+                self.assertEqual(enqueue(db, result, 'no_learn'), 27)
+                self.assertEqual(enqueue(db, result, 'no_learn'), 0)
+                snap = json.loads(db.execute('SELECT snapshot_json FROM chat_retry_evidence LIMIT 1').fetchone()[0])
+                self.assertEqual(snap['candidate']['generation'], 1)
+                self.assertEqual(snap['messages'][0][3], 1)
+        self.assertEqual(before, self.backup.read_bytes())
+
+    def test_legacy_current_changes_and_stale_preview_are_rejected(self):
+        self.prepare_legacy_native_backup()
+        selection = self.select(self.backup)
+        self.assertEqual(selection['matched'], 27)
+        with connect(self.db) as db:
+            db.execute("UPDATE message_bodies SET body='changed' WHERE body_id=(SELECT body_id FROM messages WHERE seq=0)")
+            db.execute("DELETE FROM messages WHERE seq=1")
+            db.execute("UPDATE audit_metrics SET recorded_at='2026-01-02T11:00:00Z' WHERE metric_id=3")
+            with write_transaction(db):
+                self.assertEqual(enqueue(db, selection, 'no_learn'), 24)
+        # The queue carries current, verified generation snapshots, never an
+        # inferred generation from the legacy database.
+        with connect(self.db) as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM chat_retry_requests').fetchone()[0], 24)
+
+    def test_legacy_requires_offsets_watermark_events_and_current_proof(self):
+        self.prepare_legacy_native_backup()
+        with sqlite3.connect(self.backup) as db:
+            db.execute("DELETE FROM chat_message_offsets WHERE source_uid='msg-0'")
+            db.execute("DELETE FROM events WHERE event_id='event-1'")
+            db.execute("UPDATE events SET safe_payload='different' WHERE event_id='event-2'")
+        result = self.select(self.backup)
+        self.assertEqual((result['matched'], result['evidence_mismatch']), (24, 3))
+        with connect(self.db) as db:
+            db.execute("DELETE FROM chat_source_generation_proofs WHERE source_id='source'")
+        result = self.select(self.backup)
+        self.assertEqual((result['matched'], result['evidence_mismatch']), (0, 27))
+        with connect(self.db) as db:
+            db.execute("INSERT INTO chat_source_generation_proofs VALUES ('source','native',1,1000,'source-fingerprint')")
+        with sqlite3.connect(self.backup) as db:
+            db.execute("UPDATE watermarks SET head_hash=? WHERE source_id='native'", ('b'*64,))
+        result = self.select(self.backup)
+        self.assertEqual((result['matched'], result['evidence_mismatch']), (0, 27))
+
     def test_missing_backup_candidate_is_counted(self):
         with sqlite3.connect(self.backup) as db:
             db.execute("DELETE FROM chat_triage_candidates WHERE candidate_id='candidate-0'")

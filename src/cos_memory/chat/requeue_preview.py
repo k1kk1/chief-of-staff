@@ -44,6 +44,76 @@ def _candidate_valid(conn: sqlite3.Connection, candidate: sqlite3.Row) -> bool:
         return False
 
 
+def _legacy_snapshot(backup, current, job, candidate):
+    """Prove old native-source messages against persisted generation evidence.
+
+    This path is only for schemas without message generations; it never fills
+    missing evidence or modifies either database.
+    """
+    from .requeue import binding, make_snapshot
+    tables = {r[0] for r in backup.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if ('chat_message_generations' in tables or not {'chat_message_offsets', 'events', 'watermarks', 'log_sources'} <= tables
+            or candidate['agent'] not in ('codex', 'claude_code') or candidate['generation'] < 1):
+        return None
+    snap = make_snapshot(current, job, candidate_override=candidate)
+    fingerprint = binding(current, job, candidate_override=candidate)
+    if not snap or not fingerprint or binding(backup, job, candidate_override=candidate) != fingerprint:
+        return None
+    log_id, source, generation = candidate['log_id'], candidate['source_id'], candidate['generation']
+    old_log = backup.execute('SELECT project,agent FROM logs WHERE log_id=?', (log_id,)).fetchone()
+    if not old_log or old_log['project'] != snap['project'] or old_log['agent'] != snap['agent']:
+        return None
+    old_source = backup.execute('SELECT source_path FROM chat_sources WHERE log_id=? AND source_id=?', (log_id, source)).fetchone()
+    proof = current.execute('''SELECT p.native_source_id,p.generation,p.committed_offset
+        FROM chat_source_generation_proofs p JOIN chat_sources s ON s.source_id=p.source_id AND s.fingerprint=p.fingerprint
+        WHERE s.log_id=? AND p.source_id=?''', (log_id, source)).fetchone()
+    if not old_source or not proof or proof['generation'] != generation:
+        return None
+    native = proof['native_source_id']
+    sources = []
+    for db in (backup, current):
+        row = db.execute('''SELECT ls.source_id,ls.path,ls.agent_kind,ls.session_id,s.project_id,s.native_session_id
+            FROM log_sources ls JOIN sessions s ON s.session_id=ls.session_id WHERE ls.source_id=?''', (native,)).fetchone()
+        if not row or row['path'] != old_source['source_path'] or row['agent_kind'] != candidate['agent'] or row['project_id'] != snap['project']:
+            return None
+        sources.append(tuple(row))
+    native_id = log_id[len(f"session:{candidate['agent']}:"):] if log_id.startswith(f"session:{candidate['agent']}:") else log_id
+    if sources[0] != sources[1] or sources[0][-1] != native_id:
+        return None
+    old_wm = backup.execute('SELECT * FROM watermarks WHERE source_id=? AND generation=?', (native, generation)).fetchone()
+    new_wm = current.execute('SELECT * FROM watermarks WHERE source_id=? AND generation=?', (native, generation)).fetchone()
+    if not old_wm or not new_wm:
+        return None
+    keys = ('source_id', 'generation', 'ino', 'dev', 'head_len', 'head_hash', 'parser_version')
+    if (any(old_wm[k] != new_wm[k] for k in keys) or not old_wm['ino'] or old_wm['head_len'] <= 0
+            or len(old_wm['head_hash']) != 64 or new_wm['committed_offset'] < old_wm['committed_offset']):
+        return None
+    old_rows = backup.execute('''SELECT m.seq,m.source_id,m.source_uid,b.body,o.byte_start,o.byte_end FROM messages m
+        JOIN message_bodies b ON b.body_id=m.body_id JOIN chat_message_offsets o
+        ON o.log_id=m.log_id AND o.source_id=m.source_id AND o.source_uid=m.source_uid
+        WHERE m.log_id=? AND m.source_id=? AND m.seq BETWEEN ? AND ? ORDER BY m.seq''',
+        (log_id, source, candidate['start_seq'], candidate['end_seq'])).fetchall()
+    new_rows = current.execute('''SELECT m.seq,m.source_id,m.source_uid,b.body,o.byte_start,o.byte_end FROM messages m
+        JOIN message_bodies b ON b.body_id=m.body_id JOIN chat_message_offsets o
+        ON o.log_id=m.log_id AND o.source_id=m.source_id AND o.source_uid=m.source_uid
+        WHERE m.log_id=? AND m.source_id=? AND m.seq BETWEEN ? AND ? ORDER BY m.seq''',
+        (log_id, source, candidate['start_seq'], candidate['end_seq'])).fetchall()
+    ids = json.loads(candidate['message_ids_json'])
+    if ([tuple(r) for r in old_rows] != [tuple(r) for r in new_rows] or [r['source_uid'] for r in old_rows] != ids):
+        return None
+    for row in old_rows:
+        start, end = row['byte_start'], row['byte_end']
+        if start < 0 or end <= start or end > old_wm['committed_offset'] or end > proof['committed_offset']:
+            return None
+        events = []
+        for db in (backup, current):
+            events.append([tuple(r) for r in db.execute('''SELECT * FROM events WHERE source_id=? AND generation=? AND session_id=?
+                AND byte_end>? AND byte_start<? ORDER BY byte_start,byte_end,event_id''', (native, generation, sources[0][3], start, end))])
+        if not events[0] or events[0] != events[1]:
+            return None
+    return snap, fingerprint
+
+
 def preview(path: Path, outcome: str, since: str, evidence_db: Path | None = None) -> dict:
     """Return conservative counts; no migrations, locks, providers, or data writes.
 
@@ -177,8 +247,13 @@ def preview(path: Path, outcome: str, since: str, evidence_db: Path | None = Non
                     saved_job = backup.execute('SELECT * FROM chat_learn_jobs WHERE job_id=?', (job['job_id'],)).fetchone()
                     saved_audit = backup.execute('SELECT * FROM audit_metrics WHERE metric_id=?', (audit['metric_id'],)).fetchone()
                     current_audit = conn.execute('SELECT * FROM audit_metrics WHERE metric_id=?', (audit['metric_id'],)).fetchone()
-                    snap = make_snapshot(backup, job, candidate_override=candidate)
-                    fingerprint = binding(backup, job, candidate_override=candidate)
+                    legacy = not backup.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='chat_message_generations'").fetchone()
+                    if legacy:
+                        verified = _legacy_snapshot(backup, conn, job, candidate)
+                        snap, fingerprint = verified if verified else (None, None)
+                    else:
+                        snap = make_snapshot(backup, job, candidate_override=candidate)
+                        fingerprint = binding(backup, job, candidate_override=candidate)
                     if (saved_job is None or dict(saved_job) != dict(job) or saved_audit is None
                             or current_audit is None or dict(saved_audit) != dict(current_audit)
                             or snap is None or not fingerprint or make_snapshot(conn, job, candidate_override=candidate) != snap
