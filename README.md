@@ -102,6 +102,8 @@ cos schedule install --hour 7 --minute 0 --limit 30   # 毎朝 7:00 に30件ま�
 
 本プロジェクトは [MIT License](LICENSE) で公開しています。第三者の依存物には、それぞれのライセンスが適用されます（wiki の依存物は [`wiki/package-lock.json`](wiki/package-lock.json) を参照）。
 
+会話木と view の設計は OptChat と pi-optchat を参考にしています。参照版・権利条件・確認範囲は [第三者出典](docs/THIRD-PARTY.md) を参照してください。
+
 ## 開発者向け
 
 - 開発規則：[`AGENTS.md`](AGENTS.md)（COS Memory の AIDD 開発）・[`.hermes.md`](.hermes.md)（オーケストレーターの開発）
