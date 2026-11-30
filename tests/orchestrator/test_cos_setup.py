@@ -116,6 +116,38 @@ class SetupTests(unittest.TestCase):
         self.assertNotIn("Traceback", err.getvalue())
         self.assertTrue(self.config.is_file())  # finished stages are kept
 
+    def test_public_setup_default_home_permissions(self):
+        import subprocess
+        import sys
+        fake_bin = self.root / "bin"
+        fake_bin.mkdir()
+        orca = fake_bin / "orca"
+        orca.write_text('#!/bin/sh\nprintf \'%s\\n\' \'{"result":{"agents":[{"id":"pi","default":true}]}}\'\n')
+        orca.chmod(0o700)
+        env = {"PATH": f"{fake_bin}:/usr/bin:/bin", "HOME": str(self.root),
+               "PYTHONPATH": str(Path(__file__).resolve().parents[2] / "src")}
+        command = [sys.executable, "-m", "cos_command", "setup", "--yes"]
+        result = subprocess.run(command, env=env, capture_output=True, text=True,
+                                timeout=60, preexec_fn=lambda: os.umask(0o022))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        home = self.root / ".cos"
+        self.assertEqual(home.stat().st_mode & 0o777, 0o700)
+        self.assertTrue((home / "cos.sqlite3").is_file())
+
+    def test_public_setup_keeps_existing_home_permissions(self):
+        import subprocess
+        import sys
+        home = self.root / ".cos"
+        home.mkdir(mode=0o755)
+        home.chmod(0o755)
+        env = {"PATH": "/usr/bin:/bin", "HOME": str(self.root),
+               "PYTHONPATH": str(Path(__file__).resolve().parents[2] / "src")}
+        result = subprocess.run([sys.executable, "-m", "cos_command", "setup", "--yes", "--agent", "pi"],
+                                env=env, capture_output=True, text=True, timeout=60)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("memory-init", result.stderr)
+        self.assertEqual(home.stat().st_mode & 0o777, 0o755)
+
     def test_stage_failure_is_the_last_line_when_output_is_piped(self):
         import subprocess
         import sys
