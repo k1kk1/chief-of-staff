@@ -285,7 +285,7 @@ def run_chat_candidate_learn(db_path: Path | str, cfg: Config, provider: Provide
         project = conn.execute("SELECT project FROM logs WHERE log_id=?", (log_id,)).fetchone()
         encoded_ids = json.dumps(list(message_ids), ensure_ascii=False, separators=(",", ":"))
         identities_hash = sha256_hex(encoded_ids)
-        candidate = conn.execute("SELECT log_id,start_seq,end_seq,source_id,message_ids_json,message_ids_hash FROM chat_triage_candidates WHERE candidate_id=?",
+        candidate = conn.execute("SELECT * FROM chat_triage_candidates WHERE candidate_id=?",
                                  (candidate_id,)).fetchone()
         if retry_request_id is not None:
             from .chat.requeue import request_snapshot
@@ -333,6 +333,13 @@ def run_chat_candidate_learn(db_path: Path | str, cfg: Config, provider: Provide
         elif conn.execute("SELECT state FROM chat_learn_jobs WHERE job_id=?", (job_id,)).fetchone()[0] == "completed":
             report.stopped = "idle"
             return report
+        evidence = fingerprint = None
+        if retry_request_id is None:
+            from .chat.requeue import ensure_schema as ensure_retry_schema, make_snapshot, binding
+            ensure_retry_schema(conn)
+            job = conn.execute('SELECT * FROM chat_learn_jobs WHERE job_id=?', (job_id,)).fetchone()
+            evidence = make_snapshot(conn, job, candidate_override=dict(candidate))
+            fingerprint = binding(conn, job, candidate_override=dict(candidate))
         input_text = f"project_id: {project[0]}\ncandidate_id: {candidate_id}\nmessage_ids: {json.dumps(list(message_ids),ensure_ascii=False)}\nchat_view:\n{rendered_view}\n"
         if estimate_tokens(input_text) > cfg.review.review_max_input_tokens:
             report.failed, report.stopped = 1, "input_limit"
@@ -377,6 +384,8 @@ def run_chat_candidate_learn(db_path: Path | str, cfg: Config, provider: Provide
             report.input_tokens, report.output_tokens, report.elapsed_ms = measured.input_tokens, measured.output_tokens, measured.elapsed_ms
             if retry_request_id is None:
                 _record_conn(conn, "learn", f"candidate:{candidate_id}", measured.input_tokens, measured.output_tokens, 0, measured.elapsed_ms)
+                from .chat.requeue import capture_candidate_evidence
+                capture_candidate_evidence(conn, job_id, conn.execute('SELECT last_insert_rowid()').fetchone()[0], evidence, fingerprint)
             else:
                 from .chat.requeue import finish
                 finish(conn, retry_request_id, 'failed' if report.failed else 'completed',
@@ -396,6 +405,8 @@ def run_chat_candidate_learn(db_path: Path | str, cfg: Config, provider: Provide
                 conn.execute("UPDATE chat_learn_jobs SET state='failed',result=? WHERE job_id=?", (type(exc).__name__,job_id))
                 _record_conn(conn, "learn", f"candidate:{candidate_id}:failed", measured.input_tokens,
                              measured.output_tokens, 1, measured.elapsed_ms)
+                from .chat.requeue import capture_candidate_evidence
+                capture_candidate_evidence(conn, job_id, conn.execute('SELECT last_insert_rowid()').fetchone()[0], evidence, fingerprint)
             else:
                 from .chat.requeue import finish
                 finish(conn, retry_request_id, 'usage_limit' if usage_limit else 'failed', type(exc).__name__,

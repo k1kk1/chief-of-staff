@@ -77,6 +77,17 @@ def preview(path: Path, outcome: str, since: str) -> dict:
                         candidates[saved['log_id']] = [candidate]
                 except (ValueError, TypeError, KeyError, AttributeError):
                     continue
+        if 'chat_candidate_execution_evidence' in tables:
+            for saved in conn.execute('''SELECT j.log_id,e.snapshot_json FROM chat_candidate_execution_evidence e
+                JOIN chat_learn_jobs j ON j.job_id=e.job_id ORDER BY e.metric_id DESC'''):
+                if saved['log_id'] in candidates:
+                    continue
+                try:
+                    candidate = json.loads(saved['snapshot_json']).get('candidate')
+                    if (isinstance(candidate, dict) and 'candidate-job:' + hashlib.sha256(candidate['candidate_id'].encode()).hexdigest() == saved['log_id']):
+                        candidates[saved['log_id']] = [candidate]
+                except (ValueError, TypeError, KeyError, AttributeError):
+                    continue
         refs = {}
         unknown_failed = 0
         invalid_source = 0
@@ -125,6 +136,19 @@ def preview(path: Path, outcome: str, since: str) -> dict:
                                     and payload.get('failed') == 0)
             if not expected:
                 continue
+            if job['log_id'].startswith('candidate-job:') and 'chat_candidate_execution_evidence' in tables:
+                history = conn.execute('''SELECT snapshot_json,source_binding FROM chat_candidate_execution_evidence
+                    WHERE job_id=? AND metric_id=?''', (job['job_id'], audit['metric_id'])).fetchone()
+                if history:
+                    try:
+                        from .requeue import make_snapshot, binding
+                        snapshot = json.loads(history['snapshot_json'])
+                        saved_candidate = snapshot['candidate']
+                        valid = (valid and candidate['candidate_id'] == saved_candidate['candidate_id']
+                                 and make_snapshot(conn, job, candidate_override=saved_candidate) == snapshot
+                                 and binding(conn, job, candidate_override=saved_candidate) == history['source_binding'])
+                    except (ValueError, TypeError, KeyError, sqlite3.Error):
+                        valid = False
             when = _timestamp(audit['recorded_at'])
             if when is None or when < threshold:
                 continue

@@ -91,6 +91,34 @@ class ChatCandidateLearnTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_origin_history").fetchone()[0], 1)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_knowledge_origins").fetchone()[0], 1)
 
+    def test_pruned_execution_evidence_refuses_changed_source_or_project(self):
+        from cos_memory.chat.requeue_preview import preview
+        from cos_memory.chat.requeue import enqueue
+        self.run_candidate(FakeProvider('{"action":"learn_none","proposals":[],"needs_evidence":[]}'))
+        with connect(self.path) as db:
+            db.execute('DELETE FROM chat_triage_candidates')
+        selection = preview(self.path, 'no_learn', '2000-01-01T00:00:00Z')
+        self.assertEqual(selection['matched'], 1)
+        with connect(self.path) as db:
+            db.execute("UPDATE logs SET project='other' WHERE log_id='log'")
+        self.assertEqual(preview(self.path, 'no_learn', '2000-01-01T00:00:00Z')['matched'], 0)
+        with connect(self.path) as db:
+            self.assertEqual(enqueue(db, selection, 'no_learn'), 0)
+            db.execute("UPDATE logs SET project='p' WHERE log_id='log'")
+            db.execute("UPDATE message_bodies SET body='changed' WHERE body_id=(SELECT body_id FROM messages WHERE seq=0 AND log_id='log')")
+        self.assertEqual(preview(self.path, 'no_learn', '2000-01-01T00:00:00Z')['matched'], 0)
+        with connect(self.path) as db:
+            self.assertEqual(enqueue(db, selection, 'no_learn'), 0)
+
+    def test_pruned_without_historical_evidence_is_not_guessed(self):
+        from cos_memory.chat.requeue_preview import preview
+        self.run_candidate(FakeProvider('{"action":"learn_none","proposals":[],"needs_evidence":[]}'))
+        with connect(self.path) as db:
+            db.execute('DELETE FROM chat_triage_candidates')
+            db.execute('DROP TRIGGER chat_candidate_evidence_no_delete')
+            db.execute('DELETE FROM chat_candidate_execution_evidence')
+        self.assertEqual(preview(self.path, 'no_learn', '2000-01-01T00:00:00Z')['matched'], 0)
+
     def test_retry_preserves_original_and_audit_and_is_idempotent(self):
         from cos_memory.chat.requeue import enqueue
         from cos_memory.chat.requeue_preview import preview

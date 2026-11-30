@@ -154,7 +154,13 @@ class CandidateLearnCliTests(helpers.CompanionCase):
             conn.execute('DELETE FROM chat_triage_candidates WHERE log_id=?', (log_id,))
             conn.execute('INSERT INTO chat_triage_candidates VALUES (?,?,?,?,?,?,?,?,?)', (cid,log_id,'codex','source-a',1,0,6,encoded,digest))
             return [dict(candidate_id=cid,log_id=log_id,agent='codex',source_id='source-a',generation=1,start_seq=0,end_seq=6,message_ids=ids,message_ids_hash=digest)], []
-        self.provider = CandidateProvider('')
+        class DerivedNoLearnProvider(CandidateProvider):
+            def complete(self, prompt):
+                if 'msg-4' in prompt:
+                    self.prompts.append(prompt)
+                    return '{"action":"learn_none","proposals":[],"needs_evidence":[]}'
+                return super().complete(prompt)
+        self.provider = DerivedNoLearnProvider('')
         with mock.patch('cos_memory.chat.segment.extract_triage_candidates', side_effect=merged), mock.patch(
                 'cos_memory.chat.segment.triage_intervals', return_value=([], [])):
             code, out, err = self.run_learn()
@@ -167,9 +173,45 @@ class CandidateLearnCliTests(helpers.CompanionCase):
             self.run_learn()
             self.assertEqual(len(self.provider.prompts), 3)
         with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_retry_attempts WHERE outcome='completed'").fetchone()[0], 2)
+            history = db.execute("""SELECT e.snapshot_json,j.job_id FROM chat_candidate_execution_evidence e
+                JOIN chat_learn_jobs j ON j.job_id=e.job_id WHERE j.result='learn_none'
+                AND e.snapshot_json LIKE '%msg-4%'""").fetchone()
+            snap, job_id = json.loads(history[0]), history[1]
+            self.assertEqual([m[2] for m in snap['messages']], ['msg-4','msg-6'])
+            self.assertEqual(snap['candidate']['source_id'], 'source-a')
+            self.assertEqual(snap['candidate']['generation'], 1)
+            self.assertTrue(all(len(m[4]) == 64 for m in snap['messages']))
+            original_job = db.execute('SELECT * FROM chat_learn_jobs WHERE job_id=?', (job_id,)).fetchone()
+            db.execute('DELETE FROM chat_triage_candidates')
+        code, out, err = self.cli('learn','--preview','--requeue','no_learn','--since','2000-01-01T00:00:00Z')
+        self.assertEqual(code, 0, err)
+        self.assertIn('matched=1', out)
+        code, out, err = self.cli('learn','--requeue','no_learn','--since','2000-01-01T00:00:00Z')
+        self.assertEqual(code, 0, err)
+        self.assertIn('queued=1', out)
+        code, out, err = self.cli('learn','--requeue','no_learn','--since','2000-01-01T00:00:00Z')
+        self.assertEqual(code, 0, err)
+        self.assertIn('queued=0', out)
+        self.provider = CandidateProvider('')
+        with mock.patch('cos_memory.chat.segment.extract_triage_candidates', return_value=([], [])), mock.patch(
+                'cos_memory.chat.segment.triage_intervals', return_value=([], [])):
+            with mock.patch('cos_memory.learn.tokens_used_today', return_value=10**12):
+                code, out, err = self.run_learn()
+                self.assertEqual(code, 4, err)
+                self.assertIn('budget', out)
+                self.assertEqual(self.provider.prompts, [])
+                with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+                    self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_retry_requests WHERE state='pending'").fetchone()[0], 1)
+            code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self.provider.prompts), 1)
+        self.assertIn('msg-4', self.provider.prompts[0])
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            self.assertEqual(db.execute('SELECT * FROM chat_learn_jobs WHERE job_id=?', (job_id,)).fetchone(), original_job)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_retry_attempts WHERE outcome='completed'").fetchone()[0], 3)
             origins = [json.loads(row[0]) for row in db.execute('SELECT message_ids_json FROM chat_origin_history')]
             self.assertIn(['msg-4','msg-6'], origins)
-            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_retry_attempts WHERE outcome='completed'").fetchone()[0], 2)
 
     def test_missing_message_and_missing_legacy_snapshot_leave_no_pending_request(self):
         self.prepare_native_source_log('codex')

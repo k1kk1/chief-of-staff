@@ -51,6 +51,12 @@ def ensure_schema(conn):
         snapshot_json TEXT NOT NULL)''')
     conn.execute("CREATE TRIGGER IF NOT EXISTS chat_retry_evidence_no_update BEFORE UPDATE ON chat_retry_evidence BEGIN SELECT RAISE(ABORT,'retry evidence is immutable'); END")
     conn.execute("CREATE TRIGGER IF NOT EXISTS chat_retry_evidence_no_delete BEFORE DELETE ON chat_retry_evidence BEGIN SELECT RAISE(ABORT,'retry evidence is immutable'); END")
+    conn.execute('''CREATE TABLE IF NOT EXISTS chat_candidate_execution_evidence (
+        metric_id INTEGER PRIMARY KEY REFERENCES audit_metrics(metric_id),
+        job_id INTEGER NOT NULL REFERENCES chat_learn_jobs(job_id),
+        source_binding TEXT NOT NULL, snapshot_json TEXT NOT NULL)''')
+    conn.execute("CREATE TRIGGER IF NOT EXISTS chat_candidate_evidence_no_update BEFORE UPDATE ON chat_candidate_execution_evidence BEGIN SELECT RAISE(ABORT,'candidate evidence is immutable'); END")
+    conn.execute("CREATE TRIGGER IF NOT EXISTS chat_candidate_evidence_no_delete BEFORE DELETE ON chat_candidate_execution_evidence BEGIN SELECT RAISE(ABORT,'candidate evidence is immutable'); END")
 
 
 def binding(conn, job, candidate_override=None):
@@ -154,6 +160,19 @@ def request_snapshot(conn, request_id):
         return None
 
 
+def capture_candidate_evidence(conn, job_id, metric_id, snapshot, fingerprint):
+    """Record only evidence still matching the exact input when the audit commits."""
+    if not snapshot or not fingerprint:
+        return
+    job = conn.execute('SELECT * FROM chat_learn_jobs WHERE job_id=?', (job_id,)).fetchone()
+    candidate = snapshot.get('candidate')
+    if (job is None or make_snapshot(conn, job, candidate_override=candidate) != snapshot
+            or binding(conn, job, candidate_override=candidate) != fingerprint):
+        return
+    conn.execute('INSERT INTO chat_candidate_execution_evidence VALUES (?,?,?,?)',
+                 (metric_id, job_id, fingerprint, json.dumps(snapshot, ensure_ascii=False, separators=(',', ':'))))
+
+
 def enqueue(conn, preview_result, outcome):
     """Caller owns writer lock and transaction; insertion is idempotent per audit."""
     ensure_schema(conn)
@@ -163,6 +182,9 @@ def enqueue(conn, preview_result, outcome):
         candidate = None
         previous = conn.execute('''SELECT e.snapshot_json,r.source_binding FROM chat_retry_evidence e JOIN chat_retry_requests r
             ON r.request_id=e.request_id WHERE r.job_id=? ORDER BY r.request_id DESC LIMIT 1''', (job_id,)).fetchone()
+        if not previous:
+            previous = conn.execute('''SELECT snapshot_json,source_binding FROM chat_candidate_execution_evidence
+                WHERE job_id=? AND metric_id=?''', (job_id, metric_id)).fetchone()
         if previous and job is not None and job['log_id'].startswith('candidate-job:'):
             try:
                 candidate = json.loads(previous[0]).get('candidate')
