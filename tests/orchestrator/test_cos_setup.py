@@ -34,7 +34,7 @@ class SetupTests(unittest.TestCase):
             code = dispatcher.main(["setup", "--yes", *args])
         return code, out.getvalue(), err.getvalue()
 
-    def test_recommended_rules_are_new_install_only_and_packaged(self):
+    def test_recommended_rules_are_placed_without_replacing_existing_files_and_packaged(self):
         import fnmatch
         import tomllib
         from cos_orchestrator import projects
@@ -46,6 +46,9 @@ class SetupTests(unittest.TestCase):
         self.assertIn("Done when", recommended.read_text(encoding="utf-8"))
         for name in ("memory_logs", "memory_search", "memory_zoom", "memory_origin", "AGENTS.local.md"):
             self.assertIn(name, rules)
+        for phrase in ("全 project", "対象 project のみ", "既存の変更を保護", "同時編集を避ける", "事前承認"):
+            self.assertIn(phrase, rules)
+        self.assertNotIn("~/.cos/", rules + recommended.read_text(encoding="utf-8"))
         self.assertNotIn("cos delegate", rules + recommended.read_text(encoding="utf-8"))
         project = tomllib.loads((Path(__file__).resolve().parents[2] / "pyproject.toml").read_text())
         patterns = project["tool"]["setuptools"]["package-data"]["cos_orchestrator"]
@@ -55,12 +58,38 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(self.run_setup()[0], 0)
         self.assertEqual(recommended.read_text(), "personal recommendation")
         self.assertEqual((home / "AGENTS.local.md").read_text(), "personal rules")
+        recommended_source = projects.HOME_TEMPLATE / "RECOMMENDED.md"
         existing = self.root / "existing"
         existing.mkdir()
         (existing / "AGENTS.md").write_text("existing rules")
         projects.place_rules(existing)
         self.assertEqual((existing / "AGENTS.md").read_text(), "existing rules")
-        self.assertFalse((existing / "RECOMMENDED.md").exists())
+        self.assertEqual((existing / "RECOMMENDED.md").read_bytes(), recommended_source.read_bytes())
+
+    def test_symlinked_cos_home_setup_keeps_rules_and_supplies_recommendations(self):
+        from cos_orchestrator import projects
+
+        repo = self.root / "checkout"
+        templates = repo / "src" / "cos_orchestrator" / "home"
+        templates.mkdir(parents=True)
+        for name in ("AGENTS.md", "RECOMMENDED.md"):
+            (templates / name).write_bytes((projects.HOME_TEMPLATE / name).read_bytes())
+        cos = repo / ".cos"
+        cos.mkdir()
+        (cos / "AGENTS.md").symlink_to("../src/cos_orchestrator/home/AGENTS.md")
+        (cos / "RECOMMENDED.md").symlink_to("../src/cos_orchestrator/home/RECOMMENDED.md")
+        (cos / "AGENTS.local.md").write_text("personal rules")
+        before = (templates / "AGENTS.md").read_bytes()
+        with patch.dict(os.environ, {"COS_HOME": str(cos)}):
+            self.assertEqual(self.run_setup()[0], 0)
+        self.assertTrue((cos / "AGENTS.md").is_symlink())
+        self.assertTrue((cos / "RECOMMENDED.md").is_symlink())
+        self.assertEqual((templates / "AGENTS.md").read_bytes(), before)
+        self.assertEqual((cos / "AGENTS.local.md").read_text(), "personal rules")
+        self.assertIn("Done when", (cos / "RECOMMENDED.md").read_text())
+        source_link = Path(__file__).resolve().parents[2] / ".cos" / "RECOMMENDED.md"
+        self.assertTrue(source_link.is_symlink())
+        self.assertEqual(source_link.resolve(), (projects.HOME_TEMPLATE / "RECOMMENDED.md").resolve())
 
     def test_fresh_setup_creates_both_and_rerun_changes_nothing(self):
         code, _, _ = self.run_setup()

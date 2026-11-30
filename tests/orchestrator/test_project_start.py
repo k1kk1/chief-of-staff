@@ -90,6 +90,16 @@ class ProjectStartTest(unittest.TestCase):
     def renames(self):
         return [argv for argv in self.calls() if argv[1:2] == ["rename"]]
 
+    def test_relative_cos_home_uses_absolute_rule_paths_in_both_prompts(self):
+        self.env["COS_HOME"] = os.path.relpath(self.cos, ROOT)
+        for args in (("--print",), ("--project", "alpha", "--print")):
+            with self.subTest(args=args):
+                result = subprocess.run([sys.executable, "-m", "cos_orchestrator", "start", *args],
+                                        cwd=ROOT, env=self.env, text=True, capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(str(self.cos / "AGENTS.local.md"), result.stdout)
+                self.assertIn(str(self.cos / "RECOMMENDED.md"), result.stdout)
+
     # start --project
     def test_project_prompt_has_scope_rule_and_unknown_entry_and_tab_is_named(self):
         result = self.run_cli("--project", "alpha")

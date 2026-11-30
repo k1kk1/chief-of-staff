@@ -389,6 +389,7 @@ def target(home: Path, project: projects.Project | None, open_sessions: dict[str
            trust_pending: bool = False, print_mode: bool = False,
            agent: str = "pi") -> tuple[str, Path, str]:
     """Tab title, working directory and entry prompt for global or project orchestrator."""
+    home = home.absolute()
     if project:
         entry = (managed_entry_prompt(agent, "project", project.slug) if managed_entry
                  else entry_prompt(projects.tree_index(project, env)))

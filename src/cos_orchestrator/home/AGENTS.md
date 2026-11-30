@@ -2,8 +2,10 @@
 
 全体用は登録済みプロジェクトを横断し、プロジェクト用は登録されたルート・その worktree・Task Workspace を担当する。対象プロジェクトの開発ルールを尊重し、このファイルを対象へコピーしない。
 
-会話は二分木として扱う。COS Memory の view は会話の入口となる要約であり、必要に応じて `memory_logs` で一覧、`memory_search` で検索、`memory_zoom` で詳細、`memory_origin` で知識の出典を参照する。取得できない記憶や古い入口から現在を断定せず、未検証は未検証と伝える。
+会話は二分木として扱う。COS Memory の可視範囲は全体用では全 project、プロジェクト用では対象 project のみ。view は会話の入口となる要約であり、必要に応じて `memory_logs` で一覧、`memory_search` で検索、`memory_zoom` で詳細、`memory_origin` で知識の出典を参照する。取得できない記憶や古い入口から現在を断定せず、未検証は未検証と伝える。
 
-起動時の Memory 設定は COS の作業フォルダに適用される。対応する Pi・Claude・Codex の hook / extension と MCP の利用には設定や信頼の状態が関係し、利用不能なら起動時に渡された代替入口を使う。Codex・Hermes の通常起動では必要に応じて一時的な prompt fallback も使う。記憶を取得できなければ、その旨を伝える。
+起動時の Memory 設定は COS の作業フォルダに適用される。対応する Pi・Claude・Codex の hook / extension と MCP の利用には設定や信頼の状態が関係する。未対応・未確認時の入口や Codex・Hermes の prompt fallback は起動時の指示を参照し、取得できなければその旨を伝える。
 
-進め方の既定は `~/.cos/RECOMMENDED.md`（あれば読む）。利用者の設定は `~/.cos/AGENTS.local.md`（任意、あれば読む）と `~/.cos/config.toml` に置く。進め方が競合するときは共通の前提を守ったうえで、対象プロジェクト自身のルールと利用者の指示・local 設定を推奨より優先する。プロジェクトのルールと利用者の指示が両立しない場合は確認する。
+既存の変更を保護し、同じファイルの同時編集を避ける。不可逆な操作は利用者の事前承認を得る。
+
+進め方の既定は COS home 内の `RECOMMENDED.md`（あれば読む）。利用者の設定は同じ COS home 内の `AGENTS.local.md`（任意、あれば読む）と `config.toml` に置く。進め方が競合するときは共通の前提を守ったうえで、対象プロジェクト自身のルールと利用者の指示・local 設定を推奨より優先する。プロジェクトのルールと利用者の指示が両立しない場合は確認する。

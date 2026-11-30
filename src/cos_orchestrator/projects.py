@@ -28,6 +28,7 @@ HOME_TEMPLATE = Path(__file__).with_name("home")  # shipped as package data, so 
 MARKER = Path(".cos") / "project.toml"  # <root>/.cos/project.toml: the folder was registered by cos
 TEMP_DIRS = ("/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp", "/var/folders", "/private/var/folders")
 RULE_FILES = ("AGENTS.md", "CLAUDE.md", "config.example.toml", "skills/cos-setup/SKILL.md")
+OPTIONAL_RULE_FILES = ("RECOMMENDED.md",)
 
 
 @dataclass(frozen=True)
@@ -268,8 +269,7 @@ def register(home: Path, root: Path, slug: str | None = None, *, note: str = "")
 def place_rules(home: Path) -> list[str]:
     """Copy the shared rules into the COS home; an existing file or link (e.g. ~/.cos -> checkout) is kept."""
     placed = []
-    fresh = not (home / "AGENTS.md").exists() and not (home / "AGENTS.md").is_symlink()
-    for name in (*RULE_FILES, *(("RECOMMENDED.md",) if fresh else ())):
+    for name in (*RULE_FILES, *OPTIONAL_RULE_FILES):
         target = home / name
         if target.exists() or target.is_symlink():
             continue
@@ -495,6 +495,7 @@ def workspace_dir(home: Path, slug: str) -> Path:
 
 def prepare_workspace(home: Path, project: Project) -> Path:
     """Create ~/.cos/projects/<slug>/ whose rule files point at the shared rules and the registration."""
+    home = home.absolute()
     directory = workspace_dir(home, project.slug)
     directory.mkdir(parents=True, exist_ok=True)
     agents = (
@@ -534,6 +535,7 @@ def _listing(label: str, values: list[str] | None, empty: str) -> list[str]:
 
 
 def scope_prompt(home: Path, project: Project, env: Mapping[str, str] | None = None) -> str:
+    home = home.absolute()
     workspaces = task_workspaces(project, env)
     lines = [
         f"このセッションは {project.name}（{project.slug}）用の COS Orchestrator。",
