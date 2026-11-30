@@ -1,6 +1,6 @@
 # AIDD-148：試験運用版を導入して使う
 
-- Status：IN_PROGRESS / Type：feature / 重さ：normal
+- Status：DONE / Type：feature / 重さ：normal
 - 目的：試験運用向けの版と、導入・既知の制約を明示した配布物を用意する。
 - 受け入れ条件：
   1. バージョンを `0.20.0b1` とし、標準のパッケージmetadataとCLIで一致する。
@@ -13,3 +13,4 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-30 | 起票 → IN_PROGRESS | Manager | オーナーから試験運用版の作成を依頼 |
+| 2026-11-30 | IN_PROGRESS → DONE | Manager | 全1402件成功　オフラインwheel導入・合成sync・Mock学習・投影確認　未検証はリリースノートに記録 |
