@@ -91,6 +91,34 @@ class ChatCandidateLearnTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_origin_history").fetchone()[0], 1)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_knowledge_origins").fetchone()[0], 1)
 
+    def test_backup_evidence_recovers_pruned_candidate_and_executes(self):
+        from cos_memory.chat.requeue import enqueue
+        from cos_memory.chat.requeue_preview import preview
+        self.run_candidate(FakeProvider('{"action":"learn_none","proposals":[],"needs_evidence":[]}'))
+        backup = Path(self.tmp.name) / 'backup.db'
+        with connect(self.path) as db:
+            with sqlite3.connect(backup) as target:
+                db.backup(target)
+            db.execute('DELETE FROM chat_triage_candidates')
+            db.execute('DROP TRIGGER chat_candidate_evidence_no_delete')
+            db.execute('DELETE FROM chat_candidate_execution_evidence')
+        selection = preview(self.path, 'no_learn', '2000-01-01T00:00:00Z', backup)
+        self.assertEqual(selection['matched'], 1)
+        with connect(self.path) as db:
+            original = tuple(db.execute('SELECT * FROM chat_learn_jobs').fetchone())
+            self.assertEqual(enqueue(db, selection, 'no_learn'), 1)
+            self.assertEqual(enqueue(db, selection, 'no_learn'), 0)
+            request = db.execute('SELECT request_id FROM chat_retry_requests').fetchone()[0]
+        result = run_chat_candidate_learn(self.path, self.cfg, FakeProvider(self.response()), self.redactor,
+            candidate_id=self.candidate_id, log_id='log', message_ids=['source-a','source-b','source-c'],
+            start_seq=0, end_seq=2, rendered_view=self.view, view_candidate_id=self.candidate_id,
+            view_message_ids_hash=self.message_ids_hash, retry_request_id=request)
+        self.assertEqual(result.published, 1)
+        with connect(self.path) as db:
+            self.assertEqual(tuple(db.execute('SELECT * FROM chat_learn_jobs').fetchone()), original)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_retry_attempts WHERE outcome='completed'").fetchone()[0], 1)
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM chat_origin_history').fetchone()[0], 1)
+
     def test_pruned_execution_evidence_refuses_changed_source_or_project(self):
         from cos_memory.chat.requeue_preview import preview
         from cos_memory.chat.requeue import enqueue
