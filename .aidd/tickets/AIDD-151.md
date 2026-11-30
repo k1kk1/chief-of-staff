@@ -1,6 +1,6 @@
 # AIDD-151：OptChatの参考元を明示してMITで利用する
 
-- Status：IN_PROGRESS / Type：docs / 重さ：normal
+- Status：DONE / Type：docs / 重さ：normal
 - 目的：OptChat・pi-optchatを参考にした範囲と権利条件を明確にし、COSの配布物を利用できるようにする。
 - 受け入れ条件：
   1. 指定版のライセンス・第三者通知とCOSのコード・プロンプト・資料の関係を照合し、根拠と未確認を記録する。
@@ -13,3 +13,4 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-30 | 起票 → IN_PROGRESS | Manager | オーナーがOptChat由来の確認と対応を依頼 |
+| 2026-11-30 | IN_PROGRESS → DONE | Manager | terra medium代替起動・独立照合とレビュー2周　参照元と制約を記録し資料の原文引用と類似案を除去 |
