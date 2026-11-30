@@ -268,7 +268,8 @@ def register(home: Path, root: Path, slug: str | None = None, *, note: str = "")
 def place_rules(home: Path) -> list[str]:
     """Copy the shared rules into the COS home; an existing file or link (e.g. ~/.cos -> checkout) is kept."""
     placed = []
-    for name in RULE_FILES:
+    fresh = not (home / "AGENTS.md").exists() and not (home / "AGENTS.md").is_symlink()
+    for name in (*RULE_FILES, *(("RECOMMENDED.md",) if fresh else ())):
         target = home / name
         if target.exists() or target.is_symlink():
             continue
@@ -499,9 +500,9 @@ def prepare_workspace(home: Path, project: Project) -> Path:
     agents = (
         f"# COS オーケストレーター — {project.name} 用の作業場所\n\n{GENERATED}\n\n"
         f"- 利用時の共通ルール：`{home / 'AGENTS.md'}`（最初に読み それに従う）\n"
+        f"- 推奨：`{home / 'RECOMMENDED.md'}`（任意）・個人設定：`{home / 'AGENTS.local.md'}`（任意、あれば読む）\n"
         f"- プロジェクトの登録：`{project.registration}`\n"
         f"- 担当範囲：ルート `{project.root}`・その worktree・このプロジェクトの Task Workspace\n"
-        "- 担当範囲の外の書き込み・委任・コマンド実行は 実行の前にオーナーに確認する（読むだけは確認不要）\n"
         "- このディレクトリは対象プロジェクトのルートではない。対象の開発ルールは委任先が対象側で読む\n"
     )
     _write(directory / "AGENTS.md", agents)
@@ -536,21 +537,13 @@ def scope_prompt(home: Path, project: Project, env: Mapping[str, str] | None = N
     workspaces = task_workspaces(project, env)
     lines = [
         f"このセッションは {project.name}（{project.slug}）用の COS Orchestrator。",
-        f"最初に共通ルール {home / 'AGENTS.md'} と登録 {project.registration} を読む。",
+        f"最初に共通ルール {home / 'AGENTS.md'} と登録 {project.registration} を読み、"
+        f"推奨 {home / 'RECOMMENDED.md'} と個人設定 {home / 'AGENTS.local.md'} はあれば読む。競合時は共通ルールの優先順に従う。",
         "",
         "担当範囲:",
         f"- ルート: {project.root}",
         *_listing("worktree", worktrees(project.root), "なし"),
         *_listing("Task Workspace", None if workspaces is None else [str(w) for w in workspaces], "なし"),
-        "",
-        "範囲外の確認ルール:",
-        "- 基本は担当範囲の中で作業する。範囲外のファイルを読むだけ（参照・調査）は確認しない",
-        "- 範囲外への書き込み・委任・コマンド実行の指示は、実行の前に次の形で確認する",
-        "  ⚠ 担当範囲の外の作業です",
-        f"  - このセッション：{project.slug}（{project.root}）",
-        "  - 依頼の対象：<対象のパスやプロジェクト>",
-        "  このまま進めますか？ 全体用か <対象> 用のセッションに任せることもできます",
-        "- オーナーが「進めて」と返したら実行し、範囲外で作業したことを報告に1行残す",
     ]
     return "\n".join(lines)
 

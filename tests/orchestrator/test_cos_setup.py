@@ -34,6 +34,34 @@ class SetupTests(unittest.TestCase):
             code = dispatcher.main(["setup", "--yes", *args])
         return code, out.getvalue(), err.getvalue()
 
+    def test_recommended_rules_are_new_install_only_and_packaged(self):
+        import fnmatch
+        import tomllib
+        from cos_orchestrator import projects
+
+        self.assertEqual(self.run_setup()[0], 0)
+        home = self.root / "cos"
+        recommended = home / "RECOMMENDED.md"
+        rules = (home / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("Done when", recommended.read_text(encoding="utf-8"))
+        for name in ("memory_logs", "memory_search", "memory_zoom", "memory_origin", "AGENTS.local.md"):
+            self.assertIn(name, rules)
+        self.assertNotIn("cos delegate", rules + recommended.read_text(encoding="utf-8"))
+        project = tomllib.loads((Path(__file__).resolve().parents[2] / "pyproject.toml").read_text())
+        patterns = project["tool"]["setuptools"]["package-data"]["cos_orchestrator"]
+        self.assertTrue(any(fnmatch.fnmatch("home/RECOMMENDED.md", p) for p in patterns))
+        recommended.write_text("personal recommendation", encoding="utf-8")
+        (home / "AGENTS.local.md").write_text("personal rules", encoding="utf-8")
+        self.assertEqual(self.run_setup()[0], 0)
+        self.assertEqual(recommended.read_text(), "personal recommendation")
+        self.assertEqual((home / "AGENTS.local.md").read_text(), "personal rules")
+        existing = self.root / "existing"
+        existing.mkdir()
+        (existing / "AGENTS.md").write_text("existing rules")
+        projects.place_rules(existing)
+        self.assertEqual((existing / "AGENTS.md").read_text(), "existing rules")
+        self.assertFalse((existing / "RECOMMENDED.md").exists())
+
     def test_fresh_setup_creates_both_and_rerun_changes_nothing(self):
         code, _, _ = self.run_setup()
         self.assertEqual(code, 0)

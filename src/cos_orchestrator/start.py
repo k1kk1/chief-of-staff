@@ -399,7 +399,9 @@ def target(home: Path, project: projects.Project | None, open_sessions: dict[str
     entry = (managed_entry_prompt(agent, "full", None) if managed_entry else entry_prompt(index_path(env)))
     if trust_pending and agent == "codex":
         entry += "\n\n" + codex_trust_guidance(print_mode=print_mode)
-    return GLOBAL_TITLE, home, entry + "\n\n" + projects.overview(home, open_sessions, project_title, env=env)
+    rules = (f"共通ルール {home / 'AGENTS.md'} を読み、推奨 {home / 'RECOMMENDED.md'} と"
+             f"個人設定 {home / 'AGENTS.local.md'} はあれば読む。")
+    return GLOBAL_TITLE, home, rules + "\n\n" + entry + "\n\n" + projects.overview(home, open_sessions, project_title, env=env)
 
 
 def already_open(title: str, open_sessions: dict[str, dict] | None, prog: str = "start") -> int | None:
