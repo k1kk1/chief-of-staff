@@ -82,7 +82,10 @@ flowchart TB
 
 ## DB
 
-**今は `~/.cos-memory/` 予定は `~/.cos/cos.sqlite3` 1つ**
+**既定の DB は `~/.cos/cos.sqlite3` 設定は `~/.cos/memory.toml`**
 
-- <Tag t="今" /> `~/.cos-memory/companion.sqlite3`
-- <Tag t="予定" /> `~/.cos/cos.sqlite3` 1つ（知識・木・本文） 秘匿化した本文は別の表に保存
+- <Tag t="今" /> 知識・木・本文を DB に保存　秘匿化した本文は別の表に保存
+- 旧 `~/.cos-memory` が存在し環境変数の明示指定がない場合：`cos setup` は自動移行を試みる　初回の `cos`・`cos start` も setup を呼ぶ場合あり
+- `COS_MEMORY_HOME` または旧名 `AI_COMPANION_HOME` を明示指定した場合：自動移行を省略し指定先の旧形式 `companion.sqlite3`・`config.toml` を使用
+- 移行前の互換参照：新 DB がなく旧 DB が存在する場合は旧 home を参照
+- 本版の実既存 DB の移行・復旧は未検証　控えと復旧方法を確認するまで実環境への導入を保留（[はじめに](getting-started.mdx#2-既存環境への注意)）
