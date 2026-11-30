@@ -9,7 +9,7 @@ import { Aside } from '@astrojs/starlight/components';
 
 - 公開ダウンロード URL：なし
 - 実環境の既存 DB の移行・復旧：本版では未検証
-- 詳細：配布元リポジトリの `docs/releases/0.20.0b1.md` を参照
+- 詳細：利用者のローカルリポジトリに存在する場合は `docs/releases/0.20.0b1.md` を参照　サイト上の公開ページではない
 
 ## 必要なもの
 
@@ -80,6 +80,36 @@ env -i HOME="$SANDBOX" PATH="$PATH" "$COS_BIN" status
 - 間違えた場合：`cos project list` で確認し `cos project remove <slug>`　学習済みの知識と会話の記録は残る
 - ホーム直下・一時フォルダ・`/` は自動登録せず全体用を開く
 - 質問なしの登録：対象フォルダで `cos setup --register`
+
+## 5. 会話の同期と学習
+
+**登録したプロジェクトの会話を同期し 学習結果を確認する**
+
+1. `cos status` で登録と機能ごとの LLM を確認
+2. `cos chat sync` で発見されたセッションログを同期
+3. `cos learn --limit 5` で最大5件を処理
+4. `cos knowledge list` で公開中の知識を確認
+
+```sh
+cos status
+cos chat sync
+cos learn --limit 5
+cos knowledge list
+```
+
+- 同期：設定済みの会話ログを読み DB に保存　出力の `pending` が残る場合は再度 `cos chat sync`
+- 学習：設定された実行役を呼び出す　外部サービスへの送信が発生する場合あり
+- `--limit 5`：1回の処理上限　公開件数の保証ではない
+- この手順は実 HOME で実行すると実データを使用　前節の sandbox とは別
+
+## 本版の制約
+
+- 確認済み：一時 HOME での合成会話の同期と Mock learn
+- 未検証：実 fallback の監査・実 MCP クライアント・実 sidechain
+- 未解決：hook 子プロセスの timeout　同期は期限の確認前にファイル全体を読み解析するため進捗を失う場合あり
+- 未解決：複数の MCP 呼び出し全体に共通の期限なし
+- 既知：移行後の定期実行登録が旧形式に戻る問題
+- 実行結果の `waiting_fold` は学習や公開の完了を意味しない
 
 ## 次の操作
 
