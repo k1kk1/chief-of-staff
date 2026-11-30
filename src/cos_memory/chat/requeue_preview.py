@@ -37,9 +37,14 @@ def _candidate_valid(conn: sqlite3.Connection, candidate: sqlite3.Row) -> bool:
                 or hashlib.sha256(encoded.encode()).hexdigest() != candidate['message_ids_hash']
                 or not candidate['source_id']):
             return False
-        rows = conn.execute('SELECT source_uid FROM messages WHERE log_id=? AND source_id=? AND seq BETWEEN ? AND ? ORDER BY seq',
+        rows = conn.execute('SELECT seq,source_uid FROM messages WHERE log_id=? AND source_id=? AND seq BETWEEN ? AND ? ORDER BY seq',
                             (candidate['log_id'], candidate['source_id'], candidate['start_seq'], candidate['end_seq'])).fetchall()
-        return [r[0] for r in rows] == ids
+        if isinstance(candidate, dict) and candidate.get('selection') == 'exact_ids':
+            wanted = set(ids)
+            rows = [row for row in rows if row['source_uid'] in wanted]
+            return (bool(rows) and rows[0]['seq'] == candidate['start_seq'] and rows[-1]['seq'] == candidate['end_seq']
+                    and [r['source_uid'] for r in rows] == ids)
+        return [r['source_uid'] for r in rows] == ids
     except (TypeError, ValueError):
         return False
 
@@ -66,6 +71,9 @@ def _legacy_snapshot(backup, current, job, candidate):
     if [r['source_uid'] for r in selected] != ids:
         return None
     mapped = dict(candidate, start_seq=selected[0]['seq'], end_seq=selected[-1]['seq'])
+    inside = [row for row in all_rows if mapped['start_seq'] <= row['seq'] <= mapped['end_seq']]
+    if len(inside) != len(selected):
+        mapped['selection'] = 'exact_ids'
     if not _candidate_valid(current, mapped):
         return None
     snap = make_snapshot(current, job, candidate_override=mapped)
@@ -110,6 +118,8 @@ def _legacy_snapshot(backup, current, job, candidate):
         ON o.log_id=m.log_id AND o.source_id=m.source_id AND o.source_uid=m.source_uid
         WHERE m.log_id=? AND m.source_id=? AND m.seq BETWEEN ? AND ? ORDER BY m.seq''',
         (log_id, source, mapped['start_seq'], mapped['end_seq'])).fetchall()
+    if mapped.get('selection') == 'exact_ids':
+        new_rows = [row for row in new_rows if row['source_uid'] in wanted]
     if ([tuple(r)[1:] for r in old_rows] != [tuple(r)[1:] for r in new_rows] or [r['source_uid'] for r in old_rows] != ids):
         return None
     for row in old_rows:

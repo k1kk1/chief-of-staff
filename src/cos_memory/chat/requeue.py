@@ -59,6 +59,13 @@ def ensure_schema(conn):
     conn.execute("CREATE TRIGGER IF NOT EXISTS chat_candidate_evidence_no_delete BEFORE DELETE ON chat_candidate_execution_evidence BEGIN SELECT RAISE(ABORT,'candidate evidence is immutable'); END")
 
 
+def _selected_rows(rows, candidate):
+    if isinstance(candidate, dict) and candidate.get('selection') == 'exact_ids':
+        wanted = set(json.loads(candidate['message_ids_json']))
+        return [row for row in rows if row['source_uid'] in wanted]
+    return rows
+
+
 def binding(conn, job, candidate_override=None):
     """Fingerprint current source identity and content; never guess a candidate."""
     if job['log_id'].startswith('candidate-job:'):
@@ -76,6 +83,7 @@ def binding(conn, job, candidate_override=None):
         metadata = [c['candidate_id'], c['log_id'], c['source_id'], c['generation'], c['start_seq'], c['end_seq'], c['message_ids_json'], c['message_ids_hash']]
         rows = conn.execute('SELECT m.seq,m.source_id,m.source_uid,m.body_id,b.body FROM messages m JOIN message_bodies b ON b.body_id=m.body_id WHERE m.log_id=? AND m.source_id=? AND m.seq BETWEEN ? AND ? ORDER BY m.seq',
                             (c['log_id'], c['source_id'], c['start_seq'], c['end_seq'])).fetchall()
+        rows = _selected_rows(rows, c)
     else:
         metadata = [job['log_id'], job['start_seq'], job['end_seq']]
         rows = conn.execute('SELECT m.seq,m.source_id,m.source_uid,m.body_id,b.body FROM messages m JOIN message_bodies b ON b.body_id=m.body_id WHERE m.log_id=? AND m.seq BETWEEN ? AND ? ORDER BY m.seq',
@@ -99,6 +107,7 @@ def source_identity(conn, job, candidate_override=None):
         log_id = c['log_id']
         rows = conn.execute('SELECT source_id,source_uid,body_id FROM messages WHERE log_id=? AND source_id=? AND seq BETWEEN ? AND ? ORDER BY seq',
                             (log_id,c['source_id'],c['start_seq'],c['end_seq'])).fetchall()
+        rows = _selected_rows(rows, c)
     else:
         log_id = job['log_id']
         rows = conn.execute('SELECT source_id,source_uid,body_id FROM messages WHERE log_id=? AND seq BETWEEN ? AND ? ORDER BY seq',
@@ -118,6 +127,9 @@ def make_snapshot(conn, job, candidate_override=None):
         if len(candidates) != 1:
             return None
         candidate = candidates[0]
+        from .requeue_preview import _candidate_valid
+        if not _candidate_valid(conn, candidate):
+            return None
         log_id, start, end, source = candidate['log_id'], candidate['start_seq'], candidate['end_seq'], candidate['source_id']
     else:
         log_id, start, end, source = job['log_id'], job['start_seq'], job['end_seq'], None
@@ -129,6 +141,8 @@ def make_snapshot(conn, job, candidate_override=None):
         LEFT JOIN message_bodies b ON b.body_id=m.body_id
         WHERE m.log_id=? AND m.seq BETWEEN ? AND ? AND (? IS NULL OR m.source_id=?) ORDER BY m.seq''',
         (log_id,start,end,source,source)).fetchall()
+    if candidate is not None:
+        rows = _selected_rows(rows, candidate)
     if not rows or any(not r['source_id'] or not r['source_uid'] or r['body'] is None for r in rows):
         return None
     source_ids = sorted({r['source_id'] for r in rows})
@@ -245,6 +259,8 @@ def request_reason(conn, request_id, job_id, projects=None):
             LEFT JOIN message_bodies b ON b.body_id=m.body_id
             WHERE m.log_id=? AND m.seq BETWEEN ? AND ? AND (? IS NULL OR m.source_id=?) ORDER BY m.seq''',
             (snap['log_id'],snap['start_seq'],snap['end_seq'],source,source)).fetchall()
+        if candidate is not None:
+            rows = _selected_rows(rows, candidate)
         if any(r['body'] is None for r in rows):
             return 'retry_source_changed'
         messages = [[r['seq'], r['source_id'], r['source_uid'], r['generation'],

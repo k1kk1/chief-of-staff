@@ -178,25 +178,61 @@ class BackupEvidenceTests(unittest.TestCase):
         with connect(self.db) as db:
             self.assertEqual(db.execute('SELECT state FROM chat_retry_requests WHERE request_id=1').fetchone()[0], 'completed')
 
-    def test_legacy_resequence_interleaved_other_source_but_not_extra_same_source(self):
+    def test_legacy_resequence_interleaved_messages_only_exact_uids_are_learned(self):
         self.prepare_legacy_native_backup()
         encoded = json.dumps(['msg-0','msg-1'], separators=(',', ':'))
         with sqlite3.connect(self.backup) as db:
             db.execute("UPDATE chat_triage_candidates SET end_seq=1,message_ids_json=?,message_ids_hash=? WHERE candidate_id='candidate-0'",
                        (encoded, hashlib.sha256(encoded.encode()).hexdigest()))
         with connect(self.db) as db:
-            db.execute('UPDATE messages SET seq=100+seq*2')
+            db.execute('UPDATE messages SET seq=100+seq*4')
             body = put_body(db, 'other source synthetic')
             db.execute("INSERT INTO messages VALUES ('log',101,'user',NULL,'other','10','other-id',?,22)", (body,))
         result = self.select(self.backup)
         self.assertEqual((result['matched'], result['evidence_mismatch']), (27, 0))
         evidence = result['backup_evidence'][1]['snapshot']
         self.assertEqual([x[2] for x in evidence['messages']], ['msg-0','msg-1'])
-        self.assertEqual([x[0] for x in evidence['messages']], [100,102])
+        self.assertEqual([x[0] for x in evidence['messages']], [100,104])
         with connect(self.db) as db:
             db.execute("UPDATE messages SET source_id='source' WHERE source_uid='other-id'")
         result = self.select(self.backup)
-        self.assertEqual((result['matched'], result['evidence_mismatch']), (26, 1))
+        self.assertEqual((result['matched'], result['evidence_mismatch']), (27, 0))
+        snap = result['backup_evidence'][1]['snapshot']
+        self.assertEqual(snap['candidate']['selection'], 'exact_ids')
+        self.assertEqual([x[2] for x in snap['messages']], ['msg-0','msg-1'])
+        with connect(self.db) as db, write_transaction(db):
+            self.assertEqual(enqueue(db, result, 'no_learn'), 27)
+            self.assertEqual(enqueue(db, result, 'no_learn'), 0)
+            late = put_body(db, 'late extra synthetic')
+            db.execute("INSERT INTO messages VALUES ('log',102,'tool',NULL,'source','12','late-extra',?,20)", (late,))
+        from cos_memory.chat.candidate_view import build_candidate_view
+        from cos_memory.learn import run_chat_candidate_learn
+        from cos_memory.normalize.redact import Redactor
+        from cos_memory.review.provider import FakeProvider
+        candidate = dict(snap['candidate'], message_ids=['msg-0','msg-1'])
+        with connect(self.db) as db:
+            view = build_candidate_view(db, candidate)
+        self.assertNotIn('other source synthetic', view['text'])
+        self.assertNotIn('late extra synthetic', view['text'])
+        response = json.dumps({'action':'propose_memory','proposals':[{'type':'memory','target_id':None,
+            'scope':'p','summary':'fact','candidate_text':'A synthetic fact from the selected messages.',
+            'evidence_refs':[candidate['candidate_id']],'uncertainties':[]}],'needs_evidence':[]})
+        cfg = SimpleNamespace(review=SimpleNamespace(review_max_input_tokens=10000, daily_token_budget=100000), timezone='UTC')
+        provider = FakeProvider(response)
+        learn = lambda: run_chat_candidate_learn(self.db, cfg, provider, Redactor(b'x'*32),
+            candidate_id=candidate['candidate_id'], log_id='log', message_ids=candidate['message_ids'],
+            start_seq=100, end_seq=104, rendered_view=view['text'], view_candidate_id=view['candidate_id'],
+            view_message_ids_hash=view['message_ids_hash'], retry_request_id=1)
+        with patch('cos_memory.learn.tokens_used_today', return_value=10**12):
+            self.assertEqual(learn().stopped, 'budget')
+        self.assertEqual(provider.prompts, [])
+        self.assertEqual(learn().published, 1)
+        self.assertNotIn('other source synthetic', provider.prompts[0])
+        self.assertNotIn('late extra synthetic', provider.prompts[0])
+        with connect(self.db) as db:
+            origin = db.execute('SELECT message_ids_json FROM chat_origin_history').fetchone()[0]
+            self.assertEqual(json.loads(origin), ['msg-0','msg-1'])
+            self.assertEqual(db.execute("SELECT state FROM chat_retry_requests WHERE request_id=1").fetchone()[0], 'completed')
 
     def test_legacy_resequence_rejects_reorder_kind_and_project_changes(self):
         self.prepare_legacy_native_backup()
