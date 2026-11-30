@@ -22,4 +22,4 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 cos_memory = ["store/schema.sql", "review/rules/*/SKILL.md", "chat/*.ts"]
-cos_orchestrator = ["home/*.md", "home/*.toml", "home/skills/*/SKILL.md"]
+cos_orchestrator = ["home/AGENTS*.md", "home/CLAUDE.md", "home/RECOMMENDED.md", "home/*.toml", "home/skills/*/SKILL.md"]

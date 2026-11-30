@@ -169,7 +169,7 @@ def memory_startup_fallback(scope: str, project: str | None, *, env: Mapping[str
 
 
 def managed_entry_prompt(agent: str, scope: str, project: str | None) -> str:
-    scope_text = f"project `{project}` の会話だけ" if project else "全 project の会話"
+    scope_text = f"project `{project}` と自セッションの会話" if project else "全 project の会話"
     approval = ("初回はこのCOS作業folderを信頼し、`cos-memory` MCP serverを承認してください。"
                 "個人global設定は変更していません。")
     if agent == "pi":
@@ -179,7 +179,7 @@ def managed_entry_prompt(agent: str, scope: str, project: str | None) -> str:
     else:
         setup = "Claude project hook が起動・resume・compact・各promptへview/deltaを注入します。"
     return (f"COS Memory入口はこの作業folderのproject設定から読み込む。{setup} "
-            f"可視範囲は{scope_text}（{scope}）。{approval} "
+            f"設定上の可視範囲は{scope_text}（{scope}）。実際の入口・範囲・MCPの利用可否を確認する。{approval} "
             "<memory log=...> を memory_view(log=...) で再読し、memory_logs / memory_search / memory_zoom で必要な記憶を探す。")
 
 
@@ -400,8 +400,8 @@ def target(home: Path, project: projects.Project | None, open_sessions: dict[str
     entry = (managed_entry_prompt(agent, "full", None) if managed_entry else entry_prompt(index_path(env)))
     if trust_pending and agent == "codex":
         entry += "\n\n" + codex_trust_guidance(print_mode=print_mode)
-    rules = (f"共通ルール {home / 'AGENTS.md'} を読み、推奨 {home / 'RECOMMENDED.md'} と"
-             f"個人設定 {home / 'AGENTS.local.md'} はあれば読む。")
+    rules = (f"共通ルール {home / 'AGENTS.md'} と全体用ルール {home / 'AGENTS.global.md'} を読み、"
+             f"利用者拡張 {home / 'AGENTS.cos.md'} はあれば読む。")
     return GLOBAL_TITLE, home, rules + "\n\n" + entry + "\n\n" + projects.overview(home, open_sessions, project_title, env=env)
 
 

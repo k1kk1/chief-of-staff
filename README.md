@@ -96,7 +96,7 @@ cos schedule install --hour 7 --minute 0 --limit 30   # 毎朝 7:00 に30件ま�
 
 - [COS Memory コマンドの詳細](docs/memory/cli-guide.md)：learn の実行役・フック・定期実行の仕様
 - [オーケストレーターの初期セットアップ](docs/orchestrator/cos-orchestrator-setup.md)
-- [オーケストレーターの利用ルール](.cos/AGENTS.md)
+- [オーケストレーターの利用ルール](template/AGENTS.md)
 
 ## ライセンス
 

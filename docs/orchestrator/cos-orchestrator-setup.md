@@ -33,12 +33,12 @@
 
 1. 取り込みを許可するプロジェクトのフォルダで `cos`（または `cos start`）を実行（setup の質問に答えると そのまま起動する 未登録のフォルダはこのとき自動で登録）  質問なしで済ませるなら `cos setup --register`（端末から `--register` なしで実行すると対話）
 2. `~/.cos/config.toml`（既定のエージェント 対話では `orca agent installed` の一覧から選び Enter で Orca の既定）を作成
-3. COS home に不足する共通ルール `AGENTS.md`・`CLAUDE.md`・`.hermes.md`・`config.example.toml`・`skills/cos-setup/SKILL.md` を置く  新規 home には `RECOMMENDED.md` も置く（既存ファイル・リンクは上書きしない）
+3. COS home に不足する製品ルール `AGENTS.md`・`AGENTS.global.md`・`AGENTS.project.md`・`CLAUDE.md`・`.hermes.md`・`config.example.toml`・`skills/cos-setup/SKILL.md` を置く  新規 home には編集可能な `AGENTS.cos.md` の雛形も置く（既存ファイル・リンクは上書きしない）
 4. COS Memory の `~/.cos-memory/`（DB・設定・鍵）を作成
 5. 今のフォルダを `~/.cos/projects/<slug>.md` と `~/.cos-memory/config.toml` の `[[projects]]` に登録
 6. `cos status` の「足りないもの」が「なし」なら完了
 
-- 原本リポジトリを開発する端末：`~/.cos` を原本の `.cos/` へのリンクにしてもよい（`ln -s "$REPO/.cos" "$HOME/.cos"`）  その場合は共通ルールがすでにあるため置かない
+- 製品原本は `src/cos_orchestrator/home/`、`template/` は原本への Git 管理相対リンク。`cos setup` はパッケージ内の原本から COS home の不足分だけを配置し、既存のルールや利用者データを上書きしない
 - プロジェクトの登録の連動：`cos setup` は `~/.cos/projects/` の登録をすべて COS Memory の `[[projects]]` にも登録する  ルートを含む `[[projects]]` があれば足さない  同じ ID で別のパスがあれば足さずに表示する  既存の記述は変えない
 - `cos` の自動登録・`cos start --register` で登録した場合も COS Memory に登録する  `~/.cos-memory/` が無い場合は案内だけを出し 次の `cos setup` で登録する
 - 非対話：`cos setup --yes`（Orca の既定のエージェント・モデルは指定なし）  別のエージェント：`cos setup --agent <ID> --model <モデルID> --effort high`
@@ -60,18 +60,19 @@
 - エージェントの決定順：コマンドの `--agent` → `[projects.<ID>]` → `[default]`
 - モデル・effort の決定順：コマンドの `--model`・`--effort` → `[agents.<ID>]` → 指定なし（Orca 側の既定）
 
-## 共通・推奨・個人ルール
+## 共通・スコープ・個人ルール
 
-次の3ファイルは同じ COS home（`$COS_HOME`  既定 `~/.cos`）に置く  全体用とプロジェクト用は同じ home の個人設定を参照する
+ルールは同じ COS home（`$COS_HOME`  既定 `~/.cos`）に置く  全体用とプロジェクト用は同じ home の個人設定を参照する
 
 | ファイル | 役割 |
 | --- | --- |
 | `AGENTS.md` | 共通の前提  対象プロジェクトへコピーしない |
-| `RECOMMENDED.md` | 変更可能な推奨の進め方（任意） |
-| `AGENTS.local.md` | 利用者個人の好み（任意  自分で作成） |
+| `AGENTS.global.md`・`AGENTS.project.md` | 全体用・プロジェクト用の参照範囲 |
+| `AGENTS.cos.md` | 利用者が編集できる進め方  COS home と登録 project root の両方に置ける |
 
-- 共通の前提を守り 進め方が競合するときは対象プロジェクトのルールと利用者の指示・個人設定を推奨より優先する  プロジェクトのルールと利用者の指示が両立しない場合は確認する
-- 新規 home だけ `cos setup` が推奨を配置する  既存 home には自動追加しない  必要なら配布元 `src/cos_orchestrator/home/RECOMMENDED.md` を確認し 利用者が明示的に追加する（既存の個人ファイルを上書きしない）
+- 共通の前提を守り プロジェクトのルールと利用者の指示が両立しない場合は確認する
+- 共通ルールの後に COS home の `AGENTS.cos.md`、プロジェクト用では続けて登録 root の `AGENTS.cos.md` を、あれば読む  root には自動作成しない
+- 新規 home のみ `AGENTS.cos.md` を雛形から作成する  既存ファイルは空でも上書きしない  旧 `AGENTS.local.md` や `RECOMMENDED.md` は変更しない
 - `cos delegate` はコマンドごと廃止（`--style` を含む）  既存の `local/styles/` は保持されるが自動適用は保証されない
 
 ## 振り分け：cos と cos start
@@ -178,7 +179,7 @@
 - Hermes：`~/.cos/.hermes.md` から `AGENTS.md` への相対リンク
 - Pi・Codex：利用時の共通ルールを直接参照
 - 読込境界：実パスの親にある開発用ルールも読み得るため 各エージェントに投入される全プロンプトが同一とは限らない
-- 確認済み（2026-11-28）：`~/.cos` で起動した Claude Code の新規セッションに `.cos/AGENTS.md` が入り、ルートの `AGENTS.md` の本文は入らない
+- 過去の確認（2026-11-28）：当時の `~/.cos` で起動した Claude Code の新規セッションに COS の `AGENTS.md` が入り、ルートの `AGENTS.md` の本文は入らなかった。現在の配置では未確認
 - 未確認：Pi・Codex の新規セッションでの実際のルール読込
 
 ## 登録：cos-setup とプロジェクト情報
@@ -213,7 +214,7 @@
 - 現行の Orca の委任方法と適用されるルールに従い task-brief スキルとパックの起動ルールで依頼・起動する
 - このリポジトリ固有の委任・返却条件：`config/orchestrator/delegation.md`（AIDD Manager との適用範囲の区別を含む）
 - `cos delegate` は引数にかかわらず廃止  旧互換入口 `python3 -m cos_orchestrator.pi_delegate` も利用しない
-- 必要な作業手順や個別の条件は委任時に明示する  個人の好みは COS home の `AGENTS.local.md` に記す  旧スタイルなどの自動適用は保証されない
+- 必要な作業手順や個別の条件は委任時に明示する  個人の好みは COS home の `AGENTS.cos.md` に記す  旧スタイルなどの自動適用は保証されない
 - 起動結果が不明な場合：重複起動せず Orca で既存セッションを確認
 
 ## 返却確認：通知・収集・照合

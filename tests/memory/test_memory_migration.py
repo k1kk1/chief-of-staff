@@ -242,7 +242,7 @@ class MigrationStagingTest(unittest.TestCase):
 
     def test_repository_cos_relative_links_migrate_with_common_rules_readable(self):
         repository = Path(__file__).resolve().parents[2]
-        source = repository / ".cos"
+        source = repository / "template"
         relative_links = [
             ".hermes.md", "AGENTS.md", "CLAUDE.md", "config.example.toml",
             "skills/cos-setup/SKILL.md",

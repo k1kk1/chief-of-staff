@@ -27,8 +27,7 @@ GENERATED = "（`start --project` が起動のたびに生成する。編集は�
 HOME_TEMPLATE = Path(__file__).with_name("home")  # shipped as package data, so non-editable installs have it
 MARKER = Path(".cos") / "project.toml"  # <root>/.cos/project.toml: the folder was registered by cos
 TEMP_DIRS = ("/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp", "/var/folders", "/private/var/folders")
-RULE_FILES = ("AGENTS.md", "CLAUDE.md", "config.example.toml", "skills/cos-setup/SKILL.md")
-OPTIONAL_RULE_FILES = ("RECOMMENDED.md",)
+RULE_FILES = ("AGENTS.md", "AGENTS.global.md", "AGENTS.project.md", "CLAUDE.md", "config.example.toml", "skills/cos-setup/SKILL.md")
 
 
 @dataclass(frozen=True)
@@ -266,15 +265,18 @@ def register(home: Path, root: Path, slug: str | None = None, *, note: str = "")
     return load(home, slug)
 
 
-def place_rules(home: Path, *, include_recommended: bool = False) -> list[str]:
-    """Copy missing rules; only a new home receives optional recommendations automatically."""
+def place_rules(home: Path, *, new_home: bool = False) -> list[str]:
+    """Copy missing product rules; only a new home receives the editable local template."""
     placed = []
-    for name in (*RULE_FILES, *(OPTIONAL_RULE_FILES if include_recommended else ())):
+    for name in (*RULE_FILES, *(('AGENTS.cos.md',) if new_home else ())):
         target = home / name
-        if target.exists() or target.is_symlink():
-            continue
+        source = 'AGENTS.cos.template.md' if name == 'AGENTS.cos.md' else name
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes((HOME_TEMPLATE / name).read_bytes())
+        try:
+            with target.open('xb') as output:
+                output.write((HOME_TEMPLATE / source).read_bytes())
+        except FileExistsError:
+            continue
         placed.append(name)
     hermes = home / ".hermes.md"
     if not hermes.exists() and not hermes.is_symlink():
@@ -501,7 +503,8 @@ def prepare_workspace(home: Path, project: Project) -> Path:
     agents = (
         f"# COS オーケストレーター — {project.name} 用の作業場所\n\n{GENERATED}\n\n"
         f"- 利用時の共通ルール：`{home / 'AGENTS.md'}`（最初に読み それに従う）\n"
-        f"- 推奨：`{home / 'RECOMMENDED.md'}`（任意）・個人設定：`{home / 'AGENTS.local.md'}`（任意、あれば読む）\n"
+        f"- プロジェクト用ルール：`{home / 'AGENTS.project.md'}`\n"
+        f"- 拡張ルール（順に、あれば読む）：`{home / 'AGENTS.cos.md'}`、`{project.root / 'AGENTS.cos.md'}`\n"
         f"- プロジェクトの登録：`{project.registration}`\n"
         f"- 担当範囲：ルート `{project.root}`・その worktree・このプロジェクトの Task Workspace\n"
         "- このディレクトリは対象プロジェクトのルートではない。対象の開発ルールは委任先が対象側で読む\n"
@@ -539,8 +542,8 @@ def scope_prompt(home: Path, project: Project, env: Mapping[str, str] | None = N
     workspaces = task_workspaces(project, env)
     lines = [
         f"このセッションは {project.name}（{project.slug}）用の COS Orchestrator。",
-        f"最初に共通ルール {home / 'AGENTS.md'} と登録 {project.registration} を読み、"
-        f"推奨 {home / 'RECOMMENDED.md'} と個人設定 {home / 'AGENTS.local.md'} はあれば読む。競合時は共通ルールの優先順に従う。",
+        f"最初に共通ルール {home / 'AGENTS.md'}、プロジェクト用ルール {home / 'AGENTS.project.md'} と登録 {project.registration} を読み、"
+        f"拡張ルール {home / 'AGENTS.cos.md'}、{project.root / 'AGENTS.cos.md'} の順にあれば読む。競合時は共通ルールの優先順に従う。",
         "",
         "担当範囲:",
         f"- ルート: {project.root}",

@@ -1,0 +1,1 @@
+../src/cos_orchestrator/home/AGENTS.cos.template.md
