@@ -89,15 +89,33 @@
 
 - 同じタブ名のセッションが開いている場合：新しく起動せず そのセッション ID を表示
 - 自動登録のルート：Git の中ならリポジトリのトップ（worktree なら本体リポジトリ） Git の外なら打ったフォルダ  slug は既定でフォルダ名（使用中なら `-2` などを付ける）  非対話でも登録する
-- 目印：ルートに `.cos/project.toml`（slug・登録日）を作る  既存の `.cos/` のファイルには触れない  Git には `.git/info/exclude` に `.cos/`（`.cos/` が追跡下なら `.cos/project.toml`）を足して出さない  利用者の `.gitignore` は変えない
+- プロジェクト前提：ルートに `.cos/project.toml` を新規作成する  既存ファイルは旧形式・破損・未知項目を含め一切変更せず、不足は利用者に案内する  Git には `.git/info/exclude` に `.cos/`（`.cos/` が追跡下なら `.cos/project.toml`）を足して出さない  利用者の `.gitignore` は変えない
 - 登録した結果：`~/.cos/projects/<slug>.md` と COS Memory の `[[projects]]`  登録したら1行で知らせ 取り消し方を併記する  2回目からは登録しない
 - 目印の無い既存の登録：そのまま開き 目印を足す  目印と登録の食い違いは `cos status` に「食い違い」として出る
-- 間違えて登録した：`cos project list` で確認し `cos project remove <slug>`  目印・登録ファイル・`[[projects]]` の行を消す  学習済みの知識と取り込んだ会話の記録・作業場所 `~/.cos/projects/<slug>/` は残す
+- 間違えて登録した：`cos project list` で確認し `cos project remove <slug>`  登録を `~/.cos/projects/.removed/` に退避し、該当する `[[projects]]` の行を外す  `.cos/project.toml`、学習済みの知識・会話、作業場所は残す  解除後は自動再登録せず、明示的な `cos start --register` で再登録する
 - `cos project add`・`merge`・`access` は COS Memory の `[[projects]]` の管理（従来どおり）  `cos project remove <ID>` は登録が無い ID なら `[[projects]]` の行だけを消す
 - `--print`：未登録のフォルダでは登録せず終了コード 2
 - 除外の場所でも登録する：`cos start --register`（slug を変えるなら `--project <slug>`）  既存の登録は上書きしない
 - 全体用：`cos start --global`  `--project <slug>` は従来どおりそのプロジェクト用
 - 対象：`cos`・`cos start`・`cos restart`
+
+### プロジェクト前提の形式
+
+新規ファイルは `slug`・絶対パスの `root`・空の `description`、`[memory]` の `project_id` と会話木 `entry`、任意の `[[skills]]` を持つ。Memory 登録を確認できないとき `project_id` は空で、確認不能として扱う。
+
+```toml
+slug = "example"
+root = "/absolute/path/to/example"
+description = ""
+[memory]
+project_id = "example"
+entry = "/absolute/path/to/index.md"
+[[skills]]
+path = "skills/example/SKILL.md"
+usage = "必要なときに読む"
+```
+
+`skills` は表の配列で、各 `path` はルートからの相対パスまたは絶対パス、`usage` は文字列。外部スキルもパスで参照できる。オーケストレーターは必要に応じてファイルを読み手順に従い、共有 skills にコピー・登録しない。TOML のコマンドは自動実行しない。欠落・破損・不足や登録との不一致は確認不能とし、既存ファイルは利用者が確認して補う。Memory の権限は既存の `memory.toml` の `[[projects]]` が正本で、TOML の参照では拡大しない。会話・知識の本文は DB に残す。
 
 ## 全体像：cos status
 

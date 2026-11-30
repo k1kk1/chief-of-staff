@@ -467,12 +467,15 @@ def route(home: Path, cwd: Path, *, register: bool = False, slug: str | None = N
         print(f"{prog}: {cwd} は登録済みプロジェクト {project.slug} の中 → {project_title(project.slug)} を開く",
               file=sys.stderr)
         if (not dry_run and not projects.not_registrable(home, project.root, env)
-                and (note := projects.ensure_marked(project))):
+                and (note := projects.ensure_marked(project, env))):
             print(f"{prog}: {note}", file=sys.stderr)
         return project.slug
     if kind == "global":
         return None
     root = projects.registration_root(cwd)
+    if projects.removal_marker(home, root).exists() and not register:
+        print(f"{prog}: {root} は登録解除済み。自動登録しない（再登録は cos start --register）", file=sys.stderr)
+        return None
     reason = projects.not_registrable(home, cwd, env) or projects.not_registrable(home, root, env)
     if reason and not register:
         print(f"{prog}: {cwd} は{reason}のため登録しない → {GLOBAL_TITLE} を開く", file=sys.stderr)

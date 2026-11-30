@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 
@@ -164,25 +165,81 @@ class AutoRegisterTest(unittest.TestCase):
         code, out, err = self.cos("project", "remove", "alpha")
         self.assertEqual(code, 0, err)
         self.assertIn("知識と取り込んだ会話の記録は残す", out)
-        self.assertFalse((self.repo / ".cos").exists())
-        self.assertNotIn(".cos/", self.exclude(self.repo))
+        self.assertTrue((self.repo / ".cos" / "project.toml").exists())
+        self.assertIn(".cos/", self.exclude(self.repo))
+        self.assertEqual(len(list((self.home / "projects" / ".removed").glob("alpha-*.md"))), 1)
+        code, adapter, err = self.run_cos(self.repo)
+        self.assertEqual((code, adapter.renamed), (0, ["COS Orchestrator | 全体"]), err)
+        self.assertIn("自動登録しない", err)
         self.assertFalse((self.home / "projects" / "alpha.md").exists())
         self.assertNotIn('id = "alpha"', self.memory_text())
         self.assertEqual(hashlib.sha256((self.memory / "memory.db").read_bytes()).hexdigest(), digest)
         self.assertEqual(self.cos("project", "remove", "alpha")[0], 2)
+        self.assertEqual(self.run_cos(self.repo, "--register")[0], 0)
 
     def test_remove_keeps_other_files_in_cos_folder_and_memory_only_entries(self):
         repo = self.repository(self.tmp / "src" / "own", **{".cos__AGENTS.md": "# rules\n"})
         self.assertEqual(self.run_cos(repo)[0], 0)
         self.assertEqual(self.cos("project", "remove", "own")[0], 0)
-        self.assertEqual(sorted(p.name for p in (repo / ".cos").iterdir()), ["AGENTS.md"])
-        self.assertNotIn(".cos/project.toml", self.exclude(repo))
+        self.assertEqual(sorted(p.name for p in (repo / ".cos").iterdir()), ["AGENTS.md", "project.toml"])
+        self.assertIn(".cos/project.toml", self.exclude(repo))
         self.assertEqual(self.cos("project", "add", "solo", str(self.tmp / "solo"))[0], 0)  # COS Memory's add
         code, out, _ = self.cos("project", "list")
         self.assertIn("solo  paths=", out)
         code, out, _ = self.cos("project", "remove", "solo")
         self.assertEqual(code, 0, out)
         self.assertNotIn('id = "solo"', self.memory_text())
+
+    def test_project_context_generated_and_existing_user_content_preserved(self):
+        code, adapter, err = self.run_cos(self.repo)
+        self.assertEqual(code, 0, err)
+        marker = self.repo / '.cos' / 'project.toml'
+        data = tomllib.loads(marker.read_text())
+        self.assertEqual((data['slug'], data['root'], data['description']), ('alpha', str(self.repo), ''))
+        self.assertEqual(data['memory']['project_id'], 'alpha')
+        self.assertTrue(data['memory']['entry'].endswith('/conversation/projects/alpha/index.md'))
+        custom = marker.read_text() + '\n# keep\n[[skills]]\npath = "../outside/SKILL.md"\nusage = "read"\nunknown = "keep"\n'
+        marker.write_text(custom)
+        registration = self.home / 'projects' / 'alpha.md'
+        registration.write_text(registration.read_text() + '- 個人: keep\n')
+        self.assertEqual(projects.project_context_state(projects.load(self.home, 'alpha')), '参照形式を確認')
+        prompt = adapter.started[0].prompt
+        self.assertIn(str(marker), prompt)
+        self.assertIn('共有skillsへ登録・コピーしない', prompt)
+        self.assertEqual(self.run_cos(self.repo)[0], 0)
+        self.assertEqual(marker.read_text(), custom)
+        self.assertEqual(self.cos('project', 'remove', 'alpha')[0], 0)
+        self.assertEqual(marker.read_text(), custom)
+        backup = next((self.home / 'projects' / '.removed').glob('alpha-*.md'))
+        self.assertIn('- 個人: keep', backup.read_text())
+
+    def test_existing_old_and_corrupt_toml_never_overwritten(self):
+        marker = self.repo / '.cos' / 'project.toml'
+        marker.parent.mkdir()
+        for content in ('slug = "old"\n# private\nextra = "keep"\n', 'bad = [\n'):
+            marker.write_text(content)
+            project = projects.Project('different', 'test', self.repo, self.home / 'projects' / 'different.md')
+            projects.mark(self.repo, 'different')
+            self.assertEqual(marker.read_text(), content)
+            self.assertIn('確認不能', projects.project_context_state(project))
+            self.assertIn('確認不能', projects.scope_prompt(self.home, project, self.env))
+
+    def test_existing_project_file_cannot_grant_memory_scope(self):
+        marker = self.repo / '.cos' / 'project.toml'
+        marker.parent.mkdir()
+        content = ('slug = "alpha"\nroot = ' + '"' + str(self.repo) + '"\n'
+                   'description = "private"\n[memory]\nproject_id = "outside"\nentry = "/outside"\n'
+                   '[[skills]]\npath = "local/SKILL.md"\nusage = "read"\n')
+        marker.write_text(content)
+        code, adapter, err = self.run_cos(self.repo)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(marker.read_text(), content)
+        self.assertIn('id = "alpha"', self.memory_text())
+        self.assertNotIn('id = "outside"', self.memory_text())
+        self.assertIn('[[projects]] が正本', adapter.started[0].prompt)
+        code, _, err = self.run_cos(self.repo, '--print')
+        self.assertEqual(code, 0, err)
+        self.assertEqual(marker.read_text(), content)
 
     def test_register_keeps_unrelated_outer_home_memory_sentinel_unchanged(self):
         original = self.tmp / "original-home" / ".cos" / "memory.toml"
