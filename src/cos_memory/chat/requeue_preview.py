@@ -55,11 +55,23 @@ def _legacy_snapshot(backup, current, job, candidate):
     if ('chat_message_generations' in tables or not {'chat_message_offsets', 'events', 'watermarks', 'log_sources'} <= tables
             or candidate['agent'] not in ('codex', 'claude_code') or candidate['generation'] < 1):
         return None
-    snap = make_snapshot(current, job, candidate_override=candidate)
-    fingerprint = binding(current, job, candidate_override=candidate)
-    if not snap or not fingerprint or binding(backup, job, candidate_override=candidate) != fingerprint:
+    if not _candidate_valid(backup, candidate) or not binding(backup, job, candidate_override=candidate):
         return None
     log_id, source, generation = candidate['log_id'], candidate['source_id'], candidate['generation']
+    ids = json.loads(candidate['message_ids_json'])
+    all_rows = current.execute('SELECT seq,source_uid FROM messages WHERE log_id=? AND source_id=? ORDER BY seq',
+                               (log_id, source)).fetchall()
+    wanted = set(ids)
+    selected = [row for row in all_rows if row['source_uid'] in wanted]
+    if [r['source_uid'] for r in selected] != ids:
+        return None
+    mapped = dict(candidate, start_seq=selected[0]['seq'], end_seq=selected[-1]['seq'])
+    if not _candidate_valid(current, mapped):
+        return None
+    snap = make_snapshot(current, job, candidate_override=mapped)
+    fingerprint = binding(current, job, candidate_override=mapped)
+    if not snap or not fingerprint:
+        return None
     old_log = backup.execute('SELECT project,agent FROM logs WHERE log_id=?', (log_id,)).fetchone()
     if not old_log or old_log['project'] != snap['project'] or old_log['agent'] != snap['agent']:
         return None
@@ -88,18 +100,17 @@ def _legacy_snapshot(backup, current, job, candidate):
     if (any(old_wm[k] != new_wm[k] for k in keys) or not old_wm['ino'] or old_wm['head_len'] <= 0
             or len(old_wm['head_hash']) != 64 or new_wm['committed_offset'] < old_wm['committed_offset']):
         return None
-    old_rows = backup.execute('''SELECT m.seq,m.source_id,m.source_uid,b.body,o.byte_start,o.byte_end FROM messages m
+    old_rows = backup.execute('''SELECT m.seq,m.source_id,m.source_uid,b.body,o.byte_start,o.byte_end,m.kind,m.source_position FROM messages m
         JOIN message_bodies b ON b.body_id=m.body_id JOIN chat_message_offsets o
         ON o.log_id=m.log_id AND o.source_id=m.source_id AND o.source_uid=m.source_uid
         WHERE m.log_id=? AND m.source_id=? AND m.seq BETWEEN ? AND ? ORDER BY m.seq''',
         (log_id, source, candidate['start_seq'], candidate['end_seq'])).fetchall()
-    new_rows = current.execute('''SELECT m.seq,m.source_id,m.source_uid,b.body,o.byte_start,o.byte_end FROM messages m
+    new_rows = current.execute('''SELECT m.seq,m.source_id,m.source_uid,b.body,o.byte_start,o.byte_end,m.kind,m.source_position FROM messages m
         JOIN message_bodies b ON b.body_id=m.body_id JOIN chat_message_offsets o
         ON o.log_id=m.log_id AND o.source_id=m.source_id AND o.source_uid=m.source_uid
         WHERE m.log_id=? AND m.source_id=? AND m.seq BETWEEN ? AND ? ORDER BY m.seq''',
-        (log_id, source, candidate['start_seq'], candidate['end_seq'])).fetchall()
-    ids = json.loads(candidate['message_ids_json'])
-    if ([tuple(r) for r in old_rows] != [tuple(r) for r in new_rows] or [r['source_uid'] for r in old_rows] != ids):
+        (log_id, source, mapped['start_seq'], mapped['end_seq'])).fetchall()
+    if ([tuple(r)[1:] for r in old_rows] != [tuple(r)[1:] for r in new_rows] or [r['source_uid'] for r in old_rows] != ids):
         return None
     for row in old_rows:
         start, end = row['byte_start'], row['byte_end']
@@ -110,6 +121,13 @@ def _legacy_snapshot(backup, current, job, candidate):
             events.append([tuple(r) for r in db.execute('''SELECT * FROM events WHERE source_id=? AND generation=? AND session_id=?
                 AND byte_end>? AND byte_start<? ORDER BY byte_start,byte_end,event_id''', (native, generation, sources[0][3], start, end))])
         if not events[0] or events[0] != events[1]:
+            return None
+        covered = start
+        for event in events[0]:
+            if event[4] > covered:
+                break
+            covered = max(covered, event[5])
+        if covered < end:
             return None
     return snap, fingerprint
 
@@ -251,6 +269,9 @@ def preview(path: Path, outcome: str, since: str, evidence_db: Path | None = Non
                     if legacy:
                         verified = _legacy_snapshot(backup, conn, job, candidate)
                         snap, fingerprint = verified if verified else (None, None)
+                        if verified:
+                            candidate = snap['candidate']
+                            valid = _candidate_valid(conn, candidate)
                     else:
                         snap = make_snapshot(backup, job, candidate_override=candidate)
                         fingerprint = binding(backup, job, candidate_override=candidate)

@@ -149,6 +149,72 @@ class BackupEvidenceTests(unittest.TestCase):
                 self.assertEqual(snap['messages'][0][3], 1)
         self.assertEqual(before, self.backup.read_bytes())
 
+    def test_legacy_resequences_27_candidates_without_changing_identity(self):
+        self.prepare_legacy_native_backup()
+        with connect(self.db) as db:
+            db.execute('UPDATE messages SET seq=seq+100')
+        result = self.select(self.backup)
+        self.assertEqual((result['matched'], result['evidence_mismatch']), (27, 0))
+        with connect(self.db) as db, write_transaction(db):
+            self.assertEqual(enqueue(db, result, 'no_learn'), 27)
+            snap = json.loads(db.execute('SELECT snapshot_json FROM chat_retry_evidence WHERE request_id=1').fetchone()[0])
+            self.assertEqual(snap['candidate']['candidate_id'], 'candidate-0')
+            self.assertEqual((snap['candidate']['start_seq'], snap['messages'][0][0]), (100, 100))
+            self.assertEqual(snap['messages'][0][2:4], ['msg-0', 1])
+        from cos_memory.chat.candidate_view import build_candidate_view
+        from cos_memory.learn import run_chat_candidate_learn
+        from cos_memory.normalize.redact import Redactor
+        from cos_memory.review.provider import FakeProvider
+        candidate = dict(snap['candidate'], message_ids=['msg-0'])
+        with connect(self.db) as db:
+            view = build_candidate_view(db, candidate)
+        cfg = SimpleNamespace(review=SimpleNamespace(review_max_input_tokens=10000, daily_token_budget=100000), timezone='UTC')
+        result = run_chat_candidate_learn(self.db, cfg,
+            FakeProvider('{"action":"learn_none","proposals":[],"needs_evidence":[]}'), Redactor(b'x' * 32),
+            candidate_id=candidate['candidate_id'], log_id='log', message_ids=candidate['message_ids'],
+            start_seq=100, end_seq=100, rendered_view=view['text'], view_candidate_id=view['candidate_id'],
+            view_message_ids_hash=view['message_ids_hash'], retry_request_id=1)
+        self.assertEqual(result.no_learn, 1)
+        with connect(self.db) as db:
+            self.assertEqual(db.execute('SELECT state FROM chat_retry_requests WHERE request_id=1').fetchone()[0], 'completed')
+
+    def test_legacy_resequence_interleaved_other_source_but_not_extra_same_source(self):
+        self.prepare_legacy_native_backup()
+        encoded = json.dumps(['msg-0','msg-1'], separators=(',', ':'))
+        with sqlite3.connect(self.backup) as db:
+            db.execute("UPDATE chat_triage_candidates SET end_seq=1,message_ids_json=?,message_ids_hash=? WHERE candidate_id='candidate-0'",
+                       (encoded, hashlib.sha256(encoded.encode()).hexdigest()))
+        with connect(self.db) as db:
+            db.execute('UPDATE messages SET seq=100+seq*2')
+            body = put_body(db, 'other source synthetic')
+            db.execute("INSERT INTO messages VALUES ('log',101,'user',NULL,'other','10','other-id',?,22)", (body,))
+        result = self.select(self.backup)
+        self.assertEqual((result['matched'], result['evidence_mismatch']), (27, 0))
+        evidence = result['backup_evidence'][1]['snapshot']
+        self.assertEqual([x[2] for x in evidence['messages']], ['msg-0','msg-1'])
+        self.assertEqual([x[0] for x in evidence['messages']], [100,102])
+        with connect(self.db) as db:
+            db.execute("UPDATE messages SET source_id='source' WHERE source_uid='other-id'")
+        result = self.select(self.backup)
+        self.assertEqual((result['matched'], result['evidence_mismatch']), (26, 1))
+
+    def test_legacy_resequence_rejects_reorder_kind_and_project_changes(self):
+        self.prepare_legacy_native_backup()
+        encoded = json.dumps(['msg-0','msg-1'], separators=(',', ':'))
+        with sqlite3.connect(self.backup) as db:
+            db.execute("UPDATE chat_triage_candidates SET end_seq=1,message_ids_json=?,message_ids_hash=? WHERE candidate_id='candidate-0'",
+                       (encoded, hashlib.sha256(encoded.encode()).hexdigest()))
+        with connect(self.db) as db:
+            db.execute('UPDATE messages SET seq=100+seq*2')
+            db.execute("UPDATE messages SET seq=99 WHERE source_uid='msg-1'")
+            db.execute("UPDATE messages SET kind='tool' WHERE source_uid='msg-2'")
+        result = self.select(self.backup)
+        self.assertEqual((result['matched'], result['evidence_mismatch']), (25, 2))
+        with connect(self.db) as db:
+            db.execute("UPDATE logs SET project='other' WHERE log_id='log'")
+        result = self.select(self.backup)
+        self.assertEqual((result['matched'], result['evidence_mismatch']), (0, 27))
+
     def test_legacy_current_changes_and_stale_preview_are_rejected(self):
         self.prepare_legacy_native_backup()
         selection = self.select(self.backup)
