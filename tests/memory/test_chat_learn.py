@@ -125,6 +125,7 @@ class ChatLearnTests(unittest.TestCase):
         self.assertEqual(selection['matched'], 1)
         with connect(self.path) as db:
             original = tuple(db.execute('SELECT * FROM chat_learn_jobs').fetchone())
+            db.execute("INSERT INTO chat_sources(log_id,source_id,source_path) VALUES ('log','source','/synthetic/source')")
             enqueue(db, selection, 'failed')
             request = db.execute('SELECT request_id FROM chat_retry_requests').fetchone()[0]
         result = run_chat_learn(self.path, self.cfg, FakeProvider(self.response(interval_id('log',0,15))), self.redactor,

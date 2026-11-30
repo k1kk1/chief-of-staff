@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
 
 from ..util import now_iso
 
@@ -45,16 +46,24 @@ def ensure_schema(conn):
         conn.execute(request_sql.format(name='chat_retry_requests'))
         conn.execute(attempt_sql.format(name='chat_retry_attempts', parent='chat_retry_requests'))
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS chat_retry_one_pending ON chat_retry_requests(source_identity) WHERE state='pending'")
+    conn.execute('''CREATE TABLE IF NOT EXISTS chat_retry_evidence (
+        request_id INTEGER PRIMARY KEY REFERENCES chat_retry_requests(request_id),
+        snapshot_json TEXT NOT NULL)''')
+    conn.execute("CREATE TRIGGER IF NOT EXISTS chat_retry_evidence_no_update BEFORE UPDATE ON chat_retry_evidence BEGIN SELECT RAISE(ABORT,'retry evidence is immutable'); END")
+    conn.execute("CREATE TRIGGER IF NOT EXISTS chat_retry_evidence_no_delete BEFORE DELETE ON chat_retry_evidence BEGIN SELECT RAISE(ABORT,'retry evidence is immutable'); END")
 
 
-def binding(conn, job):
+def binding(conn, job, candidate_override=None):
     """Fingerprint current source identity and content; never guess a candidate."""
     if job['log_id'].startswith('candidate-job:'):
-        candidates = [c for c in conn.execute('SELECT * FROM chat_triage_candidates')
-                      if 'candidate-job:' + hashlib.sha256(c['candidate_id'].encode()).hexdigest() == job['log_id']]
+        candidates = ([candidate_override] if candidate_override is not None else
+                      [c for c in conn.execute('SELECT * FROM chat_triage_candidates')
+                       if 'candidate-job:' + hashlib.sha256(c['candidate_id'].encode()).hexdigest() == job['log_id']])
         if len(candidates) != 1:
             return None
         c = candidates[0]
+        if 'candidate-job:' + hashlib.sha256(c['candidate_id'].encode()).hexdigest() != job['log_id']:
+            return None
         from .requeue_preview import _candidate_valid
         if not _candidate_valid(conn, c):
             return None
@@ -72,11 +81,12 @@ def binding(conn, job):
     return hashlib.sha256(payload.encode()).hexdigest()
 
 
-def source_identity(conn, job):
+def source_identity(conn, job, candidate_override=None):
     """Collapse an interval and a candidate naming the same ordered messages."""
     if job['log_id'].startswith('candidate-job:'):
-        candidates = [c for c in conn.execute('SELECT * FROM chat_triage_candidates')
-                      if 'candidate-job:' + hashlib.sha256(c['candidate_id'].encode()).hexdigest() == job['log_id']]
+        candidates = ([candidate_override] if candidate_override is not None else
+                      [c for c in conn.execute('SELECT * FROM chat_triage_candidates')
+                       if 'candidate-job:' + hashlib.sha256(c['candidate_id'].encode()).hexdigest() == job['log_id']])
         if len(candidates) != 1:
             return None
         c = candidates[0]
@@ -93,20 +103,92 @@ def source_identity(conn, job):
     return hashlib.sha256(payload.encode()).hexdigest()
 
 
+def make_snapshot(conn, job, candidate_override=None):
+    candidate = None
+    if job['log_id'].startswith('candidate-job:'):
+        candidates = ([candidate_override] if candidate_override is not None else
+                      [dict(c) for c in conn.execute('SELECT * FROM chat_triage_candidates')
+                       if 'candidate-job:' + hashlib.sha256(c['candidate_id'].encode()).hexdigest() == job['log_id']])
+        if len(candidates) != 1:
+            return None
+        candidate = candidates[0]
+        log_id, start, end, source = candidate['log_id'], candidate['start_seq'], candidate['end_seq'], candidate['source_id']
+    else:
+        log_id, start, end, source = job['log_id'], job['start_seq'], job['end_seq'], None
+    log = conn.execute('SELECT project,agent FROM logs WHERE log_id=?', (log_id,)).fetchone()
+    if log is None or not log['project']:
+        return None
+    rows = conn.execute('''SELECT m.seq,m.source_id,m.source_uid,g.generation,b.body FROM messages m
+        LEFT JOIN chat_message_generations g ON g.log_id=m.log_id AND g.source_id=m.source_id AND g.source_uid=m.source_uid
+        LEFT JOIN message_bodies b ON b.body_id=m.body_id
+        WHERE m.log_id=? AND m.seq BETWEEN ? AND ? AND (? IS NULL OR m.source_id=?) ORDER BY m.seq''',
+        (log_id,start,end,source,source)).fetchall()
+    if not rows or any(not r['source_id'] or not r['source_uid'] or r['body'] is None for r in rows):
+        return None
+    source_ids = sorted({r['source_id'] for r in rows})
+    lineage = []
+    for source_id in source_ids:
+        registered = conn.execute('SELECT source_path FROM chat_sources WHERE log_id=? AND source_id=?', (log_id, source_id)).fetchone()
+        state = conn.execute('SELECT generation FROM chat_source_generation_state WHERE source_id=?', (source_id,)).fetchone()
+        proof = conn.execute('SELECT native_source_id,generation FROM chat_source_generation_proofs WHERE source_id=?', (source_id,)).fetchone()
+        if not registered or not registered[0] or (log['agent'] in ('codex', 'claude_code') and not proof):
+            return None
+        if proof and (any(r['generation'] != proof['generation'] for r in rows if r['source_id'] == source_id)
+                      or (candidate is not None and candidate['generation'] != proof['generation'])):
+            return None
+        lineage.append([source_id, registered[0], list(state) if state else None, list(proof) if proof else None])
+    messages = [[r['seq'], r['source_id'], r['source_uid'], r['generation'],
+                 hashlib.sha256(r['body'].encode()).hexdigest()] for r in rows]
+    return {'version':2, 'log_id':log_id, 'project':log['project'], 'agent':log['agent'],
+            'start_seq':start, 'end_seq':end, 'candidate':candidate, 'messages':messages, 'lineage':lineage}
+
+
+def request_snapshot(conn, request_id):
+    row = conn.execute('SELECT snapshot_json FROM chat_retry_evidence WHERE request_id=?', (request_id,)).fetchone()
+    if row is None:
+        return None
+    try:
+        value = json.loads(row[0])
+        return value if isinstance(value, dict) and value.get('version') == 2 else None
+    except (ValueError, TypeError):
+        return None
+
+
 def enqueue(conn, preview_result, outcome):
     """Caller owns writer lock and transaction; insertion is idempotent per audit."""
     ensure_schema(conn)
     added = 0
     for job_id, metric_id in preview_result['job_metrics'].items():
         job = conn.execute('SELECT * FROM chat_learn_jobs WHERE job_id=?', (job_id,)).fetchone()
-        fingerprint = binding(conn, job) if job is not None else None
-        identity = source_identity(conn, job) if fingerprint is not None else None
-        if identity is None:
+        candidate = None
+        previous = conn.execute('''SELECT e.snapshot_json,r.source_binding FROM chat_retry_evidence e JOIN chat_retry_requests r
+            ON r.request_id=e.request_id WHERE r.job_id=? ORDER BY r.request_id DESC LIMIT 1''', (job_id,)).fetchone()
+        if previous and job is not None and job['log_id'].startswith('candidate-job:'):
+            try:
+                candidate = json.loads(previous[0]).get('candidate')
+            except (ValueError, TypeError, AttributeError):
+                candidate = None
+        fingerprint = binding(conn, job, candidate_override=candidate) if job is not None else None
+        identity = source_identity(conn, job, candidate_override=candidate) if fingerprint is not None else None
+        snapshot = make_snapshot(conn, job, candidate_override=candidate) if identity is not None else None
+        if previous:
+            try:
+                old = json.loads(previous[0])
+                if (snapshot is None or fingerprint != previous['source_binding'] or snapshot['project'] != old['project']
+                        or snapshot['agent'] != old['agent'] or snapshot['lineage'] != old['lineage']
+                        or snapshot['messages'] != old['messages']):
+                    snapshot = None
+            except (ValueError, TypeError, KeyError):
+                snapshot = None
+        if snapshot is None:
             continue
         cur = conn.execute("""INSERT OR IGNORE INTO chat_retry_requests
             (job_id,metric_id,outcome,source_binding,source_identity,failed_time_unknown,requested_at)
             VALUES(?,?,?,?,?,?,?)""", (job_id,metric_id,outcome,fingerprint,identity,preview_result['failed_time_unknown'],now_iso()))
         added += cur.rowcount
+        if cur.rowcount:
+            conn.execute('INSERT INTO chat_retry_evidence VALUES (?,?)',
+                         (cur.lastrowid, json.dumps(snapshot, ensure_ascii=False, separators=(',', ':'))))
     return added
 
 
@@ -116,10 +198,47 @@ def pending(conn):
         JOIN chat_learn_jobs j ON j.job_id=r.job_id WHERE r.state='pending' ORDER BY r.request_id""").fetchall()
 
 
-def valid_request(conn, request_id, job_id):
+def request_reason(conn, request_id, job_id, projects=None):
     req = conn.execute("SELECT * FROM chat_retry_requests WHERE request_id=? AND job_id=? AND state='pending'", (request_id,job_id)).fetchone()
     job = conn.execute('SELECT * FROM chat_learn_jobs WHERE job_id=?', (job_id,)).fetchone()
-    return bool(req and job and binding(conn, job) == req['source_binding'])
+    snap = request_snapshot(conn, request_id)
+    if not req or not job or not snap:
+        return 'missing_retry_evidence'
+    try:
+        log = conn.execute('SELECT project,agent FROM logs WHERE log_id=?', (snap['log_id'],)).fetchone()
+        if not log or log['project'] != snap['project'] or log['agent'] != snap['agent'] or (projects is not None and snap['project'] not in projects):
+            return 'retry_project_or_log_changed'
+        candidate = snap['candidate']
+        current = binding(conn, job, candidate_override=candidate)
+        if current != req['source_binding']:
+            return 'retry_source_changed'
+        source = candidate['source_id'] if candidate else None
+        rows = conn.execute('''SELECT m.seq,m.source_id,m.source_uid,g.generation,b.body FROM messages m
+            LEFT JOIN chat_message_generations g ON g.log_id=m.log_id AND g.source_id=m.source_id AND g.source_uid=m.source_uid
+            LEFT JOIN message_bodies b ON b.body_id=m.body_id
+            WHERE m.log_id=? AND m.seq BETWEEN ? AND ? AND (? IS NULL OR m.source_id=?) ORDER BY m.seq''',
+            (snap['log_id'],snap['start_seq'],snap['end_seq'],source,source)).fetchall()
+        if any(r['body'] is None for r in rows):
+            return 'retry_source_changed'
+        messages = [[r['seq'], r['source_id'], r['source_uid'], r['generation'],
+                     hashlib.sha256(r['body'].encode()).hexdigest()] for r in rows]
+        if messages != snap['messages']:
+            return 'retry_source_generation_changed'
+        for source_id, expected_path, expected_state, expected_proof in snap['lineage']:
+            registered = conn.execute('SELECT source_path FROM chat_sources WHERE log_id=? AND source_id=?', (snap['log_id'], source_id)).fetchone()
+            if not registered or registered[0] != expected_path:
+                return 'retry_source_missing'
+            state = conn.execute('SELECT generation FROM chat_source_generation_state WHERE source_id=?', (source_id,)).fetchone()
+            proof = conn.execute('SELECT native_source_id,generation FROM chat_source_generation_proofs WHERE source_id=?', (source_id,)).fetchone()
+            if (list(state) if state else None) != expected_state or (list(proof) if proof else None) != expected_proof:
+                return 'retry_source_generation_changed'
+        return None
+    except (KeyError, TypeError, ValueError, sqlite3.Error):
+        return 'invalid_retry_evidence'
+
+
+def valid_request(conn, request_id, job_id):
+    return request_reason(conn, request_id, job_id) is None
 
 
 def finish(conn, request_id, outcome, result, inp, out, retries, elapsed, *, complete=True):

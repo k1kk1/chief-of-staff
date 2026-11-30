@@ -24,6 +24,7 @@ class ChatCandidateLearnTests(unittest.TestCase):
             ensure_chat_schema(db)
             db.execute("INSERT INTO projects VALUES ('p','[]','project','now')")
             db.execute("INSERT INTO logs(log_id,agent,project,title,created_at,updated_at,total) VALUES ('log','pi','p','fixture','now','now',4)")
+            db.execute("INSERT INTO chat_sources(log_id,source_id,source_path) VALUES ('log','source','/synthetic/source')")
             identities = ["source-a", "source-b", "source-c"]
             for seq, identity in enumerate(identities):
                 body_id = put_body(db, f"message {seq}")
@@ -130,6 +131,7 @@ class ChatCandidateLearnTests(unittest.TestCase):
         with connect(self.path) as db:
             enqueue(db, preview(self.path, 'no_learn', '2000-01-01T00:00:00Z'), 'no_learn')
             row = tuple(db.execute('SELECT * FROM chat_retry_requests').fetchone())
+            db.execute('DROP TABLE chat_retry_evidence')
             db.execute('DROP TABLE chat_retry_attempts')
             db.execute('DROP TABLE chat_retry_requests')
             db.execute('''CREATE TABLE chat_retry_requests(request_id INTEGER PRIMARY KEY,job_id INTEGER NOT NULL REFERENCES chat_learn_jobs(job_id),metric_id INTEGER NOT NULL REFERENCES audit_metrics(metric_id),outcome TEXT NOT NULL,source_binding TEXT NOT NULL,source_identity TEXT NOT NULL UNIQUE,failed_time_unknown INTEGER NOT NULL,requested_at TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'pending',UNIQUE(job_id,metric_id))''')
@@ -228,6 +230,29 @@ class ChatCandidateLearnTests(unittest.TestCase):
         with connect(self.path) as db:
             self.assertEqual(db.execute('SELECT COUNT(*) FROM chat_retry_attempts').fetchone()[0], 1)
             self.assertEqual(db.execute('SELECT COUNT(*) FROM chat_origin_history').fetchone()[0], 1)
+
+    def test_timeout_is_recorded_and_can_be_requeued_after_restart(self):
+        from cos_memory.chat.requeue import enqueue
+        from cos_memory.chat.requeue_preview import preview
+        from cos_memory.review.provider import ProviderTimeout
+        class Timeout(FakeProvider):
+            def complete(self, prompt):
+                raise ProviderTimeout('timeout')
+        self.run_candidate(FakeProvider('{"action":"learn_none","proposals":[],"needs_evidence":[]}'))
+        with connect(self.path) as db:
+            enqueue(db, preview(self.path, 'no_learn', '2000-01-01T00:00:00Z'), 'no_learn')
+            request = db.execute('SELECT request_id FROM chat_retry_requests').fetchone()[0]
+        def retry(provider, request):
+            return run_chat_candidate_learn(self.path, self.cfg, provider, self.redactor,
+                candidate_id=self.candidate_id, log_id='log', message_ids=['source-a','source-b','source-c'],
+                start_seq=0, end_seq=2, rendered_view=self.view, view_candidate_id=self.candidate_id,
+                view_message_ids_hash=self.message_ids_hash, retry_request_id=request)
+        self.assertEqual(retry(Timeout(''), request).stopped, 'provider_error')
+        with connect(self.path) as db:
+            self.assertEqual(db.execute('SELECT result FROM chat_retry_attempts').fetchone()[0], 'ProviderTimeout')
+            self.assertEqual(enqueue(db, preview(self.path, 'failed', '2000-01-01T00:00:00Z'), 'failed'), 1)
+            request = db.execute('SELECT max(request_id) FROM chat_retry_requests').fetchone()[0]
+        self.assertEqual(retry(FakeProvider(self.response()), request).published, 1)
 
     def test_retry_source_change_leaves_request_pending_without_provider(self):
         from cos_memory.chat.requeue import enqueue

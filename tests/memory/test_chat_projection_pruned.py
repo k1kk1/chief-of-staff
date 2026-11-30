@@ -29,7 +29,7 @@ class PrunedChatOriginsTest(unittest.TestCase):
                     candidate = 'chat-candidate:' + hashlib.sha256(f'log|source|0|{digest}'.encode()).hexdigest()[:24]
                     with connect(case.path) as db:
                         db.execute('UPDATE logs SET agent=?', (agent,))
-                        db.execute("INSERT INTO chat_sources VALUES ('log','source','synthetic-path','fingerprint',0)")
+                        db.execute("INSERT OR REPLACE INTO chat_sources VALUES ('log','source','synthetic-path','fingerprint',0)")
                         db.execute('UPDATE chat_triage_candidates SET candidate_id=?,agent=?', (candidate, agent))
                         db.execute('UPDATE chat_candidate_views SET candidate_id=?', (candidate,))
                     case.candidate_id = candidate

@@ -113,6 +113,115 @@ class CandidateLearnCliTests(helpers.CompanionCase):
             self.assertEqual(db.execute('SELECT COUNT(*) FROM chat_origin_history').fetchone()[0], 2)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM memory_entries WHERE status='published'").fetchone()[0], 2)
 
+    def test_retry_uses_snapshot_after_triage_prunes_candidates(self):
+        self.prepare_native_source_log('codex')
+        self.provider = FakeProvider('{"action":"learn_none","proposals":[],"needs_evidence":[]}')
+        self.assertEqual(self.run_learn()[0], 0)
+        self.assertEqual(self.cli('learn','--requeue','no_learn','--since','2000-01-01T00:00:00Z')[0], 0)
+        def pruned(conn, log_id, *args, **kwargs):
+            conn.execute('DELETE FROM chat_triage_candidates WHERE log_id=?', (log_id,))
+            return [], []
+        self.provider = CandidateProvider('')
+        with mock.patch('cos_memory.chat.segment.extract_triage_candidates', side_effect=pruned), mock.patch(
+                'cos_memory.chat.segment.triage_intervals', return_value=([], [])):
+            code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertIn('published=2', out)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM chat_triage_candidates').fetchone()[0], 0)
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM chat_origin_history').fetchone()[0], 2)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_retry_requests WHERE state='completed'").fetchone()[0], 2)
+
+    def test_missing_message_and_missing_legacy_snapshot_leave_no_pending_request(self):
+        self.prepare_native_source_log('codex')
+        self.provider = FakeProvider('{"action":"learn_none","proposals":[],"needs_evidence":[]}')
+        self.assertEqual(self.run_learn()[0], 0)
+        self.assertEqual(self.cli('learn','--requeue','no_learn','--since','2000-01-01T00:00:00Z')[0], 0)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            db.execute("DELETE FROM messages WHERE log_id='session:pi:interleaved' AND source_uid='msg-0'")
+            db.execute('DROP TRIGGER chat_retry_evidence_no_delete')
+            db.execute('DELETE FROM chat_retry_evidence WHERE request_id=(SELECT MAX(request_id) FROM chat_retry_requests)')
+        self.provider = CandidateProvider('')
+        code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertIn('missing_retry_evidence', out)
+        self.assertIn('retry_source_changed', out)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_retry_attempts WHERE outcome='stale'").fetchone()[0], 2)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_retry_requests WHERE state='pending'").fetchone()[0], 0)
+
+    def test_missing_registered_source_is_stale_without_guessing(self):
+        self.prepare_native_source_log('codex')
+        self.provider = FakeProvider('{"action":"learn_none","proposals":[],"needs_evidence":[]}')
+        self.assertEqual(self.run_learn()[0], 0)
+        self.assertEqual(self.cli('learn','--requeue','no_learn','--since','2000-01-01T00:00:00Z')[0], 0)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            db.execute("DELETE FROM chat_sources WHERE source_id='source-a'")
+        self.provider = CandidateProvider('')
+        code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertIn('retry_source_missing', out)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_retry_attempts WHERE outcome='stale' AND result='retry_source_missing'").fetchone()[0], 1)
+
+    def test_missing_generation_proof_is_stale(self):
+        self.prepare_native_source_log('codex')
+        self.provider = FakeProvider('{"action":"learn_none","proposals":[],"needs_evidence":[]}')
+        self.assertEqual(self.run_learn()[0], 0)
+        self.assertEqual(self.cli('learn','--requeue','no_learn','--since','2000-01-01T00:00:00Z')[0], 0)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            db.execute("DELETE FROM chat_source_generation_proofs WHERE source_id='source-a'")
+        self.provider = CandidateProvider('')
+        code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertIn('retry_source_generation_changed', out)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_retry_attempts WHERE outcome='stale' AND result='retry_source_generation_changed'").fetchone()[0], 1)
+
+    def test_changed_body_is_stale_even_when_identity_is_unchanged(self):
+        self.prepare_native_source_log('codex')
+        self.provider = FakeProvider('{"action":"learn_none","proposals":[],"needs_evidence":[]}')
+        self.assertEqual(self.run_learn()[0], 0)
+        self.assertEqual(self.cli('learn','--requeue','no_learn','--since','2000-01-01T00:00:00Z')[0], 0)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            db.execute("UPDATE message_bodies SET body='changed' WHERE body_id=(SELECT body_id FROM messages WHERE source_uid='msg-0')")
+        self.provider = CandidateProvider('')
+        code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertIn('retry_source_changed', out)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_retry_attempts WHERE outcome='stale' AND result='retry_source_changed'").fetchone()[0], 1)
+
+    def test_changed_source_generation_is_stale(self):
+        self.prepare_native_source_log('codex')
+        self.provider = FakeProvider('{"action":"learn_none","proposals":[],"needs_evidence":[]}')
+        self.assertEqual(self.run_learn()[0], 0)
+        self.assertEqual(self.cli('learn','--requeue','no_learn','--since','2000-01-01T00:00:00Z')[0], 0)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            db.execute("UPDATE chat_source_generation_proofs SET generation=99 WHERE source_id='source-a'")
+        self.provider = CandidateProvider('')
+        code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertIn('retry_source_generation_changed', out)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_retry_attempts WHERE outcome='stale' AND result='retry_source_generation_changed'").fetchone()[0], 1)
+
+    def test_project_move_marks_request_stale_with_reason_without_provider(self):
+        self.prepare_native_source_log('codex')
+        self.provider = FakeProvider('{"action":"learn_none","proposals":[],"needs_evidence":[]}')
+        self.assertEqual(self.run_learn()[0], 0)
+        self.assertEqual(self.cli('learn','--requeue','no_learn','--since','2000-01-01T00:00:00Z')[0], 0)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            db.execute("UPDATE logs SET project='other' WHERE log_id='session:pi:interleaved'")
+        self.provider = CandidateProvider('')
+        code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertIn('retry_project_or_log_changed', out)
+        self.assertEqual(self.provider.prompts, [])
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_retry_attempts WHERE outcome='stale' AND result='retry_project_or_log_changed'").fetchone()[0], 2)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_retry_requests WHERE state='pending'").fetchone()[0], 0)
+
     def test_retry_has_priority_over_new_candidate_and_shares_limit(self):
         self.prepare_native_source_log('codex')
         self.provider = FakeProvider('{"action":"learn_none","proposals":[],"needs_evidence":[]}')

@@ -287,6 +287,12 @@ def run_chat_candidate_learn(db_path: Path | str, cfg: Config, provider: Provide
         identities_hash = sha256_hex(encoded_ids)
         candidate = conn.execute("SELECT log_id,start_seq,end_seq,source_id,message_ids_json,message_ids_hash FROM chat_triage_candidates WHERE candidate_id=?",
                                  (candidate_id,)).fetchone()
+        if retry_request_id is not None:
+            from .chat.requeue import request_snapshot
+            snapshot = request_snapshot(conn, retry_request_id)
+            candidate = snapshot.get('candidate') if snapshot else None
+            if candidate is not None and candidate.get('candidate_id') != candidate_id:
+                candidate = None
         try:
             view_record = conn.execute("SELECT candidate_id,message_ids_hash,rendered_view_hash,source_content_hash FROM chat_candidate_views WHERE candidate_id=?",
                                        (candidate_id,)).fetchone()

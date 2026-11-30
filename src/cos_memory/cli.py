@@ -869,16 +869,18 @@ def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
     from .chat.view import build_view
     from .chat.candidate_view import build_candidate_view
     from .learn import LearnReport, run_chat_candidate_learn, run_learn
-    from .chat.requeue import pending as pending_retries, valid_request, source_identity
+    from .chat.requeue import (pending as pending_retries, valid_request, source_identity,
+                               request_reason, request_snapshot, finish as finish_retry)
     conn = _open_db(paths)
     try:
         ensure_chat_schema(conn)
         ensure_segment_schema(conn)
+        retry_rows = pending_retries(conn)
         sources = discover_sources(Path.home(), cfg)
         sync(conn, sources, redactor, projects=cfg.projects, time_budget_seconds=2.0,
              hermes_sources=cfg.conversation.hermes_sources)
         migrated = conn.execute("SELECT 1 FROM meta WHERE key='memory_v2_migration' AND value='1'").fetchone()
-        if migrated:
+        if migrated and not retry_rows:
             projects = tuple(project.id for project in cfg.projects)
             if not projects:
                 return LearnReport(stopped="idle")
@@ -897,6 +899,7 @@ def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
                             hermes_sources=cfg.conversation.hermes_sources)
         pending_sources = {item['source_key'] for item in sync_reports
                            if item.get('pending') is None or item.get('pending', 0) > 0}
+        retry_pending_sources = set(pending_sources)
         visited_sources = {item['source_key'] for item in sync_reports}
         # A previously recorded source that was not discovered this time is not
         # evidence that its cached messages are current.
@@ -906,7 +909,7 @@ def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
                 pending_sources.add(key)
         conn.commit()
         projects = tuple(project.id for project in cfg.projects)
-        if not projects:
+        if not projects and not retry_rows:
             return None
         placeholders = ",".join("?" for _ in projects)
         has_chat_logs = conn.execute(
@@ -914,9 +917,8 @@ def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
         logs = conn.execute(
             f"SELECT log_id,total FROM logs WHERE project IN ({placeholders}) AND total>0 ORDER BY updated_at,log_id",
             projects).fetchall()
-        if not logs:
+        if not logs and not retry_rows:
             return None
-        retry_rows = pending_retries(conn)
         retry_map = {(r['log_id'], r['start_seq'], r['end_seq']): r for r in retry_rows}
         retried = {(r['log_id'], r['start_seq'], r['end_seq']) for r in conn.execute(
             "SELECT j.log_id,j.start_seq,j.end_seq FROM chat_retry_requests r JOIN chat_learn_jobs j ON j.job_id=r.job_id WHERE r.state='completed'")}
@@ -952,8 +954,6 @@ def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
                 if candidate_retry:
                     if valid_request(conn, candidate_retry['request_id'], candidate_retry['job_id']):
                         candidates_pending.append((candidate, candidate_retry['request_id']))
-                    else:
-                        interval_errors['retry_source_changed'] = interval_errors.get('retry_source_changed', 0) + 1
                 elif not done or interval_retry:
                     if native and source_count == 1 and candidate['end_seq'] - candidate['start_seq'] + 1 == len(candidate['message_ids']):
                         native_intervals.append((candidate['start_seq'], candidate['end_seq']))
@@ -985,15 +985,71 @@ def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
                 if not retry and retry_identities:
                     identity = source_identity(conn, {'log_id': row['log_id'], 'start_seq': start_seq, 'end_seq': end_seq})
                     done = done or identity in retry_identities
-                if retry and not valid_request(conn, retry['request_id'], retry['job_id']):
-                    interval_errors['retry_source_changed'] = interval_errors.get('retry_source_changed', 0) + 1
-                elif not done or retry:
-                    pending.append((row['log_id'], start_seq, end_seq, retry['request_id'] if retry else None))
+                if not retry and not done:
+                    pending.append((row['log_id'], start_seq, end_seq, None))
+        # Requests are resolved from their immutable evidence, not the current triage partition.
+        candidates_pending = [(c, r) for c, r in candidates_pending if r is None]
+        retry_work = []
+        retry_messages = set()
+        # Keep completed snapshots from being replayed through a differently
+        # partitioned ordinary interval on a later invocation as well.
+        for old in conn.execute("SELECT request_id FROM chat_retry_requests WHERE state='completed'"):
+            snap = request_snapshot(conn, old['request_id'])
+            if not snap:
+                continue
+            log = conn.execute('SELECT project,agent FROM logs WHERE log_id=?', (snap.get('log_id'),)).fetchone()
+            if not log or log['project'] != snap.get('project') or log['agent'] != snap.get('agent'):
+                continue
+            saved = snap.get('messages', [])
+            matches = []
+            for item in saved:
+                row = conn.execute('''SELECT b.body FROM messages m JOIN message_bodies b ON b.body_id=m.body_id
+                    WHERE m.log_id=? AND m.seq=? AND m.source_id=? AND m.source_uid=?''',
+                    (snap['log_id'], item[0], item[1], item[2])).fetchone()
+                if not row or hashlib.sha256(row['body'].encode()).hexdigest() != item[4]:
+                    break
+                matches.append((snap['log_id'], item[1], item[2]))
+            else:
+                retry_messages.update(matches)
+        for req in retry_rows:
+            reason = request_reason(conn, req['request_id'], req['job_id'], projects)
+            if reason:
+                with write_transaction(conn):
+                    finish_retry(conn, req['request_id'], 'stale', reason, 0, 0, 0, 0)
+                print(f"learn retry: request={req['request_id']} stale={reason}")
+                interval_errors[reason] = interval_errors.get(reason, 0) + 1
+                continue
+            snap = request_snapshot(conn, req['request_id'])
+            agent = snap['agent']
+            retry_messages.update((snap['log_id'], item[1], item[2]) for item in snap['messages'])
+            waiting = False
+            for source in {item[1] for item in snap['messages']}:
+                source_row = conn.execute('SELECT source_path FROM chat_sources WHERE log_id=? AND source_id=?',
+                                          (snap['log_id'], source)).fetchone()
+                if source_row and f"{agent}:{Path(source_row[0]).expanduser().resolve()}" in retry_pending_sources:
+                    waiting = True
+            if waiting:
+                sync_pending += 1
+                continue
+            if snap['candidate'] is not None:
+                target = dict(snap['candidate'])
+                target['message_ids'] = json.loads(target['message_ids_json'])
+                retry_work.append(('candidate', target, req['request_id']))
+            else:
+                retry_work.append(('interval', (snap['log_id'], snap['start_seq'], snap['end_seq']), req['request_id']))
+        # A new triage partition must not schedule the same messages alongside
+        # an immutable retry, even if its candidate or interval ID changed.
+        candidates_pending = [(c, r) for c, r in candidates_pending if not any(
+            (c['log_id'], c['source_id'], uid) in retry_messages for uid in c['message_ids'])]
+        pending = [(log_id, start, end, request_id) for log_id, start, end, request_id in pending
+                   if not any((log_id, row['source_id'], row['source_uid']) in retry_messages
+                              for row in conn.execute('SELECT source_id,source_uid FROM messages WHERE log_id=? AND seq BETWEEN ? AND ?',
+                                                      (log_id, start, end)))]
         report = LearnReport(stopped="waiting_chat_sync" if sync_pending else "limit")
         report.failed = sum(interval_errors.values())
         report.failures.update(interval_errors)
-        if not pending and not candidates_pending:
-            if has_chat_logs:
+        if not pending and not candidates_pending and not retry_work:
+            if has_chat_logs or retry_rows:
                 report.stopped = "interval_error" if interval_errors else ("waiting_chat_sync" if sync_pending else "idle")
                 return report
             return None
@@ -1016,10 +1072,21 @@ def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
             provider_summarize.fallback_allowed = getattr(summarize, "fallback_allowed", False)
             return provider_summarize(lines)
         summarize.budget_exempt = getattr(provider_summarize, "budget_exempt", False)
-        work = [('candidate', candidate, request_id) for candidate, request_id in candidates_pending]
+        work = retry_work + [('candidate', candidate, request_id) for candidate, request_id in candidates_pending]
         work += [('interval', (log_id, start, end), request_id) for log_id, start, end, request_id in pending]
-        # Retried work always precedes ordinary work, across both source types.
-        work.sort(key=lambda entry: (entry[2] is None, entry[2] or 0))
+        # Interleave retries and new work; for limit=1 the latest audit alternates them.
+        retries = sorted((w for w in work if w[2] is not None), key=lambda w: w[2])
+        ordinary = [w for w in work if w[2] is None]
+        latest = conn.execute("SELECT job_ref FROM audit_metrics WHERE job_kind='learn' ORDER BY metric_id DESC LIMIT 1").fetchone()
+        ordinary_first = bool(limit == 1 and latest and str(latest[0]).startswith('retry-attempt:'))
+        work = []
+        while retries or ordinary:
+            if ordinary_first and ordinary:
+                work.append(ordinary.pop(0))
+            if retries:
+                work.append(retries.pop(0))
+            if not ordinary_first and ordinary:
+                work.append(ordinary.pop(0))
         for kind, target, request_id in work[:limit]:
             try:
                 if kind == 'candidate':

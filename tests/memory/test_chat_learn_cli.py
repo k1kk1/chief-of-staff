@@ -97,6 +97,38 @@ class ChatLearnCommandTest(helpers.CompanionCase):
         finally:
             conn.close()
 
+    def test_retry_interval_uses_snapshot_when_current_triage_has_no_range(self):
+        self.provider = FakeProvider('{"action":"learn_none","proposals":[],"needs_evidence":[]}')
+        self.assertEqual(self._run_command('learn', '--limit', '1')[0], 0)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            db.execute("INSERT INTO chat_sources(log_id,source_id,source_path) VALUES ('session:pi:v2','source','/synthetic/deleted')")
+        self.assertEqual(self._run_command('learn','--requeue','no_learn','--since','2000-01-01T00:00:00Z')[0], 0)
+        self.provider = IntervalProvider('')
+        with mock.patch('cos_memory.chat.segment.triage_intervals', return_value=([], [])):
+            code, out, err = self._run_command('learn', '--limit', '1')
+        self.assertEqual(code, 0, err)
+        self.assertIn('published=1', out)
+        self.assertIn('interval: [0,1]', self.provider.prompts[0])
+
+    def test_changed_triage_partition_does_not_duplicate_retry_messages(self):
+        self.provider = FakeProvider('{"action":"learn_none","proposals":[],"needs_evidence":[]}')
+        self.assertEqual(self._run_command('learn', '--limit', '1')[0], 0)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            db.execute("INSERT INTO chat_sources(log_id,source_id,source_path) VALUES ('session:pi:v2','source','/synthetic/deleted')")
+        self.assertEqual(self._run_command('learn','--requeue','no_learn','--since','2000-01-01T00:00:00Z')[0], 0)
+        self.provider = IntervalProvider('')
+        # A rediscovered source allows ordinary triage; its new range overlaps
+        # the saved retry and must not schedule a second model call.
+        reports = [{'source_key':'pi:/synthetic/deleted','pending':0}]
+        with mock.patch('cos_memory.chat.ingest.sync', return_value=reports), mock.patch(
+                'cos_memory.chat.segment.triage_intervals', return_value=([(0, 3)], [])):
+            code, out, err = self._run_command('learn', '--limit', '5')
+            self.assertEqual(code, 0, err)
+            code, out, err = self._run_command('learn', '--limit', '5')
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self.provider.prompts), 1)
+        self.assertIn('interval: [0,1]', self.provider.prompts[0])
+
     def test_failed_interval_requeue_is_prioritized_and_original_failure_is_not_replayed(self):
         self.provider = FailFirstIntervalProvider()
         code, out, err = self._run_command('learn', '--limit', '1')
@@ -104,6 +136,7 @@ class ChatLearnCommandTest(helpers.CompanionCase):
         self.assertIn('failed=1', out)
         with sqlite3.connect(self.home / 'companion.sqlite3') as db:
             original = db.execute('SELECT * FROM chat_learn_jobs').fetchone()
+            db.execute("INSERT INTO chat_sources(log_id,source_id,source_path) VALUES ('session:pi:v2','source','/synthetic/deleted')")
         code, out, err = self._run_command('learn','--requeue','failed','--since','2000-01-01T00:00:00Z')
         self.assertEqual(code, 0, err)
         self.assertIn('queued=1', out)
@@ -114,6 +147,7 @@ class ChatLearnCommandTest(helpers.CompanionCase):
         with sqlite3.connect(self.home / 'companion.sqlite3') as db:
             self.assertEqual(db.execute('SELECT * FROM chat_learn_jobs').fetchone(), original)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_retry_attempts WHERE outcome='completed'").fetchone()[0], 1)
+            db.execute("DELETE FROM chat_sources WHERE log_id='session:pi:v2'")
         code, out, err = self._run_command('learn', '--limit', '1')
         self.assertEqual(code, 0, err)
         self.assertIn('interval: [2,3]', self.provider.prompts[-1])

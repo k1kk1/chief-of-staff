@@ -64,6 +64,19 @@ def preview(path: Path, outcome: str, since: str) -> dict:
         for candidate in conn.execute('SELECT * FROM chat_triage_candidates'):
             key = 'candidate-job:' + hashlib.sha256(candidate['candidate_id'].encode()).hexdigest()
             candidates.setdefault(key, []).append(candidate)
+        if {'chat_retry_requests', 'chat_retry_evidence'} <= tables:
+            for saved in conn.execute('''SELECT j.log_id,e.snapshot_json FROM chat_retry_evidence e
+                JOIN chat_retry_requests r ON r.request_id=e.request_id
+                JOIN chat_learn_jobs j ON j.job_id=r.job_id ORDER BY r.request_id DESC'''):
+                if saved['log_id'] in candidates:
+                    continue
+                try:
+                    snap = json.loads(saved['snapshot_json'])
+                    candidate = snap.get('candidate')
+                    if (isinstance(candidate, dict) and 'candidate-job:' + hashlib.sha256(candidate['candidate_id'].encode()).hexdigest() == saved['log_id']):
+                        candidates[saved['log_id']] = [candidate]
+                except (ValueError, TypeError, KeyError, AttributeError):
+                    continue
         refs = {}
         unknown_failed = 0
         invalid_source = 0
