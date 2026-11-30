@@ -98,6 +98,10 @@ cos schedule install --hour 7 --minute 0 --limit 30   # 毎朝 7:00 に30件ま�
 - [オーケストレーターの初期セットアップ](docs/orchestrator/cos-orchestrator-setup.md)
 - [オーケストレーターの利用ルール](.cos/AGENTS.md)
 
+## ライセンス
+
+本プロジェクトは [MIT License](LICENSE) で公開しています。第三者の依存物には、それぞれのライセンスが適用されます（wiki の依存物は [`wiki/package-lock.json`](wiki/package-lock.json) を参照）。
+
 ## 開発者向け
 
 - 開発規則：[`AGENTS.md`](AGENTS.md)（COS Memory の AIDD 開発）・[`.hermes.md`](.hermes.md)（オーケストレーターの開発）
