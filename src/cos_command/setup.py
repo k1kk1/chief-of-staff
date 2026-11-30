@@ -140,7 +140,7 @@ def _main(argv: list[str] | None, *, prog: str) -> int:
         print(f"setup: Memory migration failed safely: {type(exc).__name__}: {exc}", file=sys.stderr)
         return _stage_failed("memory-migration", 1)
     try:
-        placed = projects.place_rules(home, include_recommended=new_home)
+        placed = projects.place_rules(home, new_home=new_home)
     except OSError as exc:
         print(f"setup: could not place the shared rules in {home}: {exc}", file=sys.stderr)
         return _stage_failed("rules", 1)

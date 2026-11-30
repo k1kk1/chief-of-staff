@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import shutil
 import sqlite3
 import tempfile
 import unittest
@@ -242,7 +243,13 @@ class MigrationStagingTest(unittest.TestCase):
 
     def test_repository_cos_relative_links_migrate_with_common_rules_readable(self):
         repository = Path(__file__).resolve().parents[2]
-        source = repository / ".cos"
+        source = self.root / "repository" / "template"
+        source.parent.mkdir()
+        shutil.copytree(repository / "template", source, symlinks=True)
+        home_source = source.parent / "src" / "cos_orchestrator" / "home"
+        home_source.parent.mkdir(parents=True)
+        shutil.copytree(repository / "src" / "cos_orchestrator" / "home", home_source)
+        (source / "hermes.md").rename(source / ".hermes.md")
         relative_links = [
             ".hermes.md", "AGENTS.md", "CLAUDE.md", "config.example.toml",
             "skills/cos-setup/SKILL.md",

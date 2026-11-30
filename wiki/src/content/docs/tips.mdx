@@ -6,7 +6,7 @@ description: 依頼の書き方・好みの設定・記憶のたどり方・費�
 import { Aside } from '@astrojs/starlight/components';
 import Tag from '../../components/Tag.astro';
 
-**依頼は4要素で書き 好みは `AGENTS.local.md` に置き 記憶は推測の前に原文まで開く**
+**依頼は4要素で書き 好みは `AGENTS.cos.md` に置き 記憶は推測の前に原文まで開く**
 
 ## 依頼の書き方（4要素）
 
@@ -35,7 +35,7 @@ Done when: ページの条件が install.sh と一致し リンク切れが 0
 
 ## 返答と質問の形式を自分好みにする
 
-**COS home の `AGENTS.local.md` に個人の好みを書く（任意  既定の場所は `~/.cos/AGENTS.local.md`）**
+**COS home の `AGENTS.cos.md` に個人の好みを書く（任意  既定の場所は `~/.cos/AGENTS.cos.md`）**
 
 <details>
 <summary><Tag t="例" /> オーナーの設定（要約）</summary>
@@ -51,9 +51,9 @@ Done when: ページの条件が install.sh と一致し リンク切れが 0
 
 </details>
 
-- 同じ COS home（`$COS_HOME`  既定 `~/.cos`）の `AGENTS.md` は共通の前提  `RECOMMENDED.md` は任意の推奨  `AGENTS.local.md` は個人設定  全体用とプロジェクト用は同じ個人設定を参照する
+- 製品ルールの後に COS home の旧 `RECOMMENDED.md`・旧 `AGENTS.local.md`・新 `AGENTS.cos.md` を順に、プロジェクト用はさらに登録ルートの `AGENTS.cos.md` を、あれば読む  進め方の競合は後を優先する
 - 共通の前提を守り 進め方が競合するときは対象プロジェクトのルールと利用者の指示・個人設定を推奨より優先する  プロジェクトのルールと利用者の指示が両立しない場合は確認する
-- `cos setup` は既存ファイルを上書きしない  推奨を自動配置するのは新規 home だけ  既存 home では配布元 `src/cos_orchestrator/home/RECOMMENDED.md` を確認し 必要なら利用者が明示的に追加する
+- `cos setup` は既存ファイルを上書きしない  新規 home だけ `AGENTS.cos.md` の雛形を配置し 登録ルートには作らない  旧 `AGENTS.local.md` や `RECOMMENDED.md` は変更しない
 - `cos delegate` はコマンドごと廃止（`--style` を含む）  旧互換入口も利用しない  委任は現行の Orca と適用されるルールに従う
 - 既存の `local/styles/` は保持されるが 旧スタイルなどの自動適用は保証されない
 

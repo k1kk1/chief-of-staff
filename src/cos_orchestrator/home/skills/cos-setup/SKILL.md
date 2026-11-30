@@ -11,7 +11,7 @@ description: Use when setting up the manager workspace or registering a project 
 ## 手順
 
 1. 原本リポジトリの `docs/orchestrator/cos-orchestrator-setup.md` で起動入口と読込境界を確認する。作業ディレクトリが `~/.cos` であり、`~/.cos/AGENTS.md` があり（`cos setup` が置く）、`~/.cos/.hermes.md` が `AGENTS.md` を指し、`~/.cos/CLAUDE.md` が `@AGENTS.md` の1行だけであることを確認する。Pi と Codex は `~/.cos/AGENTS.md` を直接読む。リンク切れ、既存ファイルとの衝突があれば上書きせずオーナーに報告する。
-2. `~/.cos/projects/` に既存の登録があれば読む。なければ空のまま始める。原本の `.cos/` と対象プロジェクトのルートは区別する。
+2. `~/.cos/projects/` に既存の登録があれば読む。なければ空のまま始める。製品原本の `src/cos_orchestrator/home/`、その参照リンク `template/` と対象プロジェクトのルートは区別する。
 3. オーナーが対象を指定したら、実在するディレクトリを確認し、そのプロジェクトの `AGENTS.md` / `.hermes.md` と利用可能な CLI・スキルを調べる。対象プロジェクトの指示を COS オーケストレーター全体の指示と混同しない。
 4. 登録前に、プロジェクトの名前・絶対パス・委任先（Pi、Claude Code、その他）・起動時の作業ディレクトリ・委任の入口・返却の読み方・完了確認・変更してはいけない対象をオーナーと確認する。未指定の委任先や権限は推測しない。
 5. 合意した内容を `~/.cos/projects/<slug>.md` に記す。`<slug>` は短い英数字とハイフンとし、ファイルのパスは絶対パスで記す。`cos`（未登録のフォルダを自動で登録）・`cos setup`・`cos start --register` で作った登録は COS Memory の `[[projects]]` にも入る。既存登録を更新するときは旧内容を読み、所有者の情報を残す。

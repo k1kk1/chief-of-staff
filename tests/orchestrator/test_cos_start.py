@@ -226,8 +226,8 @@ class ProjectStartTest(Base):
         workdir = self.home / "projects" / "alpha"
         self.assertEqual((request.worktree, request.cwd, folders), (f"path:{workdir.resolve()}", workdir, [workdir]))
         self.assertIn("担当範囲:", request.prompt)
-        self.assertIn("AGENTS.local.md", request.prompt)
-        self.assertIn("RECOMMENDED.md", request.prompt)
+        self.assertIn("AGENTS.cos.md", request.prompt)
+        self.assertIn("AGENTS.project.md", request.prompt)
         self.assertIn("Pi project extension", request.prompt)
         self.assertNotIn("index.md", request.prompt)
         self.assertTrue((self.home / "projects" / "alpha" / ".pi" / "settings.json").is_file())

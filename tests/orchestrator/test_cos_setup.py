@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import os
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -42,36 +43,61 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(self.run_setup()[0], 0)
         home = self.root / "cos"
         recommended = home / "RECOMMENDED.md"
+        local = home / "AGENTS.cos.md"
         rules = (home / "AGENTS.md").read_text(encoding="utf-8")
-        self.assertIn("Done when", recommended.read_text(encoding="utf-8"))
-        for name in ("memory_logs", "memory_search", "memory_zoom", "memory_origin", "AGENTS.local.md"):
+        self.assertIn("Done when", local.read_text(encoding="utf-8"))
+        self.assertFalse(recommended.exists())
+        for name in ("AGENTS.global.md", "AGENTS.project.md"):
+            self.assertTrue((home / name).is_file())
+        for name in ("memory_logs", "memory_search", "memory_zoom", "memory_origin", "AGENTS.cos.md"):
             self.assertIn(name, rules)
-        for phrase in ("全 project", "対象 project のみ", "既存の変更を保護", "同時編集を避ける", "事前承認"):
+        for phrase in ("既存の変更を保護", "同時編集を避ける", "事前承認"):
             self.assertIn(phrase, rules)
-        self.assertNotIn("~/.cos/", rules + recommended.read_text(encoding="utf-8"))
-        self.assertNotIn("cos delegate", rules + recommended.read_text(encoding="utf-8"))
+        self.assertNotIn("~/.cos/", rules + local.read_text(encoding="utf-8"))
+        self.assertNotIn("cos delegate", rules + local.read_text(encoding="utf-8"))
         project = tomllib.loads((Path(__file__).resolve().parents[2] / "pyproject.toml").read_text())
         patterns = project["tool"]["setuptools"]["package-data"]["cos_orchestrator"]
-        self.assertTrue(any(fnmatch.fnmatch("home/RECOMMENDED.md", p) for p in patterns))
+        for name in ("RECOMMENDED.md", "AGENTS.global.md", "AGENTS.project.md", "AGENTS.cos.template.md"):
+            self.assertTrue(any(fnmatch.fnmatch(f"home/{name}", p) for p in patterns))
         recommended.write_text("personal recommendation", encoding="utf-8")
-        (home / "AGENTS.local.md").write_text("personal rules", encoding="utf-8")
+        (home / "AGENTS.cos.md").write_text("personal rules", encoding="utf-8")
         self.assertEqual(self.run_setup()[0], 0)
         self.assertEqual(recommended.read_text(), "personal recommendation")
-        self.assertEqual((home / "AGENTS.local.md").read_text(), "personal rules")
+        self.assertEqual((home / "AGENTS.cos.md").read_text(), "personal rules")
         recommended.unlink()
         self.assertEqual(self.run_setup()[0], 0)
         self.assertFalse(recommended.exists())
         self.assertEqual((home / "AGENTS.md").read_text(), rules)
-        self.assertEqual((home / "AGENTS.local.md").read_text(), "personal rules")
+        self.assertEqual((home / "AGENTS.cos.md").read_text(), "personal rules")
         existing = self.root / "existing"
         existing.mkdir()
         (existing / "AGENTS.md").write_text("existing rules")
-        (existing / "AGENTS.local.md").write_text("local rules")
+        (existing / "AGENTS.cos.md").write_text("local rules")
         with patch.dict(os.environ, {"COS_HOME": str(existing)}):
             self.assertEqual(self.run_setup()[0], 0)
         self.assertEqual((existing / "AGENTS.md").read_text(), "existing rules")
-        self.assertEqual((existing / "AGENTS.local.md").read_text(), "local rules")
+        self.assertEqual((existing / "AGENTS.cos.md").read_text(), "local rules")
         self.assertFalse((existing / "RECOMMENDED.md").exists())
+        self.assertTrue((existing / "AGENTS.global.md").is_file())
+        self.assertTrue((existing / "AGENTS.project.md").is_file())
+
+    def test_existing_empty_and_broken_links_are_preserved(self):
+        from cos_orchestrator import projects
+        home = self.root / "old"
+        home.mkdir()
+        (home / "AGENTS.cos.md").write_text("")
+        (home / "AGENTS.local.md").write_text("legacy personal rules")
+        (home / "AGENTS.global.md").symlink_to("missing")
+        (home / "AGENTS.project.md").write_text("custom")
+        projects.place_rules(home, new_home=True)
+        self.assertEqual((home / "AGENTS.cos.md").read_text(), "")
+        self.assertEqual((home / "AGENTS.local.md").read_text(), "legacy personal rules")
+        self.assertTrue((home / "AGENTS.global.md").is_symlink())
+        self.assertEqual((home / "AGENTS.project.md").read_text(), "custom")
+        for name in ("AGENTS.global.md", "AGENTS.project.md"):
+            link = Path(__file__).resolve().parents[2] / "template" / name
+            self.assertTrue(link.is_symlink())
+            self.assertEqual(link.resolve(), (projects.HOME_TEMPLATE / name).resolve())
 
     def test_symlinked_cos_home_setup_keeps_rules_and_supplies_recommendations(self):
         from cos_orchestrator import projects
@@ -85,7 +111,7 @@ class SetupTests(unittest.TestCase):
         cos.mkdir()
         (cos / "AGENTS.md").symlink_to("../src/cos_orchestrator/home/AGENTS.md")
         (cos / "RECOMMENDED.md").symlink_to("../src/cos_orchestrator/home/RECOMMENDED.md")
-        (cos / "AGENTS.local.md").write_text("personal rules")
+        (cos / "AGENTS.local.md").write_text("legacy personal rules")
         before = (templates / "AGENTS.md").read_bytes()
         linked_home = self.root / "linked-cos"
         linked_home.symlink_to(cos, target_is_directory=True)
@@ -94,11 +120,39 @@ class SetupTests(unittest.TestCase):
         self.assertTrue((cos / "AGENTS.md").is_symlink())
         self.assertTrue((cos / "RECOMMENDED.md").is_symlink())
         self.assertEqual((templates / "AGENTS.md").read_bytes(), before)
-        self.assertEqual((cos / "AGENTS.local.md").read_text(), "personal rules")
+        self.assertFalse((cos / "AGENTS.cos.md").exists())
+        self.assertEqual((cos / "AGENTS.local.md").read_text(), "legacy personal rules")
         self.assertIn("Done when", (cos / "RECOMMENDED.md").read_text())
-        source_link = Path(__file__).resolve().parents[2] / ".cos" / "RECOMMENDED.md"
+        from cos_orchestrator import start
+        prompt = start.target(linked_home, None, {}, env=dict(os.environ), print_mode=True)[2]
+        old_paths = [str(linked_home / name) for name in ("RECOMMENDED.md", "AGENTS.local.md", "AGENTS.cos.md")]
+        self.assertEqual(sorted(old_paths, key=prompt.index), old_paths)
+        (cos / "AGENTS.cos.md").write_text("new personal rules")
+        prompt = start.target(linked_home, None, {}, env=dict(os.environ), print_mode=True)[2]
+        self.assertEqual(sorted(old_paths, key=prompt.index), old_paths)
+        self.assertEqual((cos / "AGENTS.local.md").read_text(), "legacy personal rules")
+        source_link = Path(__file__).resolve().parents[2] / "template" / "RECOMMENDED.md"
         self.assertTrue(source_link.is_symlink())
         self.assertEqual(source_link.resolve(), (projects.HOME_TEMPLATE / "RECOMMENDED.md").resolve())
+
+    def test_root_gitignore_protects_cos_data_without_nested_gitignore(self):
+        repo = self.root / "ignore-test"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        original = Path(__file__).resolve().parents[2] / ".gitignore"
+        (repo / ".gitignore").write_bytes(original.read_bytes())
+        for name in (".gitignore", "project.toml", "projects/p.md", "config.toml",
+                     "AGENTS.local.md", "AGENTS.cos.md", "local/skill.md", "state/data",
+                     "nested/config.toml"):
+            subprocess.run(["git", "-C", str(repo), "check-ignore", "-q", f".cos/{name}"], check=True)
+
+    def test_template_links_are_visible_and_resolve(self):
+        template = Path(__file__).resolve().parents[2] / "template"
+        self.assertTrue((template / "hermes.md").is_symlink())
+        for path in template.rglob("*"):
+            self.assertFalse(path.name.startswith("."), path)
+            if path.is_symlink():
+                self.assertTrue(path.exists(), path)
 
     def test_fresh_setup_creates_both_and_rerun_changes_nothing(self):
         code, _, _ = self.run_setup()
