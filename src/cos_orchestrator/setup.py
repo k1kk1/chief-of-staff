@@ -120,7 +120,7 @@ def main(argv: list[str] | None = None, *, prog: str = "cos_orchestrator setup")
         config.resolve({"default": {"agent": agent}, "agents": agents, "projects": {}})
     except ValueError as exc:
         parser.error(str(exc))
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     text = config.render(agent, agents, installed, functions)
     staged = path.with_name(f".{path.name}.{os.getpid()}")
     staged.write_text(text, encoding="utf-8")
