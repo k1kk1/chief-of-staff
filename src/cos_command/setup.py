@@ -96,6 +96,8 @@ def _main(argv: list[str] | None, *, prog: str) -> int:
         print("setup: Codex hooks are unsupported until the provider schema is verified", file=sys.stderr)
         return 2
 
+    home = agent_config.cos_home()
+    new_home = not home.exists() and not home.is_symlink()
     path = args.config or agent_config.config_path()
     interactive = not args.yes and sys.stdin.isatty()
     changes = {name: {key: getattr(args, f"{name}_{key}") for key in ("agent", "model", "effort")
@@ -132,14 +134,13 @@ def _main(argv: list[str] | None, *, prog: str) -> int:
         if code:
             return _stage_failed("config", code)
 
-    home = agent_config.cos_home()
     try:
         _migrate_legacy_memory()
     except Exception as exc:  # migration primitives always preserve the source on failure
         print(f"setup: Memory migration failed safely: {type(exc).__name__}: {exc}", file=sys.stderr)
         return _stage_failed("memory-migration", 1)
     try:
-        placed = projects.place_rules(home)
+        placed = projects.place_rules(home, include_recommended=new_home)
     except OSError as exc:
         print(f"setup: could not place the shared rules in {home}: {exc}", file=sys.stderr)
         return _stage_failed("rules", 1)

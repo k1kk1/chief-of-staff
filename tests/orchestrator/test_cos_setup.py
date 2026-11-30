@@ -34,6 +34,72 @@ class SetupTests(unittest.TestCase):
             code = dispatcher.main(["setup", "--yes", *args])
         return code, out.getvalue(), err.getvalue()
 
+    def test_recommended_rules_are_placed_without_replacing_existing_files_and_packaged(self):
+        import fnmatch
+        import tomllib
+        from cos_orchestrator import projects
+
+        self.assertEqual(self.run_setup()[0], 0)
+        home = self.root / "cos"
+        recommended = home / "RECOMMENDED.md"
+        rules = (home / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("Done when", recommended.read_text(encoding="utf-8"))
+        for name in ("memory_logs", "memory_search", "memory_zoom", "memory_origin", "AGENTS.local.md"):
+            self.assertIn(name, rules)
+        for phrase in ("全 project", "対象 project のみ", "既存の変更を保護", "同時編集を避ける", "事前承認"):
+            self.assertIn(phrase, rules)
+        self.assertNotIn("~/.cos/", rules + recommended.read_text(encoding="utf-8"))
+        self.assertNotIn("cos delegate", rules + recommended.read_text(encoding="utf-8"))
+        project = tomllib.loads((Path(__file__).resolve().parents[2] / "pyproject.toml").read_text())
+        patterns = project["tool"]["setuptools"]["package-data"]["cos_orchestrator"]
+        self.assertTrue(any(fnmatch.fnmatch("home/RECOMMENDED.md", p) for p in patterns))
+        recommended.write_text("personal recommendation", encoding="utf-8")
+        (home / "AGENTS.local.md").write_text("personal rules", encoding="utf-8")
+        self.assertEqual(self.run_setup()[0], 0)
+        self.assertEqual(recommended.read_text(), "personal recommendation")
+        self.assertEqual((home / "AGENTS.local.md").read_text(), "personal rules")
+        recommended.unlink()
+        self.assertEqual(self.run_setup()[0], 0)
+        self.assertFalse(recommended.exists())
+        self.assertEqual((home / "AGENTS.md").read_text(), rules)
+        self.assertEqual((home / "AGENTS.local.md").read_text(), "personal rules")
+        existing = self.root / "existing"
+        existing.mkdir()
+        (existing / "AGENTS.md").write_text("existing rules")
+        (existing / "AGENTS.local.md").write_text("local rules")
+        with patch.dict(os.environ, {"COS_HOME": str(existing)}):
+            self.assertEqual(self.run_setup()[0], 0)
+        self.assertEqual((existing / "AGENTS.md").read_text(), "existing rules")
+        self.assertEqual((existing / "AGENTS.local.md").read_text(), "local rules")
+        self.assertFalse((existing / "RECOMMENDED.md").exists())
+
+    def test_symlinked_cos_home_setup_keeps_rules_and_supplies_recommendations(self):
+        from cos_orchestrator import projects
+
+        repo = self.root / "checkout"
+        templates = repo / "src" / "cos_orchestrator" / "home"
+        templates.mkdir(parents=True)
+        for name in ("AGENTS.md", "RECOMMENDED.md"):
+            (templates / name).write_bytes((projects.HOME_TEMPLATE / name).read_bytes())
+        cos = repo / ".cos"
+        cos.mkdir()
+        (cos / "AGENTS.md").symlink_to("../src/cos_orchestrator/home/AGENTS.md")
+        (cos / "RECOMMENDED.md").symlink_to("../src/cos_orchestrator/home/RECOMMENDED.md")
+        (cos / "AGENTS.local.md").write_text("personal rules")
+        before = (templates / "AGENTS.md").read_bytes()
+        linked_home = self.root / "linked-cos"
+        linked_home.symlink_to(cos, target_is_directory=True)
+        with patch.dict(os.environ, {"COS_HOME": str(linked_home)}):
+            self.assertEqual(self.run_setup()[0], 0)
+        self.assertTrue((cos / "AGENTS.md").is_symlink())
+        self.assertTrue((cos / "RECOMMENDED.md").is_symlink())
+        self.assertEqual((templates / "AGENTS.md").read_bytes(), before)
+        self.assertEqual((cos / "AGENTS.local.md").read_text(), "personal rules")
+        self.assertIn("Done when", (cos / "RECOMMENDED.md").read_text())
+        source_link = Path(__file__).resolve().parents[2] / ".cos" / "RECOMMENDED.md"
+        self.assertTrue(source_link.is_symlink())
+        self.assertEqual(source_link.resolve(), (projects.HOME_TEMPLATE / "RECOMMENDED.md").resolve())
+
     def test_fresh_setup_creates_both_and_rerun_changes_nothing(self):
         code, _, _ = self.run_setup()
         self.assertEqual(code, 0)

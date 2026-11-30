@@ -90,6 +90,16 @@ class ProjectStartTest(unittest.TestCase):
     def renames(self):
         return [argv for argv in self.calls() if argv[1:2] == ["rename"]]
 
+    def test_relative_cos_home_uses_absolute_rule_paths_in_both_prompts(self):
+        self.env["COS_HOME"] = os.path.relpath(self.cos, ROOT)
+        for args in (("--print",), ("--project", "alpha", "--print")):
+            with self.subTest(args=args):
+                result = subprocess.run([sys.executable, "-m", "cos_orchestrator", "start", *args],
+                                        cwd=ROOT, env=self.env, text=True, capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(str(self.cos / "AGENTS.local.md"), result.stdout)
+                self.assertIn(str(self.cos / "RECOMMENDED.md"), result.stdout)
+
     # start --project
     def test_project_prompt_has_scope_rule_and_unknown_entry_and_tab_is_named(self):
         result = self.run_cli("--project", "alpha")
@@ -104,9 +114,9 @@ class ProjectStartTest(unittest.TestCase):
         self.assertIn("担当範囲:", prompt)
         self.assertIn(f"- ルート: {self.repo}", prompt)
         self.assertIn(f"  - {self.repo.resolve()}", prompt)  # git worktree list of the root
-        self.assertIn("⚠ 担当範囲の外の作業です", prompt)
-        self.assertIn(f"- このセッション：alpha（{self.repo}）", prompt)
-        self.assertIn("読むだけ（参照・調査）は確認しない", prompt)
+        self.assertIn(str(self.cos / "AGENTS.local.md"), prompt)
+        self.assertIn(str(self.cos / "RECOMMENDED.md"), prompt)
+        self.assertNotIn("⚠ 担当範囲の外の作業です", prompt)
         self.assertIn("Pi project extension", prompt)
         self.assertIn("project `alpha` の会話だけ", prompt)
         self.assertIn("初回はこのCOS作業folderを信頼", prompt)
@@ -122,6 +132,8 @@ class ProjectStartTest(unittest.TestCase):
                                            "--name", "COS Orchestrator | alpha", "--json"]])
         rules = (workdir / "AGENTS.md").read_text(encoding="utf-8")
         self.assertIn(str(self.cos / "AGENTS.md"), rules)
+        self.assertIn(str(self.cos / "AGENTS.local.md"), rules)
+        self.assertIn(str(self.cos / "RECOMMENDED.md"), rules)
         self.assertIn(str(self.cos / "projects" / "alpha.md"), rules)
         self.assertEqual((workdir / "CLAUDE.md").read_text(encoding="utf-8"), "@AGENTS.md\n")
         self.assertEqual(os.readlink(workdir / ".hermes.md"), "AGENTS.md")
@@ -252,6 +264,8 @@ class ProjectStartTest(unittest.TestCase):
         prompt, argv = self.prompt()
         self.assertEqual(argv[argv.index("--worktree") + 1], f"path:{self.cos.resolve()}")
         self.assertIn("登録済みプロジェクト（2 件", prompt)
+        self.assertIn(str(self.cos / "AGENTS.local.md"), prompt)
+        self.assertIn(str(self.cos / "RECOMMENDED.md"), prompt)
         self.assertIn("Pi project extension", prompt)
         self.assertNotIn("index.md", prompt)
         self.assertEqual(json.loads((self.cos / ".pi" / "mcp.json").read_text())

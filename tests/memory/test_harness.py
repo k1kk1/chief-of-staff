@@ -63,7 +63,7 @@ class DependencyTest(unittest.TestCase):
 
     def test_python_version_and_build_backend(self):
         self.assertEqual(self.pyproject["project"]["requires-python"], ">=3.11")
-        self.assertEqual(self.pyproject["build-system"]["requires"], ["setuptools>=61"])
+        self.assertEqual(self.pyproject["build-system"]["requires"], ["setuptools>=77"])
 
     def test_schema_is_packaged(self):
         self.assertIn("store/schema.sql", self.pyproject["tool"]["setuptools"]["package-data"]["cos_memory"])
