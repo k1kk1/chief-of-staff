@@ -71,8 +71,8 @@
 | `AGENTS.cos.md` | 利用者が編集できる進め方  COS home と登録 project root の両方に置ける |
 
 - 共通の前提を守り プロジェクトのルールと利用者の指示が両立しない場合は確認する
-- 共通ルールの後に COS home の `AGENTS.cos.md`、プロジェクト用では続けて登録 root の `AGENTS.cos.md` を、あれば読む  root には自動作成しない
-- 新規 home のみ `AGENTS.cos.md` を雛形から作成する  既存ファイルは空でも上書きしない  旧 `AGENTS.local.md` や `RECOMMENDED.md` は変更しない
+- 共通ルールの後に COS home の `RECOMMENDED.md`（旧推奨）→ `AGENTS.local.md`（旧個人設定）→ `AGENTS.cos.md`、プロジェクト用では続けて登録 root の `AGENTS.cos.md` を、あれば順に読む  進め方の競合は後を優先し、旧個人設定を捨てない
+- 新規 home のみ `AGENTS.cos.md` を雛形から作成する  root には自動作成しない  既存ファイルは空でも上書きせず 旧 `AGENTS.local.md` や `RECOMMENDED.md` も変更しない
 - `cos delegate` はコマンドごと廃止（`--style` を含む）  既存の `local/styles/` は保持されるが自動適用は保証されない
 
 ## 振り分け：cos と cos start

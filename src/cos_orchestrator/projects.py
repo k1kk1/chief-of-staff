@@ -495,6 +495,14 @@ def workspace_dir(home: Path, slug: str) -> Path:
     return registry(home) / slug
 
 
+def extension_rules(home: Path, project_root: Path | None = None) -> str:
+    """Read legacy and current user rules in increasing precedence, without migrating them."""
+    paths = [home / "RECOMMENDED.md", home / "AGENTS.local.md", home / "AGENTS.cos.md"]
+    if project_root is not None:
+        paths.append(project_root / "AGENTS.cos.md")
+    return "推奨・利用者拡張（あれば順に読み、後を優先）：" + " → ".join(f"`{path}`" for path in paths)
+
+
 def prepare_workspace(home: Path, project: Project) -> Path:
     """Create ~/.cos/projects/<slug>/ whose rule files point at the shared rules and the registration."""
     home = home.absolute()
@@ -504,7 +512,7 @@ def prepare_workspace(home: Path, project: Project) -> Path:
         f"# COS オーケストレーター — {project.name} 用の作業場所\n\n{GENERATED}\n\n"
         f"- 利用時の共通ルール：`{home / 'AGENTS.md'}`（最初に読み それに従う）\n"
         f"- プロジェクト用ルール：`{home / 'AGENTS.project.md'}`\n"
-        f"- 拡張ルール（順に、あれば読む）：`{home / 'AGENTS.cos.md'}`、`{project.root / 'AGENTS.cos.md'}`\n"
+        f"- {extension_rules(home, project.root)}\n"
         f"- プロジェクトの登録：`{project.registration}`\n"
         f"- 担当範囲：ルート `{project.root}`・その worktree・このプロジェクトの Task Workspace\n"
         "- このディレクトリは対象プロジェクトのルートではない。対象の開発ルールは委任先が対象側で読む\n"
@@ -542,8 +550,8 @@ def scope_prompt(home: Path, project: Project, env: Mapping[str, str] | None = N
     workspaces = task_workspaces(project, env)
     lines = [
         f"このセッションは {project.name}（{project.slug}）用の COS Orchestrator。",
-        f"最初に共通ルール {home / 'AGENTS.md'}、プロジェクト用ルール {home / 'AGENTS.project.md'} と登録 {project.registration} を読み、"
-        f"拡張ルール {home / 'AGENTS.cos.md'}、{project.root / 'AGENTS.cos.md'} の順にあれば読む。競合時は共通ルールの優先順に従う。",
+        f"最初に共通ルール {home / 'AGENTS.md'}、プロジェクト用ルール {home / 'AGENTS.project.md'} と登録 {project.registration} を読む。"
+        f"{extension_rules(home, project.root)}。競合時は共通ルールの優先順に従う。",
         "",
         "担当範囲:",
         f"- ルート: {project.root}",

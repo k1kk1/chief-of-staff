@@ -400,8 +400,8 @@ def target(home: Path, project: projects.Project | None, open_sessions: dict[str
     entry = (managed_entry_prompt(agent, "full", None) if managed_entry else entry_prompt(index_path(env)))
     if trust_pending and agent == "codex":
         entry += "\n\n" + codex_trust_guidance(print_mode=print_mode)
-    rules = (f"共通ルール {home / 'AGENTS.md'} と全体用ルール {home / 'AGENTS.global.md'} を読み、"
-             f"利用者拡張 {home / 'AGENTS.cos.md'} はあれば読む。")
+    rules = (f"共通ルール {home / 'AGENTS.md'} と全体用ルール {home / 'AGENTS.global.md'} を読む。"
+             f"{projects.extension_rules(home)}。")
     return GLOBAL_TITLE, home, rules + "\n\n" + entry + "\n\n" + projects.overview(home, open_sessions, project_title, env=env)
 
 

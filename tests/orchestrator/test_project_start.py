@@ -118,7 +118,9 @@ class ProjectStartTest(unittest.TestCase):
         self.assertIn(str(self.cos / "AGENTS.cos.md"), prompt)
         self.assertIn(str(self.cos / "AGENTS.project.md"), prompt)
         self.assertIn(str(self.repo / "AGENTS.cos.md"), prompt)
-        self.assertLess(prompt.index(str(self.cos / "AGENTS.cos.md")), prompt.index(str(self.repo / "AGENTS.cos.md")))
+        extension_paths = [self.cos / "RECOMMENDED.md", self.cos / "AGENTS.local.md",
+                           self.cos / "AGENTS.cos.md", self.repo / "AGENTS.cos.md"]
+        self.assertEqual(sorted(map(str, extension_paths), key=prompt.index), list(map(str, extension_paths)))
         self.assertFalse((self.repo / "AGENTS.cos.md").exists())
         self.assertNotIn("⚠ 担当範囲の外の作業です", prompt)
         self.assertIn("Pi project extension", prompt)
@@ -139,6 +141,7 @@ class ProjectStartTest(unittest.TestCase):
         self.assertIn(str(self.cos / "AGENTS.cos.md"), rules)
         self.assertIn(str(self.cos / "AGENTS.project.md"), rules)
         self.assertIn(str(self.repo / "AGENTS.cos.md"), rules)
+        self.assertEqual(sorted(map(str, extension_paths), key=rules.index), list(map(str, extension_paths)))
         self.assertIn(str(self.cos / "projects" / "alpha.md"), rules)
         self.assertEqual((workdir / "CLAUDE.md").read_text(encoding="utf-8"), "@AGENTS.md\n")
         self.assertEqual(os.readlink(workdir / ".hermes.md"), "AGENTS.md")
@@ -271,7 +274,8 @@ class ProjectStartTest(unittest.TestCase):
         self.assertIn("登録済みプロジェクト（2 件", prompt)
         self.assertIn(str(self.cos / "AGENTS.cos.md"), prompt)
         self.assertIn(str(self.cos / "AGENTS.global.md"), prompt)
-        self.assertNotIn("RECOMMENDED.md", prompt)
+        self.assertLess(prompt.index(str(self.cos / "RECOMMENDED.md")), prompt.index(str(self.cos / "AGENTS.local.md")))
+        self.assertLess(prompt.index(str(self.cos / "AGENTS.local.md")), prompt.index(str(self.cos / "AGENTS.cos.md")))
         self.assertIn("Pi project extension", prompt)
         self.assertNotIn("index.md", prompt)
         self.assertEqual(json.loads((self.cos / ".pi" / "mcp.json").read_text())

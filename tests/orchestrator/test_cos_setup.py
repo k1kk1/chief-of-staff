@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import os
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -110,7 +111,7 @@ class SetupTests(unittest.TestCase):
         cos.mkdir()
         (cos / "AGENTS.md").symlink_to("../src/cos_orchestrator/home/AGENTS.md")
         (cos / "RECOMMENDED.md").symlink_to("../src/cos_orchestrator/home/RECOMMENDED.md")
-        (cos / "AGENTS.cos.md").write_text("personal rules")
+        (cos / "AGENTS.local.md").write_text("legacy personal rules")
         before = (templates / "AGENTS.md").read_bytes()
         linked_home = self.root / "linked-cos"
         linked_home.symlink_to(cos, target_is_directory=True)
@@ -119,11 +120,39 @@ class SetupTests(unittest.TestCase):
         self.assertTrue((cos / "AGENTS.md").is_symlink())
         self.assertTrue((cos / "RECOMMENDED.md").is_symlink())
         self.assertEqual((templates / "AGENTS.md").read_bytes(), before)
-        self.assertEqual((cos / "AGENTS.cos.md").read_text(), "personal rules")
+        self.assertFalse((cos / "AGENTS.cos.md").exists())
+        self.assertEqual((cos / "AGENTS.local.md").read_text(), "legacy personal rules")
         self.assertIn("Done when", (cos / "RECOMMENDED.md").read_text())
+        from cos_orchestrator import start
+        prompt = start.target(linked_home, None, {}, env=dict(os.environ), print_mode=True)[2]
+        old_paths = [str(linked_home / name) for name in ("RECOMMENDED.md", "AGENTS.local.md", "AGENTS.cos.md")]
+        self.assertEqual(sorted(old_paths, key=prompt.index), old_paths)
+        (cos / "AGENTS.cos.md").write_text("new personal rules")
+        prompt = start.target(linked_home, None, {}, env=dict(os.environ), print_mode=True)[2]
+        self.assertEqual(sorted(old_paths, key=prompt.index), old_paths)
+        self.assertEqual((cos / "AGENTS.local.md").read_text(), "legacy personal rules")
         source_link = Path(__file__).resolve().parents[2] / "template" / "RECOMMENDED.md"
         self.assertTrue(source_link.is_symlink())
         self.assertEqual(source_link.resolve(), (projects.HOME_TEMPLATE / "RECOMMENDED.md").resolve())
+
+    def test_root_gitignore_protects_cos_data_without_nested_gitignore(self):
+        repo = self.root / "ignore-test"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        original = Path(__file__).resolve().parents[2] / ".gitignore"
+        (repo / ".gitignore").write_bytes(original.read_bytes())
+        for name in (".gitignore", "project.toml", "projects/p.md", "config.toml",
+                     "AGENTS.local.md", "AGENTS.cos.md", "local/skill.md", "state/data",
+                     "nested/config.toml"):
+            subprocess.run(["git", "-C", str(repo), "check-ignore", "-q", f".cos/{name}"], check=True)
+
+    def test_template_links_are_visible_and_resolve(self):
+        template = Path(__file__).resolve().parents[2] / "template"
+        self.assertTrue((template / "hermes.md").is_symlink())
+        for path in template.rglob("*"):
+            self.assertFalse(path.name.startswith("."), path)
+            if path.is_symlink():
+                self.assertTrue(path.exists(), path)
 
     def test_fresh_setup_creates_both_and_rerun_changes_nothing(self):
         code, _, _ = self.run_setup()
