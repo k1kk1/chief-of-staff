@@ -132,6 +132,45 @@ class CandidateLearnCliTests(helpers.CompanionCase):
             self.assertEqual(db.execute('SELECT COUNT(*) FROM chat_origin_history').fetchone()[0], 2)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_retry_requests WHERE state='completed'").fetchone()[0], 2)
 
+    def test_interleaved_source_repartition_learns_only_new_complete_turn(self):
+        import hashlib
+        from cos_memory.chat.store import put_body
+        self.prepare_native_source_log('codex')
+        self.provider = FakeProvider('{"action":"learn_none","proposals":[],"needs_evidence":[]}')
+        self.assertEqual(self.run_learn()[0], 0)
+        self.assertEqual(self.cli('learn','--requeue','no_learn','--since','2000-01-01T00:00:00Z')[0], 0)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            for seq, source, kind in [(4,'source-a','user'), (5,'source-b','user'), (6,'source-a','talk'), (7,'source-b','talk')]:
+                body = f'new synthetic {source} {kind}'
+                body_id = put_body(db, body)
+                db.execute("INSERT INTO messages VALUES ('session:pi:interleaved',?,?,NULL,?,?,?,?,?)", (seq,kind,source,str(seq),f'msg-{seq}',body_id,len(body)))
+                db.execute("INSERT INTO chat_message_generations VALUES ('session:pi:interleaved',?,?,?)", (source,f'msg-{seq}',1 if source == 'source-a' else 2))
+            db.execute("UPDATE logs SET total=8 WHERE log_id='session:pi:interleaved'")
+        def merged(conn, log_id, *args, **kwargs):
+            ids = ['msg-0','msg-2','msg-4','msg-6']
+            encoded = json.dumps(ids, separators=(',', ':'))
+            digest = hashlib.sha256(encoded.encode()).hexdigest()
+            cid = 'chat-candidate:' + hashlib.sha256(f'{log_id}|source-a|1|{digest}'.encode()).hexdigest()[:24]
+            conn.execute('DELETE FROM chat_triage_candidates WHERE log_id=?', (log_id,))
+            conn.execute('INSERT INTO chat_triage_candidates VALUES (?,?,?,?,?,?,?,?,?)', (cid,log_id,'codex','source-a',1,0,6,encoded,digest))
+            return [dict(candidate_id=cid,log_id=log_id,agent='codex',source_id='source-a',generation=1,start_seq=0,end_seq=6,message_ids=ids,message_ids_hash=digest)], []
+        self.provider = CandidateProvider('')
+        with mock.patch('cos_memory.chat.segment.extract_triage_candidates', side_effect=merged), mock.patch(
+                'cos_memory.chat.segment.triage_intervals', return_value=([], [])):
+            code, out, err = self.run_learn()
+            self.assertEqual(code, 0, err)
+            self.assertEqual(len(self.provider.prompts), 3)
+            prompt = next(p for p in self.provider.prompts if 'msg-4' in p)
+            self.assertIn('msg-6', prompt)
+            self.assertNotIn('msg-0', prompt)
+            self.assertNotIn('msg-5', prompt)
+            self.run_learn()
+            self.assertEqual(len(self.provider.prompts), 3)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            origins = [json.loads(row[0]) for row in db.execute('SELECT message_ids_json FROM chat_origin_history')]
+            self.assertIn(['msg-4','msg-6'], origins)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_retry_attempts WHERE outcome='completed'").fetchone()[0], 2)
+
     def test_missing_message_and_missing_legacy_snapshot_leave_no_pending_request(self):
         self.prepare_native_source_log('codex')
         self.provider = FakeProvider('{"action":"learn_none","proposals":[],"needs_evidence":[]}')

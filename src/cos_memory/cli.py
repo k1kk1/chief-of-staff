@@ -870,7 +870,7 @@ def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
     from .chat.candidate_view import build_candidate_view
     from .learn import LearnReport, run_chat_candidate_learn, run_learn
     from .chat.requeue import (pending as pending_retries, valid_request, source_identity,
-                               request_reason, request_snapshot, finish as finish_retry)
+                               request_reason, request_snapshot, make_snapshot, binding, finish as finish_retry)
     conn = _open_db(paths)
     try:
         ensure_chat_schema(conn)
@@ -920,9 +920,19 @@ def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
         if not logs and not retry_rows:
             return None
         retry_map = {(r['log_id'], r['start_seq'], r['end_seq']): r for r in retry_rows}
-        retried = {(r['log_id'], r['start_seq'], r['end_seq']) for r in conn.execute(
-            "SELECT j.log_id,j.start_seq,j.end_seq FROM chat_retry_requests r JOIN chat_learn_jobs j ON j.job_id=r.job_id WHERE r.state='completed'")}
-        retry_identities = {r[0] for r in conn.execute('SELECT source_identity FROM chat_retry_requests')}
+        retried, retry_identities = set(), set()
+        for saved in conn.execute('''SELECT r.request_id,r.state,r.source_binding,r.source_identity,j.*
+                FROM chat_retry_requests r JOIN chat_learn_jobs j ON j.job_id=r.job_id'''):
+            snap = request_snapshot(conn, saved['request_id'])
+            if not snap or snap.get('project') not in projects:
+                continue
+            candidate = snap.get('candidate')
+            if (make_snapshot(conn, saved, candidate_override=candidate) != snap
+                    or binding(conn, saved, candidate_override=candidate) != saved['source_binding']):
+                continue
+            retry_identities.add(saved['source_identity'])
+            if saved['state'] == 'completed':
+                retried.add((saved['log_id'], saved['start_seq'], saved['end_seq']))
         if retry_rows:
             print(f"learn retry: pending={len(retry_rows)} failed_time_unknown={max(r['failed_time_unknown'] for r in retry_rows)}; jobなしの過去失敗は件数不明")
         pending = []
@@ -993,24 +1003,17 @@ def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
         retry_messages = set()
         # Keep completed snapshots from being replayed through a differently
         # partitioned ordinary interval on a later invocation as well.
-        for old in conn.execute("SELECT request_id FROM chat_retry_requests WHERE state='completed'"):
+        for old in conn.execute("""SELECT r.request_id,r.source_binding,j.* FROM chat_retry_requests r
+                JOIN chat_learn_jobs j ON j.job_id=r.job_id WHERE r.state='completed'
+                AND EXISTS (SELECT 1 FROM chat_retry_attempts a WHERE a.request_id=r.request_id AND a.outcome='completed')"""):
             snap = request_snapshot(conn, old['request_id'])
             if not snap:
                 continue
-            log = conn.execute('SELECT project,agent FROM logs WHERE log_id=?', (snap.get('log_id'),)).fetchone()
-            if not log or log['project'] != snap.get('project') or log['agent'] != snap.get('agent'):
+            candidate = snap.get('candidate')
+            current = make_snapshot(conn, old, candidate_override=candidate)
+            if (current != snap or binding(conn, old, candidate_override=candidate) != old['source_binding']):
                 continue
-            saved = snap.get('messages', [])
-            matches = []
-            for item in saved:
-                row = conn.execute('''SELECT b.body FROM messages m JOIN message_bodies b ON b.body_id=m.body_id
-                    WHERE m.log_id=? AND m.seq=? AND m.source_id=? AND m.source_uid=?''',
-                    (snap['log_id'], item[0], item[1], item[2])).fetchone()
-                if not row or hashlib.sha256(row['body'].encode()).hexdigest() != item[4]:
-                    break
-                matches.append((snap['log_id'], item[1], item[2]))
-            else:
-                retry_messages.update(matches)
+            retry_messages.update((snap['log_id'], item[1], item[2]) for item in snap['messages'])
         for req in retry_rows:
             reason = request_reason(conn, req['request_id'], req['job_id'], projects)
             if reason:
@@ -1037,14 +1040,72 @@ def _run_chat_learn_cli(paths, cfg, provider, redactor, limit):
                 retry_work.append(('candidate', target, req['request_id']))
             else:
                 retry_work.append(('interval', (snap['log_id'], snap['start_seq'], snap['end_seq']), req['request_id']))
-        # A new triage partition must not schedule the same messages alongside
-        # an immutable retry, even if its candidate or interval ID changed.
-        candidates_pending = [(c, r) for c, r in candidates_pending if not any(
-            (c['log_id'], c['source_id'], uid) in retry_messages for uid in c['message_ids'])]
-        pending = [(log_id, start, end, request_id) for log_id, start, end, request_id in pending
-                   if not any((log_id, row['source_id'], row['source_uid']) in retry_messages
-                              for row in conn.execute('SELECT source_id,source_uid FROM messages WHERE log_id=? AND seq BETWEEN ? AND ?',
-                                                      (log_id, start, end)))]
+        # Split only at a proven user-turn boundary. Never silently drop new
+        # messages or manufacture context when the overlap cuts through a turn.
+        def uncovered_runs(log_id, rows):
+            masked = [(log_id, row['source_id'], row['source_uid']) in retry_messages for row in rows]
+            if not any(masked):
+                return None
+            runs = []
+            i = 0
+            while i < len(rows):
+                if masked[i]:
+                    i += 1
+                    continue
+                start = i
+                while i < len(rows) and not masked[i]:
+                    i += 1
+                if (rows[start]['kind'] != 'user' or rows[i - 1]['kind'] == 'user'
+                        or (i < len(rows) and rows[i]['kind'] != 'user')):
+                    interval_errors['retry_partial_overlap_context'] = interval_errors.get('retry_partial_overlap_context', 0) + 1
+                    continue
+                runs.append(rows[start:i])
+            return runs
+
+        split_candidates = []
+        for candidate, request_id in candidates_pending:
+            rows = conn.execute('''SELECT seq,source_id,source_uid,kind FROM messages
+                WHERE log_id=? AND source_id=? AND seq BETWEEN ? AND ? ORDER BY seq''',
+                (candidate['log_id'], candidate['source_id'], candidate['start_seq'], candidate['end_seq'])).fetchall()
+            if [r['source_uid'] for r in rows] != candidate['message_ids']:
+                interval_errors['retry_candidate_changed'] = interval_errors.get('retry_candidate_changed', 0) + 1
+                continue
+            runs = uncovered_runs(candidate['log_id'], rows)
+            if runs is None:
+                split_candidates.append((candidate, request_id))
+                continue
+            for run in runs:
+                ids = [r['source_uid'] for r in run]
+                encoded = json.dumps(ids, ensure_ascii=False, separators=(',', ':'))
+                digest = hashlib.sha256(encoded.encode()).hexdigest()
+                log_id, source_id, generation = candidate['log_id'], candidate['source_id'], candidate['generation']
+                candidate_id = 'chat-candidate:' + hashlib.sha256(f'{log_id}|{source_id}|{generation}|{digest}'.encode()).hexdigest()[:24]
+                start, end = run[0]['seq'], run[-1]['seq']
+                conn.execute('''INSERT INTO chat_triage_candidates VALUES (?,?,?,?,?,?,?,?,?)
+                    ON CONFLICT(candidate_id) DO UPDATE SET start_seq=excluded.start_seq,end_seq=excluded.end_seq''',
+                    (candidate_id, log_id, candidate['agent'], source_id, generation, start, end, encoded, digest))
+                derived = dict(candidate, candidate_id=candidate_id, start_seq=start, end_seq=end,
+                               message_ids=ids, message_ids_hash=digest)
+                job_key = 'candidate-job:' + hashlib.sha256(candidate_id.encode()).hexdigest()
+                if not conn.execute("SELECT 1 FROM chat_learn_jobs WHERE log_id=? AND state='completed'", (job_key,)).fetchone():
+                    split_candidates.append((derived, None))
+        candidates_pending = split_candidates
+        split_intervals = []
+        for log_id, start, end, request_id in pending:
+            rows = conn.execute('SELECT seq,source_id,source_uid,kind FROM messages WHERE log_id=? AND seq BETWEEN ? AND ? ORDER BY seq',
+                                (log_id, start, end)).fetchall()
+            if [r['seq'] for r in rows] != list(range(start, end + 1)):
+                interval_errors['retry_interval_changed'] = interval_errors.get('retry_interval_changed', 0) + 1
+                continue
+            runs = uncovered_runs(log_id, rows)
+            if runs is None:
+                split_intervals.append((log_id, start, end, request_id))
+            else:
+                for run in runs:
+                    a, b = run[0]['seq'], run[-1]['seq']
+                    if not conn.execute("SELECT 1 FROM chat_learn_jobs WHERE log_id=? AND start_seq=? AND end_seq=? AND state='completed'", (log_id, a, b)).fetchone():
+                        split_intervals.append((log_id, a, b, None))
+        pending = split_intervals
         report = LearnReport(stopped="waiting_chat_sync" if sync_pending else "limit")
         report.failed = sum(interval_errors.values())
         report.failures.update(interval_errors)

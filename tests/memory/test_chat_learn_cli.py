@@ -117,8 +117,8 @@ class ChatLearnCommandTest(helpers.CompanionCase):
             db.execute("INSERT INTO chat_sources(log_id,source_id,source_path) VALUES ('session:pi:v2','source','/synthetic/deleted')")
         self.assertEqual(self._run_command('learn','--requeue','no_learn','--since','2000-01-01T00:00:00Z')[0], 0)
         self.provider = IntervalProvider('')
-        # A rediscovered source allows ordinary triage; its new range overlaps
-        # the saved retry and must not schedule a second model call.
+        # A rediscovered source allows ordinary triage; retain the new turn
+        # while excluding the already retried turn.
         reports = [{'source_key':'pi:/synthetic/deleted','pending':0}]
         with mock.patch('cos_memory.chat.ingest.sync', return_value=reports), mock.patch(
                 'cos_memory.chat.segment.triage_intervals', return_value=([(0, 3)], [])):
@@ -126,8 +126,51 @@ class ChatLearnCommandTest(helpers.CompanionCase):
             self.assertEqual(code, 0, err)
             code, out, err = self._run_command('learn', '--limit', '5')
         self.assertEqual(code, 0, err)
-        self.assertEqual(len(self.provider.prompts), 1)
+        self.assertEqual(len(self.provider.prompts), 2)
         self.assertIn('interval: [0,1]', self.provider.prompts[0])
+        self.assertIn('interval: [2,3]', self.provider.prompts[1])
+
+    def test_changed_source_does_not_mask_new_partition(self):
+        self.provider = FakeProvider('{"action":"learn_none","proposals":[],"needs_evidence":[]}')
+        self.assertEqual(self._run_command('learn', '--limit', '1')[0], 0)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            db.execute("INSERT INTO chat_sources(log_id,source_id,source_path) VALUES ('session:pi:v2','source','/synthetic/deleted')")
+        self.assertEqual(self._run_command('learn','--requeue','no_learn','--since','2000-01-01T00:00:00Z')[0], 0)
+        self.provider = IntervalProvider('')
+        reports = [{'source_key':'pi:/synthetic/deleted','pending':0}]
+        with mock.patch('cos_memory.chat.ingest.sync', return_value=reports), mock.patch(
+                'cos_memory.chat.segment.triage_intervals', return_value=([], [])):
+            self.assertEqual(self._run_command('learn', '--limit', '1')[0], 0)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            body_id = put_body(db, 'changed synthetic source')
+            db.execute("UPDATE messages SET body_id=? WHERE log_id='session:pi:v2' AND seq=0", (body_id,))
+            db.execute("UPDATE chat_nodes SET text='changed synthetic source' WHERE log_id='session:pi:v2' AND level=0 AND node_index=0")
+        with mock.patch('cos_memory.chat.ingest.sync', return_value=reports), mock.patch(
+                'cos_memory.chat.segment.triage_intervals', return_value=([(0, 3)], [])):
+            code, out, err = self._run_command('learn', '--limit', '5')
+        self.assertEqual(code, 0, err)
+        self.assertIn('interval: [0,3]', self.provider.prompts[-1])
+
+    def test_partial_turn_is_reported_and_progresses_when_context_arrives(self):
+        self.provider = FakeProvider('{"action":"learn_none","proposals":[],"needs_evidence":[]}')
+        self.assertEqual(self._run_command('learn', '--limit', '1')[0], 0)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            db.execute("INSERT INTO chat_sources(log_id,source_id,source_path) VALUES ('session:pi:v2','source','/synthetic/deleted')")
+        self.assertEqual(self._run_command('learn','--requeue','no_learn','--since','2000-01-01T00:00:00Z')[0], 0)
+        self.provider = IntervalProvider('')
+        reports = [{'source_key':'pi:/synthetic/deleted','pending':0}]
+        with mock.patch('cos_memory.chat.ingest.sync', return_value=reports), mock.patch(
+                'cos_memory.chat.segment.triage_intervals', return_value=([(0, 2)], [])):
+            code, out, err = self._run_command('learn', '--limit', '5')
+            self.assertEqual(code, 0, err)
+            self.assertIn('retry_partial_overlap_context', out)
+            self.assertEqual(len(self.provider.prompts), 1)
+        with mock.patch('cos_memory.chat.ingest.sync', return_value=reports), mock.patch(
+                'cos_memory.chat.segment.triage_intervals', return_value=([(0, 3)], [])):
+            code, out, err = self._run_command('learn', '--limit', '5')
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self.provider.prompts), 2)
+        self.assertIn('interval: [2,3]', self.provider.prompts[-1])
 
     def test_failed_interval_requeue_is_prioritized_and_original_failure_is_not_replayed(self):
         self.provider = FailFirstIntervalProvider()
@@ -147,8 +190,8 @@ class ChatLearnCommandTest(helpers.CompanionCase):
         with sqlite3.connect(self.home / 'companion.sqlite3') as db:
             self.assertEqual(db.execute('SELECT * FROM chat_learn_jobs').fetchone(), original)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_retry_attempts WHERE outcome='completed'").fetchone()[0], 1)
-            db.execute("DELETE FROM chat_sources WHERE log_id='session:pi:v2'")
-        code, out, err = self._run_command('learn', '--limit', '1')
+        with mock.patch('cos_memory.chat.ingest.sync', return_value=[{'source_key':'pi:/synthetic/deleted','pending':0}]):
+            code, out, err = self._run_command('learn', '--limit', '1')
         self.assertEqual(code, 0, err)
         self.assertIn('interval: [2,3]', self.provider.prompts[-1])
 
