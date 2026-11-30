@@ -418,9 +418,11 @@ def _resequence(conn,log_id):
     offset=(max(desired,default=-1)+1+len(desired))
     conn.execute('UPDATE messages SET seq=seq+? WHERE log_id=?',(offset,log_id))
     conn.execute('UPDATE refs SET source_seq=source_seq+? WHERE source_log_id=?',(offset,log_id))
+    conn.execute('UPDATE chat_ref_evidence SET source_seq=source_seq+? WHERE source_log_id=?',(offset,log_id))
     for old,new in desired.items():
         conn.execute('UPDATE messages SET seq=? WHERE log_id=? AND seq=?',(new,log_id,old+offset))
         conn.execute('UPDATE refs SET source_seq=? WHERE source_log_id=? AND source_seq=?',(new,log_id,old+offset))
+        conn.execute('UPDATE chat_ref_evidence SET source_seq=? WHERE source_log_id=? AND source_seq=?',(new,log_id,old+offset))
     _rebase_chat_learning(conn,log_id,seq_to_identity,identity_to_seq)
 
 
@@ -651,7 +653,7 @@ def ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=Non
                 target=reference.get('target_log')
                 if isinstance(target,str):
                     exists=conn.execute('SELECT 1 FROM logs WHERE log_id=?',(target,)).fetchone()
-                    attach(conn,log_id,seq,target_log=target if exists else None,ref_type=str(reference.get('type') or 'delegate'),candidate=target if not exists else None)
+                    attach(conn,log_id,seq,target_log=target if exists else None,ref_type=str(reference.get('type') or 'delegate'),candidate=target if not exists else None,origin='target')
                 sender=reference.get('sender_session_id')
                 if reference.get('type')=='return' and isinstance(sender,str):
                     matches=[r[0] for r in conn.execute('SELECT log_id FROM logs').fetchall() if r[0].rsplit(':',1)[-1]==sender and (not reference.get('sender_agent') or r[0].startswith(f"session:{reference['sender_agent']}:") )]
@@ -659,7 +661,7 @@ def ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=Non
                         attach(conn,log_id,seq,target_log=matches[0],ref_type='return')
                     else:
                         candidate=(f"session:{reference['sender_agent']}:{sender}" if reference.get('sender_agent') else sender)
-                        attach(conn,log_id,seq,target_log=None,ref_type='return',candidate=candidate)
+                        attach(conn,log_id,seq,target_log=None,ref_type='return',candidate=candidate,origin='sender')
                 origin=reference.get('origin_log'); origin_seq=reference.get('origin_seq')
                 if isinstance(origin,str) and isinstance(origin_seq,int) and not isinstance(origin_seq,bool):
                     source_exists=conn.execute('SELECT 1 FROM messages WHERE log_id=? AND seq=?',(origin,origin_seq)).fetchone()

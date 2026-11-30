@@ -229,6 +229,21 @@ class ChatIngestTests(unittest.TestCase):
         self.assertEqual(from_leaf(self.db,'session:claude_code:manager',1)[0]['state'],'unlinked')
         self.assertEqual(from_leaf(self.db,'session:claude_code:manager',2)[0]['state'],'unlinked')
 
+    def test_explicit_return_target_resolves_after_target_arrives(self):
+        from cos_memory.chat.links import from_leaf, resolve_candidates
+        target='session:codex:sub:x'
+        payload=json.dumps({'type':'user','uuid':'r1','sessionId':'manager',
+                            'cos_memory_ref':{'type':'return','target_log':target},
+                            'message':{'content':'worker returned'}})+'\n'
+        path=self.source('claude_code',payload)
+        report=ingest_file(self.db,'claude_code',path,self.redactor)
+        self.assertEqual(from_leaf(self.db,report['log_id'],0)[0]['state'],'unlinked')
+        self.db.execute("INSERT INTO logs(log_id,agent,title,created_at,updated_at) VALUES (?,'codex','worker','now','now')",(target,))
+        resolve_candidates(self.db)
+        ingest_file(self.db,'claude_code',path,self.redactor)
+        refs=from_leaf(self.db,report['log_id'],0)
+        self.assertEqual([(r['state'],r['target_log_id']) for r in refs],[('linked',target)])
+
     def test_return_sender_session_id_links_to_exact_worker_log(self):
         from cos_memory.chat.links import from_leaf
         from cos_memory.chat.store import ensure_schema
