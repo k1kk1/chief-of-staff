@@ -124,7 +124,8 @@ class ChatLinksTests(unittest.TestCase):
         for log_id in ('session:codex:x', 'session:codex:sub:x'):
             self.db.execute("INSERT INTO logs(log_id,agent,title,created_at,updated_at) VALUES (?,'codex','x','now','now')", (log_id,))
         for seq, candidate in enumerate(('session:codex:x', 'x', 'session:x')):
-            attach(self.db, 'source', seq, target_log=None, ref_type='return', candidate=candidate)
+            attach(self.db, 'source', seq, target_log=None, ref_type='return', candidate=candidate,
+                   origin='sender' if seq < 2 else None)
         for _ in range(2):
             resolve_candidates(self.db)
         for seq in range(3):
@@ -132,8 +133,55 @@ class ChatLinksTests(unittest.TestCase):
         self.db.execute("DELETE FROM logs WHERE log_id='session:codex:sub:x'")
         resolve_candidates(self.db)
         self.assertEqual(from_leaf(self.db, 'source', 0)[0]['target_log_id'], 'session:codex:x')
-        self.assertEqual(from_leaf(self.db, 'source', 1)[0]['state'], 'unlinked')
+        self.assertEqual(from_leaf(self.db, 'source', 1)[0]['target_log_id'], 'session:codex:x')
         self.assertEqual(from_leaf(self.db, 'source', 2)[0]['state'], 'unlinked')
+
+    def test_explicit_return_target_and_old_unknown_evidence(self):
+        from cos_memory.chat.links import attach, resolve_candidates
+        target = 'session:codex:sub:x'
+        attach(self.db, 'explicit', 0, target_log=None, ref_type='return', candidate=target, origin='target')
+        attach(self.db, 'explicit', 0, target_log=None, ref_type='return', candidate=target, origin='target')
+        for _ in range(2):
+            self.db.execute("INSERT INTO refs VALUES ('legacy',0,NULL,'unlinked','return',?)", (target,))
+        resolve_candidates(self.db)
+        self.db.execute("INSERT INTO logs(log_id,agent,title,created_at,updated_at) VALUES (?,'codex','x','now','now')", (target,))
+        resolve_candidates(self.db)
+        resolve_candidates(self.db)
+        self.assertEqual(from_leaf(self.db, 'explicit', 0)[0]['target_log_id'], target)
+        self.assertEqual(len(from_leaf(self.db, 'legacy', 0)), 1)
+        self.assertEqual(from_leaf(self.db, 'legacy', 0)[0]['state'], 'unlinked')
+        attach(self.db, 'legacy', 0, target_log=None, ref_type='return', candidate=target, origin='target')
+        resolve_candidates(self.db)
+        self.assertEqual(from_leaf(self.db, 'legacy', 0)[0]['state'], 'unlinked')
+
+    def test_explicit_target_takes_precedence_over_same_sender_hint(self):
+        from cos_memory.chat.links import attach, resolve_candidates
+        candidate = 'session:codex:x'
+        for seq, origins in enumerate((('sender', 'target'), ('target', 'sender'))):
+            for origin in origins:
+                attach(self.db, 'source', seq, target_log=None, ref_type='return', candidate=candidate, origin=origin)
+        for log_id in (candidate, 'session:codex:sub:x'):
+            self.db.execute("INSERT INTO logs(log_id,agent,title,created_at,updated_at) VALUES (?,'codex','x','now','now')", (log_id,))
+        resolve_candidates(self.db)
+        for seq in range(2):
+            self.assertEqual(from_leaf(self.db, 'source', seq)[0]['target_log_id'], candidate)
+
+    def test_additive_evidence_schema_and_resolution_rollback(self):
+        from cos_memory.chat.links import attach, resolve_candidates
+        self.db.execute('DROP TABLE chat_ref_evidence')
+        self.db.execute("INSERT INTO refs VALUES ('legacy',0,NULL,'unlinked','return','session:codex:x')")
+        self.db.commit()
+        ensure_schema(self.db)
+        attach(self.db, 'new', 0, target_log=None, ref_type='return', candidate='session:codex:x', origin='target')
+        self.db.execute("INSERT INTO logs(log_id,agent,title,created_at,updated_at) VALUES ('session:codex:x','codex','x','now','now')")
+        self.db.commit()
+        resolve_candidates(self.db)
+        self.db.rollback()
+        self.assertEqual(from_leaf(self.db, 'new', 0)[0]['state'], 'unlinked')
+        self.assertEqual(self.db.execute("SELECT origin FROM chat_ref_evidence WHERE source_log_id='new'").fetchone()[0], 'target')
+        resolve_candidates(self.db)
+        self.assertEqual(from_leaf(self.db, 'new', 0)[0]['state'], 'linked')
+        self.assertEqual(from_leaf(self.db, 'legacy', 0)[0]['state'], 'unlinked')
 
     def test_workspace_unresolved_reconciliation_is_idempotent(self):
         from cos_memory.chat.links import reconcile_task_workspaces

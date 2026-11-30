@@ -21,12 +21,26 @@ def default_workspace_root(environ=None) -> Path:
     return default_workspace_roots(environ)[0]
 
 
-def attach(conn, source_log: str, source_seq: int, *, target_log: str | None, ref_type: str, candidate: str | None = None):
+def attach(conn, source_log: str, source_seq: int, *, target_log: str | None, ref_type: str, candidate: str | None = None, origin: str | None = None):
     state='linked' if target_log else 'unlinked'
     if target_log is None:
         # SQLite treats NULLs as distinct in the composite primary key.
         rows=conn.execute("SELECT rowid FROM refs WHERE source_log_id=? AND source_seq=? AND target_log_id IS NULL AND state='unlinked' AND ref_type=? AND candidate IS ? ORDER BY rowid",
                           (source_log,source_seq,ref_type,candidate)).fetchall()
+        if candidate is not None and ref_type=='return':
+            from .store import ensure_ref_evidence
+            ensure_ref_evidence(conn)
+            key=(source_log,source_seq,ref_type,candidate)
+            evidence=conn.execute('SELECT origin FROM chat_ref_evidence WHERE source_log_id=? AND source_seq=? AND ref_type=? AND candidate=?',key).fetchone()
+            kind=origin if origin in ('target','sender') else 'unknown'
+            # Legacy rows lack provenance; preserve their conservative status.
+            # For known observations an explicit target is stronger than a
+            # sender hint, even if both yield the same pending candidate.
+            if rows and (evidence is None or evidence[0]=='unknown' or kind=='unknown'):
+                kind='unknown'
+            elif evidence and evidence[0]=='target':
+                kind='target'
+            conn.execute('INSERT OR REPLACE INTO chat_ref_evidence VALUES (?,?,?,?,?)',(*key,kind))
         if rows:
             conn.executemany('DELETE FROM refs WHERE rowid=?', rows[1:])
             return
@@ -49,10 +63,17 @@ def _deduplicate_pending(conn):
 
 def resolve_candidates(conn):
     """Deduplicate old pending refs and resolve only unambiguous identities."""
+    from .store import ensure_ref_evidence
+    ensure_ref_evidence(conn)
     _deduplicate_pending(conn)
     pending=conn.execute("SELECT rowid,source_log_id,source_seq,ref_type,candidate FROM refs WHERE state='unlinked' AND target_log_id IS NULL AND candidate IS NOT NULL ORDER BY rowid").fetchall()
     for rowid,source_log,source_seq,ref_type,candidate in pending:
-        if ref_type=='return':
+        evidence=conn.execute('SELECT origin FROM chat_ref_evidence WHERE source_log_id=? AND source_seq=? AND ref_type=? AND candidate=?',
+                              (source_log,source_seq,ref_type,candidate)).fetchone() if ref_type=='return' else None
+        if evidence and evidence[0]=='target':
+            target=candidate if conn.execute('SELECT 1 FROM logs WHERE log_id=?',(candidate,)).fetchone() else None
+        elif ref_type=='return':
+            if not evidence or evidence[0]!='sender': continue
             # Return candidates can be native sender IDs, not exact log IDs.
             # Match the same agent/session rules used at ingestion, including
             # colon-containing IDs which can share a final component.
@@ -66,9 +87,7 @@ def resolve_candidates(conn):
                 continue
             matches=[row[0] for row in conn.execute('SELECT log_id FROM logs')
                      if row[0].rsplit(':',1)[-1]==sender and (prefix is None or row[0].startswith(prefix))]
-            # An old row does not record whether it came from an explicit
-            # target_log or a sender hint, so never redirect it to a different ID.
-            target=candidate if matches==[candidate] else None
+            target=matches[0] if len(matches)==1 else None
         else:
             target=candidate if conn.execute('SELECT 1 FROM logs WHERE log_id=?',(candidate,)).fetchone() else None
         if target is not None:
@@ -81,6 +100,9 @@ def resolve_candidates(conn):
             else:
                 conn.execute("UPDATE refs SET target_log_id=?,state='linked' WHERE rowid=?",
                              (target,rowid))
+            if evidence:
+                conn.execute('DELETE FROM chat_ref_evidence WHERE source_log_id=? AND source_seq=? AND ref_type=? AND candidate=?',
+                             (source_log,source_seq,ref_type,candidate))
 
 
 def _parse_workdir(text: str) -> Path | None:
