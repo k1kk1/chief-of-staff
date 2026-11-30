@@ -1,101 +1,118 @@
 ---
 title: はじめに
-description: 導入から初回設定・プロジェクト登録・最初の依頼まで
+description: 0.20.0b1 の導入と隔離環境での初期設定
 ---
 
-import { Aside, Steps } from '@astrojs/starlight/components';
-import Tag from '../../components/Tag.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-**`uv tool install` で入れ プロジェクトのフォルダで `cos` を打てば 初回設定から起動まで進む**
+**0.20.0b1 は未公開の試験版　配布物がある場合に隔離環境で初期設定を試せる**
 
-<Aside>
-正本はリポジトリの `README.md` と `docs/orchestrator/cos-orchestrator-setup.md` 本ページは要点だけ
-</Aside>
-
-## 流れ
-
-<Steps>
-1. 導入：`uv tool install`
-2. `cos`：初回は setup
-3. プロジェクト登録
-4. オーケストレーター起動
-5. 最初の依頼
-</Steps>
+- 公開ダウンロード URL：なし
+- 実環境の既存 DB の移行・復旧：本版では未検証
+- 詳細：利用者のローカルリポジトリに存在する場合は `docs/releases/0.20.0b1.md` を参照　サイト上の公開ページではない
 
 ## 必要なもの
 
-| 項目 | 内容 |
-| --- | --- |
-| OS | macOS（毎朝の自動実行は launchd） |
-| Python | 3.11 以上（標準ライブラリだけ） |
-| Orca | オーケストレーターと作業エージェントのセッションを開く |
-| AI エージェント | Pi・Codex・Claude Code のいずれか1つ以上 |
+- Python 3.11 以上
+- `uv`
+- Orca と対応エージェント：Pi・Codex・Claude Code のいずれか1つ以上
+- 取り込みを許可するプロジェクト
 
 ## 1. 導入
 
-**`uv tool install` で `cos` コマンドが入る**
+**この Mac に wheel がある場合はファイルを指定して導入する**
 
 ```sh
-uv tool install <repo>              # 通常の導入
-uv tool install --editable <repo>   # 開発中 リポジトリの変更がそのまま反映
+uv tool install /Users/kikki/src/chief-of-staff/dist/chief_of_staff-0.20.0b1-py3-none-any.whl
 cos --help
 ```
 
-- uv が無い場合：`brew install uv` または `pipx install <repo>`
-- 更新：`uv tool install --reinstall <repo>`（`--editable` なら不要）
-- 旧 `cos-memory` コマンドは廃止 公開コマンドは `cos` だけ
+- wheel がない場合：このパスは使えない　公開ダウンロード URL もない
+- `cos --version` は存在しない　版は wheel のファイル名で確認
+- `uv` がない場合：macOS では `brew install uv`
+- 旧 `cos-memory` コマンドは廃止　コマンドは `cos`
 
-## 2. 初回の cos
+## 2. 既存環境への注意
 
-**初回は質問に答えるだけで 設定から起動まで進む**
-
-<Steps>
-1. 取り込みを許可するプロジェクトのフォルダで `cos` を実行（`cos start` も同じ）
-2. 端末なら `cos setup` の質問に回答
-	- 既定のエージェント（`orca agent installed` の一覧から選択）
-	- 機能ごとの LLM（オーケストレーター・委任・学習・会話木の要約）
-	- 今のフォルダのプロジェクト登録
-3. 続けてオーケストレーターが起動
-</Steps>
-
-作られるもの
-
-- `~/.cos/config.toml`：既定のエージェント
-- `~/.cos/AGENTS.md`：共通ルール
-- `~/.cos/projects/<slug>.md`：プロジェクト登録
-- `~/.cos-memory/`：記憶の DB と設定 <Tag t="予定" /> `~/.cos/cos.sqlite3` へ統合（[記憶](memory.mdx#db)）
-
-## 3. プロジェクト登録
-
-**そのフォルダで `cos` を打てば登録される 間違えたら `cos project remove`**
-
-- 別のプロジェクトを足す：そのフォルダで `cos`（質問せずに登録し そのプロジェクト用を開く）
-- 登録の目印：ルート（Git ならリポジトリのトップ）に `.cos/project.toml` Git には出さない（`.git/info/exclude`）
-- 登録しない場所：ホームフォルダの直下・一時フォルダ・`/`（全体用を開く）
-- 間違えて登録した：`cos project list` で確認し `cos project remove <slug>` 学習済みの知識と会話の記録は残る
-- 質問なしで設定：`cos setup --register`
-- 既存のファイルと登録は上書きしない 2回目からは登録しない
-
-<Aside type="caution">
-許可プロジェクトが無い間は 取り込みと学習は動かない
+<Aside type="caution" title="普段の HOME で初期設定する前に確認">
+`cos setup` は旧 `~/.cos-memory` を自動移行する場合あり　初回の `cos` と `cos start` も setup を呼ぶ場合あり
 </Aside>
 
-## 4. 確認
+- 条件：`COS_MEMORY_HOME` と `AI_COMPANION_HOME` が未設定で旧 `~/.cos-memory` が存在
+- 移行先：`~/.cos/cos.sqlite3` と `~/.cos/memory.toml`　旧 home は保持
+- 移行先 DB が存在する場合：移行済みと確認できなければ上書きせず停止
+- `COS_MEMORY_HOME` または旧名 `AI_COMPANION_HOME` の明示指定時：自動移行を省略し指定先の旧形式を使用
+- 導入前：定期実行と書込みを停止しロックを確認　旧 home 全体と整合した SQLite の控えを別に確保
+- 導入判断前：移行先の既存データと復旧先での控えの整合性・復旧方法を確認
+- 本版の実既存 DB の移行・復旧と利用者向け停止・復旧コマンド手順は未検証　不明な場合は実環境への導入を保留
+- 既存 hook・launchd 登録は導入時に自動変更しない
 
-**「足りないもの」が「なし」なら完了**
+## 3. 隔離環境で初期設定
+
+**実 HOME と環境変数を引き継がない一時環境で setup を試す**
+
+```sh
+COS_BIN="$(command -v cos)"
+SANDBOX="$(mktemp -d)"
+chmod 700 "$SANDBOX"
+env -i HOME="$SANDBOX" PATH="$PATH" "$COS_BIN" setup --yes
+env -i HOME="$SANDBOX" PATH="$PATH" "$COS_BIN" status
+```
+
+- 事前に `command -v cos` で導入したコマンドの参照先を確認
+- この例は初期設定と状態確認のみ　hook・定期実行の登録や実モデル呼び出しは含まない
+- `COS_MEMORY_HOME` は指定しない　明示指定時は既定と DB 名が異なる
+- sandbox の設定や登録は普段の HOME には引き継がれない
+- 通常の既定保存先：`~/.cos/cos.sqlite3` と `~/.cos/memory.toml`　旧 `~/.cos-memory` は移行前または明示指定時の互換用
+
+## 4. プロジェクトを登録して起動
+
+**普段の HOME で使う場合は既存環境への注意を確認してから進む**
+
+1. Orca と利用するエージェントを準備し `orca agent installed` で一覧を確認
+2. 取り込みを許可するプロジェクトのフォルダで `cos` を実行
+3. 初回の対話で既定のエージェントと機能ごとの LLM を選び プロジェクト登録に回答
+4. 設定が完了するとオーケストレーターが起動
+5. `cos status` の「足りないもの」を確認
+
+- 登録先：`~/.cos/projects/<slug>.md` と Memory の設定
+- 登録の目印：プロジェクトルートの `.cos/project.toml`　Git の除外設定も変更
+- 間違えた場合：`cos project list` で確認し `cos project remove <slug>`　学習済みの知識と会話の記録は残る
+- ホーム直下・一時フォルダ・`/` は自動登録せず全体用を開く
+- 質問なしの登録：対象フォルダで `cos setup --register`
+
+## 5. 会話の同期と学習
+
+**登録したプロジェクトの会話を同期し 学習結果を確認する**
+
+1. `cos status` で登録と機能ごとの LLM を確認
+2. `cos chat sync` で発見されたセッションログを同期
+3. `cos learn --limit 5` で最大5件を処理
+4. `cos knowledge list` で公開中の知識を確認
 
 ```sh
 cos status
+cos chat sync
+cos learn --limit 5
+cos knowledge list
 ```
 
-## 5. 最初の依頼
+- 同期：設定済みの会話ログを読み DB に保存　出力の `pending` が残る場合は再度 `cos chat sync`
+- 学習：設定された実行役を呼び出す　外部サービスへの送信が発生する場合あり
+- `--limit 5`：1回の処理上限　公開件数の保証ではない
+- この手順は実 HOME で実行すると実データを使用　前節の sandbox とは別
 
-**開いたオーケストレーターのチャットに やりたいことを書くだけ**
+## 本版の制約
 
-- 依頼の書き方：[Tips](tips.mdx#依頼の書き方4要素)
+- 確認済み：一時 HOME での合成会話の同期と Mock learn
+- 未検証：実 fallback の監査・実 MCP クライアント・実 sidechain
+- 未解決：hook 子プロセスの timeout　同期は期限の確認前にファイル全体を読み解析するため進捗を失う場合あり
+- 未解決：複数の MCP 呼び出し全体に共通の期限なし
+- 既知：移行後の定期実行登録が旧形式に戻る問題
+- 実行結果の `waiting_fold` は学習や公開の完了を意味しない
+
+## 次の操作
+
+- 開いたオーケストレーターのチャットに依頼を書く：[Tips](tips.mdx#依頼の書き方4要素)
 - 毎日の流れ：[使い方](usage.mdx)
-
-<Aside type="tip" title="任意の設定">
-- 毎朝の自動学習：`cos schedule install`（[使い方](usage.mdx#毎朝の自動学習)）
-- 返答の形式などの好み：`~/.cos/AGENTS.local.md`（[Tips](tips.mdx#返答と質問の形式を自分好みにする)）
-</Aside>
+- 自動学習：`cos schedule install` は launchd を登録する操作　実行前に既存環境への影響を確認
