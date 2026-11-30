@@ -3,7 +3,7 @@
 **導入した `cos` コマンドで設定・プロジェクトの登録・起動・委任・返却確認まで進める**
 
 - 手順のコマンドはすべて導入後の `cos`（実行する場所は各手順に記載 原本リポジトリのルートで実行する必要はない）
-- 利用時の共通ルール：`~/.cos/AGENTS.md`（`cos setup` が置く 編集元は原本の `src/cos_orchestrator/home/AGENTS.md` で `.cos/AGENTS.md` はそこへのリンク）
+- 利用時の共通の前提：`$COS_HOME/AGENTS.md`（既定 `~/.cos/AGENTS.md`  `cos setup` が未配置なら置く  配布元は `src/cos_orchestrator/home/AGENTS.md`）
 - 対象プロジェクトの開発ルール：そのプロジェクト自身のルール
 - COS Memory の Pi Manager：オーケストレーターとは別の役割
 
@@ -33,7 +33,7 @@
 
 1. 取り込みを許可するプロジェクトのフォルダで `cos`（または `cos start`）を実行（setup の質問に答えると そのまま起動する 未登録のフォルダはこのとき自動で登録）  質問なしで済ませるなら `cos setup --register`（端末から `--register` なしで実行すると対話）
 2. `~/.cos/config.toml`（既定のエージェント 対話では `orca agent installed` の一覧から選び Enter で Orca の既定）を作成
-3. 共通ルール `~/.cos/AGENTS.md`・`CLAUDE.md`・`.hermes.md`・`config.example.toml`・`skills/cos-setup/SKILL.md` を置く（パッケージに同梱 既存のファイル・リンクは上書きしない）
+3. COS home に不足する共通ルール `AGENTS.md`・`CLAUDE.md`・`.hermes.md`・`config.example.toml`・`skills/cos-setup/SKILL.md` を置く  新規 home には `RECOMMENDED.md` も置く（既存ファイル・リンクは上書きしない）
 4. COS Memory の `~/.cos-memory/`（DB・設定・鍵）を作成
 5. 今のフォルダを `~/.cos/projects/<slug>.md` と `~/.cos-memory/config.toml` の `[[projects]]` に登録
 6. `cos status` の「足りないもの」が「なし」なら完了
@@ -49,7 +49,7 @@
 - 設定がない・`[default] agent` がない場合：起動・委任は止まり `cos setup` か `--agent` を求める（組み込みの既定のエージェント・モデルはない）
 - 設定ファイルは端末ごと  雛形は `~/.cos/config.example.toml`
 - 設定の置き場所の変更：環境変数 `COS_HOME`（既定 `~/.cos`）と `COS_MEMORY_HOME`（既定 `~/.cos-memory`）
-- 導入した版を更新しても 置いた共通ルールは書き換えない  新しい版にするには `~/.cos/AGENTS.md` を消して `cos setup`
+- 導入した版を更新しても 置いた共通ルールや個人設定は書き換えない  更新内容を取り込む場合は配布元と手元の差分を確認し 利用者が明示的に反映する
 
 | 設定 | 意味 |
 | --- | --- |
@@ -60,19 +60,19 @@
 - エージェントの決定順：コマンドの `--agent` → `[projects.<ID>]` → `[default]`
 - モデル・effort の決定順：コマンドの `--model`・`--effort` → `[agents.<ID>]` → 指定なし（Orca 側の既定）
 
-## 端末ごとの追加ルール：AGENTS.local.md と local/
+## 共通・推奨・個人ルール
 
-| 置き場所（追跡外） | 役割 |
+次の3ファイルは同じ COS home（`$COS_HOME`  既定 `~/.cos`）に置く  全体用とプロジェクト用は同じ home の個人設定を参照する
+
+| ファイル | 役割 |
 | --- | --- |
-| `~/.cos/AGENTS.local.md` | 利用者個人の好み（報告の形式など） `~/.cos/AGENTS.md` より先に読まれる |
-| `~/.cos/local/styles/<名前>.md` | `delegate --style <名前>` で渡すスタイル 先頭に `---`・`pi_skill: <スキル>`・`---` を置くと作業手順のスキルも渡す |
-| `~/.cos/local/skills/<スキル>/SKILL.md` | スタイルが指すスキル |
-| `~/.cos/local/skills/task-brief/SKILL.md` | あれば委任のたびに「最初に読む」手順として渡す |
+| `AGENTS.md` | 共通の前提  対象プロジェクトへコピーしない |
+| `RECOMMENDED.md` | 変更可能な推奨の進め方（任意） |
+| `AGENTS.local.md` | 利用者個人の好み（任意  自分で作成） |
 
-- 無くても cos は動く  共通の動作（4要素と Git 状態の受け渡し）だけになる
-- 既存端末に残る過去の配布状態：`~/.cos/local/styles/*.md` と `.pi/skills/{task-brief,pi-*}/` の写し（COS-007）  これらは互換用の既存状態であり 新規セットアップが複製・依存する原本ではない
-- 現行の正本：汎用 brief は `~/src/agent-skills/work-brief` COS固有の委任条件・作業スタイルは `config/orchestrator/` 既存の `.pi/skills/` と `pi_skill` frontmatter は互換用の非正本として保持する
-- `.hermes/styles/*.md` は参照移行・追跡整理まで残る旧置き場で この移行期間は新旧の重複がある
+- 共通の前提を守り 進め方が競合するときは対象プロジェクトのルールと利用者の指示・個人設定を推奨より優先する  プロジェクトのルールと利用者の指示が両立しない場合は確認する
+- 新規 home だけ `cos setup` が推奨を配置する  既存 home には自動追加しない  必要なら配布元 `src/cos_orchestrator/home/RECOMMENDED.md` を確認し 利用者が明示的に追加する（既存の個人ファイルを上書きしない）
+- 旧 `cos delegate --style` は廃止  既存の `local/styles/` は保持されるが自動適用は保証されない
 
 ## 振り分け：cos と cos start
 
@@ -155,7 +155,7 @@
 3. 作業場所 `~/.cos/projects/<slug>/` が作られ タブ名が `COS Orchestrator | <slug>` になる
 
 - 作業場所：対象のルートではなく専用ディレクトリ  対象の開発用ルールとオーケストレーターのルールを混ぜない
-- 作業場所のルール：`AGENTS.md` を起動のたびに生成（共通ルール `~/.cos/AGENTS.md` と登録ファイルへのパス・担当範囲）  `CLAUDE.md` は `@AGENTS.md`  `.hermes.md` は `AGENTS.md` へのリンク  編集は共通ルールと登録ファイルで行う
+- 作業場所のルール：`AGENTS.md` を起動のたびに生成（同じ COS home の共通・推奨・個人ルールと登録ファイルへのパス・担当範囲）  `CLAUDE.md` は `@AGENTS.md`  `.hermes.md` は `AGENTS.md` へのリンク  編集は各元ファイルで行う
 - Orca への登録：作業場所が Orca の作業場所に無ければ `orca repo add --kind folder` で一度だけ登録  `--worktree` を指定した場合は登録しない
 - 最初の指示：担当範囲（ルート・`git worktree list` の worktree・そのプロジェクトの Task Workspace）・範囲外の確認ルール・そのプロジェクトの会話木の入口
 - 会話木の入口：既定 `$COS_MEMORY_HOME/conversation/projects/<slug>/index.md`  登録ファイルの `- 会話木: <パス>` で上書き  無ければ「確認不能」
@@ -213,13 +213,12 @@
 - このリポジトリ固有の委任・返却条件：`config/orchestrator/delegation.md`（AIDD Managerとの適用範囲の区別を含む）
 - `cos delegate --help` で必須引数を確認
 - `--workspace` なしの委任先：`cos delegate` を実行したフォルダの Git リポジトリ（worktree ならその worktree）  起動場所と着手時の Git 状態はそのリポジトリのもの  対象のフォルダで実行する
-- `--style <名前>`（省略可）：`~/.cos/local/styles/<名前>.md` を使う  無い名前は起動しない  リポジトリの原本は `config/orchestrator/styles/<名前>.md`  原本は受け手への指示を含む汎用文書で 配布時に既存形式の frontmatter を付ける場合も製品の互換性は維持する
+- 旧 `--style` は廃止  個人の好みは COS home の `AGENTS.local.md` に記す
 - `--goal`・`--context`・`--constraints`・`--done-when` に各要素を指定
 - 委任先：設定の決定順で選ぶ  `--agent <ID>`（`orca agent installed` の `id`）で上書き
 - 既存の Task Workspace を使う場合：`--workspace` に既存タスクの絶対パス `--repo-alias` に登録済みリポジトリの別名を指定  起動したエージェント ID は `task/launches/<セッションID>.json` の `agent` に記録
 - Task Workspace がない場合：`--project <ID>` で設定の `[projects.<ID>]` を適用
-- プロンプトの中身：既定は4要素と着手時の Git 状態だけ  `~/.cos/local/` にスタイル・task-brief があればそのパスも入る
-- 作業手順の渡し方：利用者端末のスタイルに既存の `pi_skill` があれば対応するスキルを `~/.cos/local/skills/<スキル>/SKILL.md`・対象の `.pi/skills/<スキル>/SKILL.md` の順に探す  対象に `.pi/skills` があり Pi で起動する場合だけ先頭に `/skill:<スキル>` を付ける  スタイル原本は `config/orchestrator/styles/` で このプロジェクト固有の委任条件は `config/orchestrator/delegation.md` に記録
+- 必要な作業手順や個別の条件は委任時に明示する  このプロジェクト固有の委任条件は `config/orchestrator/delegation.md` を参照
 - 互換の入口（開発用）：`python3 -m cos_orchestrator.pi_delegate`（既定のエージェントは `pi`  `--agent` で変更可）
 - 登録元に未コミットの変更がある場合：委任は止まらない  worktree は登録元の最後のコミットから作られ 未コミットの変更は含まれない  変更の一覧は Task Workspace の `task/source-changes/<別名>.json` とプロンプトに入る  必要な変更は委任前にコミット
 - Workspace の作成と起動時の条件：`docs/orchestrator/workspace-context-contract.md` を参照

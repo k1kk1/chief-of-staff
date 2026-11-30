@@ -35,7 +35,7 @@ Done when: ページの条件が install.sh と一致し リンク切れが 0
 
 ## 返答と質問の形式を自分好みにする
 
-**`~/.cos/AGENTS.local.md`（追跡外）に書くと 共通ルールより先に読まれる**
+**COS home の `AGENTS.local.md` に個人の好みを書く（任意  既定の場所は `~/.cos/AGENTS.local.md`）**
 
 <details>
 <summary><Tag t="例" /> オーナーの設定（要約）</summary>
@@ -51,8 +51,10 @@ Done when: ページの条件が install.sh と一致し リンク切れが 0
 
 </details>
 
-- 共通ルール `~/.cos/AGENTS.md` には個人の好みを書かない
-- <Tag t="今" /> 委任のスタイル：`~/.cos/local/styles/<名前>.md`（`cos delegate --style <名前>` で渡す）
+- 同じ COS home（`$COS_HOME`  既定 `~/.cos`）の `AGENTS.md` は共通の前提  `RECOMMENDED.md` は任意の推奨  `AGENTS.local.md` は個人設定  全体用とプロジェクト用は同じ個人設定を参照する
+- 共通の前提を守り 進め方が競合するときは対象プロジェクトのルールと利用者の指示・個人設定を推奨より優先する  プロジェクトのルールと利用者の指示が両立しない場合は確認する
+- `cos setup` は既存ファイルを上書きしない  推奨を自動配置するのは新規 home だけ  既存 home では配布元 `src/cos_orchestrator/home/RECOMMENDED.md` を確認し 必要なら利用者が明示的に追加する
+- 旧 `cos delegate --style` は廃止  既存の `local/styles/` は保持されるが自動適用は保証されない
 
 ## 記憶のたどり方
 
