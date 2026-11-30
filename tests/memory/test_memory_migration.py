@@ -329,14 +329,22 @@ class MigrationStagingTest(unittest.TestCase):
         self.assertFalse((self.root / ".cos-memory.backup").exists())
 
     def test_existing_user_file_collision_with_common_rule_is_refused(self):
-        repository = Path(__file__).resolve().parents[2]
-        source = repository / ".cos"
+        source = self.root / "synthetic-cos-target"
+        source.mkdir()
+        (source / "AGENTS.md").write_text("existing common rule")
+        (source / "config.toml").write_text("existing user configuration")
         self.dest.symlink_to(source, target_is_directory=True)
         (self.old / "AGENTS.md").write_text("user-owned file")
         with self.assertRaisesRegex(MigrationError, "destination collision"):
             prepare_migration(legacy_home=self.old, destination=self.dest)
         self.assertTrue(self.dest.is_symlink())
+        self.assertEqual(self.dest.resolve(), source.resolve())
+        self.assertEqual((source / "AGENTS.md").read_text(), "existing common rule")
+        self.assertEqual((source / "config.toml").read_text(), "existing user configuration")
         self.assertEqual((self.old / "AGENTS.md").read_text(), "user-owned file")
+        self.assertEqual((self.old / "user.txt").read_text(), "keep me")
+        self.assertEqual((self.old / "config.toml").read_text(), "timezone = 'UTC'\n")
+        self.assertTrue(self.db_path.is_file())
         self.assertFalse((self.root / ".cos-memory.backup").exists())
 
     def test_destination_symlink_is_staged_and_retained_for_rollback(self):
