@@ -44,7 +44,7 @@ def _candidate_valid(conn: sqlite3.Connection, candidate: sqlite3.Row) -> bool:
         return False
 
 
-def preview(path: Path, outcome: str, since: str) -> dict:
+def preview(path: Path, outcome: str, since: str, evidence_db: Path | None = None) -> dict:
     """Return conservative counts; no migrations, locks, providers, or data writes.
 
     A failed job without a newly identifiable failure audit has no recoverable
@@ -55,7 +55,12 @@ def preview(path: Path, outcome: str, since: str) -> dict:
     threshold = parse_since(since)
     conn = sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)
     conn.row_factory = sqlite3.Row
+    backup = None
     try:
+        if evidence_db is not None:
+            backup = sqlite3.connect(Path(evidence_db).resolve().as_uri() + '?mode=ro', uri=True)
+            backup.row_factory = sqlite3.Row
+            backup.execute('PRAGMA query_only=ON')
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         required = {'chat_learn_jobs', 'audit_metrics', 'chat_triage_candidates', 'messages'}
         if not required <= tables:
@@ -88,13 +93,27 @@ def preview(path: Path, outcome: str, since: str) -> dict:
                         candidates[saved['log_id']] = [candidate]
                 except (ValueError, TypeError, KeyError, AttributeError):
                     continue
+        recovered = {}
+        if backup is not None:
+            for item in backup.execute('SELECT * FROM chat_triage_candidates'):
+                candidate = dict(item)
+                key = 'candidate-job:' + hashlib.sha256(candidate['candidate_id'].encode()).hexdigest()
+                if key not in candidates:
+                    recovered.setdefault(key, []).append(candidate)
         refs = {}
+        backup_evidence = {}
         unknown_failed = 0
         invalid_source = 0
+        candidate_unrecoverable = 0
+        evidence_mismatch = 0
         for job in conn.execute('SELECT * FROM chat_learn_jobs'):
             if job['log_id'].startswith('candidate-job:'):
                 matches = candidates.get(job['log_id'], [])
+                from_backup = not matches and job['log_id'] in recovered
+                if from_backup:
+                    matches = recovered[job['log_id']]
                 if len(matches) != 1 or job['start_seq'] != 0 or job['end_seq'] != 0:
+                    candidate_unrecoverable += 1
                     if job['state'] == 'failed':
                         unknown_failed += 1
                     continue
@@ -152,11 +171,33 @@ def preview(path: Path, outcome: str, since: str) -> dict:
             when = _timestamp(audit['recorded_at'])
             if when is None or when < threshold:
                 continue
+            if job['log_id'].startswith('candidate-job:') and from_backup:
+                try:
+                    from .requeue import make_snapshot, binding
+                    saved_job = backup.execute('SELECT * FROM chat_learn_jobs WHERE job_id=?', (job['job_id'],)).fetchone()
+                    saved_audit = backup.execute('SELECT * FROM audit_metrics WHERE metric_id=?', (audit['metric_id'],)).fetchone()
+                    current_audit = conn.execute('SELECT * FROM audit_metrics WHERE metric_id=?', (audit['metric_id'],)).fetchone()
+                    snap = make_snapshot(backup, job, candidate_override=candidate)
+                    fingerprint = binding(backup, job, candidate_override=candidate)
+                    if (saved_job is None or dict(saved_job) != dict(job) or saved_audit is None
+                            or current_audit is None or dict(saved_audit) != dict(current_audit)
+                            or snap is None or not fingerprint or make_snapshot(conn, job, candidate_override=candidate) != snap
+                            or binding(conn, job, candidate_override=candidate) != fingerprint):
+                        evidence_mismatch += 1
+                        continue
+                    backup_evidence[job['job_id']] = {'snapshot': snap, 'source_binding': fingerprint,
+                                                      'job': dict(job), 'audit': dict(current_audit)}
+                except (KeyError, TypeError, ValueError, sqlite3.Error):
+                    evidence_mismatch += 1
+                    continue
             if not valid:
                 invalid_source += 1
                 continue
             refs[job['job_id']] = audit['metric_id']
         return {'matched': len(refs), 'job_metrics': refs, 'invalid_source': invalid_source,
-                'failed_time_unknown': unknown_failed}
+                'failed_time_unknown': unknown_failed, 'candidate_unrecoverable': candidate_unrecoverable,
+                'evidence_mismatch': evidence_mismatch, 'backup_evidence': backup_evidence}
     finally:
+        if backup is not None:
+            backup.close()
         conn.close()

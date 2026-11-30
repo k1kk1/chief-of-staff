@@ -122,7 +122,7 @@ def make_snapshot(conn, job, candidate_override=None):
     else:
         log_id, start, end, source = job['log_id'], job['start_seq'], job['end_seq'], None
     log = conn.execute('SELECT project,agent FROM logs WHERE log_id=?', (log_id,)).fetchone()
-    if log is None or not log['project']:
+    if log is None or not log['project'] or (candidate is not None and candidate['agent'] != log['agent']):
         return None
     rows = conn.execute('''SELECT m.seq,m.source_id,m.source_uid,g.generation,b.body FROM messages m
         LEFT JOIN chat_message_generations g ON g.log_id=m.log_id AND g.source_id=m.source_id AND g.source_uid=m.source_uid
@@ -180,11 +180,18 @@ def enqueue(conn, preview_result, outcome):
     for job_id, metric_id in preview_result['job_metrics'].items():
         job = conn.execute('SELECT * FROM chat_learn_jobs WHERE job_id=?', (job_id,)).fetchone()
         candidate = None
+        backup = preview_result.get('backup_evidence', {}).get(job_id)
+        if backup:
+            audit = conn.execute('SELECT * FROM audit_metrics WHERE metric_id=?', (metric_id,)).fetchone()
+            if job is None or audit is None or dict(job) != backup['job'] or dict(audit) != backup['audit']:
+                continue
         previous = conn.execute('''SELECT e.snapshot_json,r.source_binding FROM chat_retry_evidence e JOIN chat_retry_requests r
             ON r.request_id=e.request_id WHERE r.job_id=? ORDER BY r.request_id DESC LIMIT 1''', (job_id,)).fetchone()
         if not previous:
             previous = conn.execute('''SELECT snapshot_json,source_binding FROM chat_candidate_execution_evidence
                 WHERE job_id=? AND metric_id=?''', (job_id, metric_id)).fetchone()
+        if not previous and backup:
+            previous = (json.dumps(backup['snapshot'], ensure_ascii=False, separators=(',', ':')), backup['source_binding'])
         if previous and job is not None and job['log_id'].startswith('candidate-job:'):
             try:
                 candidate = json.loads(previous[0]).get('candidate')
@@ -196,9 +203,7 @@ def enqueue(conn, preview_result, outcome):
         if previous:
             try:
                 old = json.loads(previous[0])
-                if (snapshot is None or fingerprint != previous['source_binding'] or snapshot['project'] != old['project']
-                        or snapshot['agent'] != old['agent'] or snapshot['lineage'] != old['lineage']
-                        or snapshot['messages'] != old['messages']):
+                if snapshot is None or fingerprint != previous[1] or snapshot != old:
                     snapshot = None
             except (ValueError, TypeError, KeyError):
                 snapshot = None
