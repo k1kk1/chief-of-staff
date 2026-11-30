@@ -58,13 +58,20 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(self.run_setup()[0], 0)
         self.assertEqual(recommended.read_text(), "personal recommendation")
         self.assertEqual((home / "AGENTS.local.md").read_text(), "personal rules")
-        recommended_source = projects.HOME_TEMPLATE / "RECOMMENDED.md"
+        recommended.unlink()
+        self.assertEqual(self.run_setup()[0], 0)
+        self.assertFalse(recommended.exists())
+        self.assertEqual((home / "AGENTS.md").read_text(), rules)
+        self.assertEqual((home / "AGENTS.local.md").read_text(), "personal rules")
         existing = self.root / "existing"
         existing.mkdir()
         (existing / "AGENTS.md").write_text("existing rules")
-        projects.place_rules(existing)
+        (existing / "AGENTS.local.md").write_text("local rules")
+        with patch.dict(os.environ, {"COS_HOME": str(existing)}):
+            self.assertEqual(self.run_setup()[0], 0)
         self.assertEqual((existing / "AGENTS.md").read_text(), "existing rules")
-        self.assertEqual((existing / "RECOMMENDED.md").read_bytes(), recommended_source.read_bytes())
+        self.assertEqual((existing / "AGENTS.local.md").read_text(), "local rules")
+        self.assertFalse((existing / "RECOMMENDED.md").exists())
 
     def test_symlinked_cos_home_setup_keeps_rules_and_supplies_recommendations(self):
         from cos_orchestrator import projects
@@ -80,7 +87,9 @@ class SetupTests(unittest.TestCase):
         (cos / "RECOMMENDED.md").symlink_to("../src/cos_orchestrator/home/RECOMMENDED.md")
         (cos / "AGENTS.local.md").write_text("personal rules")
         before = (templates / "AGENTS.md").read_bytes()
-        with patch.dict(os.environ, {"COS_HOME": str(cos)}):
+        linked_home = self.root / "linked-cos"
+        linked_home.symlink_to(cos, target_is_directory=True)
+        with patch.dict(os.environ, {"COS_HOME": str(linked_home)}):
             self.assertEqual(self.run_setup()[0], 0)
         self.assertTrue((cos / "AGENTS.md").is_symlink())
         self.assertTrue((cos / "RECOMMENDED.md").is_symlink())

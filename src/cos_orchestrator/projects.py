@@ -266,10 +266,10 @@ def register(home: Path, root: Path, slug: str | None = None, *, note: str = "")
     return load(home, slug)
 
 
-def place_rules(home: Path) -> list[str]:
-    """Copy the shared rules into the COS home; an existing file or link (e.g. ~/.cos -> checkout) is kept."""
+def place_rules(home: Path, *, include_recommended: bool = False) -> list[str]:
+    """Copy missing rules; only a new home receives optional recommendations automatically."""
     placed = []
-    for name in (*RULE_FILES, *OPTIONAL_RULE_FILES):
+    for name in (*RULE_FILES, *(OPTIONAL_RULE_FILES if include_recommended else ())):
         target = home / name
         if target.exists() or target.is_symlink():
             continue
