@@ -1,6 +1,6 @@
 # AIDD-149：試験版を手順に沿って試す
 
-- Status：IN_PROGRESS / Type：docs / 重さ：light
+- Status：DONE / Type：docs / 重さ：light
 - 目的：仕様書サイトから試験版の入手・安全な初期設定・動作確認まで進める。
 - 受け入れ条件：
   1. 公開状態とこのMac上の配布物、前提条件、既存環境の移行注意を明記する。
@@ -13,3 +13,4 @@
 | 日時 | 遷移 | 担当 | 根拠 |
 |---|---|---|---|
 | 2026-11-30 | 起票 → IN_PROGRESS | Manager | 試験手順の仕様書ページ更新を依頼 |
+| 2026-11-30 | IN_PROGRESS → DONE | Manager | terra medium代替起動・独立レビュー2周、最終修正をManager確認　サイトbuild・ローカルHTTP確認 |
