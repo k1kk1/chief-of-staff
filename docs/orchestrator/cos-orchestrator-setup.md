@@ -72,7 +72,7 @@
 
 - 共通の前提を守り 進め方が競合するときは対象プロジェクトのルールと利用者の指示・個人設定を推奨より優先する  プロジェクトのルールと利用者の指示が両立しない場合は確認する
 - 新規 home だけ `cos setup` が推奨を配置する  既存 home には自動追加しない  必要なら配布元 `src/cos_orchestrator/home/RECOMMENDED.md` を確認し 利用者が明示的に追加する（既存の個人ファイルを上書きしない）
-- 旧 `cos delegate --style` は廃止  既存の `local/styles/` は保持されるが自動適用は保証されない
+- `cos delegate` はコマンドごと廃止（`--style` を含む）  既存の `local/styles/` は保持されるが自動適用は保証されない
 
 ## 振り分け：cos と cos start
 
@@ -194,7 +194,7 @@
 - 登録手順の正本：`~/.cos/skills/cos-setup/SKILL.md`（編集元は原本の `src/cos_orchestrator/home/skills/cos-setup/SKILL.md`）
 - 対象プロジェクトのルールを共通ルールへコピーしない
 
-## 委任：Pi Manager と delegate
+## 委任：Pi Manager と Orca
 
 1. 登録内容と対象の Git 差分を確認し 他の作業との担当重複を避ける
 2. Goal・Context・Constraints・Done when を整理
@@ -208,34 +208,22 @@
 - Manager は `.aidd/README.md` の台帳と対象チケットを使って進行
 - この入口を COS オーケストレーターの開発担当と同一視しない
 
-**オーケストレーター開発・単発作業：delegate**
+**オーケストレーター開発・単発作業：Orca**
 
-- このリポジトリ固有の委任・返却条件：`config/orchestrator/delegation.md`（AIDD Managerとの適用範囲の区別を含む）
-- `cos delegate --help` で必須引数を確認
-- `--workspace` なしの委任先：`cos delegate` を実行したフォルダの Git リポジトリ（worktree ならその worktree）  起動場所と着手時の Git 状態はそのリポジトリのもの  対象のフォルダで実行する
-- 旧 `--style` は廃止  個人の好みは COS home の `AGENTS.local.md` に記す
-- `--goal`・`--context`・`--constraints`・`--done-when` に各要素を指定
-- 委任先：設定の決定順で選ぶ  `--agent <ID>`（`orca agent installed` の `id`）で上書き
-- 既存の Task Workspace を使う場合：`--workspace` に既存タスクの絶対パス `--repo-alias` に登録済みリポジトリの別名を指定  起動したエージェント ID は `task/launches/<セッションID>.json` の `agent` に記録
-- Task Workspace がない場合：`--project <ID>` で設定の `[projects.<ID>]` を適用
-- 必要な作業手順や個別の条件は委任時に明示する  このプロジェクト固有の委任条件は `config/orchestrator/delegation.md` を参照
-- 互換の入口（開発用）：`python3 -m cos_orchestrator.pi_delegate`（既定のエージェントは `pi`  `--agent` で変更可）
-- 登録元に未コミットの変更がある場合：委任は止まらない  worktree は登録元の最後のコミットから作られ 未コミットの変更は含まれない  変更の一覧は Task Workspace の `task/source-changes/<別名>.json` とプロンプトに入る  必要な変更は委任前にコミット
-- Workspace の作成と起動時の条件：`docs/orchestrator/workspace-context-contract.md` を参照
-- 起動結果が不明な場合：重複起動せず Orca で既存セッションと予約を確認
+- 現行の Orca の委任方法と適用されるルールに従い task-brief スキルとパックの起動ルールで依頼・起動する
+- このリポジトリ固有の委任・返却条件：`config/orchestrator/delegation.md`（AIDD Manager との適用範囲の区別を含む）
+- `cos delegate` は引数にかかわらず廃止  旧互換入口 `python3 -m cos_orchestrator.pi_delegate` も利用しない
+- 必要な作業手順や個別の条件は委任時に明示する  個人の好みは COS home の `AGENTS.local.md` に記す  旧スタイルなどの自動適用は保証されない
+- 起動結果が不明な場合：重複起動せず Orca で既存セッションを確認
 
 ## 返却確認：通知・収集・照合
 
-1. 作業担当から `orca orchestration send` でオーケストレーター宛てに結果を通知してもらう  宛先や通知形式は `orca orchestration send --help` で確認
-2. 作業セッションの終了と対象セッションを確認
-3. `cos collect --workspace <タスクの絶対パス> --session <セッションID>` を実行
-4. 返却・変更・検証結果を各 Done when と照合し 未確認を区別
-5. `cos verify --workspace <タスクの絶対パス> --session <セッションID> --done-when-met <yesまたはno> --evidence <照合根拠>` で照合結果を記録
+1. 現行の Orca の手順で作業担当から結果を受け取る
+2. 作業セッションと返却を確認し 必要に応じて COS home の `tasks/<task>/returns/` の返却ファイルを読む
+3. 返却・変更・検証結果を task-brief の完了条件と照合し 未確認を区別する
 
-- `--evidence` は複数回指定可能
-- 旧来の `python3 -m cos_orchestrator.pi_task_return collect|verify`（開発用）も同じ動作  どのエージェントの返却も同じ手順
-- 通知や収集だけでは完了扱いにしない
-- 確認済み：Task Workspace 経由の委任から返却までの一巡（2026-11-28 `cos-001-setup-doc`。記録は `.aidd/tickets/COS-001.md`）
+- `cos collect`・`cos verify` は廃止  旧互換入口に依存しない
+- 通知だけでは完了扱いにしない
 
 ## 関連する置き場所
 
