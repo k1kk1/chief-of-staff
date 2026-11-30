@@ -79,7 +79,7 @@ class CandidateLearnCliTests(helpers.CompanionCase):
         db.commit()
         db.close()
 
-    def run_learn(self):
+    def run_learn(self, limit=5):
         from cos_memory.chat import ingest
         reports = list(ingest.sync.return_value) if isinstance(ingest.sync, mock.Mock) else []
         with sqlite3.connect(self.home / 'companion.sqlite3') as db:
@@ -91,7 +91,7 @@ class CandidateLearnCliTests(helpers.CompanionCase):
         with mock.patch('cos_memory.chat.ingest.discover_sources', return_value=[]), mock.patch(
                 'cos_memory.chat.ingest.sync', return_value=reports), mock.patch(
                 'cos_memory.review.provider.make_provider', return_value=self.provider):
-            return self.cli('learn', '--limit', '5')
+            return self.cli('learn', '--limit', str(limit))
 
     def test_codex_and_claude_session_decisions_use_exact_candidate_routes_once(self):
         self.prepare_native_source_log('codex')
@@ -112,6 +112,241 @@ class CandidateLearnCliTests(helpers.CompanionCase):
         with sqlite3.connect(self.home / 'companion.sqlite3') as db:
             self.assertEqual(db.execute('SELECT COUNT(*) FROM chat_origin_history').fetchone()[0], 2)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM memory_entries WHERE status='published'").fetchone()[0], 2)
+
+    def test_retry_uses_snapshot_after_triage_prunes_candidates(self):
+        self.prepare_native_source_log('codex')
+        self.provider = FakeProvider('{"action":"learn_none","proposals":[],"needs_evidence":[]}')
+        self.assertEqual(self.run_learn()[0], 0)
+        self.assertEqual(self.cli('learn','--requeue','no_learn','--since','2000-01-01T00:00:00Z')[0], 0)
+        def pruned(conn, log_id, *args, **kwargs):
+            conn.execute('DELETE FROM chat_triage_candidates WHERE log_id=?', (log_id,))
+            return [], []
+        self.provider = CandidateProvider('')
+        with mock.patch('cos_memory.chat.segment.extract_triage_candidates', side_effect=pruned), mock.patch(
+                'cos_memory.chat.segment.triage_intervals', return_value=([], [])):
+            code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertIn('published=2', out)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM chat_triage_candidates').fetchone()[0], 0)
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM chat_origin_history').fetchone()[0], 2)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_retry_requests WHERE state='completed'").fetchone()[0], 2)
+
+    def test_interleaved_source_repartition_learns_only_new_complete_turn(self):
+        import hashlib
+        from cos_memory.chat.store import put_body
+        self.prepare_native_source_log('codex')
+        self.provider = FakeProvider('{"action":"learn_none","proposals":[],"needs_evidence":[]}')
+        self.assertEqual(self.run_learn()[0], 0)
+        self.assertEqual(self.cli('learn','--requeue','no_learn','--since','2000-01-01T00:00:00Z')[0], 0)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            for seq, source, kind in [(4,'source-a','user'), (5,'source-b','user'), (6,'source-a','talk'), (7,'source-b','talk')]:
+                body = f'new synthetic {source} {kind}'
+                body_id = put_body(db, body)
+                db.execute("INSERT INTO messages VALUES ('session:pi:interleaved',?,?,NULL,?,?,?,?,?)", (seq,kind,source,str(seq),f'msg-{seq}',body_id,len(body)))
+                db.execute("INSERT INTO chat_message_generations VALUES ('session:pi:interleaved',?,?,?)", (source,f'msg-{seq}',1 if source == 'source-a' else 2))
+            db.execute("UPDATE logs SET total=8 WHERE log_id='session:pi:interleaved'")
+        def merged(conn, log_id, *args, **kwargs):
+            ids = ['msg-0','msg-2','msg-4','msg-6']
+            encoded = json.dumps(ids, separators=(',', ':'))
+            digest = hashlib.sha256(encoded.encode()).hexdigest()
+            cid = 'chat-candidate:' + hashlib.sha256(f'{log_id}|source-a|1|{digest}'.encode()).hexdigest()[:24]
+            conn.execute('DELETE FROM chat_triage_candidates WHERE log_id=?', (log_id,))
+            conn.execute('INSERT INTO chat_triage_candidates VALUES (?,?,?,?,?,?,?,?,?)', (cid,log_id,'codex','source-a',1,0,6,encoded,digest))
+            return [dict(candidate_id=cid,log_id=log_id,agent='codex',source_id='source-a',generation=1,start_seq=0,end_seq=6,message_ids=ids,message_ids_hash=digest)], []
+        class DerivedNoLearnProvider(CandidateProvider):
+            def complete(self, prompt):
+                if 'msg-4' in prompt:
+                    self.prompts.append(prompt)
+                    return '{"action":"learn_none","proposals":[],"needs_evidence":[]}'
+                return super().complete(prompt)
+        self.provider = DerivedNoLearnProvider('')
+        with mock.patch('cos_memory.chat.segment.extract_triage_candidates', side_effect=merged), mock.patch(
+                'cos_memory.chat.segment.triage_intervals', return_value=([], [])):
+            code, out, err = self.run_learn()
+            self.assertEqual(code, 0, err)
+            self.assertEqual(len(self.provider.prompts), 3)
+            prompt = next(p for p in self.provider.prompts if 'msg-4' in p)
+            self.assertIn('msg-6', prompt)
+            self.assertNotIn('msg-0', prompt)
+            self.assertNotIn('msg-5', prompt)
+            self.run_learn()
+            self.assertEqual(len(self.provider.prompts), 3)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_retry_attempts WHERE outcome='completed'").fetchone()[0], 2)
+            history = db.execute("""SELECT e.snapshot_json,j.job_id FROM chat_candidate_execution_evidence e
+                JOIN chat_learn_jobs j ON j.job_id=e.job_id WHERE j.result='learn_none'
+                AND e.snapshot_json LIKE '%msg-4%'""").fetchone()
+            snap, job_id = json.loads(history[0]), history[1]
+            self.assertEqual([m[2] for m in snap['messages']], ['msg-4','msg-6'])
+            self.assertEqual(snap['candidate']['source_id'], 'source-a')
+            self.assertEqual(snap['candidate']['generation'], 1)
+            self.assertTrue(all(len(m[4]) == 64 for m in snap['messages']))
+            original_job = db.execute('SELECT * FROM chat_learn_jobs WHERE job_id=?', (job_id,)).fetchone()
+            db.execute('DELETE FROM chat_triage_candidates')
+        code, out, err = self.cli('learn','--preview','--requeue','no_learn','--since','2000-01-01T00:00:00Z')
+        self.assertEqual(code, 0, err)
+        self.assertIn('matched=1', out)
+        code, out, err = self.cli('learn','--requeue','no_learn','--since','2000-01-01T00:00:00Z')
+        self.assertEqual(code, 0, err)
+        self.assertIn('queued=1', out)
+        code, out, err = self.cli('learn','--requeue','no_learn','--since','2000-01-01T00:00:00Z')
+        self.assertEqual(code, 0, err)
+        self.assertIn('queued=0', out)
+        self.provider = CandidateProvider('')
+        with mock.patch('cos_memory.chat.segment.extract_triage_candidates', return_value=([], [])), mock.patch(
+                'cos_memory.chat.segment.triage_intervals', return_value=([], [])):
+            with mock.patch('cos_memory.learn.tokens_used_today', return_value=10**12):
+                code, out, err = self.run_learn()
+                self.assertEqual(code, 4, err)
+                self.assertIn('budget', out)
+                self.assertEqual(self.provider.prompts, [])
+                with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+                    self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_retry_requests WHERE state='pending'").fetchone()[0], 1)
+            code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self.provider.prompts), 1)
+        self.assertIn('msg-4', self.provider.prompts[0])
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            self.assertEqual(db.execute('SELECT * FROM chat_learn_jobs WHERE job_id=?', (job_id,)).fetchone(), original_job)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_retry_attempts WHERE outcome='completed'").fetchone()[0], 3)
+            origins = [json.loads(row[0]) for row in db.execute('SELECT message_ids_json FROM chat_origin_history')]
+            self.assertIn(['msg-4','msg-6'], origins)
+
+    def test_missing_message_and_missing_legacy_snapshot_leave_no_pending_request(self):
+        self.prepare_native_source_log('codex')
+        self.provider = FakeProvider('{"action":"learn_none","proposals":[],"needs_evidence":[]}')
+        self.assertEqual(self.run_learn()[0], 0)
+        self.assertEqual(self.cli('learn','--requeue','no_learn','--since','2000-01-01T00:00:00Z')[0], 0)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            db.execute("DELETE FROM messages WHERE log_id='session:pi:interleaved' AND source_uid='msg-0'")
+            db.execute('DROP TRIGGER chat_retry_evidence_no_delete')
+            db.execute('DELETE FROM chat_retry_evidence WHERE request_id=(SELECT MAX(request_id) FROM chat_retry_requests)')
+        self.provider = CandidateProvider('')
+        code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertIn('missing_retry_evidence', out)
+        self.assertIn('retry_source_changed', out)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_retry_attempts WHERE outcome='stale'").fetchone()[0], 2)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_retry_requests WHERE state='pending'").fetchone()[0], 0)
+
+    def test_missing_registered_source_is_stale_without_guessing(self):
+        self.prepare_native_source_log('codex')
+        self.provider = FakeProvider('{"action":"learn_none","proposals":[],"needs_evidence":[]}')
+        self.assertEqual(self.run_learn()[0], 0)
+        self.assertEqual(self.cli('learn','--requeue','no_learn','--since','2000-01-01T00:00:00Z')[0], 0)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            db.execute("DELETE FROM chat_sources WHERE source_id='source-a'")
+        self.provider = CandidateProvider('')
+        code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertIn('retry_source_missing', out)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_retry_attempts WHERE outcome='stale' AND result='retry_source_missing'").fetchone()[0], 1)
+
+    def test_missing_generation_proof_is_stale(self):
+        self.prepare_native_source_log('codex')
+        self.provider = FakeProvider('{"action":"learn_none","proposals":[],"needs_evidence":[]}')
+        self.assertEqual(self.run_learn()[0], 0)
+        self.assertEqual(self.cli('learn','--requeue','no_learn','--since','2000-01-01T00:00:00Z')[0], 0)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            db.execute("DELETE FROM chat_source_generation_proofs WHERE source_id='source-a'")
+        self.provider = CandidateProvider('')
+        code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertIn('retry_source_generation_changed', out)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_retry_attempts WHERE outcome='stale' AND result='retry_source_generation_changed'").fetchone()[0], 1)
+
+    def test_changed_body_is_stale_even_when_identity_is_unchanged(self):
+        self.prepare_native_source_log('codex')
+        self.provider = FakeProvider('{"action":"learn_none","proposals":[],"needs_evidence":[]}')
+        self.assertEqual(self.run_learn()[0], 0)
+        self.assertEqual(self.cli('learn','--requeue','no_learn','--since','2000-01-01T00:00:00Z')[0], 0)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            db.execute("UPDATE message_bodies SET body='changed' WHERE body_id=(SELECT body_id FROM messages WHERE source_uid='msg-0')")
+        self.provider = CandidateProvider('')
+        code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertIn('retry_source_changed', out)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_retry_attempts WHERE outcome='stale' AND result='retry_source_changed'").fetchone()[0], 1)
+
+    def test_changed_source_generation_is_stale(self):
+        self.prepare_native_source_log('codex')
+        self.provider = FakeProvider('{"action":"learn_none","proposals":[],"needs_evidence":[]}')
+        self.assertEqual(self.run_learn()[0], 0)
+        self.assertEqual(self.cli('learn','--requeue','no_learn','--since','2000-01-01T00:00:00Z')[0], 0)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            db.execute("UPDATE chat_source_generation_proofs SET generation=99 WHERE source_id='source-a'")
+        self.provider = CandidateProvider('')
+        code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertIn('retry_source_generation_changed', out)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_retry_attempts WHERE outcome='stale' AND result='retry_source_generation_changed'").fetchone()[0], 1)
+
+    def test_project_move_marks_request_stale_with_reason_without_provider(self):
+        self.prepare_native_source_log('codex')
+        self.provider = FakeProvider('{"action":"learn_none","proposals":[],"needs_evidence":[]}')
+        self.assertEqual(self.run_learn()[0], 0)
+        self.assertEqual(self.cli('learn','--requeue','no_learn','--since','2000-01-01T00:00:00Z')[0], 0)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            db.execute("UPDATE logs SET project='other' WHERE log_id='session:pi:interleaved'")
+        self.provider = CandidateProvider('')
+        code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertIn('retry_project_or_log_changed', out)
+        self.assertEqual(self.provider.prompts, [])
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_retry_attempts WHERE outcome='stale' AND result='retry_project_or_log_changed'").fetchone()[0], 2)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_retry_requests WHERE state='pending'").fetchone()[0], 0)
+
+    def test_retry_has_priority_over_new_candidate_and_shares_limit(self):
+        self.prepare_native_source_log('codex')
+        self.provider = FakeProvider('{"action":"learn_none","proposals":[],"needs_evidence":[]}')
+        self.assertEqual(self.run_learn(limit=1)[0], 0)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            candidate_id = db.execute("SELECT substr(job_ref,11) FROM audit_metrics WHERE job_ref LIKE 'candidate:%'").fetchone()[0]
+        self.assertEqual(self.cli('learn','--requeue','no_learn','--since','2000-01-01T00:00:00Z')[0], 0)
+        self.provider = CandidateProvider('')
+        code, out, err = self.run_learn(limit=1)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self.provider.prompts), 1)
+        self.assertIn('candidate_id: ' + candidate_id, self.provider.prompts[0])
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM chat_learn_jobs').fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_retry_requests WHERE state='completed'").fetchone()[0], 1)
+        self.assertEqual(self.run_learn(limit=1)[0], 0)
+        self.assertEqual(len(self.provider.prompts), 2)
+
+    def test_requeued_candidates_run_on_normal_learn_once_and_preserve_jobs(self):
+        self.prepare_native_source_log('codex')
+        self.provider = FakeProvider('{"action":"learn_none","proposals":[],"needs_evidence":[]}')
+        code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertIn('no_learn=2', out)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            before = db.execute('SELECT * FROM chat_learn_jobs ORDER BY job_id').fetchall()
+        code, out, err = self.cli('learn','--requeue','no_learn','--since','2000-01-01T00:00:00Z')
+        self.assertEqual(code, 0, err)
+        self.assertIn('queued=2', out)
+        code, out, err = self.cli('learn','--requeue','no_learn','--since','2000-01-01T00:00:00Z')
+        self.assertEqual(code, 0, err)
+        self.assertIn('queued=0', out)
+        self.provider = CandidateProvider('')
+        code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertIn('published=2', out)
+        with sqlite3.connect(self.home / 'companion.sqlite3') as db:
+            self.assertEqual(before, db.execute('SELECT * FROM chat_learn_jobs ORDER BY job_id').fetchall())
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_retry_requests WHERE state='completed'").fetchone()[0], 2)
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM chat_retry_attempts').fetchone()[0], 2)
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM chat_origin_history').fetchone()[0], 2)
+        code, out, err = self.run_learn()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self.provider.prompts), 2)
 
     def test_claude_session_decisions_use_exact_candidate_routes_once(self):
         self.prepare_native_source_log('claude_code')

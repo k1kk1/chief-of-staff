@@ -113,6 +113,30 @@ class ChatLearnTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_knowledge_origins").fetchone()[0], 0)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM digests").fetchone()[0], 0)
 
+    def test_retry_failed_interval_preserves_job_and_records_publication(self):
+        from cos_memory.chat.requeue import enqueue
+        from cos_memory.chat.requeue_preview import preview
+        from cos_memory.chat.segment import interval_id
+        with connect(self.path) as db:
+            db.execute("INSERT INTO chat_nodes VALUES ('log',4,0,'cached fold','summary','now')")
+        self.assertEqual(run_chat_learn(self.path, self.cfg, FakeProvider('invalid'), self.redactor,
+                                       log_id='log', start_seq=0, end_seq=15).failed, 1)
+        selection = preview(self.path, 'failed', '2000-01-01T00:00:00Z')
+        self.assertEqual(selection['matched'], 1)
+        with connect(self.path) as db:
+            original = tuple(db.execute('SELECT * FROM chat_learn_jobs').fetchone())
+            db.execute("INSERT INTO chat_sources(log_id,source_id,source_path) VALUES ('log','source','/synthetic/source')")
+            enqueue(db, selection, 'failed')
+            request = db.execute('SELECT request_id FROM chat_retry_requests').fetchone()[0]
+        result = run_chat_learn(self.path, self.cfg, FakeProvider(self.response(interval_id('log',0,15))), self.redactor,
+                                log_id='log', start_seq=0, end_seq=15, retry_request_id=request)
+        self.assertEqual(result.published, 1)
+        with connect(self.path) as db:
+            self.assertEqual(tuple(db.execute('SELECT * FROM chat_learn_jobs').fetchone()), original)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_retry_attempts WHERE outcome='completed'").fetchone()[0], 1)
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM chat_knowledge_origins').fetchone()[0], 1)
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM audit_metrics WHERE job_kind=\'learn\'').fetchone()[0], 2)
+
     def test_origin_write_failure_rolls_back_publication_and_job_completion(self):
         from cos_memory.chat.segment import interval_id
         with connect(self.path) as db:
@@ -124,7 +148,11 @@ class ChatLearnTests(unittest.TestCase):
         with connect(self.path) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM memory_entries").fetchone()[0], 0)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM approvals").fetchone()[0], 0)
-            self.assertEqual(db.execute("SELECT state FROM chat_learn_jobs").fetchone()[0], 'failed')
+            job = db.execute("SELECT job_id,state FROM chat_learn_jobs").fetchone()
+            self.assertEqual(job['state'], 'failed')
+            audit = db.execute("SELECT job_ref,recorded_at FROM audit_metrics WHERE job_kind='learn'").fetchone()
+            self.assertEqual(audit['job_ref'], f"chat-job:{job['job_id']}:failed")
+            self.assertTrue(audit['recorded_at'])
 
     def test_daily_learn_budget_blocks_before_provider_call(self):
         from cos_memory.util import now_iso
