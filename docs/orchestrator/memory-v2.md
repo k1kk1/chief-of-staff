@@ -605,10 +605,12 @@ v2
 - Claude Code・Pi・Codex とも `mcp__cos-memory__memory_zoom` の形（Pi は `-` を `_` へ置換 `docs/mcp.md:77`）
 - 規則の文では短い名前（`memory_zoom`）で書く
 
-### 7.2 記憶の利用方針（推奨案）
+### 7.2 記憶の道具
 
-- （原案との類似箇所を削除）
-- 実際の指示文はこの機能要件から独自に作成
+- `memory_zoom`：セッション内のノードを開く
+- `memory_search`：発言の本文を検索
+- `memory_logs`：対象範囲内のセッションを列挙
+- `memory_date`：発言の日時を取得
 
 ## 8. 取込
 
