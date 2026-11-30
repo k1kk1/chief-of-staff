@@ -16,7 +16,7 @@ import unittest
 from unittest.mock import patch
 
 from cos_command import dispatcher, start
-from cos_orchestrator import projects, status
+from cos_orchestrator import projects, status, start as orchestrator_start
 from .test_cos_start import FakeAdapter
 
 GIT_ENV = {"GIT_AUTHOR_NAME": "Synthetic", "GIT_AUTHOR_EMAIL": "synthetic@example.invalid",
@@ -197,12 +197,12 @@ class AutoRegisterTest(unittest.TestCase):
         data = tomllib.loads(marker.read_text())
         self.assertEqual((data['slug'], data['root'], data['description']), ('alpha', str(self.repo), ''))
         self.assertEqual(data['memory']['project_id'], 'alpha')
-        self.assertTrue(data['memory']['entry'].endswith('/conversation/projects/alpha/index.md'))
+        self.assertEqual(data['memory']['entry'], '')
         custom = marker.read_text() + '\n# keep\n[[skills]]\npath = "../outside/SKILL.md"\nusage = "read"\nunknown = "keep"\n'
         marker.write_text(custom)
         registration = self.home / 'projects' / 'alpha.md'
         registration.write_text(registration.read_text() + '- 個人: keep\n')
-        self.assertEqual(projects.project_context_state(projects.load(self.home, 'alpha')), '参照形式を確認')
+        self.assertIn('skills: 確認不能', projects.project_context_state(projects.load(self.home, 'alpha'), self.env))
         prompt = adapter.started[0].prompt
         self.assertIn(str(marker), prompt)
         self.assertIn('共有skillsへ登録・コピーしない', prompt)
@@ -240,6 +240,63 @@ class AutoRegisterTest(unittest.TestCase):
         code, _, err = self.run_cos(self.repo, '--print')
         self.assertEqual(code, 0, err)
         self.assertEqual(marker.read_text(), content)
+
+    def test_skill_references_and_memory_registration_are_checked(self):
+        self.assertEqual(self.run_cos(self.repo)[0], 0)
+        marker = self.repo / '.cos/project.toml'
+        base = marker.read_text()
+        project = projects.load(self.home, 'alpha')
+        inside = self.repo / 'skill.md'
+        inside.write_text('instructions')
+        outside = self.tmp / 'outside.md'
+        outside.write_text('outside')
+        (self.repo / 'inside-link').symlink_to(inside)
+        (self.repo / 'outside-link').symlink_to(outside)
+        (self.repo / 'broken-link').symlink_to(self.tmp / 'missing')
+        for path, ok in [('skill.md', True), (str(inside), True), ('inside-link', True),
+                         ('outside-link', False), (str(outside), False), ('broken-link', False),
+                         ('missing', False), ('.', False)]:
+            with self.subTest(path=path):
+                marker.write_text(base + f'\n[[skills]]\npath = "{path}"\nusage = "read"\n')
+                state = projects.project_context_state(project, self.env)
+                self.assertIn('skills: 範囲内の通常ファイル' if ok else 'skills: 確認不能', state)
+                self.assertIn('Memory ID: 登録と一致', state)
+                self.assertIn('ファイル入口: 確認不能', state)
+        marker.write_text(base)
+        (self.memory / 'config.toml').write_text('')
+        self.assertIn('Memory ID: 確認不能', projects.project_context_state(project, self.env))
+        self.assertIsNone(orchestrator_start.memory_project_id(project, self.env))
+        workdir = self.tmp / 'no-mcp'
+        state = orchestrator_start.managed_memory_config(workdir, 'pi', project='alpha', memory_project=None,
+                                                          install=True, env=self.env)
+        self.assertFalse(state.enabled)
+        self.assertFalse(workdir.exists())
+
+    def test_alias_memory_id_and_missing_config(self):
+        (self.memory / 'config.toml').write_text(
+            f'[[projects]]\nid = "outer"\npaths = ["{self.tmp}"]\nscope = "project"\n'
+            f'[[projects]]\nid = "alias"\npaths = ["{self.repo}"]\nscope = "project"\n')
+        code, _, err = self.run_cos(self.repo)
+        self.assertEqual(code, 0, err)
+        data = tomllib.loads((self.repo / '.cos/project.toml').read_text())
+        self.assertEqual(data['memory'], {'project_id': 'alias', 'entry': ''})
+        project = projects.load(self.home, 'alpha')
+        self.assertIn('Memory ID: 登録と一致', projects.project_context_state(project, self.env))
+        (self.memory / 'config.toml').unlink()
+        self.assertIn('Memory ID: 確認不能', projects.project_context_state(project, self.env))
+
+    def test_default_v2_memory_home_and_legacy_override(self):
+        default = self.tmp / '.cos'
+        default.mkdir()
+        (default / 'memory.toml').write_text(
+            f'[[projects]]\nid = "v2"\npaths = ["{self.repo}"]\nscope = "project"\n')
+        project = projects.Project('alpha', 'Alpha', self.repo, self.home / 'projects/alpha.md')
+        env = {key: value for key, value in self.env.items() if key != 'COS_MEMORY_HOME'}
+        with patch.dict(os.environ, env, clear=True):
+            self.assertEqual(orchestrator_start.memory_project_id(project, env), 'v2')
+        (self.memory / 'config.toml').write_text(
+            f'[[projects]]\nid = "legacy"\npaths = ["{self.repo}"]\nscope = "project"\n')
+        self.assertEqual(orchestrator_start.memory_project_id(project, self.env), 'legacy')
 
     def test_register_keeps_unrelated_outer_home_memory_sentinel_unchanged(self):
         original = self.tmp / "original-home" / ".cos" / "memory.toml"

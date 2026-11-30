@@ -101,7 +101,7 @@
 
 ### プロジェクト前提の形式
 
-新規ファイルは `slug`・絶対パスの `root`・空の `description`、`[memory]` の `project_id` と会話木 `entry`、任意の `[[skills]]` を持つ。Memory 登録を確認できないとき `project_id` は空で、確認不能として扱う。
+新規ファイルは `slug`・絶対パスの `root`・空の `description`、`[memory]` の `project_id` と空の `entry`、任意の `[[skills]]` を持つ。ID は実際の Memory 登録と照合し、未登録・不明なら空にする。ファイル入口は project との一致を証明できないため設定しない。利用可能なら project scope の MCP（memory_logs・memory_view など）を使い、未設定なら確認不能とする。
 
 ```toml
 slug = "example"
@@ -109,13 +109,13 @@ root = "/absolute/path/to/example"
 description = ""
 [memory]
 project_id = "example"
-entry = "/absolute/path/to/index.md"
+entry = ""
 [[skills]]
 path = "skills/example/SKILL.md"
 usage = "必要なときに読む"
 ```
 
-`skills` は表の配列で、各 `path` はルートからの相対パスまたは絶対パス、`usage` は文字列。外部スキルもパスで参照できる。オーケストレーターは必要に応じてファイルを読み手順に従い、共有 skills にコピー・登録しない。TOML のコマンドは自動実行しない。欠落・破損・不足や登録との不一致は確認不能とし、既存ファイルは利用者が確認して補う。Memory の権限は既存の `memory.toml` の `[[projects]]` が正本で、TOML の参照では拡大しない。会話・知識の本文は DB に残す。
+`skills` は表の配列で、各 `path` はルートからの相対パスまたは絶対パス、`usage` は文字列。リンク解決後にルート内の通常ファイルと確認できたものだけ必要に応じて読む。外部・欠落・破損リンクは確認不能とし、明示的な確認なしに読まない。共有 skills にコピー・登録しない。TOML のコマンドは自動実行しない。欠落・破損・不足や登録との不一致は確認不能とし、既存ファイルは利用者が確認して補う。Memory の権限は既存の `memory.toml` の `[[projects]]` が正本で、TOML の参照では拡大しない。会話・知識の本文は DB に残す。
 
 ## 全体像：cos status
 
@@ -177,7 +177,7 @@ usage = "必要なときに読む"
 - 作業場所のルール：`AGENTS.md` を起動のたびに生成（同じ COS home の共通・推奨・個人ルールと登録ファイルへのパス・担当範囲）  `CLAUDE.md` は `@AGENTS.md`  `.hermes.md` は `AGENTS.md` へのリンク  編集は各元ファイルで行う
 - Orca への登録：作業場所が Orca の作業場所に無ければ `orca repo add --kind folder` で一度だけ登録  `--worktree` を指定した場合は登録しない
 - 最初の指示：担当範囲（ルート・`git worktree list` の worktree・そのプロジェクトの Task Workspace）・範囲外の確認ルール・そのプロジェクトの会話木の入口
-- 会話木の入口：既定 `$COS_MEMORY_HOME/conversation/projects/<slug>/index.md`  登録ファイルの `- 会話木: <パス>` で上書き  無ければ「確認不能」
+- Memory 入口：登録済み ID と project scope の MCP が利用可能なら使う  ファイル入口は project との一致を証明できないため「確認不能」
 - エージェントの決定順：`--agent` → `[projects.<slug>]` → 設定の既定
 - 範囲外の確認：範囲外への書き込み・委任・コマンド実行の前に確認のメッセージを出す  読むだけは確認しない  オーナーが「進めて」と返したら実行し 範囲外で作業したことを報告に1行残す
 - 同じタブ名のセッションが開いている場合：全体用と同じく新しく起動しない

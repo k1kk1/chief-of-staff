@@ -216,6 +216,8 @@ class ProjectStartTest(Base):
         (self.home / "projects").mkdir()
         (self.home / "projects" / "alpha.md").write_text(f"# Alpha\n- ルート: {self.root / 'alpha'}\n",
                                                         encoding="utf-8")
+        (self.root / 'mem' / 'config.toml').write_text(
+            f'[[projects]]\nid = "alpha"\npaths = ["{self.root / "alpha"}"]\nscope = "project"\n', encoding='utf-8')
 
     def test_project_start_names_the_tab_and_runs_in_its_workspace(self):
         self.register()

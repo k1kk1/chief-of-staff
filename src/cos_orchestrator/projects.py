@@ -174,22 +174,38 @@ def read_marker(root: Path) -> str | None:
     return slug if isinstance(slug, str) and SLUG.fullmatch(slug) else None
 
 
-def project_context_state(project: Project) -> str:
-    """Validate the documented reference schema without granting access or executing anything."""
+def project_context_state(project: Project, env: Mapping[str, str] | None = None) -> str:
+    """Check references without reading skills or trusting TOML for Memory access."""
     try:
         data = tomllib.loads((project.root / MARKER).read_text(encoding="utf-8"))
-        memory = data.get("memory")
-        skills = data.get("skills", [])
-        valid = (data.get("slug") == project.slug and data.get("root") == str(project.root)
-                 and isinstance(data.get("description"), str) and isinstance(memory, dict)
-                 and isinstance(memory.get("project_id"), str) and bool(memory["project_id"])
-                 and isinstance(memory.get("entry"), str) and bool(memory["entry"])
-                 and isinstance(skills, list) and all(isinstance(skill, dict)
-                     and isinstance(skill.get("path"), str) and bool(skill["path"])
-                     and isinstance(skill.get("usage"), str) for skill in skills))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
-        valid = False
-    return "参照形式を確認" if valid else "確認不能（欠落・破損・不足または登録と不一致）"
+        memory, skills = data.get("memory"), data.get("skills", [])
+        if (data.get("slug") != project.slug or data.get("root") != str(project.root)
+                or not isinstance(data.get("description"), str) or not isinstance(memory, dict)
+                or not isinstance(skills, list)):
+            raise ValueError("invalid schema")
+        allowed = memory_projects(env)
+        expected = in_memory(project, allowed) if allowed is not None else None
+        memory_ok = bool(expected) and memory.get("project_id") == expected
+        root = project.root.resolve(strict=True)
+        skills_ok = True
+        for skill in skills:
+            if (not isinstance(skill, dict) or not isinstance(skill.get("path"), str)
+                    or not skill["path"] or not isinstance(skill.get("usage"), str)):
+                skills_ok = False
+                break
+            try:
+                path = (root / skill["path"]).resolve(strict=True)
+                if not path.is_relative_to(root) or not path.is_file():
+                    skills_ok = False
+                    break
+            except (OSError, ValueError, RuntimeError):
+                skills_ok = False
+                break
+        return (f"Memory ID: {'登録と一致' if memory_ok else '確認不能'}、"
+                f"skills: {'範囲内の通常ファイル' if skills_ok else '確認不能'}、"
+                "ファイル入口: 確認不能（MCP の利用可否を確認）")
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError, ValueError, RuntimeError):
+        return "確認不能（欠落・破損・不足または登録と不一致）"
 
 
 def _exclude_line(root: Path) -> str:
@@ -307,7 +323,7 @@ def memory_projects(env: Mapping[str, str] | None = None) -> list[tuple[str, tup
     paths = resolve_paths(None if env is None else dict(env))
     try:
         cfg = load_config(paths.config, require_projects=False)
-    except (ConfigError, OSError):
+    except (ConfigError, OSError, UnicodeDecodeError):
         return None
     return [(p.id, p.paths) for p in cfg.projects]
 
@@ -316,9 +332,10 @@ def in_memory(project: Project, allowed: list[tuple[str, tuple[str, ...]]]) -> s
     """The Memory project ID whose paths cover the project root, if any."""
     from cos_memory.util import normalize_path, path_within
     roots = {normalize_path(str(project.root)), os.path.realpath(project.root)}  # a symlinked path still counts
-    return next((pid for pid, paths in allowed if any(path_within(root, candidate) for path in paths
-                                                      for candidate in (path, os.path.realpath(path))
-                                                      for root in roots)), None)
+    matches = [(len(candidate), pid) for pid, paths in allowed for path in paths
+               for candidate in (path, os.path.realpath(path)) for root in roots
+               if path_within(root, candidate)]
+    return max(matches, key=lambda item: item[0])[1] if matches else None
 
 
 def sync_memory(project: Project, env: Mapping[str, str] | None = None) -> str:
@@ -358,7 +375,7 @@ def adopt(home: Path, cwd: Path, slug: str | None = None, *, note: str = "",
     allowed = memory_projects(env)
     memory_id = in_memory(project, allowed) if allowed is not None else None
     try:
-        written = mark(root, slug, memory_id=memory_id or "", entry=str(tree_index(project, env)))
+        written = mark(root, slug, memory_id=memory_id or "")
         if str(root / MARKER) not in written:
             notes.append(f"既存の {root / MARKER} は変更しない。不足項目は利用者が確認・追加する")
     except OSError as exc:
@@ -375,7 +392,7 @@ def ensure_marked(project: Project, env: Mapping[str, str] | None = None) -> str
     try:
         allowed = memory_projects(env)
         memory_id = in_memory(project, allowed) if allowed is not None else None
-        mark(project.root, project.slug, memory_id=memory_id or "", entry=str(tree_index(project, env)))
+        mark(project.root, project.slug, memory_id=memory_id or "")
     except OSError as exc:
         return f"目印 {project.root / MARKER} を書けない（{exc}）"
     return f"登録済みの {project.slug} に目印 {project.root / MARKER} を付けた"
@@ -542,7 +559,7 @@ def extension_rules(home: Path, project_root: Path | None = None) -> str:
     return "推奨・利用者拡張（あれば順に読み、後を優先）：" + " → ".join(f"`{path}`" for path in paths)
 
 
-def prepare_workspace(home: Path, project: Project) -> Path:
+def prepare_workspace(home: Path, project: Project, env: Mapping[str, str] | None = None) -> Path:
     """Create ~/.cos/projects/<slug>/ whose rule files point at the shared rules and the registration."""
     home = home.absolute()
     directory = workspace_dir(home, project.slug)
@@ -553,9 +570,9 @@ def prepare_workspace(home: Path, project: Project) -> Path:
         f"- プロジェクト用ルール：`{home / 'AGENTS.project.md'}`\n"
         f"- {extension_rules(home, project.root)}\n"
         f"- プロジェクトの登録：`{project.registration}`\n"
-        f"- プロジェクト前提：`{project.root / MARKER}`（{project_context_state(project)}）を読み、説明・Memory入口とID・skillsを確認する。"
+        f"- プロジェクト前提：`{project.root / MARKER}`（{project_context_state(project, env)}）を読み、説明・Memory入口とID・skillsを確認する。"
         "欠落・破損・不足は確認不能。Memoryの権限は既存の [[projects]] が正本。\n"
-        "- skills の path はプロジェクトルートからの相対パスまたは絶対パス。必要に応じてそのファイルを読み usage と手順に従う。共有skillsへ登録・コピーしない。\n"
+        "- skills は実体がルート内の通常ファイルと確認できたものだけ必要に応じて読む。範囲外・欠落・不明なパスは明示的な確認なしに読まない。共有skillsへ登録・コピーしない。\n"
         f"- 担当範囲：ルート `{project.root}`・その worktree・このプロジェクトの Task Workspace\n"
         "- このディレクトリは対象プロジェクトのルートではない。対象の開発ルールは委任先が対象側で読む\n"
     )
@@ -594,9 +611,9 @@ def scope_prompt(home: Path, project: Project, env: Mapping[str, str] | None = N
         f"このセッションは {project.name}（{project.slug}）用の COS Orchestrator。",
         f"最初に共通ルール {home / 'AGENTS.md'}、プロジェクト用ルール {home / 'AGENTS.project.md'} と登録 {project.registration} を読む。"
         f"{extension_rules(home, project.root)}。競合時は共通ルールの優先順に従う。",
-        f"プロジェクト前提 {project.root / MARKER}（{project_context_state(project)}）を読み、説明・Memory入口とID・skillsを確認する。"
+        f"プロジェクト前提 {project.root / MARKER}（{project_context_state(project, env)}）を読み、説明・Memory入口とID・skillsを確認する。"
         "欠落・破損・不足は確認不能。Memoryの権限は既存の [[projects]] が正本。"
-        "skills の path はプロジェクトルートからの相対パスまたは絶対パス。必要に応じてそのファイルを読み usage と手順に従う。共有skillsへ登録・コピーしない。",
+        "skills は実体がルート内の通常ファイルと確認できたものだけ必要に応じて読む。範囲外・欠落・不明なパスは明示的な確認なしに読まない。共有skillsへ登録・コピーしない。",
         "",
         "担当範囲:",
         f"- ルート: {project.root}",

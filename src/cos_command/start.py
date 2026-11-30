@@ -154,7 +154,7 @@ def main(argv: list[str] | None = None, *, restart: bool = False,
     workdir = projects.workspace_dir(home, slug) if slug else home
     if project and not args.print:
         try:
-            projects.prepare_workspace(home, project)
+            projects.prepare_workspace(home, project, environ)
             if host == "orca" and not args.worktree:
                 orca_folder(workdir)
         except (OSError, ValueError) as exc:
@@ -169,7 +169,7 @@ def main(argv: list[str] | None = None, *, restart: bool = False,
         memory_status = MemoryEntryStatus()
         if not args.print:
             print(f"start: project memory settings were not installed ({type(exc).__name__}); "
-                  "using legacy index entry", file=sys.stderr)
+                  "entry is unconfirmed", file=sys.stderr)
     if memory_status.trust_pending:
         note = codex_trust_guidance(print_mode=args.print)
         print(f"{parser.prog}: {note}", file=sys.stderr)
