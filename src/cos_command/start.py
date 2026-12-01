@@ -136,7 +136,7 @@ def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
         trust_pending=memory_status.trust_pending,
         print_mode=args.print, agent=choice["agent"],
     )
-    if choice["agent"] in ("codex", "hermes") and not memory_status.enabled and (not project or memory_project_id(project, environ)):
+    if choice["agent"] in ("codex", "hermes", "antigravity") and not memory_status.enabled and (not project or memory_project_id(project, environ)):
         prompt += "\n\n" + orch_start.memory_startup_fallback(
             "project" if project else "full", memory_project_id(project, environ),
             env=environ, print_mode=args.print)

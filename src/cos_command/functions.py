@@ -9,7 +9,7 @@ from dataclasses import dataclass
 FUNCTIONS = ("learn", "ct_summary", "orchestrator")
 
 _MEMORY_AGENTS = frozenset({"pi", "codex", "claude", "apple-fm"})
-_ORCH_AGENTS = frozenset({"pi", "codex", "claude", "hermes"})
+_ORCH_AGENTS = frozenset({"pi", "codex", "claude", "hermes", "antigravity"})
 AGENTS_BY_FUNCTION = {
     "learn": _MEMORY_AGENTS,
     "ct_summary": _MEMORY_AGENTS,
