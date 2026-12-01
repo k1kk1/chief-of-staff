@@ -49,6 +49,7 @@ export default defineConfig({
 					items: ['architecture', 'memory', 'orchestrator'],
 				},
 				'usage',
+				'commands',
 				'tips',
 				{
 					label: '連携',

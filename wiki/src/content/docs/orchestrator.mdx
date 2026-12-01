@@ -43,7 +43,7 @@ flowchart TB
 - `COS_WORKSPACE` の既定は `~/COS/`、`COS_HOME` の既定は `~/.cos/` です。
 - 読込順：作業場所の製品ルール `AGENTS.md` →（プロジェクト用なら `project.md`）→ `~/COS/AGENTS.cos.md` → `~/COS/projects/<slug>/AGENTS.cos.md` → `<project_root>/AGENTS.cos.md`。
 - 個別ルールの優先順は **「作業場所の固有 > リポジトリの固有 > 共通」** です。安全境界（製品ルール）や対象プロジェクトのルールと競合する場合は、実行を止めて利用者に確認します。
-- 製品ルール `AGENTS.md` は利用者の独自拡張ルールと合わせて 150〜200 行以内に余裕をもって収まるよう極力簡潔に保ち、コマンドの細かな仕様や使い方は `cos --help` や仕様書を参照する方針としています。
+- 製品ルール `AGENTS.md` は利用者の独自拡張ルールと合わせて 150〜200 行以内に余裕をもって収まるよう極力簡潔に保ち、コマンドの細かな仕様や使い方は `cos --help`・[コマンドリファレンス](commands.mdx)・仕様書を参照する方針としています。
 - ルール配置は単一仕様です。`cos` / `cos start` は作業場所（`~/COS/` または `~/COS/projects/<slug>/`）に製品 `AGENTS.md` を配置し、置換/追記の確認ダイアログ（`--rules-choice`）や退避ファイル（`AGENTS.bak.md`）は作りません。
 - `global`（`~/COS/`）と `project`（`~/COS/projects/<slug>/`）のどちらでも、同じルートに製品 `AGENTS.md` と**未存在時のみ `AGENTS.cos.md` 雛形**を自動配置します（`project` 初回起動時は共通 `~/COS/AGENTS.cos.md` も未存在なら作成。既存の `AGENTS.cos.md` は上書きしません）。リポジトリ側の `<project_root>/AGENTS.cos.md` は自動生成せず、必要に応じて手動で作成します。
 - Codex など `AGENTS.md` のみを自動読込する仕組みの制約に対応するため、`AGENTS.md` 内から同じルートの `./AGENTS.cos.md` や他ファイル（全体用は `./projects/<slug>/project.md`・`./projects/<slug>/AGENTS.cos.md`・`./tasks/`・`./local/`、プロジェクト用は `./project.md`・`../../AGENTS.cos.md`・`../../tasks/`・`../../local/`・`./repos/`）を具体的な相対パス付きで明示参照します。

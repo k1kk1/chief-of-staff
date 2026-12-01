@@ -1,0 +1,353 @@
+---
+title: コマンドリファレンス
+description: cos 全 8 コアコマンドの構文・オプション・環境変数・終了コード（一次ソース準拠）
+---
+
+import { Aside, TabItem, Tabs } from '@astrojs/starlight/components';
+
+**`cos` は 8 つのコアコマンド（`start`・`status`・`chat`・`learn`・`knowledge`・`hook`・`schedule`・`backup`）だけで構成され、設定ファイル原本と組み合わせて単一仕様で動作する**
+
+## 全体像
+
+**引数なしの `cos` は `cos start` と同じで、各コマンドの詳細オプションは `cos <command> --help` で確認できる**
+
+```sh
+cos                      # cos start と同じ
+cos --help               # 全 8 コアコマンド一覧を表示（cos -h / cos help も同様）
+cos <command> --help     # コマンド・サブコマンド単位のヘルプを表示
+```
+
+<Aside>
+`cos` には `--version` オプションはありません（`cos --version` は未知コマンドとして終了コード `2` になります）。設定ファイル（`~/.cos/config.toml`・`~/.cos/memory.toml`・`~/COS/projects/<slug>/project.md`）を直接編集する原本主義を採用しており、設定生成コマンドは持ちません（[はじめに](getting-started.mdx)）。
+</Aside>
+
+| コマンド | 役割 | 副作用・読み取り専用 |
+| --- | --- | --- |
+| `cos` / `cos start` | 全体用（`~/COS/`）またはプロジェクト用（`~/COS/projects/<slug>/`）オーケストレーターを起動 | 副作用あり（`--print` のみ無副作用） |
+| `cos status` | 設定・登録プロジェクト・セッション・定期実行・不足項目を 1 画面表示 | 読み取り専用 |
+| `cos chat` | 会話ログの同期（`sync`）・二分木 view 表示（`view`）・stdio MCP サーバー（`mcp`） | `sync` / `view` は DB 更新あり、`mcp` は参照専用 MCP を提供 |
+| `cos learn` | 会話木から事実・手順を学習してプロジェクト知識を公開・再試行要求を管理 | 副作用あり（`--preview` のみ無副作用） |
+| `cos knowledge` | 公開済み知識の一覧（`list`）・検索（`search`）・手動追加（`add`）・取り消し（`revoke`） | `list` / `search` は読み取り専用、`add` / `revoke` は DB 更新 |
+| `cos hook` | 通常セッション用の最小入口フック・MCP 設定の登録・確認・解除（`install` / `status` / `uninstall`） | `status` は読み取り専用、`install` / `uninstall` は設定更新 |
+| `cos schedule` | macOS `launchd` による毎朝の自動 `backup` + `chat sync` + `learn` の管理（`install` / `status` / `uninstall` / `run`） | `status` は読み取り専用、他は LaunchAgent・DB 等を更新 |
+| `cos backup` | SQLite backup API による安全な DB バックアップ作成（権限 `0600`・上書き不可） | 新規バックアップファイルを作成 |
+
+---
+
+## `cos` / `cos start`
+
+**`~/COS/`（全体用）または `~/COS/projects/<slug>/`（プロジェクト用）の作業場所でオーケストレーターを起動する**
+
+```sh
+cos [start] [--host {orca,here}] [--project SLUG | --global] \
+    [--agent AGENT] [--model MODEL] [--effort EFFORT] \
+    [--worktree SELECTOR] [--new] [--print]
+```
+
+### オプション一覧
+
+| オプション | 既定・選択ルール | 働き |
+| --- | --- | --- |
+| `--host <host>` | `--host` > `[default] host` > `orca` | 起動先を `orca` または `here`（現在のターミナルで対話実行）から指定 |
+| `--project <slug>` | 省略時は `cwd` から自動選択（`--global` と併用不可） | 指定した登録プロジェクト（`~/COS/projects/<slug>/project.md`）のオーケストレーターを起動 |
+| `--global` | `--project` と併用不可 | 全体用オーケストレーター（`~/COS/`）を明示起動 |
+| `--agent <id>` | `--agent` > `[projects.<slug>]` > `[functions.orchestrator]` > `[functions.default]` > `[default] agent` | 使用するエージェント ID を指定 |
+| `--model <id>` | `--model` > `[functions.orchestrator]` > `[agents.<agent>]` > エージェント既定 | 使用モデルを指定 |
+| `--effort <level>` | `--effort` > `[functions.orchestrator]` > `[agents.<agent>]` | 推論強度を指定（モデルが指定されている場合のみ有効） |
+| `--worktree <selector>` | `path:<解決済み作業ディレクトリ>` | Orca 起動時の `--worktree` セレクターを指定 |
+| `--new` | 無効 | 同名の Orca タブが開いていても新規タブを起動（`[orca] stale_tab` 設定時は旧タブを改名） |
+| `--print` | 無効 | 起動やファイル配置を行わず、起動コマンドとプロンプトを JSON で出力 |
+
+### スコープ自動選択と対応ホスト
+
+- **`--global` と `--project` の併用不可**：同時に指定すると引数エラー（終了コード `2`）になります。
+- **省略時の `cwd` 自動選択ルール**：`cwd` が `~/COS/projects/<slug>/...` 配下、登録済みプロジェクトの `root` 配下、またはその Git worktree 内にある場合は該当 `<slug>` のプロジェクト用を選択します。それ以外（`~/COS/`・`~/.cos/`・未登録フォルダ等）では全体用を選択します。
+- **`--host here` の対応エージェント**：`claude`・`codex`・`pi`・`hermes` の 4 種のみ対応します（`antigravity` は非対応で、起動せず終了コード `1` になります）。
+- **重複起動抑止（Orca）**：`--host orca` かつ `--new` / `--print` なしの場合、`COS Orchestrator | 全体` または `COS Orchestrator | <slug>` のタブが既に開いていれば新しく起動せずそのタブ情報を案内して終了コード `0` で終了します。`orca agent list` が取得できない場合は安全のため起動せず終了コード `1` を返します。
+
+### `--print` の無副作用仕様
+
+```sh
+cos start --print
+```
+
+`--print` は設定・プロンプト・起動引数の確認専用であり、以下を**一切行わずに** `host`・`title`・`workdir`・`argv`・`prompt` の JSON を出力して終了コード `0` で終了します。
+
+- 作業場所へのルール配置（`AGENTS.md` / `AGENTS.cos.md`）および MCP / hook 設定の書き込み
+- Orca フォルダワークスペースの登録（`orca repo add`）
+- Codex の `app-server`（`hooks/list`）呼び出しによる信頼状態確認
+- 実 DB への `chat sync` や `memory_startup_fallback` の取得
+- `~/.cos/state/launches/` への起動履歴記録とエージェント起動
+
+---
+
+## `cos status`
+
+**設定・登録プロジェクト・セッション・定期実行・不足項目を読み取り専用で 1 画面に表示する**
+
+```sh
+cos status
+```
+
+オプションは `-h` / `--help` のみです。設定ファイルや DB への書き込み、モデル呼び出し、エージェント起動は一切行わず、取得できない情報は推測せず `確認不能` と表示します。
+
+| 表示ブロック | 表示内容 |
+| --- | --- |
+| `機能ごとの LLM` | `オーケストレーター`・`学習（learn）`・`会話木の要約`（`ct_summary`）ごとの agent / model / effort と設定元（未設定時は直し方） |
+| `配置と端末設定` | 現在の `COS_HOME`・`COS_WORKSPACE` パスと `[orca] stale_tab` の設定有無・書式 |
+| `通常セッションの記憶入口` | `[memory_entry]` の役割別（`全体`・`project`・`作業エージェント`）の `view` / `map` / `delta` / `map_limit` |
+| `プロジェクトとオーケストレーター` | 全体用と各 `~/COS/projects/<slug>/project.md` のルート・セッション起動状態・現在フォルダ一致表示 |
+| `毎朝の定期実行（launchd）` | plist の有無・時刻・limit、`launchctl` 登録状態、前回の `learn` 結果、前回の自動 `schedule run` 結果 |
+| `足りないもの` | 未設定・未導入コマンド・`memory.toml` 未登録プロジェクト等の不足項目と直し方（問題がなければ `なし`） |
+
+---
+
+## `cos chat`
+
+**会話ログの同期（`sync`）、二分木 view の表示（`view`）、stdio MCP サーバー（`mcp`）を提供する**
+
+<Tabs>
+<TabItem label="sync">
+
+```sh
+cos chat sync
+```
+
+- `~/.cos/memory.toml` の `[sources.*]`（Codex・Claude Code・Antigravity）および設定された Hermes DB から会話ログを冪等に取り込み、秘匿化後に `~/.cos/cos.sqlite3` へ保存します。
+- 1 回の同期時間予算は `2.0` 秒で、残った差分は `pending=<件数>` として次回以降の同期に持ち越されます。
+
+</TabItem>
+<TabItem label="view">
+
+```sh
+cos chat view [--budget BUDGET] <log>
+```
+
+| 引数・オプション | 説明 |
+| --- | --- |
+| `<log>` | セッションログ ID（形式: `session:<agent>:<native-session-id>`） |
+| `--budget BUDGET` | view 出力の UTF-8 バイト予算（1 以上の整数、既定: `65536`） |
+
+- 指定セッションの二分木を辿り、古い発言ほど粗く要約した予算内の `<memory log="..." T=... bytes=...>` ブロックを標準出力に表示します。
+- 予算超過時の要約は日次 200,000 トークン上限（`learn` とは別枠）で制限され、要約できない場合は未要約行を含めて警告を標準エラー出力に出します。
+
+</TabItem>
+<TabItem label="mcp">
+
+```sh
+cos chat mcp --log <LOG>
+```
+
+| オプション | 説明 |
+| --- | --- |
+| `--log <LOG>` | 必須。呼び出し元自身のセッションログ ID（`session:<agent>:<native-session-id>`） |
+
+- 改行区切り JSON-RPC による読み取り専用の stdio MCP サーバー（`cos-memory`）を起動します。
+- 可視範囲は `memory.toml` の `[access] mode` が `full` なら全プロジェクト、それ以外（既定 `registered`）なら指定ログと同一プロジェクトおよび自セッションに制限されます。
+
+</TabItem>
+</Tabs>
+
+### 提供される `memory_*` MCP ツール（6 種）
+
+| ツール名 | 主な引数 | 働き |
+| --- | --- | --- |
+| `memory_view` | `log?`, `budget?` | セッションの二分木 view を取得（`log` 省略時は自セッション、既定 `budget=65536`） |
+| `memory_zoom` | `log`, `id`, `n`, `page?` | ノード（`n` は 2 のべき乗）を子 2 行へ展開（`n=1` で発言全文を 25,000 文字ページ単位で取得し `refs` も返却） |
+| `memory_search` | `query`, `log?`, `limit?` | 可視範囲内の発言本文を部分一致検索（既定 `limit=20`、最大 `100`） |
+| `memory_logs` | `query?`, `project?`, `agent?`, `since?`, `limit?` | 可視範囲内のセッション一覧を取得（既定 `limit=50`、最大 `200`） |
+| `memory_date` | `log`, `id` | 指定した発言（`seq = id`）のローカル日時を取得 |
+| `memory_origin` | `knowledge_id`, `version?` | 公開済み知識の出所（`log_id`・`start_seq`・`end_seq`・`version`）を取得 |
+
+---
+
+## `cos learn`
+
+**許可プロジェクトの会話木から知識を抽出・検証して公開し、再試行対象を管理する**
+
+```sh
+cos learn [--limit N] [--provider {pi,codex,claude,apple-fm}] \
+          [--model MODEL] [--effort EFFORT] \
+          [--requeue {no_learn,failed}] [--evidence-db PATH] \
+          [--since ISO8601] [--preview]
+```
+
+### オプション一覧
+
+| オプション | 既定・許容値 | 働き |
+| --- | --- | --- |
+| `--limit N` | 既定 `5`（1 以上の整数） | 1 回の実行で処理する job の上限 |
+| `--provider <name>` | `pi` / `codex` / `claude` / `apple-fm` | この 1 回だけ使う実行役を上書き（`fake` は不可） |
+| `--model <model>` | 実行役の既定または設定値 | この 1 回だけ使うモデルを上書き |
+| `--effort <effort>` | 実行役の既定または設定値 | この 1 回だけ使う effort を上書き |
+| `--requeue <outcome>` | `no_learn` / `failed` | 監査済み対象の再試行要求を DB に保存（`--since` 併用必須、通常 `cos learn` で優先実行） |
+| `--evidence-db <path>` | なし | 候補証拠を照合する読み取り専用 SQLite バックアップ DB（`--requeue` と `--since` が必須） |
+| `--since <ISO8601>` | なし | 再試行対象の実行時刻下限（**タイムゾーン必須**、例: `2026-12-01T00:00:00+09:00` / `2026-12-01T00:00:00Z`） |
+| `--preview` | 無効 | 再試行候補の件数と除外内訳を DB 変更・ロック・プロバイダー呼出なしで表示（`--requeue` と `--since` が必須） |
+
+### 日次トークン上限と `no_learn` / `failed` 再試行の監査要件
+
+- **日次トークン上限**：`~/.cos/memory.toml` の `[review] daily_token_budget`（既定 `200000` トークン）を参照し、当日の 0:00 以降（設定タイムゾーン基準）の使用量が上限に達すると停止して終了コード `4` を返します。実行役側の利用上限（`usage_limit`）に達した場合も失敗に数えず停止し、終了コード `4` を返します（上限解除後の再実行で続きから再開）。
+- **再試行の監査要件**：`--requeue`・`--since`・`--evidence-db`・`--preview` のいずれかを使う場合、`--requeue {no_learn,failed}` とタイムゾーン付き `--since ISO8601` の併用が必須です。`audit_metrics` / `chat_retry_attempts` に実行時刻が記録されているジョブだけを対象とし、時刻不明の `failed`（`failed_time_unknown`）・元発言やスナップショットの不整合（`invalid_source`）・候補復元不可（`candidate_unrecoverable`）・控え DB との証拠不一致（`evidence_mismatch`）は再試行対象から除外されます。
+
+---
+
+## `cos knowledge`
+
+**公開済みのプロジェクト知識を一覧・検索・手動追加・理由付き取り消しで管理する**
+
+<Tabs>
+<TabItem label="list">
+
+```sh
+cos knowledge list [--origin {manual,auto}]
+```
+
+- 公開中（`status='published'`）の知識とスキル一覧を、ID・版・由来（`手動` / `自動`）・scope・digest・`by=provider/model/effort`・未確認項目（あれば最大 3 件）付きで表示します（読み取り専用）。
+- `--origin manual` または `--origin auto` で由来を絞り込めます。
+
+</TabItem>
+<TabItem label="search">
+
+```sh
+cos knowledge search [--project ID] [--limit N] <query>
+```
+
+| 引数・オプション | 説明 |
+| --- | --- |
+| `<query>` | 検索語（NFKC 正規化・単語分割で照合） |
+| `--project ID` | 指定したプロジェクト scope のみに絞り込む |
+| `--limit N` | 表示件数の上限（1 以上の整数、既定: `10`） |
+
+</TabItem>
+<TabItem label="add">
+
+```sh
+cos knowledge add [--project ID] [--by 作成者] [--note 根拠] \
+                  [--provider 実行役] [--model MODEL] [--effort EFFORT] <文>
+```
+
+| 引数・オプション | 説明 |
+| --- | --- |
+| `<文>` | 公開する知識の文（**300 文字まで**。空文・300 文字超・秘匿化対象を含む文は拒否） |
+| `--project ID` | 登録先プロジェクト ID（省略時は `cwd` から `memory.toml` で解決） |
+| `--by 作成者` | 作成者（既定: `owner`） |
+| `--note 根拠` | 根拠・メモ（秘匿化対象があれば置換） |
+| `--provider` / `--model` / `--effort` | 由来メタデータ（各 64 文字以内、秘匿化対象不可） |
+
+</TabItem>
+<TabItem label="revoke">
+
+```sh
+cos knowledge revoke --reason <理由> <ID>
+```
+
+| 引数・オプション | 説明 |
+| --- | --- |
+| `<ID>` | 取り消す知識 ID（`cos knowledge list` で確認。存在しない ID や非公開済み ID は終了コード `2`） |
+| `--reason <理由>` | **必須**。取り消し理由（空文字不可、秘匿化フィルタを通して保存） |
+
+</TabItem>
+</Tabs>
+
+<Aside type="caution">
+公開された知識は既定で保持します。`cos knowledge revoke` はエージェント自身の判断だけで実行せず、**オーナーの明示的な指示があるときのみ**実行してください。取り消した知識は次の起動に含まれず、次回以降の `cos learn` でも再提案されません。
+</Aside>
+
+---
+
+## `cos hook`
+
+**通常セッション向けの最小記憶入口フックと MCP 設定を登録・確認・解除する**
+
+```sh
+cos hook install [--project-dir PATH] {claude,codex,pi}
+cos hook status [--project-dir PATH] {claude,codex,pi}
+cos hook uninstall [--project-dir PATH] {claude,codex,pi}
+```
+
+| 対象エージェント | `--project-dir PATH` 省略時（global 設定） | `--project-dir PATH` 指定時（project 設定） |
+| --- | --- | --- |
+| `claude` | `~/.claude/settings.json` | `<PATH>/.claude/settings.local.json` |
+| `codex` | `~/.codex/hooks.json` と `~/.codex/config.toml` | `<PATH>/.codex/hooks.json` と `<PATH>/.codex/config.toml` |
+| `pi` | `~/.pi/agent/settings.json` | `<PATH>/.pi/settings.json` |
+
+- **対象外エージェント**：`hermes` および `antigravity` は非対応です（`{claude,codex,pi}` 以外は引数エラーになります）。
+- **Codex の扱い**：`codex` では `hooks.json` のフック登録・解除に加え、`config.toml` の `[mcp_servers."cos-memory"]`（`--scope full`）も合わせて管理します（`cos hook status codex` は `installed=yes|no mcp=yes|no` を出力）。
+- **オーケストレーター用途では手動実行不要**：`cos start` が作業場所（`~/COS/` または `~/COS/projects/<slug>/`）単位で project 用の MCP・フックを自動配置するため、オーケストレーター用の設定に `cos hook` を手動実行する必要はありません。
+
+---
+
+## `cos schedule`
+
+**macOS `launchd` に毎朝の自動実行（`backup` → `chat sync` → `learn`）を登録・確認・解除する**
+
+<Aside>
+`cos schedule` は **macOS（`launchd`）専用**です。LaunchAgent のラベルは `dev.chief-of-staff.learn`、plist の配置先は `~/Library/LaunchAgents/dev.chief-of-staff.learn.plist` です。
+</Aside>
+
+```sh
+cos schedule install [--hour H] [--minute M] [--limit N]
+cos schedule status
+cos schedule uninstall
+cos schedule run [--limit N]
+```
+
+| サブコマンド | オプション・範囲・既定 | 働き |
+| --- | --- | --- |
+| `install` | `--hour H`（`0`〜`23`、既定 `7`）・`--minute M`（`0`〜`59`、既定 `0`）・`--limit N`（`1`〜`50`、既定 `10`） | 事前検査（`[[projects]]` 有無・`learn` 実行役・コマンド存在確認）後に LaunchAgent を登録する。別の `COS_HOME` / `COS_MEMORY_HOME` の登録がある場合は上書きしない |
+| `status` | なし | plist の有無・時刻・limit、`launchctl` 登録状態、前回の `learn` 結果、前回の自動 `schedule run` 記録を表示 |
+| `uninstall` | なし | `dev.chief-of-staff.learn` のみを `bootout` して plist を削除（他の LaunchAgent には触れない） |
+| `run` | `--limit N`（`1`〜`50`、既定 `10`） | `launchd` から呼ばれる実処理：`logs/schedule.log` ローテート → `backups/auto-<UTC>.sqlite3` 作成（新 7 世代保持）→ `chat sync` → `learn`。**`backup` に失敗した場合は `chat sync` / `learn` へ進まず終了コード `1` で停止** |
+
+---
+
+## `cos backup`
+
+**SQLite backup API を用いて `~/.cos/cos.sqlite3` の一貫したコピーを安全に作成する**
+
+```sh
+cos backup [--output PATH]
+```
+
+| 仕様項目 | 内容 |
+| --- | --- |
+| コピー方式 | SQLite backup API（`conn.backup`）によるオンライン一貫バックアップ |
+| ファイル権限 | `0600`（所有者のみ読み書き可） |
+| 上書き挙動 | **既存ファイルは上書きしない**（既存ファイルがある場合や親ディレクトリが存在しない場合は終了コード `2`） |
+| 既定出力先 | `$COS_MEMORY_HOME/backups/companion-<YYYYMMDDTHHMMSSZ>.sqlite3`（未設定時は `~/.cos/backups/companion-<UTC>.sqlite3`） |
+
+---
+
+## 環境変数
+
+| 変数名 | 既定値 | 役割と優先順 |
+| --- | --- | --- |
+| `COS_HOME` | `~/.cos` | 内部設定（`config.toml`）・起動履歴（`state/`）・および `COS_MEMORY_HOME` 未設定時の Memory 格納先 |
+| `COS_MEMORY_HOME` | （未設定時は `COS_HOME` → `~/.cos`） | `cos_memory` / Memory サブコマンド（`chat`・`learn`・`knowledge`・`schedule`・`backup` 等）で `COS_HOME` より優先されるデータディレクトリ |
+| `COS_WORKSPACE` | `~/COS` | 人間向けの作業場所・製品ルール（`AGENTS.md`）・個別ルール（`AGENTS.cos.md`）・`projects/<slug>/`・`tasks/`・`local/` のルート |
+| `COS_MEMORY_DEBUG` | 未設定 | 空でない値を設定すると、Memory サブコマンドで想定外のエラー（終了コード `1`）が発生した際に標準エラー出力へトレースバックを出力する |
+
+---
+
+## 終了コード
+
+一次ソース（`src/cos_command/dispatcher.py`・`src/cos_command/start.py`・`src/cos_orchestrator/status.py`・`src/cos_memory/cli.py`）の実装に基づく終了コード一覧です。
+
+| コード | 意味 | 主な発生条件 |
+| --- | --- | --- |
+| `0` | 成功 | 正常終了、`--help` / `cos help`、`cos status` の通常実行、`cos start` の `--print`、および `cos start`（Orca）で同名タブが既に開いていて起動しなかった場合 |
+| `1` | 想定外エラー・実行失敗 | `chat` / `learn`（`provider_error` 等） / `schedule run`（`backup` 失敗）の失敗、`SchemaError`、`BackupError`、`cos start` でのワークスペース準備失敗・Memory スコープ検証失敗・`here` 非対応エージェント指定・`orca agent list` 取得不可・起動結果不明・タブ改名失敗・対話プロセス（`here`）の非 0 終了など |
+| `2` | 設定誤り・未知コマンド・不正引数・不正 ID | 未知コマンド、引数パースエラー（`--global` と `--project` の併用等）、`config.toml` / `memory.toml` の欠落や検証エラー、未登録プロジェクト指定、未知ホスト、`ConfigError`（非 macOS での `schedule` や `backup` の既存ファイル衝突を含む）、存在しない知識 ID 等。`cos start` で起動コマンド自体を起動できなかった場合（`OSError`）も `2`（`LaunchFailed` は外部コマンドの終了コードをそのまま返す場合あり） |
+| `3` | ロック中 | Memory サブコマンドで他のプロセスが `WriterLock` を保持している場合（`LockBusy`） |
+| `4` | 予算・利用上限到達 | `cos learn` で日次トークン上限（`daily_token_budget`）またはプロバイダー利用上限（`usage_limit`）に達して停止した場合（`cos schedule run` が `learn` の終了コードを引き継ぐ場合を含む） |
+
+---
+
+## 廃止・対象外コマンド
+
+以下の旧コマンド・周辺経路は 8 コア機能への集約に伴い削除済み・対象外です（`cos <name>` で実行すると未知コマンドとして終了コード `2` を返します）。
+
+- セットアップ・プロジェクト操作：`cos setup`・`cos init`・`cos restart`・`cos project`
+- 旧オーケストレーター・周辺ホスト：`herdr`・`background`・旧 `delegate` / `collect` / `verify` / `launch` / `hint`
+- 旧 Memory 経路：`cos ct`・`cos-memory` コマンド・`index.md`・旧 v1 経路
