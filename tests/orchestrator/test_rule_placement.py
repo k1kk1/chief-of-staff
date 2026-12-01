@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from cos_orchestrator.rule_placement import place_rules
+import cos_orchestrator.rule_placement as placement
 
 
 class PlacementTests(unittest.TestCase):
@@ -68,11 +69,83 @@ class PlacementTests(unittest.TestCase):
         self.target.symlink_to('missing')
         self.assertEqual(self.place().status, 'conflict')
 
-    def test_failure_retains_original(self):
+    def test_each_create_failure_keeps_original_or_snapshot(self):
+        for fail_at in range(1, 5):
+            with self.subTest(fail_at=fail_at), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                target = root / 'AGENTS.md'
+                target.write_bytes(b'owner')
+                real_create = placement._create
+                calls = 0
+                def failing_create(*args, **kwargs):
+                    nonlocal calls
+                    calls += 1
+                    if calls == fail_at:
+                        raise OSError('simulated create failure')
+                    return real_create(*args, **kwargs)
+                with patch.object(placement, '_create', side_effect=failing_create):
+                    result = place_rules(root, 'project', 'scope', '', choice='replace')
+                self.assertEqual(result.status, 'error')
+                if fail_at < 4:
+                    self.assertEqual(target.read_bytes(), b'owner')
+                else:
+                    self.assertEqual(target.read_bytes(), b'scope')
+                if fail_at > 1:
+                    self.assertEqual((Path(result.recovery) / 'AGENTS.md').read_bytes(), b'owner')
+
+    def test_sync_and_replace_failures_leave_original(self):
+        for operation in ('fsync', 'replace'):
+            with self.subTest(operation=operation), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / 'AGENTS.md').write_bytes(b'owner')
+                with patch.object(placement.os, operation, side_effect=OSError('simulated')):
+                    result = place_rules(root, 'project', 'scope', '', choice='replace')
+                self.assertEqual(result.status, 'error')
+                self.assertEqual((root / 'AGENTS.md').read_bytes(), b'owner')
+
+    def test_partial_write_and_append_output_failure(self):
+        for name in ('AGENTS.md', 'AGENTS.project.md'):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                target = root / 'AGENTS.md'
+                target.write_bytes(b'owner')
+                real_create = placement._create
+                def partial(path, data, mode=None):
+                    if Path(path).name == name and Path(path) != target:
+                        with open(path, 'xb') as stream:
+                            stream.write(data[:1])
+                        raise OSError('partial write')
+                    return real_create(path, data, mode)
+                with patch.object(placement, '_create', side_effect=partial):
+                    result = place_rules(root, 'project', 'scope', '', choice='append')
+                self.assertEqual(result.status, 'error')
+                self.assertEqual(target.read_bytes(), b'owner')
+
+    def test_concurrent_replacement_is_not_moved_or_overwritten(self):
         self.target.write_bytes(b'owner')
-        with patch('cos_orchestrator.rule_placement.os.link', side_effect=OSError('simulated')):
+        real_create = placement._create
+        def replacing_create(path, *args, **kwargs):
+            real_create(path, *args, **kwargs)
+            if Path(path).name == 'new-AGENTS.md':
+                other = self.root / 'other'
+                other.write_bytes(b'third party')
+                os.replace(other, self.target)
+        with patch.object(placement, '_create', side_effect=replacing_create):
             result = self.place(choice='replace')
-        self.assertEqual(result.status, 'error')
+        self.assertEqual(result.status, 'conflict')
+        self.assertEqual(self.target.read_bytes(), b'third party')
+        self.assertEqual((self.root / 'AGENTS.bak.md').read_bytes(), b'owner')
+
+    def test_old_descriptor_cannot_change_backup(self):
+        self.target.write_bytes(b'owner')
+        fd = os.open(self.target, os.O_WRONLY)
+        try:
+            result = self.place(choice='replace')
+            os.write(fd, b'later')
+        finally:
+            os.close(fd)
+        self.assertEqual(result.status, 'replaced')
+        self.assertEqual((self.root / 'AGENTS.bak.md').read_bytes(), b'owner')
         self.assertEqual((Path(result.recovery) / 'AGENTS.md').read_bytes(), b'owner')
 
     def test_scopes_are_distinct(self):

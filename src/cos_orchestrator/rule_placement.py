@@ -1,7 +1,12 @@
 """Explicit, non-interactive placement of scope instructions.
 
-No paths other than the supplied directory are inspected.  Failed transactions
-may leave a recovery directory; its path is returned to the caller.
+No paths other than the supplied directory are inspected. Failed transactions
+may leave outputs and a recovery directory; the caller must report them.
+
+The final check and os.replace are not an atomic compare-and-swap. A concurrent
+writer can change the destination between them, or write through an old open
+file descriptor after the snapshot. The caller must ensure exclusive access to
+the directory for a lossless update; this API cannot enforce that requirement.
 """
 from __future__ import annotations
 
@@ -33,9 +38,27 @@ def _create(path: Path, data: bytes, mode: int | None = None) -> None:
             if mode is not None:
                 os.fchmod(stream.fileno(), mode)
             stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
     except BaseException:
         # A partially written file is retained, not silently removed.
         raise
+
+
+def _snapshot(path: Path) -> tuple[os.stat_result, bytes]:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags)
+    with os.fdopen(fd, "rb") as stream:
+        before = os.fstat(stream.fileno())
+        if not stat.S_ISREG(before.st_mode):
+            raise OSError("source is not a regular file")
+        content = stream.read()
+        after = os.fstat(stream.fileno())
+    if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (
+        after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns
+    ):
+        raise OSError("source changed while reading")
+    return after, content
 
 
 def place_rules(directory: str | os.PathLike[str], scope: Literal["global", "project"],
@@ -44,8 +67,9 @@ def place_rules(directory: str | os.PathLike[str], scope: Literal["global", "pro
     """Place rules, returning created, replaced, appended, unchanged, choice_required,
     conflict, or error. personal_template is explicit input, not written here.
 
-    On error, recovery names a directory containing the original file, when one
-    was moved. Callers must surface it instead of attempting automatic cleanup.
+    On error, recovery names a directory with any snapshot and staging file.
+    The caller must ensure exclusive access while updating an existing file:
+    identity/content rechecks cannot close the final race before os.replace.
     """
     if scope not in ("global", "project") or choice not in (None, "replace", "append"):
         raise ValueError("invalid scope or choice")
@@ -81,7 +105,7 @@ def place_rules(directory: str | os.PathLike[str], scope: Literal["global", "pro
             return PlacementResult("created")
         if target.is_symlink() or not target.is_file():
             return PlacementResult("conflict", detail=f"not a regular file: {target}")
-        original = target.read_bytes()
+        source_stat, original = _snapshot(target)
         warnings = (("Existing instructions reference RECOMMENDED.md or AGENTS.local.md; append may keep them active.",)
                     if b"RECOMMENDED.md" in original or b"AGENTS.local.md" in original else ())
         if choice is None:
@@ -89,24 +113,35 @@ def place_rules(directory: str | os.PathLike[str], scope: Literal["global", "pro
         for path in (backup, marker, *((extra,) if choice == "append" else ())):
             if _exists(path):
                 return PlacementResult("conflict", warnings, f"output already exists: {path}")
-        mode = stat.S_IMODE(target.stat().st_mode)
-        # Move rather than overwrite: even if another writer replaces the path
-        # during the transaction, whichever inode is moved remains recoverable.
+        mode = stat.S_IMODE(source_stat.st_mode)
         recovery = tempfile.mkdtemp(prefix=".cos-rule-recovery-", dir=root)
         saved = Path(recovery) / "AGENTS.md"
-        os.rename(target, saved)
-        if saved.is_symlink() or not saved.is_file() or saved.read_bytes() != original:
-            return PlacementResult("conflict", warnings, "source changed during placement", recovery)
-        os.link(saved, backup, follow_symlinks=False)
+        staged = Path(recovery) / "new-AGENTS.md"
+        # Independent snapshots: writes via an old descriptor cannot mutate them.
+        _create(saved, original, mode)
+        _create(backup, original, mode)
         if choice == "append":
             _create(extra, data, mode)
             combined = original + (b"\n" if original and not original.endswith(b"\n") else b"") + reference
-            _create(target, combined, mode)
         else:
-            _create(target, data, mode)
+            combined = data
+        _create(staged, combined, mode)
+        try:
+            current_stat, current = _snapshot(target)
+            path_stat = target.lstat()
+        except OSError as exc:
+            return PlacementResult("conflict", warnings, f"source changed: {exc}", recovery)
+        identity = (source_stat.st_dev, source_stat.st_ino)
+        if ((current_stat.st_dev, current_stat.st_ino) != identity
+                or (path_stat.st_dev, path_stat.st_ino) != identity
+                or current != original
+                or (current_stat.st_mtime_ns, current_stat.st_ctime_ns) !=
+                   (source_stat.st_mtime_ns, source_stat.st_ctime_ns)):
+            return PlacementResult("conflict", warnings, "source changed during placement; outputs retained", recovery)
+        # No portable atomic identity-conditional replace exists. The caller's
+        # exclusive access is essential between this check and replacement.
+        os.replace(staged, target)
         _create(marker, marker_data)
-        # Keep the recovery hard link: it also protects against a concurrent
-        # replacement of the publicly named backup during the transaction.
         return PlacementResult("appended" if choice == "append" else "replaced", warnings, recovery=recovery)
     except OSError as exc:
         return PlacementResult("error", warnings, str(exc), recovery)
