@@ -14,6 +14,8 @@
 
 **ルール配置は [セットアップ](cos-orchestrator-setup.md#共通スコープ個人ルール) を優先する**
 
+**起動先とパックの計画は 2026-12-02 のオーナー判断で取りやめた**：`cos` は Orca・herdr を制御しない。`cos start` は起動先の選択（`--host`・設定の `host`）を持たず、ルールと記憶入口の配置 → 最初の指示の作成 → いまのターミナルでの起動だけを行う。`src/cos_command/hosts/`（Orca・here の adapter）・タブの名前付け・二重起動の判定・`[orca] stale_tab`・Orca のフォルダ登録・`cos status` の Orca 表示は削除済みで、Orca パック・herdr パック（§6〜§7・§14〜§16）と `cos start --host <名前>` は作らない。Orca・herdr ではタブ・ペインを開いてその中で `cos start` を実行し、タブ名は個別ルール（`AGENTS.cos.md`）とスクリプトで付ける。Antigravity は委任先（Orca の Worker）専用で `cos start` では起動しない。以下の本文に残る `--host`・`stale_tab`・`hosts/` の記述は当時の記録である
+
 以下は策定時の設計記録  「今」「既存」「before」は当時の状態、「after」「予定」は当時の計画であり、現行の実装や利用手順を示さない  現在の委任・返却は [セットアップと利用](cos-orchestrator-setup.md#委任pi-manager-と-orca) を参照する  廃止した CLI や旧内部 API は使わない
 
 旧 `AGENTS.local.md` の自動参照や旧配置の記述は新設計では採用しない  個人拡張は COS home と任意の project root の `AGENTS.cos.md` に置く

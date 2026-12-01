@@ -16,8 +16,8 @@
 
 ## コアコマンド（8機能）
 
-1. **`cos` / `cos start`**：全体用（`~/COS/`）またはプロジェクト用（`~/COS/projects/<slug>/`）のオーケストレーターを Orca または `here` で起動する。作業場所に単一仕様の製品 `AGENTS.md` を配置し、既定の `~/COS/AGENTS.cos.md` が無ければ作成する（既存個別ルールは上書きしない）
-2. **`cos status`**：`~/.cos/config.toml`、`~/.cos/memory.toml`、`~/COS/projects/<slug>/project.md`、セッション状況、launchd スケジュール、不足項目を読み取り専用で表示する
+1. **`cos` / `cos start`**：全体用（`~/COS/`）またはプロジェクト用（`~/COS/projects/<slug>/`）のオーケストレーターを、いまのターミナルで起動する。作業場所に単一仕様の製品 `AGENTS.md` を配置し、既定の `~/COS/AGENTS.cos.md` が無ければ作成する（既存個別ルールは上書きしない）。起動先の選択は持たず、Orca・herdr などのタブ・ペインの中で実行する。Antigravity は委任先専用のため指定すると終了コード 2 で止める
+2. **`cos status`**：`~/.cos/config.toml`、`~/.cos/memory.toml`、`~/COS/projects/<slug>/project.md`、前回の `cos start` の記録、launchd スケジュール、不足項目を読み取り専用で表示する
 3. **`cos chat sync | view | mcp`**：許可プロジェクトの会話取り込み、二分木 view の表示、stdio MCP サーバーの提供
 4. **`cos learn`**：会話木から学習してプロジェクト知識を公開する（日次 200,000 トークン上限）
 5. **`cos knowledge list | search | add | revoke`**：公開済み知識の一覧・検索・手動追加・理由付き取り消し
@@ -29,6 +29,7 @@
 
 - `cos setup`・`cos init`・`cos restart`・`cos project`（原本ファイルを直接編集し、`cos status` で確認する）
 - ルール配置の置換/追記選択（`--rules-choice`、`AGENTS.bak.md`、回復領域）
+- 起動先の選択（`--host`・設定の `host`）と Orca の制御（`orca agent launch`・タブ名付け・二重起動判定・`[orca] stale_tab`・`--worktree`・`--new`）。設定に `host` や `[orca]` が残っていれば設定誤り（終了コード 2）とし、消すべきキーを示す
 - `herdr`・`background` ホスト
 - 廃止済みコマンド・旧機能：`delegate`・`collect`・`verify`・`launch`・`hint`・Task Workspace・`.aidd` 読取・`cos ct`・旧 v1（`discover`/`ingest`/`run`/`triage`/`replay`/`skills setup`/`start codex`/`migration_v2`/`~/.cos-memory` フォールバック）・`judge-reject`・`knowledge rollback/history`・`hook context`
 

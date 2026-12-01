@@ -81,6 +81,6 @@ Done when: ページの条件が install.sh と一致し リンク切れが 0
 | 会話が取り込まれない | `~/.cos/memory.toml` の `[[projects]]` を確認し `cos chat sync` を実行 |
 | 誤った知識が出る | `cos knowledge revoke <id> --reason "理由"` |
 | 学習が止まった | 日次上限（200,000 トークン）のため翌日に再開 `cos schedule status` で確認 |
-| Orca の一覧が取れない | 重複を承知で起動する場合のみ `cos start --new` |
+| `cos start` が設定誤り（終了コード 2）で止まる | 表示されたキー（`host`・`[orca]` など）を `~/.cos/config.toml` から削除 |
 
 ほかの疑問：[用語集・FAQ](glossary.mdx#faq)

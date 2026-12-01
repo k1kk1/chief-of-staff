@@ -44,16 +44,12 @@ cos --help
 # 起動・委任のエージェントは --agent > [projects.<slug>] > [default] の順に決まる
 
 [default]
-agent = "claude"  # orca agent installed の id（例: "claude", "codex", "pi", "hermes"）
+agent = "claude"  # cos start が起動するエージェント（"claude", "codex", "pi", "hermes"。antigravity は委任先専用）
 
 # エージェントごとのモデルと effort（effort には model の指定が必要）
 # [agents.claude]
 # model = "claude-sonnet-4-5"
 # effort = "medium"
-
-# cos start --new で開き直すとき、同じ名前の古いタブを付け替える書式
-# [orca]
-# stale_tab = "旧 | {title} {until}まで"
 
 # プロジェクトごとのエージェント指定（<slug> は ~/COS/projects/<slug>/ と一致）
 # [projects.my-project]
@@ -111,7 +107,7 @@ daily_token_budget = 200000     # 1日の上限（200,000 トークン）
 
 ### 2.4 状態確認：`cos status`
 
-設定が整ったら `cos status` を実行し、設定・登録プロジェクト・セッション・スケジュール・不足項目を確認します（読み取り専用で設定や DB を変更しません）。
+設定が整ったら `cos status` を実行し、設定・登録プロジェクト・前回の `cos start` の記録・スケジュール・不足項目を確認します（読み取り専用で設定や DB を変更しません）。
 
 ```sh
 cos status
@@ -137,12 +133,14 @@ cos status
 cos                         # カレントディレクトリに応じて全体用またはプロジェクト用を起動
 cos start --global          # 全体用（~/COS/）を起動
 cos start --project <slug>  # プロジェクト用（~/COS/projects/<slug>/）を起動
-cos start --host here       # 現在の端末で起動（Orca を使わない場合）
-cos start --new             # 同名セッションがあっても新規タブで起動
-cos start --print           # 起動や配置を行わず、渡される指示内容だけを確認
+cos start --agent codex     # 起動するエージェントをこの回だけ指定
+cos start --print           # 起動や配置を行わず、起動コマンドと渡される指示内容だけを確認
 ```
 
-- 全体用のタブ名は `COS Orchestrator | 全体`、プロジェクト用は `COS Orchestrator | <slug>` になります。
+- `cos start` はルールと記憶入口（hook・MCP）を配置し、最初の指示を作り、**いまのターミナル**でエージェントを起動します。起動先を選ぶ設定やオプション（旧 `--host`・`--worktree`・`--new`）はありません。
+- Orca・herdr などで使うときは、タブ・ペインを開いてその中で `cos start` を実行します。`cos` は Orca・herdr を制御しません。タブ名の付与や同じオーケストレーターの二重起動への注意は、個別ルール（`AGENTS.cos.md`）や利用者のスクリプトで行います。
+- Antigravity は委任先（Orca の Worker）専用です。`cos start` で指定すると、何も配置・起動せずに「antigravity は cos start 非対応（委任先専用）」と表示して終了コード 2 で止まります。
+- 以前の設定に `host`（`[default]`・`[projects.<slug>]`）や `[orca]` テーブル（`stale_tab` など）が残っていると、設定誤り（終了コード 2）として消すべきキーを表示します。該当の行・テーブルを `~/.cos/config.toml` から削除してください。
 - 開いたチャットに依頼を書くと、オーケストレーターが Goal・Context・Constraints・Done when に整理して作業担当へ委任し、返却を照合して報告します。
 
 ## 5. 記憶の同期・学習・知識・定期実行

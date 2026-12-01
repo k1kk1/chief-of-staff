@@ -37,34 +37,31 @@ cos <command> --help  # コマンド・サブコマンド単位のヘルプを�
 
 ## `cos` / `cos start`
 
-**`~/COS/`（全体用）または `~/COS/projects/<slug>/`（プロジェクト用）の作業場所でオーケストレーターを起動する**
+**`~/COS/`（全体用）または `~/COS/projects/<slug>/`（プロジェクト用）の作業場所にルールと記憶入口を配置し、いまのターミナルでオーケストレーターを起動する**
 
 ```sh
-cos [start] [--host {orca,here}] [--project SLUG | --global] \
-    [--agent AGENT] [--model MODEL] [--effort EFFORT] \
-    [--worktree SELECTOR] [--new] [--print]
+cos [start] [--project SLUG | --global] \
+    [--agent AGENT] [--model MODEL] [--effort EFFORT] [--print]
 ```
 
 ### オプション一覧
 
 | オプション | 既定・選択ルール | 働き |
 | --- | --- | --- |
-| `--host <host>` | `--host` > `[default] host` > `orca` | 起動先を `orca` または `here`（現在のターミナルで対話実行）から指定 |
 | `--project <slug>` | 省略時は `cwd` から自動選択（`--global` と併用不可） | 指定した登録プロジェクト（`~/COS/projects/<slug>/project.md`）のオーケストレーターを起動 |
 | `--global` | `--project` と併用不可 | 全体用オーケストレーター（`~/COS/`）を明示起動 |
-| `--agent <id>` | `--agent` > `[projects.<slug>]` > `[functions.orchestrator]` > `[functions.default]` > `[default] agent` | 使用するエージェント ID を指定 |
+| `--agent <id>` | `--agent` > `[projects.<slug>]` > `[functions.orchestrator]` > `[functions.default]` > `[default] agent` | 使用するエージェント ID を指定（`claude`・`codex`・`pi`・`hermes`） |
 | `--model <id>` | `--model` > `[functions.orchestrator]` > `[agents.<agent>]` > エージェント既定 | 使用モデルを指定 |
 | `--effort <level>` | `--effort` > `[functions.orchestrator]` > `[agents.<agent>]` | 推論強度を指定（モデルが指定されている場合のみ有効） |
-| `--worktree <selector>` | `path:<解決済み作業ディレクトリ>` | Orca 起動時の `--worktree` セレクターを指定 |
-| `--new` | 無効 | 同名の Orca タブが開いていても新規タブを起動（`[orca] stale_tab` 設定時は旧タブを改名） |
 | `--print` | 無効 | 起動やファイル配置を行わず、起動コマンドとプロンプトを JSON で出力 |
 
-### スコープ自動選択と対応ホスト
+### スコープ自動選択と起動先
 
 - **`--global` と `--project` の併用不可**：同時に指定すると引数エラー（終了コード `2`）になります。
 - **省略時の `cwd` 自動選択ルール**：`cwd` が `~/COS/projects/<slug>/...` 配下、登録済みプロジェクトの `root` 配下、またはその Git worktree 内にある場合は該当 `<slug>` のプロジェクト用を選択します。それ以外（`~/COS/`・`~/.cos/`・未登録フォルダ等）では全体用を選択します。
-- **`--host here` の対応エージェント**：`claude`・`codex`・`pi`・`hermes` の 4 種のみ対応します（`antigravity` は非対応で、起動せず終了コード `1` になります）。
-- **重複起動抑止（Orca）**：`--host orca` かつ `--new` / `--print` なしの場合、`COS Orchestrator | 全体` または `COS Orchestrator | <slug>` のタブが既に開いていれば新しく起動せずそのタブ情報を案内して終了コード `0` で終了します。`orca agent list` が取得できない場合は安全のため起動せず終了コード `1` を返します。
+- **起動先はいまのターミナルだけ**：エージェント CLI を `cos start` を実行したターミナルで前面実行します。起動先の選択（旧 `--host`）、Orca の制御（タブ名付け・二重起動判定・古いタブの付け替え・旧 `--worktree` / `--new`）はありません。Orca・herdr ではタブ・ペインを開いてその中で `cos start` を実行し、タブ名は個別ルール（`AGENTS.cos.md`）側で付けます。
+- **対応エージェント**：`claude`・`codex`・`pi`・`hermes` の 4 種です。`antigravity` は委任先専用で、`--agent`・設定のどちらで指定しても何も配置・起動・記録せず「antigravity は cos start 非対応（委任先専用）」と表示して終了コード `2` になります（`--print` も同じ）。
+- **削除済みの設定キー**：`~/.cos/config.toml` に `host`（`[default]`・`[projects.<slug>]`）や `[orca]` テーブルが残っていると、消すべきキーを示して終了コード `2` になります。
 
 ### `--print` の無副作用仕様
 
@@ -72,11 +69,9 @@ cos [start] [--host {orca,here}] [--project SLUG | --global] \
 cos start --print
 ```
 
-`--print` は設定・プロンプト・起動引数の確認専用であり、以下を**一切行わずに** `host`・`title`・`workdir`・`argv`・`prompt` の JSON を出力して終了コード `0` で終了します。
+`--print` は設定・プロンプト・起動引数の確認専用であり、以下を**一切行わずに** `title`・`workdir`・`argv`・`prompt` の JSON を出力して終了コード `0` で終了します。
 
 - 作業場所へのルール配置（`AGENTS.md` / `AGENTS.cos.md`）および MCP / hook 設定の書き込み
-- Orca フォルダワークスペースの登録（`orca repo add`）
-- Codex の `app-server`（`hooks/list`）呼び出しによる信頼状態確認
 - 実 DB への `chat sync` や `memory_startup_fallback` の取得
 - `~/.cos/state/launches/` への起動履歴記録とエージェント起動
 
@@ -84,22 +79,22 @@ cos start --print
 
 ## `cos status`
 
-**設定・登録プロジェクト・セッション・定期実行・不足項目を読み取り専用で 1 画面に表示する**
+**設定・登録プロジェクト・前回の起動記録・定期実行・不足項目を読み取り専用で 1 画面に表示する**
 
 ```sh
 cos status
 ```
 
-オプションは `-h` / `--help` のみです。設定ファイルや DB への書き込み、モデル呼び出し、エージェント起動は一切行わず、取得できない情報は推測せず `確認不能` と表示します。
+オプションは `-h` / `--help` のみです。設定ファイルや DB への書き込み、モデル呼び出し、エージェント起動、Orca への問い合わせは一切行わず、取得できない情報は推測せず `確認不能` と表示します。
 
 | 表示ブロック | 表示内容 |
 | --- | --- |
 | `機能ごとの LLM` | `オーケストレーター`・`学習（learn）`・`会話木の要約`（`ct_summary`）ごとの agent / model / effort と設定元（未設定時は直し方） |
-| `配置と端末設定` | 現在の `COS_HOME`・`COS_WORKSPACE` パスと `[orca] stale_tab` の設定有無・書式 |
+| `配置` | 現在の `COS_HOME`・`COS_WORKSPACE` パス |
 | `通常セッションの記憶入口` | `[memory_entry]` の役割別（`全体`・`project`・`作業エージェント`）の `view` / `map` / `delta` / `map_limit` |
-| `プロジェクトとオーケストレーター` | 全体用と各 `~/COS/projects/<slug>/project.md` のルート・セッション起動状態・現在フォルダ一致表示 |
+| `プロジェクトとオーケストレーター` | 全体用と各 `~/COS/projects/<slug>/project.md` のルート・前回の `cos start` の記録（`~/.cos/state/launches/`）・現在フォルダ一致表示 |
 | `毎朝の定期実行（launchd）` | plist の有無・時刻・limit、`launchctl` 登録状態、前回の `learn` 結果、前回の自動 `schedule run` 結果 |
-| `足りないもの` | 未設定・未導入コマンド・`memory.toml` 未登録プロジェクト等の不足項目と直し方（問題がなければ `なし`） |
+| `足りないもの` | 未設定・PATH に無いエージェント CLI・`cos start` 非対応のオーケストレーター（`antigravity`）・`memory.toml` 未登録プロジェクト等の不足項目と直し方（問題がなければ `なし`） |
 
 ---
 
@@ -337,9 +332,9 @@ cos backup [--output PATH]
 
 | コード | 意味 | 主な発生条件 |
 | --- | --- | --- |
-| `0` | 成功 | 正常終了、`--help` / `cos help`、`cos status` の通常実行、`cos start` の `--print`、および `cos start`（Orca）で同名タブが既に開いていて起動しなかった場合 |
-| `1` | 想定外エラー・実行失敗 | `chat` / `learn`（`provider_error` 等） / `schedule run`（`backup` 失敗）の失敗、`SchemaError`、`BackupError`、`cos start` でのワークスペース準備失敗・Memory スコープ検証失敗・`here` 非対応エージェント指定・`orca agent list` 取得不可・起動結果不明・タブ改名失敗・対話プロセス（`here`）の非 0 終了など |
-| `2` | 設定誤り・未知コマンド・不正引数・不正 ID | 未知コマンド、引数パースエラー（`--global` と `--project` の併用等）、`config.toml` / `memory.toml` の欠落や検証エラー、未登録プロジェクト指定、未知ホスト、`ConfigError`（非 macOS での `schedule` や `backup` の既存ファイル衝突を含む）、存在しない知識 ID 等。`cos start` で起動コマンド自体を起動できなかった場合（`OSError`）も `2`（`LaunchFailed` は外部コマンドの終了コードをそのまま返す場合あり） |
+| `0` | 成功 | 正常終了、`--help` / `cos help`、`cos status` の通常実行、`cos start` の `--print`、起動したエージェントが終了コード 0 で終わった場合 |
+| `1` | 想定外エラー・実行失敗 | `chat` / `learn`（`provider_error` 等） / `schedule run`（`backup` 失敗）の失敗、`SchemaError`、`BackupError`、`cos start` でのワークスペース準備失敗・Memory スコープ検証失敗・起動したエージェントの非 0 終了（結果不明として記録）など |
+| `2` | 設定誤り・未知コマンド・不正引数・不正 ID | 未知コマンド、引数パースエラー（`--global` と `--project` の併用等）、`config.toml` / `memory.toml` の欠落や検証エラー、未登録プロジェクト指定、削除済みの設定キー（`host`・`[orca]`）、廃止オプション（`--host`・`--worktree`・`--new`）、`cos start` 非対応エージェント（`antigravity` など）、`ConfigError`（非 macOS での `schedule` や `backup` の既存ファイル衝突を含む）、存在しない知識 ID 等。`cos start` でエージェント CLI 自体を起動できなかった場合（`OSError`）も `2` |
 | `3` | ロック中 | Memory サブコマンドで他のプロセスが `WriterLock` を保持している場合（`LockBusy`） |
 | `4` | 予算・利用上限到達 | `cos learn` で日次トークン上限（`daily_token_budget`）またはプロバイダー利用上限（`usage_limit`）に達して停止した場合（`cos schedule run` が `learn` の終了コードを引き継ぐ場合を含む） |
 
@@ -350,5 +345,5 @@ cos backup [--output PATH]
 以下の旧コマンド・周辺経路は 8 コア機能への集約に伴い削除済み・対象外です（`cos <name>` で実行すると未知コマンドとして終了コード `2` を返します）。
 
 - セットアップ・プロジェクト操作：`cos setup`・`cos init`・`cos restart`・`cos project`
-- 旧オーケストレーター・周辺ホスト：`herdr`・`background`・旧 `delegate` / `collect` / `verify` / `launch` / `hint`
+- 旧オーケストレーター・周辺ホスト：起動先の選択（`cos start --host`）と Orca 起動・`herdr`・`background`・旧 `delegate` / `collect` / `verify` / `launch` / `hint`
 - 旧 Memory 経路：`cos ct`・`cos-memory` コマンド・`index.md`・旧 v1 経路

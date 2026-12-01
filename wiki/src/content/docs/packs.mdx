@@ -6,12 +6,12 @@ description: サポート範囲外のエージェント・起動先に関する�
 import { Aside } from '@astrojs/starlight/components';
 
 <Aside title="コア機能との関係">
-`cos` 本体のコア機能は **Orca とターミナル（`here`）**、および **Claude Code・Codex・Pi・Hermes（加えて Orca 経由の起動・記憶スナップショット・会話取込に対応した Antigravity）** に絞られています。旧資料で検討されていたパック自動導入（`cos setup --host`）や `herdr` 対応はコア機能の対象外です。
+`cos` 本体のコア機能は **いまのターミナルでの起動**、および **Claude Code・Codex・Pi・Hermes（加えて会話取込に対応した Antigravity。Antigravity は委任先専用）** に絞られています。`cos` は Orca・herdr を制御せず、旧資料で検討されていた起動先の選択やパック自動導入はコア機能の対象外です。
 </Aside>
 
 ## 現在の基本構成
 
-- **起動先**：Orca または ターミナル（`cos start --host here`）
+- **起動先**：`cos start` を実行したターミナル（Orca・herdr ではタブ・ペインを開いてその中で実行し、タブ名は個別ルール側で付ける）
 - **ルール配置**：`cos` / `cos start` が `~/COS/AGENTS.md`（全体用）または `~/COS/projects/<slug>/AGENTS.md`（プロジェクト用）に製品ルールを単一仕様で配置
 - **ローカルのカスタム**：返答形式・委任先・手順の好みは `~/COS/AGENTS.cos.md` や `~/COS/local/` に利用者が配置
 
