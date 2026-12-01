@@ -136,6 +136,14 @@ def main(argv: list[str] | None = None, *, restart: bool = False,
         if code is not None:
             return code
 
+    if project:
+        try:
+            legacy.verify_project_memory(projects.workspace_dir(home, project.slug), choice["agent"],
+                                         memory_project_id(project, environ), environ)
+        except ValueError as exc:
+            print(f"{parser.prog}: {exc}; nothing was started", file=sys.stderr)
+            return 1
+
     sync_result = None
     if restart and not args.print:
         began = monotonic()
@@ -165,7 +173,13 @@ def main(argv: list[str] | None = None, *, restart: bool = False,
             workdir, choice["agent"], project=slug, memory_project=memory_project_id(project, environ),
             install=not args.print, env=environ, probe_trust=not args.print and host == "orca",
             trust_probe=trust_probe)
+    except legacy.MemoryScopeError as exc:
+        print(f"{parser.prog}: {exc}; nothing was started", file=sys.stderr)
+        return 1
     except (OSError, ValueError) as exc:
+        if project:
+            print(f"{parser.prog}: Memory 設定を確認できない ({exc}); nothing was started", file=sys.stderr)
+            return 1
         memory_status = MemoryEntryStatus()
         if not args.print:
             print(f"start: project memory settings were not installed ({type(exc).__name__}); "

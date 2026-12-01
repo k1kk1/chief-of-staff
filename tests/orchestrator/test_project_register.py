@@ -135,6 +135,8 @@ class AutoRegisterTest(unittest.TestCase):
     def test_existing_registration_without_marker_shows_in_status_until_cos_runs_there(self):
         (self.home / "projects").mkdir()
         (self.home / "projects" / "alpha.md").write_text(f"# Alpha\n- ルート: {self.repo}\n", encoding="utf-8")
+        (self.memory / 'config.toml').write_text(
+            f'[[projects]]\nid = "alpha"\npaths = ["{self.repo}"]\nscope = "project"\n')
         probes = status.Probes(cwd=self.repo, sessions=lambda: {}, installed=lambda: ["pi"],
                                memory=lambda path, env: {}, memory_projects=lambda env: [],
                                schedule=lambda env: [])
@@ -267,9 +269,9 @@ class AutoRegisterTest(unittest.TestCase):
         self.assertIn('Memory ID: 確認不能', projects.project_context_state(project, self.env))
         self.assertIsNone(orchestrator_start.memory_project_id(project, self.env))
         workdir = self.tmp / 'no-mcp'
-        state = orchestrator_start.managed_memory_config(workdir, 'pi', project='alpha', memory_project=None,
-                                                          install=True, env=self.env)
-        self.assertFalse(state.enabled)
+        with self.assertRaises(orchestrator_start.MemoryScopeError):
+            orchestrator_start.managed_memory_config(workdir, 'pi', project='alpha', memory_project=None,
+                                                     install=True, env=self.env)
         self.assertFalse(workdir.exists())
 
     def test_alias_memory_id_and_missing_config(self):
@@ -284,6 +286,69 @@ class AutoRegisterTest(unittest.TestCase):
         self.assertIn('Memory ID: 登録と一致', projects.project_context_state(project, self.env))
         (self.memory / 'config.toml').unlink()
         self.assertIn('Memory ID: 確認不能', projects.project_context_state(project, self.env))
+
+    def test_ambiguous_longest_registration_blocks_without_mutation(self):
+        config = self.memory / 'config.toml'
+        alias = self.tmp / 'repo-link'
+        alias.symlink_to(self.repo, target_is_directory=True)
+        text = (f'[[projects]]\nid = "outer"\npaths = ["{self.tmp}"]\nscope = "project"\n'
+                f'[[projects]]\nid = "a"\npaths = ["{self.repo}"]\nscope = "project"\n'
+                f'[[projects]]\nid = "b"\npaths = ["{alias}"]\nscope = "project"\n')
+        config.write_text(text)
+        project, notes = projects.adopt(self.home, self.repo, env=self.env)
+        self.assertIsNone(projects.in_memory(project, projects.memory_projects(self.env)))
+        self.assertEqual(tomllib.loads((self.repo / '.cos/project.toml').read_text())['memory']['project_id'], '')
+        self.assertEqual(config.read_text(), text)
+        self.assertIn('曖昧', '\n'.join(notes))
+        for args in ((), ('--print',)):
+            code, adapter, err = self.run_cos(self.repo, *args)
+            self.assertEqual(code, 1, err)
+            self.assertEqual(adapter.started, [])
+            self.assertIn('曖昧', err)
+            self.assertEqual(config.read_text(), text)
+
+    def test_removed_or_changed_memory_registration_blocks_old_workspace(self):
+        self.assertEqual(self.run_cos(self.repo)[0], 0)
+        workdir = self.home / 'projects/alpha'
+        config = self.memory / 'config.toml'
+        mcp = workdir / '.pi/mcp.json'
+        original = mcp.read_bytes()
+        db = self.memory / 'memory.db'
+        db.write_bytes(b'synthetic database')
+        config.write_text('')
+        for args in ((), ('--print',)):
+            code, adapter, err = self.run_cos(self.repo, *args)
+            self.assertEqual(code, 1, err)
+            self.assertEqual(adapter.started, [])
+            self.assertIn('未登録・曖昧または使用不能', err)
+            self.assertEqual(mcp.read_bytes(), original)
+            self.assertEqual(db.read_bytes(), b'synthetic database')
+        config.write_text(f'[[projects]]\nid = "other"\npaths = ["{self.repo}"]\nscope = "project"\n')
+        code, adapter, err = self.run_cos(self.repo)
+        self.assertEqual(code, 1, err)
+        self.assertEqual(adapter.started, [])
+        self.assertIn('scope が一致しない', err)
+        self.assertEqual(mcp.read_bytes(), original)
+        config.write_text(f'[[projects]]\nid = "alpha"\npaths = ["{self.repo}"]\nscope = "project"\n')
+        self.assertEqual(self.run_cos(self.repo)[0], 0)
+        self.assertEqual(mcp.read_bytes(), original)
+        self.assertEqual(db.read_bytes(), b'synthetic database')
+
+    def test_existing_user_hook_wrong_project_is_not_overwritten(self):
+        self.assertEqual(self.run_cos(self.repo)[0], 0)
+        settings = self.home / 'projects/alpha/.pi/settings.json'
+        raw = settings.read_text()
+        # A user-owned command mentioning the Memory entry must not be trusted or replaced.
+        data = __import__('json').loads(raw)
+        data['user_hook'] = 'python -m cos_memory.chat.entry --memory-scope project --memory-project other'
+        settings.write_text(__import__('json').dumps(data))
+        before = settings.read_bytes()
+        for args in ((), ('--print',)):
+            code, adapter, err = self.run_cos(self.repo, *args)
+            self.assertEqual(code, 1, err)
+            self.assertEqual(adapter.started, [])
+            self.assertIn('scope が一致しない', err)
+            self.assertEqual(settings.read_bytes(), before)
 
     def test_default_v2_memory_home_and_legacy_override(self):
         default = self.tmp / '.cos'

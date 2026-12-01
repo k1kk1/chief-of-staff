@@ -333,9 +333,13 @@ def in_memory(project: Project, allowed: list[tuple[str, tuple[str, ...]]]) -> s
     from cos_memory.util import normalize_path, path_within
     roots = {normalize_path(str(project.root)), os.path.realpath(project.root)}  # a symlinked path still counts
     matches = [(len(candidate), pid) for pid, paths in allowed for path in paths
-               for candidate in (path, os.path.realpath(path)) for root in roots
-               if path_within(root, candidate)]
-    return max(matches, key=lambda item: item[0])[1] if matches else None
+               for candidate in (os.path.realpath(path),) for root in roots
+               if path_within(os.path.realpath(root), candidate)]
+    if not matches:
+        return None
+    longest = max(length for length, _ in matches)
+    winners = {pid for length, pid in matches if length == longest}
+    return next(iter(winners)) if len(winners) == 1 else None
 
 
 def sync_memory(project: Project, env: Mapping[str, str] | None = None) -> str:
@@ -349,6 +353,9 @@ def sync_memory(project: Project, env: Mapping[str, str] | None = None) -> str:
     found = in_memory(project, allowed)
     if found:
         return f"COS Memory の [[projects]] {found} に登録済み"
+    # Never add a third ID to a root already covered by ambiguous registrations.
+    if any(in_memory(project, [(pid, paths)]) for pid, paths in allowed):
+        return "COS Memory の [[projects]] が曖昧なため未変更（最長一致の登録を確認）"
     if any(pid == project.slug for pid, _ in allowed):
         return f"COS Memory の [[projects]] に別のパスの {project.slug} があるため未登録（cos project add <ID> {project.root}）"
     try:

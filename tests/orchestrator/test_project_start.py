@@ -226,10 +226,11 @@ class ProjectStartTest(unittest.TestCase):
         index.parent.mkdir(parents=True)
         index.write_text("- 会話: fallback\n", encoding="utf-8")
         result = self.run_cli("--project", "alpha")
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("scope が一致しない", result.stderr)
         self.assertEqual(config_path.read_text(encoding="utf-8"), original)
         self.assertFalse((workdir / ".codex" / "hooks.json").exists())
-        self.assertIn("ファイル入口・MCPの利用可否は確認不能", self.prompt()[0])
+        self.assertEqual(self.calls("agent", "launch"), [])
 
     def test_codex_print_does_not_run_trust_probe_or_install_settings(self):
         (self.cos / "config.toml").write_text('[default]\nagent = "codex"\n', encoding="utf-8")

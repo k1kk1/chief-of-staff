@@ -13,6 +13,8 @@ import os
 from pathlib import Path
 import re
 import selectors
+import shlex
+import tomllib
 import shutil
 import subprocess
 import sys
@@ -319,12 +321,82 @@ def codex_trust_guidance(*, print_mode: bool = False) -> str:
             "The check does not execute hooks.")
 
 
+class MemoryScopeError(ValueError):
+    """A project scope cannot be proved without changing user settings."""
+
+
+def verify_project_memory(workdir: Path, agent: str, memory_id: str | None,
+                          env: Mapping[str, str] | None = None) -> None:
+    """Read existing project settings before any writes; reject uncertain or stale Memory scope."""
+    guidance = "Memory の [[projects]] と作業フォルダの MCP/hook を利用者が確認し、対象 ID に一致させてから再起動してください"
+    if not memory_id or not projects.SLUG.fullmatch(memory_id):
+        raise MemoryScopeError(f"project Memory ID が未登録・曖昧または使用不能。{guidance}")
+    paths = {"pi": (".pi/mcp.json", ".pi/settings.json"),
+             "claude": (".mcp.json", ".claude/settings.json"),
+             "claude_code": (".mcp.json", ".claude/settings.json"),
+             "codex": (".codex/config.toml", ".codex/hooks.json")}.get(agent, ())
+    memory_home = str(memory_paths(None if env is None else dict(env)).home)
+    cos_home = str(config.cos_home(env))
+    expected_args = ["-m", "cos_memory.chat.scope_mcp", "--scope", "project", "--project", memory_id]
+
+    def inspect(value):
+        if isinstance(value, dict):
+            args = value.get("args")
+            if isinstance(args, list) and "cos_memory.chat.scope_mcp" in args:
+                settings_env = value.get("env")
+                if (args != expected_args or not isinstance(settings_env, dict)
+                        or settings_env.get("COS_MEMORY_HOME") != memory_home
+                        or settings_env.get("COS_HOME") != cos_home):
+                    raise ValueError(f"既存 MCP の scope が一致しない。{guidance}")
+            for key, child in value.items():
+                if key == "cos-memory":
+                    if (not isinstance(child, dict) or child.get("args") != expected_args
+                            or child.get("command") != sys.executable
+                            or not isinstance(child.get("env"), dict)
+                            or child["env"].get("COS_MEMORY_HOME") != memory_home
+                            or child["env"].get("COS_HOME") != cos_home):
+                        raise ValueError(f"既存 MCP の scope が一致しない。{guidance}")
+                inspect(child)
+        elif isinstance(value, list):
+            for item in value:
+                inspect(item)
+        elif isinstance(value, str) and "cos_memory.chat.entry" in value:
+            try:
+                tokens = shlex.split(value)
+                valid = (tokens.count("--memory-scope") == 1 and tokens.count("--memory-project") == 1
+                         and tokens[tokens.index("--memory-scope") + 1] == "project"
+                         and tokens[tokens.index("--memory-project") + 1] == memory_id
+                         and f"COS_MEMORY_HOME={memory_home}" in tokens
+                         and f"COS_HOME={cos_home}" in tokens)
+            except (ValueError, IndexError):
+                valid = False
+            if not valid:
+                raise ValueError(f"既存 Memory hook の scope が一致しない。{guidance}")
+
+    for name in paths:
+        path = workdir / name
+        if not path.exists() and not path.is_symlink():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+            data = tomllib.loads(text) if path.suffix == ".toml" else json.loads(text)
+            if not isinstance(data, dict):
+                raise ValueError("settings are not a table")
+            inspect(data)
+        except (OSError, UnicodeDecodeError, ValueError, RuntimeError) as exc:
+            raise MemoryScopeError(f"既存設定 {path} を確認できない（{exc}）。{guidance}") from exc
+
+
 def managed_memory_config(workdir: Path, agent: str, *, project: str | None,
                           memory_project: str | None = None, install: bool,
                           env: Mapping[str, str] | None = None, probe_trust: bool = False,
                           trust_probe: Callable[[Path, str], bool] | None = None) -> MemoryEntryStatus:
     """Install or inspect only this COS workfolder's project-level agent settings."""
-    if agent not in ("pi", "claude", "claude_code", "codex") or (project and not memory_project):
+    if project:
+        verify_project_memory(workdir, agent, memory_project, env)
+    if agent not in ("pi", "claude", "claude_code", "codex"):
+        return MemoryEntryStatus()
+    if not install and not workdir.exists():
         return MemoryEntryStatus()
     scope = "project" if project else "full"
     memory_home = memory_paths(None if env is None else dict(env)).home
@@ -523,13 +595,25 @@ def main(argv: list[str] | None = None, *, prog: str = "cos_orchestrator start",
     slug = project.slug if project else None
     title = project_title(slug) if slug else GLOBAL_TITLE
     workdir = projects.workspace_dir(home, slug) if slug else home
+    if project:
+        try:
+            verify_project_memory(workdir, choice["agent"], memory_project_id(project))
+        except ValueError as exc:
+            print(f"{prog}: {exc}; nothing was started", file=sys.stderr)
+            return 1
     adapter = OrcaAdapter()
     if args.print:
         try:
             memory_status = managed_memory_config(workdir, choice["agent"], project=slug,
                                                   memory_project=memory_project_id(project), install=False,
                                                   probe_trust=False, trust_probe=trust_probe)
-        except (InstallError, OSError, ValueError):
+        except MemoryScopeError as exc:
+            print(f"{prog}: {exc}; nothing was started", file=sys.stderr)
+            return 1
+        except (InstallError, OSError, ValueError) as exc:
+            if project:
+                print(f"{prog}: Memory 設定を確認できない ({exc}); nothing was started", file=sys.stderr)
+                return 1
             memory_status = MemoryEntryStatus()
         if memory_status.trust_pending:
             print(f"{prog}: {codex_trust_guidance(print_mode=True)}", file=sys.stderr)
@@ -559,7 +643,13 @@ def main(argv: list[str] | None = None, *, prog: str = "cos_orchestrator start",
         memory_status = managed_memory_config(workdir, choice["agent"], project=slug,
                                               memory_project=memory_project_id(project), install=True,
                                               probe_trust=True, trust_probe=trust_probe)
+    except MemoryScopeError as exc:
+        print(f"{prog}: {exc}; nothing was started", file=sys.stderr)
+        return 1
     except (InstallError, OSError, ValueError) as exc:
+        if project:
+            print(f"{prog}: Memory 設定を確認できない ({exc}); nothing was started", file=sys.stderr)
+            return 1
         memory_status = MemoryEntryStatus()
         print(f"start: project memory settings were not installed ({type(exc).__name__}); entry is unconfirmed",
               file=sys.stderr)
