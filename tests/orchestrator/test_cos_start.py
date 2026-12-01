@@ -117,25 +117,50 @@ class SingleSpecRulePlacementTest(Base):
         self.assertEqual(personal.read_text(encoding="utf-8"), "# owner custom\n")
         self.assert_cos_home_pure()
 
-    def test_project_first_launch_creates_common_cos_md_once_without_project_specific_files(self):
+    def test_project_first_launch_places_same_root_and_common_cos_md_without_overwriting(self):
         repo = self.register("alpha")
         proj = projects.load(self.workspace, "alpha")
+        proj_dir = projects.workspace_dir(self.workspace, "alpha")
         self.assertFalse((self.workspace / "AGENTS.cos.md").exists())
+        self.assertFalse((proj_dir / "AGENTS.cos.md").exists())
 
-        proj_dir = projects.prepare_workspace(self.workspace, proj)
+        prepared = projects.prepare_workspace(self.workspace, proj)
+        self.assertEqual(prepared, proj_dir)
         self.assertEqual((proj_dir / "AGENTS.md").read_bytes(),
                          (projects.HOME_TEMPLATE / "AGENTS.project.md").read_bytes())
+        proj_cos = proj_dir / "AGENTS.cos.md"
+        self.assertTrue(proj_cos.is_file())
+        self.assertEqual(proj_cos.read_bytes(), (projects.HOME_TEMPLATE / "AGENTS.cos.md").read_bytes())
         common = self.workspace / "AGENTS.cos.md"
         self.assertTrue(common.is_file())
         self.assertEqual(common.read_bytes(), (projects.HOME_TEMPLATE / "AGENTS.cos.md").read_bytes())
-        self.assertFalse((proj_dir / "AGENTS.cos.md").exists())
         self.assertFalse((repo / "AGENTS.cos.md").exists())
 
         common.write_text("# user customized common\n", encoding="utf-8")
+        proj_cos.write_text("# user customized project\n", encoding="utf-8")
+        (proj_dir / "AGENTS.md").write_text("tampered", encoding="utf-8")
+        self.assertEqual(projects.place_scope_rules(proj_dir, "project"), ["AGENTS.md"])
         projects.prepare_workspace(self.workspace, proj)
+        self.assertEqual((proj_dir / "AGENTS.md").read_bytes(),
+                         (projects.HOME_TEMPLATE / "AGENTS.project.md").read_bytes())
         self.assertEqual(common.read_text(encoding="utf-8"), "# user customized common\n")
-        self.assertFalse((proj_dir / "AGENTS.cos.md").exists())
+        self.assertEqual(proj_cos.read_text(encoding="utf-8"), "# user customized project\n")
         self.assertFalse((repo / "AGENTS.cos.md").exists())
+        self.assert_cos_home_pure()
+
+    def test_symlinked_cos_md_is_never_overwritten(self):
+        outside = self.root / "outside-cos.md"
+        outside.write_text("# linked cos\n", encoding="utf-8")
+        self.register("alpha")
+        proj_dir = projects.workspace_dir(self.workspace, "alpha")
+        (self.workspace / "AGENTS.cos.md").symlink_to(outside)
+        (proj_dir / "AGENTS.cos.md").symlink_to(self.root / "dangling-cos.md")
+
+        self.assertEqual(projects.place_scope_rules(self.workspace, "global"), ["AGENTS.md"])
+        self.assertEqual(projects.place_scope_rules(proj_dir, "project"), ["AGENTS.md"])
+        self.assertEqual(outside.read_text(encoding="utf-8"), "# linked cos\n")
+        self.assertTrue((proj_dir / "AGENTS.cos.md").is_symlink())
+        self.assertFalse((self.root / "dangling-cos.md").exists())
 
     def test_symlink_agents_md_is_refused_in_global_and_project(self):
         target = self.root / "outside.md"
