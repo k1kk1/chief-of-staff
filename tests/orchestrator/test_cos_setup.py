@@ -95,9 +95,9 @@ class SetupTests(unittest.TestCase):
         self.assertTrue((home / "AGENTS.global.md").is_symlink())
         self.assertEqual((home / "AGENTS.project.md").read_text(), "custom")
         for name in ("AGENTS.global.md", "AGENTS.project.md"):
-            link = Path(__file__).resolve().parents[2] / "template" / name
-            self.assertTrue(link.is_symlink())
-            self.assertEqual(link.resolve(), (projects.HOME_TEMPLATE / name).resolve())
+            copy = Path(__file__).resolve().parents[2] / "template" / name
+            self.assertFalse(copy.is_symlink())
+            self.assertEqual(copy.read_bytes(), (projects.HOME_TEMPLATE / name).read_bytes())
 
     def test_symlinked_cos_home_setup_keeps_rules_and_supplies_recommendations(self):
         from cos_orchestrator import projects
@@ -131,9 +131,9 @@ class SetupTests(unittest.TestCase):
         prompt = start.target(linked_home, None, {}, env=dict(os.environ), print_mode=True)[2]
         self.assertEqual(sorted(old_paths, key=prompt.index), old_paths)
         self.assertEqual((cos / "AGENTS.local.md").read_text(), "legacy personal rules")
-        source_link = Path(__file__).resolve().parents[2] / "template" / "RECOMMENDED.md"
-        self.assertTrue(source_link.is_symlink())
-        self.assertEqual(source_link.resolve(), (projects.HOME_TEMPLATE / "RECOMMENDED.md").resolve())
+        source_copy = Path(__file__).resolve().parents[2] / "template" / "RECOMMENDED.md"
+        self.assertFalse(source_copy.is_symlink())
+        self.assertEqual(source_copy.read_bytes(), (projects.HOME_TEMPLATE / "RECOMMENDED.md").read_bytes())
 
     def test_root_gitignore_protects_cos_data_without_nested_gitignore(self):
         repo = self.root / "ignore-test"
@@ -146,13 +146,12 @@ class SetupTests(unittest.TestCase):
                      "nested/config.toml"):
             subprocess.run(["git", "-C", str(repo), "check-ignore", "-q", f".cos/{name}"], check=True)
 
-    def test_template_links_are_visible_and_resolve(self):
+    def test_template_files_are_visible_and_standalone(self):
         template = Path(__file__).resolve().parents[2] / "template"
-        self.assertTrue((template / "hermes.md").is_symlink())
+        self.assertEqual((template / "hermes.md").read_bytes(), (template / "AGENTS.md").read_bytes())
         for path in template.rglob("*"):
             self.assertFalse(path.name.startswith("."), path)
-            if path.is_symlink():
-                self.assertTrue(path.exists(), path)
+            self.assertFalse(path.is_symlink(), path)
 
     def test_fresh_setup_creates_both_and_rerun_changes_nothing(self):
         code, _, _ = self.run_setup()
