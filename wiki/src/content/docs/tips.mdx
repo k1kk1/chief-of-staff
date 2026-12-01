@@ -46,7 +46,8 @@ Done when: ページの条件が install.sh と一致し リンク切れが 0
 
 - 読込順：製品ルール `AGENTS.md` →（プロジェクト用なら `project.md`）→ `~/COS/AGENTS.cos.md` → `~/COS/projects/<slug>/AGENTS.cos.md` → `<project_root>/AGENTS.cos.md`。
 - 個別ルールの優先順は **「作業場所の固有 > リポジトリの固有 > 共通」** です。安全境界（製品ルール）や対象プロジェクトのルールと競合する場合は停止して確認します。
-- `~/COS/AGENTS.cos.md`（共通雛形）は全体用・プロジェクト用どちらの初回起動時でも未存在なら自動作成され（既存は上書きしない）、固有の `AGENTS.cos.md` は必要に応じて手動で作成します。
+- `~/COS/`（全体用）と `~/COS/projects/<slug>/`（プロジェクト用）のどちらでも、起動時に同じルートへ製品 `AGENTS.md` と未存在時のみ `AGENTS.cos.md` 雛形が自動配置されます（プロジェクト用起動時は共通 `~/COS/AGENTS.cos.md` も未存在なら作成。既存の `AGENTS.cos.md` は上書きしません）。リポジトリ側の `<project_root>/AGENTS.cos.md` は手動で作成します。
+- Codex など `AGENTS.md` のみを自動読込する仕組みの制約にも対応するため、各作業場所の `AGENTS.md` から `./AGENTS.cos.md` や `../../AGENTS.cos.md` 等を具体的な相対パスで明示参照しています。
 - 旧 `AGENTS.local.md` や `RECOMMENDED.md` は自動参照しません。`~/COS/local/` に任意で置いたスタイル・スキルは必要時に参照します。
 
 ## 記憶のたどり方
