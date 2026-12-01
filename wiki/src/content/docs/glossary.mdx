@@ -19,7 +19,7 @@ import Tag from '../../components/Tag.astro';
 | 全体用 | 範囲に制限のないオーケストレーター（`COS Orchestrator \| 全体`） |
 | プロジェクト用 | 登録したプロジェクトだけを担当するオーケストレーター（`COS Orchestrator \| <slug>`） |
 | slug | プロジェクトの登録名（`~/.cos/projects/<slug>.md`） |
-| 目印 | 登録したルートの `.cos/project.toml`（slug・登録日） Git には出さない |
+| 目印 | 登録したルートの `.cos/project.toml`　登録時に Git のローカル除外を設定　前提情報の拡張は[開発中](orchestrator.mdx#プロジェクト前提) |
 | 4要素 | Goal・Context・Constraints・Done when |
 | Done when | 達成を確かめられる完了条件 |
 | 照合 | 返却を Done when と1件ずつ照らすこと |
@@ -28,7 +28,7 @@ import Tag from '../../components/Tag.astro';
 | 子ワークスペース | ワーカーが使う委任ごとの worktree |
 | Task Workspace | 今の `cos delegate` が作る委任ごとの作業場所 |
 | 共通ルール | `~/.cos/AGENTS.md` 全端末で同じ利用時のルール |
-| AGENTS.cos.md | COS home や登録プロジェクトの利用者拡張ルール |
+| AGENTS.cos.md | COS home や登録プロジェクトの利用者拡張ルール　プロジェクト前提の `.cos/project.toml` とは別 |
 | パック | 道具ごとの起動・返却の処理 <Tag t="予定" />（COS-015） |
 | 対応エージェント | 本体が保証するエージェント：Claude Code・Codex・Pi・Hermes |
 | 対応ツール | 本体が保証するセッションを開く道具：Orca・herdr・ターミナル（here） |
