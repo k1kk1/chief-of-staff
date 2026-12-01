@@ -25,6 +25,8 @@ class PlacementResult:
     warnings: tuple[str, ...] = ()
     detail: str = ""
     recovery: str | None = None
+    operation: str | None = None
+    proof: tuple[str, str, str] | None = None
 
 
 def _exists(path: Path) -> bool:
@@ -65,7 +67,9 @@ def place_rules(directory: str | os.PathLike[str], scope: Literal["global", "pro
                 scope_template: str, personal_template: str, *,
                 choice: Literal["replace", "append"] | None = None) -> PlacementResult:
     """Place rules, returning created, replaced, appended, unchanged, choice_required,
-    conflict, or error. personal_template is explicit input, not written here.
+    conflict, error, or committed_needs_recovery. The last means AGENTS.md
+    has already changed but its marker failed; retain the result and call
+    recover_marker under exclusive access. personal_template is not written here.
 
     On error, recovery names a directory with any snapshot and staging file.
     The caller must ensure exclusive access while updating an existing file:
@@ -83,6 +87,7 @@ def place_rules(directory: str | os.PathLike[str], scope: Literal["global", "pro
     data = scope_template.encode("utf-8")
     marker_data = ("cos-rule-placement-v1\n" + scope + "\n" + hashlib.sha256(data).hexdigest() + "\n").encode()
     reference = f"<!-- cos-rule-placement:{scope} -->\nPlease also read AGENTS.{scope}.md.\n".encode()
+    proof = (str(root.absolute()), scope, hashlib.sha256(data).hexdigest())
     recovery = None
     warnings: tuple[str, ...] = ()
     try:
@@ -101,7 +106,10 @@ def place_rules(directory: str | os.PathLike[str], scope: Literal["global", "pro
             return PlacementResult("conflict", detail=f"marker already exists: {marker}")
         if not _exists(target):
             _create(target, data)
-            _create(marker, marker_data)
+            try:
+                _create(marker, marker_data)
+            except OSError as exc:
+                return PlacementResult("committed_needs_recovery", detail=f"AGENTS.md created; marker failed: {exc}; retain this result and call recover_marker under exclusive access", operation="created", proof=proof)
             return PlacementResult("created")
         if target.is_symlink() or not target.is_file():
             return PlacementResult("conflict", detail=f"not a regular file: {target}")
@@ -141,7 +149,70 @@ def place_rules(directory: str | os.PathLike[str], scope: Literal["global", "pro
         # No portable atomic identity-conditional replace exists. The caller's
         # exclusive access is essential between this check and replacement.
         os.replace(staged, target)
-        _create(marker, marker_data)
-        return PlacementResult("appended" if choice == "append" else "replaced", warnings, recovery=recovery)
+        operation = "appended" if choice == "append" else "replaced"
+        try:
+            _create(marker, marker_data)
+        except OSError as exc:
+            return PlacementResult("committed_needs_recovery", warnings,
+                                   f"AGENTS.md {operation}; marker failed: {exc}; retain this result and call recover_marker under exclusive access",
+                                   recovery, operation, proof)
+        return PlacementResult(operation, warnings, recovery=recovery)
     except OSError as exc:
         return PlacementResult("error", warnings, str(exc), recovery)
+
+
+def recover_marker(directory: str | os.PathLike[str], scope: Literal["global", "project"],
+                   scope_template: str, result: PlacementResult) -> PlacementResult:
+    """Finish marker creation after committed_needs_recovery, not a general retry.
+
+    Supply the actual result from that invocation and the exact original scope
+    template. Hold exclusive access, including no writers with open descriptors,
+    throughout recovery. For replacements/appends both independent original
+    copies must match, and current content must exactly match the expected update.
+    For a new file the retained result is the evidence of creation; identical
+    owner files alone do not authorize adoption. Existing partial markers are
+    never removed or overwritten; resolve them manually after inspection.
+    """
+    if scope not in ("global", "project") or not isinstance(scope_template, str):
+        raise ValueError("invalid scope or template")
+    if result.status != "committed_needs_recovery" or result.operation not in ("created", "replaced", "appended"):
+        raise ValueError("result is not a committed placement requiring recovery")
+    root = Path(directory)
+    data = scope_template.encode("utf-8")
+    marker_data = ("cos-rule-placement-v1\n" + scope + "\n" + hashlib.sha256(data).hexdigest() + "\n").encode()
+    marker = root / f".cos-rule-placement-{scope}"
+    if result.proof != (str(root.absolute()), scope, hashlib.sha256(data).hexdigest()):
+        return PlacementResult("conflict", detail="directory, scope or template differs from original invocation", recovery=result.recovery)
+    try:
+        if result.operation == "created":
+            expected = data
+        else:
+            if result.recovery is None:
+                return PlacementResult("conflict", detail="missing recovery directory")
+            recovery = Path(result.recovery)
+            if recovery.parent.resolve() != root.resolve() or recovery.is_symlink() or not recovery.is_dir():
+                return PlacementResult("conflict", detail="invalid recovery directory")
+            _, original = _snapshot(recovery / "AGENTS.md")
+            _, backup = _snapshot(root / "AGENTS.bak.md")
+            if original != backup:
+                return PlacementResult("conflict", detail="backup differs from original snapshot", recovery=result.recovery)
+            if result.operation == "appended":
+                _, extra = _snapshot(root / f"AGENTS.{scope}.md")
+                if extra != data:
+                    return PlacementResult("conflict", detail="scope file differs from template", recovery=result.recovery)
+                reference = f"<!-- cos-rule-placement:{scope} -->\nPlease also read AGENTS.{scope}.md.\n".encode()
+                expected = original + (b"\n" if original and not original.endswith(b"\n") else b"") + reference
+            else:
+                expected = data
+        _, current = _snapshot(root / "AGENTS.md")
+        if current != expected:
+            return PlacementResult("conflict", detail="AGENTS.md differs from committed content", recovery=result.recovery)
+        if _exists(marker):
+            _, existing = _snapshot(marker)
+            if existing != marker_data:
+                return PlacementResult("conflict", detail="marker exists with different content; inspect manually", recovery=result.recovery)
+        else:
+            _create(marker, marker_data)
+        return PlacementResult("unchanged", detail="marker recovered", recovery=result.recovery)
+    except OSError as exc:
+        return PlacementResult("committed_needs_recovery", result.warnings, f"recovery failed: {exc}", result.recovery, result.operation, result.proof)

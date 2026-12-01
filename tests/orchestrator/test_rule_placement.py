@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from cos_orchestrator.rule_placement import place_rules
+from cos_orchestrator.rule_placement import place_rules, recover_marker
 import cos_orchestrator.rule_placement as placement
 
 
@@ -85,7 +85,7 @@ class PlacementTests(unittest.TestCase):
                     return real_create(*args, **kwargs)
                 with patch.object(placement, '_create', side_effect=failing_create):
                     result = place_rules(root, 'project', 'scope', '', choice='replace')
-                self.assertEqual(result.status, 'error')
+                self.assertEqual(result.status, 'error' if fail_at < 4 else 'committed_needs_recovery')
                 if fail_at < 4:
                     self.assertEqual(target.read_bytes(), b'owner')
                 else:
@@ -147,6 +147,55 @@ class PlacementTests(unittest.TestCase):
         self.assertEqual(result.status, 'replaced')
         self.assertEqual((self.root / 'AGENTS.bak.md').read_bytes(), b'owner')
         self.assertEqual((Path(result.recovery) / 'AGENTS.md').read_bytes(), b'owner')
+
+    def test_marker_failure_and_recovery_for_each_operation(self):
+        for operation in ('created', 'replace', 'append'):
+            with self.subTest(operation=operation), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                if operation != 'created':
+                    (root / 'AGENTS.md').write_bytes(b'owner')
+                real_create = placement._create
+                def fail_marker(path, *args, **kwargs):
+                    if Path(path).name == '.cos-rule-placement-project':
+                        raise OSError('marker failure')
+                    return real_create(path, *args, **kwargs)
+                with patch.object(placement, '_create', side_effect=fail_marker):
+                    result = place_rules(root, 'project', 'scope', '', choice=None if operation == 'created' else operation)
+                self.assertEqual(result.status, 'committed_needs_recovery')
+                self.assertEqual(recover_marker(root, 'project', 'wrong', result).status, 'conflict')
+                self.assertEqual(recover_marker(root, 'project', 'scope', result).status, 'unchanged')
+                self.assertEqual(place_rules(root, 'project', 'scope', '').status, 'unchanged')
+
+    def test_recovery_refuses_changed_backup_target_and_partial_marker(self):
+        for changed in ('backup', 'target', 'marker', 'extra'):
+            with self.subTest(changed=changed), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / 'AGENTS.md').write_bytes(b'owner')
+                real_create = placement._create
+                def fail_marker(path, *args, **kwargs):
+                    if Path(path).name == '.cos-rule-placement-project':
+                        raise OSError('marker failure')
+                    return real_create(path, *args, **kwargs)
+                with patch.object(placement, '_create', side_effect=fail_marker):
+                    result = place_rules(root, 'project', 'scope', '', choice='append')
+                names = {'backup': 'AGENTS.bak.md', 'target': 'AGENTS.md',
+                         'marker': '.cos-rule-placement-project', 'extra': 'AGENTS.project.md'}
+                changed_file = root / names[changed]
+                changed_file.write_bytes(b'other')
+                self.assertEqual(recover_marker(root, 'project', 'scope', result).status, 'conflict')
+                self.assertEqual(changed_file.read_bytes(), b'other')
+
+    def test_recovery_marker_failure_remains_retryable(self):
+        real_create = placement._create
+        def fail_marker(path, *args, **kwargs):
+            if Path(path).name == '.cos-rule-placement-project':
+                raise OSError('marker failure')
+            return real_create(path, *args, **kwargs)
+        with patch.object(placement, '_create', side_effect=fail_marker):
+            result = self.place()
+            retry = recover_marker(self.root, 'project', 'scope\n', result)
+        self.assertEqual(retry.status, 'committed_needs_recovery')
+        self.assertEqual(recover_marker(self.root, 'project', 'scope\n', retry).status, 'unchanged')
 
     def test_scopes_are_distinct(self):
         self.target.write_text('owner')
