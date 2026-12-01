@@ -38,7 +38,7 @@
 5. 今のフォルダを `~/.cos/projects/<slug>.md` と `~/.cos-memory/config.toml` の `[[projects]]` に登録
 6. `cos status` の「足りないもの」が「なし」なら完了
 
-- 製品原本は `src/cos_orchestrator/home/`、`template/` は原本への Git 管理相対リンク。`cos setup` はパッケージ内の原本から COS home の不足分だけを配置し、既存のルールや利用者データを上書きしない
+- 製品原本は `src/cos_orchestrator/home/`、`template/` は原本と同期テストで照合する実ファイルの配布コピー。`cos setup` はパッケージ内の原本から COS home の不足分だけを配置し、既存のルールや利用者データを上書きしない
 - プロジェクトの登録の連動：`cos setup` は `~/.cos/projects/` の登録をすべて COS Memory の `[[projects]]` にも登録する  ルートを含む `[[projects]]` があれば足さない  同じ ID で別のパスがあれば足さずに表示する  既存の記述は変えない
 - `cos` の自動登録・`cos start --register` で登録した場合も COS Memory に登録する  `~/.cos-memory/` が無い場合は案内だけを出し 次の `cos setup` で登録する
 - 非対話：`cos setup --yes`（Orca の既定のエージェント・モデルは指定なし）  別のエージェント：`cos setup --agent <ID> --model <モデルID> --effort high`

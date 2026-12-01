@@ -349,7 +349,7 @@ def verify_project_memory(workdir: Path, agent: str, memory_id: str | None,
                         or settings_env.get("COS_HOME") != cos_home):
                     raise ValueError(f"既存 MCP の scope が一致しない。{guidance}")
             for key, child in value.items():
-                if key == "cos-memory" and known_id:
+                if key == "cos-memory":
                     if (not isinstance(child, dict) or child.get("args") != expected_args
                             or child.get("command") != sys.executable
                             or not isinstance(child.get("env"), dict)

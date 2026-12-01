@@ -342,6 +342,31 @@ class AutoRegisterTest(unittest.TestCase):
                 self.assertEqual(path.read_text(), text)
                 path.unlink()
 
+    def test_named_memory_wrapper_blocks_unknown_or_unverified_scope(self):
+        projects.register(self.home, self.repo, 'alpha')
+        (self.memory / 'config.toml').unlink()
+        workspace = self.home / 'projects/alpha'
+        cases = {
+            'pi': ('.pi/mcp.json', '{"mcpServers":{"cos-memory":{"command":"cos-memory","args":["--scope","project","--project","old"]}}}'),
+            'claude': ('.mcp.json', '{"mcpServers":{"cos-memory":{"command":"cos-memory","args":["--scope","project","--project","old"]}}}'),
+            'codex': ('.codex/config.toml', '[mcp_servers.cos-memory]\ncommand = "cos-memory"\nargs = ["--scope", "project", "--project", "old"]\n'),
+        }
+        for agent, (name, text) in cases.items():
+            with self.subTest(agent=agent):
+                path = workspace / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+                for args in (('--agent', agent), ('--agent', agent, '--print')):
+                    code, adapter, err = self.run_cos(self.repo, *args)
+                    self.assertEqual(code, 1, err)
+                    self.assertEqual(adapter.started, [])
+                    self.assertIn('scope が一致しない', err)
+                    self.assertEqual(path.read_text(), text)
+                with self.assertRaises(orchestrator_start.MemoryScopeError):
+                    orchestrator_start.verify_project_memory(workspace, agent, 'alpha', self.env)
+                self.assertEqual(path.read_text(), text)
+                path.unlink()
+
     def test_ambiguous_longest_registration_blocks_without_mutation(self):
         config = self.memory / 'config.toml'
         alias = self.tmp / 'repo-link'
