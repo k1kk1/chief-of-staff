@@ -1,6 +1,6 @@
 # COS コマンドとオーケストレーター 基本設計
 
-> **位置づけ**：`cos` コマンドとオーケストレーターの目標基本設計（Stage 2/3 で現行コードの整理を順次実施する。実装の差分は末尾に記す）
+> **位置づけ**：`cos` コマンドとオーケストレーターの基本設計（8 コア機能・単一仕様・未検証事項は末尾に記す）
 
 **`cos` を入口に 8 つのコア機能で全体またはプロジェクトの作業場所を開き 作業依頼と会話の知識を利用する**
 
@@ -75,8 +75,7 @@
 8. **`cos backup`**：
    - `~/.cos/cos.sqlite3` の安全なオンラインバックアップを `~/.cos/backups/` に作成する。
 
-## Stage 2/3 への整理方針と現行との差
+## 削除済み旧経路と未検証事項
 
-- 本書および関連仕様書はオーナー承認済みの目標仕様（8 コア機能・`~/.cos` と `~/COS` の分離・設定ファイル原本主義）を正本として記述している。
-- 現行コードベースには Stage 2/3 で整理予定の旧経路（`cos setup`・`cos init`・`cos restart`・`cos project`・`rule_placement` 二択分岐・`herdr`/`background` ホスト・旧 Task Workspace / `.aidd` 読取・`cos ct`・旧 v1 経路）が段階的に残存しており、Stage 2・Stage 3 の作業で順次削除・統合する。
+- 本書および関連仕様書の単一仕様（8 コア機能・`~/.cos` と `~/COS` の分離・設定ファイル原本主義）に基づき、旧経路（`cos setup`・`cos init`・`cos restart`・`cos project`・`rule_placement` 二択分岐・`herdr`/`background` ホスト・旧 Task Workspace / `.aidd` 読取・`cos ct`・旧 v1 経路）は削除・統合済み。
 - 現行配置での実エージェント（Claude Code・Codex・Pi・Hermes）のルール読込順、実ログ取込、実環境での MCP/hook/launchd 動作は実機検証が必要であり、未検証事項を実装確認済みとして扱わない。

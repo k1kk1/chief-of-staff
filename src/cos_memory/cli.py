@@ -355,6 +355,8 @@ def _publish_planned_projections(paths: Paths) -> int:
             try:
                 if paths.projection.is_symlink():
                     raise ValueError("projection root must not be a symlink")
+                if not paths.projection.exists():
+                    paths.projection.mkdir(mode=0o700)
                 managed_root = paths.home.resolve() / paths.projection.name
                 publish(conn, project_id, managed_root)
             except (OSError, ValueError, sqlite3.Error) as exc:

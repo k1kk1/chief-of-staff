@@ -3,7 +3,7 @@
 **会話から得た経験を出所とともに残し 次のセッションで再利用するための要件**
 
 > **版**：v2.0（単一仕様・8 コア機能整理の反映）  
-> **位置づけ**：COS Memory の利用者要件の正本（Stage 2/3 で現行コードの旧経路整理を順次実施）  
+> **位置づけ**：COS Memory の利用者要件の正本（8 コア機能・設定ファイル原本主義に準拠）  
 > **更新日**：2026-12-01  
 > **優先関係**：新しいオーナー決定を旧資料の記述より優先
 
@@ -114,7 +114,7 @@ Hermes の旧会話 `main` は取り込み対象外 今後の対象会話は取�
 実装の確認状況と整理方針
 
 - 会話同期・view・MCP・学習・知識操作・日次実行の実装あり 実ログと実エージェントでの動作には未検証項目あり
-- Stage 2/3 のコード整理で、旧 CLI（`cos init`・`cos ct`・`discover`/`ingest`/`run`/`triage`/`replay`/`skills setup`/`start codex`/`migration_v2`/`~/.cos-memory` フォールバック・`judge-reject`・`knowledge rollback/history`・`hook context`）を順次削除する
+- 旧 CLI および互換経路（`cos init`・`cos ct`・`discover`/`ingest`/`run`/`triage`/`replay`/`skills setup`/`start codex`/`migration_v2`/`~/.cos-memory` フォールバック・`judge-reject`・`knowledge rollback/history`・`hook context`）は削除済み
 - 学習の実行役としての Hermes は未対応 オーナー許可は実装済みを意味しない
 
 未決定・要確認

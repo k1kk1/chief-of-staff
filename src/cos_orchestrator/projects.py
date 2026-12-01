@@ -83,6 +83,8 @@ def _git_top(path: Path) -> tuple[Path, Path] | None:
                               "--git-common-dir"], text=True, capture_output=True, check=True).stdout.split("\n")
     except (OSError, subprocess.CalledProcessError):
         return None
+    if len(out) < 2 or not out[0] or not out[1]:
+        return None
     common = Path(out[1])
     return Path(out[0]).resolve(), (common.parent if common.name == ".git" else common).resolve()
 

@@ -3,7 +3,7 @@
 > **文書ID**：AC-BD-001  
 > **版**：v2.2  
 > **更新日**：2026-12-01  
-> **位置づけ**：現行の要件と 8 コア実装を結ぶ基本設計（Stage 2/3 で旧経路のコード整理を実施。未検証事項を実装確認済みとは扱わない）  
+> **位置づけ**：現行の要件と 8 コア実装を結ぶ基本設計（未検証事項を実装確認済みとは扱わない）  
 > **上位文書**：[要件定義](requirements-v1.3.md) 最新のオーナー決定は古い記述に優先  
 > **関連文書**：[Memory v2 の要件と設計](../orchestrator/memory-v2.md)・[詳細設計](detailed-design-v1.0.md)・[設計根拠](design-rationale-v1.3.md)
 
@@ -71,7 +71,7 @@
 4. 知識の版・実行役・モデル・根拠（ログと区間）を記録し 一覧や参照に使う
 5. 重複候補を抑え 日次枠（200,000 トークン）到達時は停止して後から再開
 
-- `cos knowledge list | search | add | revoke` を提供（取り消しはオーナーの指示による理由付き操作 未実装の `reject` と冗長な `rollback`/`history` 分岐は削除対象）
+- `cos knowledge list | search | add | revoke` を提供（取り消しはオーナーの指示による理由付き操作 `reject` と `rollback`/`history` 分岐は非公開）
 - 自動 learn は global 知識を作らない
 
 ## 利用境界と設定
@@ -100,8 +100,8 @@
 - `cos backup` は `~/.cos/cos.sqlite3` の安全なバックアップを `~/.cos/backups/` に作成する
 - 復帰後の launchd 実行と実環境での定期処理は未検証
 
-## Stage 2/3 整理対象と未確定事項
+## 整理済み事項と未確定事項
 
-- 現行コードベースに残存する旧経路（`cos init`・`cos ct`・`discover`/`ingest`/`run`/`triage`/`replay`/`skills setup`/`start codex`/`migration_v2`/`~/.cos-memory` フォールバック・`judge-reject`・`knowledge rollback/history`・`hook context`）は Stage 2/3 の作業で削除・統合する
+- 旧経路（`cos init`・`cos ct`・`discover`/`ingest`/`run`/`triage`/`replay`/`skills setup`/`start codex`/`migration_v2`/`~/.cos-memory` フォールバック・`judge-reject`・`knowledge rollback/history`・`hook context`）は整理・削除済み
 - 会話木の更新を起動のたびに行うか 開き直し時だけにするかは未決定
 - 実ログ形式・hook・MCP の実エージェント動作・実環境での launchd 実行は未検証

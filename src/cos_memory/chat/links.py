@@ -6,9 +6,6 @@ from pathlib import Path
 
 def default_workspace_roots(environ=None) -> list[Path]:
     env = os.environ if environ is None else environ
-    override = env.get("CHIEF_OF_STAFF_WORKSPACE_ROOT")
-    if override:
-        return [Path(override).expanduser()]
     home = Path(env.get("HOME", str(Path.home()))).expanduser()
     workspace = Path(env.get("COS_WORKSPACE", str(home / "COS"))).expanduser()
     return [workspace / "tasks"]

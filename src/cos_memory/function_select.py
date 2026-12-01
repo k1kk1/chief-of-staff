@@ -16,7 +16,7 @@ from .config import Config, ConfigError
 from .providers import DEFAULT_MODELS, PROVIDER_NAMES
 
 _FUNCTIONS = ("learn", "ct_summary")
-_OTHER_FUNCTIONS = ("orchestrator", "delegate")  # Orchestrator の機能 agent の可否は cos_orchestrator が判断する
+_OTHER_FUNCTIONS = ("orchestrator",)  # Orchestrator の機能 agent の可否は cos_orchestrator が判断する
 _COMMON = "default"
 _ENTRY_KEYS = frozenset({"agent", "model", "effort"})
 # 外部実行役IDは設定検証にのみ使い、Memoryでは実行しない。

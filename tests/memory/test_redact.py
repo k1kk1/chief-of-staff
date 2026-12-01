@@ -148,14 +148,6 @@ class RulesTest(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 5.0)
 
 
-class RedactionVersionTest(unittest.TestCase):
-    def test_rules_changed_so_the_redaction_version_is_2(self):
-        from cos_memory.adapters import parser_version_for
-        self.assertEqual(redact.REDACTION_VERSION, "2")
-        self.assertEqual(parser_version_for("codex"), "codex-1+r2")        # 再取込（replay）の対象になる
-        self.assertEqual(parser_version_for("claude_code"), "claude_code-3+r2")
-
-
 class EscapeBoundaryTest(unittest.TestCase):
     """M-2：ログにリテラルで残ったエスケープ（\\n \\t など）の直後の秘密も検出する。語の途中（risk-… task-…）は引き続き検出しない。"""
 
@@ -275,118 +267,63 @@ class PathologicalInputTest(unittest.TestCase):
         self.assertLess(time.perf_counter() - started, self.LIMIT_SECONDS)
 
 
-class StoredBeforeRedactionIsImpossibleTest(helpers.CompanionCase):
-    """取込の経路で 保存前に必ず秘匿化され 平文が DB のどこにも残らないこと。"""
+class StoredBeforeRedactionViaChatSyncTest(helpers.MemoryCase):
+    """秘匿化は chat sync / knowledge add の保存前に必ず適用され、平文が DB のどこにも残らない。"""
 
-    SECRETS = ("dummyBearerValue0123456789", SK, GHP, AKIA, "dummy.person@example.invalid", "dummyApiKeyValue99",
-               "ZHVtbXkga2V5IG1hdGVyaWFs", "ZHVtbXk6ZHVtbXk=", "dummyTokenValue12345", "eyJzdWIiOiJkdW1teSJ9")
+    SECRETS = (
+        "dummyBearerValue0123456789",
+        SK,
+        GHP,
+        AKIA,
+        "dummy.person@example.invalid",
+        "dummyApiKeyValue99",
+        "ZHVtbXkga2V5IG1hdGVyaWFs",
+        "eyJzdWIiOiJkdW1teSJ9",
+    )
 
-    def dump_all_text(self) -> str:
+    def dump_chat_text(self) -> str:
         conn = self.db()
         parts = []
-        for table in ("events", "quarantine", "ingest_stats", "sessions", "log_sources", "hints", "meta", "projects"):
+        for table in ("logs", "messages", "message_bodies", "chat_nodes"):
             for row in conn.execute(f"SELECT * FROM {table}"):
                 parts.append(" ".join(str(v) for v in tuple(row)))
         return "\n".join(parts)
 
-    def test_secrets_fixture_leaves_no_plaintext_in_the_database(self):
-        self.init()
-        self.stage_claude("secrets.jsonl")
-        self.ok("run")
-        text = self.dump_all_text()
+    def test_secrets_in_session_logs_never_reach_cos_sqlite3_or_chat_nodes(self):
+        self.write_config()
+        records = [
+            {"type": "user", "uuid": "u-0", "sessionId": "sec-s", "cwd": helpers.PROJECT_A,
+             "message": {"content": "Authorization: Bearer dummyBearerValue0123456789\n"
+                                    f"token={SK} {GHP} {AKIA} mail dummy.person@example.invalid\n"
+                                    f"api_key=dummyApiKeyValue99 jwt={JWT}\n{PEM}"}},
+            {"type": "user", "uuid": "u-1", "sessionId": "sec-s", "cwd": helpers.PROJECT_A,
+             "message": {"content": "出力:\\npassword=dummyApiKeyValue99"}},
+        ]
+        self.stage_claude(records, session="sec-s")
+        self.ok("chat", "sync")
+        text = self.dump_chat_text()
         for secret in self.SECRETS:
             self.assertNotIn(secret, text, secret)
         tags = TAG.findall(text)
         kinds = {kind for kind, _ in tags}
         self.assertTrue({"auth_header", "token", "email", "private_key", "secret_assignment", "jwt"} <= kinds, kinds)
-        hits = self.scalar("SELECT SUM(redaction_hits) FROM events")
-        self.assertGreaterEqual(hits, 10)
 
-    def test_every_event_records_how_many_values_were_redacted(self):
-        self.init()
-        self.stage_claude("secrets.jsonl")
-        self.ok("run")
-        for row in self.q("SELECT safe_payload, redaction_hits FROM events"):
-            self.assertEqual(len(TAG.findall(row["safe_payload"])), row["redaction_hits"])
-
-    def test_secrets_after_literal_escapes_leave_no_plaintext_in_the_database(self):
-        self.init()
-        log = helpers.synth.ClaudeLog("escaped")
-        secrets = (("Authorization: Bearer dummyBearerValue0123456789", "dummyBearerValue0123456789"), (SK, SK),
-                   (GHP, GHP), ("password=hunter2hunter2", "hunter2hunter2"), (AKIA, AKIA), (JWT, JWT.split(".")[1]))
-        for text, _ in secrets:                       # 規則ごとに別のメッセージ（1 つの規則が他を飲み込まないように）
-            log.human("出力:\\n" + text)
-        self.stage_claude(log.bytes())
-        self.ok("run")
-        dump = self.dump_all_text()
-        for _, secret in secrets:
-            self.assertNotIn(secret, dump, secret)
-        rows = self.q("SELECT redaction_hits FROM events WHERE kind = 'user_message'")
-        self.assertEqual([r["redaction_hits"] for r in rows], [1] * len(secrets))
-
-    def test_redaction_happens_before_truncation(self):
-        self.init(ingest={"max_body_bytes": 100})
-        log = helpers.synth.ClaudeLog("trunc")
-        log.human("x" * 84 + " " + SK)           # 切り詰め位置（100 バイト）の手前から秘密が始まる
-        log.assistant_text("done", final=True)
-        self.stage_claude(log.bytes())
-        self.ok("run")
-        text = self.payloads("user_message")[0]["text"]
-        self.assertTrue(self.payloads("user_message")[0]["truncated"])
-        # 先に切り詰めると sk-AAAAAAAAAAAA（16 文字未満で規則に当たらない断片）が残る
-        self.assertNotIn("sk-", text)
-        self.assertNotIn("AAAA", text)
-        self.assertLessEqual(len(text.encode()), 100)
-
-    def test_args_summary_is_redacted_then_cut_at_200_characters(self):
-        self.init()
-        log = helpers.synth.ClaudeLog("args")
-        log.human("run it")
-        log.tool_use("echo " + "z" * 150 + f" {SK} " + "q" * 200)
-        log.assistant_text("done", final=True)
-        self.stage_claude(log.bytes())
-        self.ok("run")
-        summary = self.payloads("tool_call")[0]["args_summary"]
-        self.assertLessEqual(len(summary), 200)
-        self.assertNotIn("sk-", summary)
-
-    def test_event_with_too_many_detections_is_quarantined_without_its_text(self):
-        self.init()
-        log = helpers.synth.ClaudeLog("overflow")
-        emails = " ".join(f"user{i}@example.invalid" for i in range(MAX_HITS_PER_EVENT + 5))
-        log.human(emails)
-        log.assistant_text("fine", final=True)
-        self.stage_claude(log.bytes())
-        self.ok("run")
-        self.assertNotIn("user_message", self.event_kinds())                       # 保存しない
-        self.assertEqual(self.event_kinds(), {"assistant_message": 1, "usage": 1})   # 同じ行の別のイベントは影響を受けない
-        rows = self.q("SELECT reason, safe_meta, byte_start FROM quarantine WHERE reason = 'redaction_overflow'")
-        self.assertEqual(len(rows), 1)
-        meta = json.loads(rows[0]["safe_meta"])
-        self.assertEqual(meta, {"kind": "user_message", "hits": MAX_HITS_PER_EVENT + 1})
-        self.assertNotIn("example.invalid", self.dump_all_text())                  # 本文は保存しない
-        self.assertIsNotNone(rows[0]["byte_start"])
-
-    def test_exactly_the_limit_is_stored(self):
-        self.init()
-        log = helpers.synth.ClaudeLog("limit")
-        log.human(" ".join(f"user{i}@example.invalid" for i in range(MAX_HITS_PER_EVENT)))
-        self.stage_claude(log.bytes())
-        self.ok("run")
-        self.assertEqual(self.event_kinds(), {"user_message": 1})
-        self.assertEqual(self.scalar("SELECT redaction_hits FROM events"), MAX_HITS_PER_EVENT)
-
-    def test_redact_key_is_random_0600_and_not_in_the_database(self):
-        self.init()
+    def test_knowledge_add_rejects_secrets_and_redact_key_is_0600_outside_db(self):
+        self.write_config()
+        self.ok("chat", "sync")
         key_path = self.home / "redact.key"
         self.assertEqual(oct(key_path.stat().st_mode & 0o777), "0o600")
         key = key_path.read_bytes()
         self.assertEqual(len(key), 32)
         self.assertNotEqual(key, b"\x00" * 32)
-        before = key
-        self.ok("init")   # 2 回目で作り直さない
-        self.assertEqual(key_path.read_bytes(), before)
-        self.assertNotIn(key, (self.home / "companion.sqlite3").read_bytes())
+        self.ok("chat", "sync")
+        self.assertEqual(key_path.read_bytes(), key)
+        self.assertNotIn(key, (self.home / "cos.sqlite3").read_bytes())
+
+        code, _, err = self.cli("knowledge", "add", f"use {SK} here", "--project", "proj-a")
+        self.assertEqual(code, 2)
+        self.assertIn("秘匿化", err)
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM memory_entries"), 0)
 
 
 if __name__ == "__main__":
