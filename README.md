@@ -113,12 +113,16 @@ cos schedule install --hour 7 --minute 0 --limit 30   # 毎朝 7:00 に30件ま�
 - 統合確認：`./check.sh`
 - パッケージ：`cos_command`（公開入口 `cos`）・`cos_memory`（内部実装）・`cos_orchestrator`
 
-仕様書の参照順（上ほど優先）
+製品全体の入口：[要件の概要](docs/requirements.md)（目的・機能・制約・現状）  コマンドの要件：[COS コマンド要件](docs/orchestrator/cos-command-requirements.md)  利用手順と現在の配置：[セットアップ](docs/orchestrator/cos-orchestrator-setup.md)
 
-1. [要件定義書](docs/memory/requirements-v1.3.md)（本文 v1.6）
+Memory の仕様書の参照順（上ほど優先。概要は Memory 要件定義書を置き換えない）
+
+1. [Memory 要件定義書](docs/memory/requirements-v1.3.md)（本文 v1.6）
 2. [基本設計書](docs/memory/basic-design-v1.0.md)（本文 v1.2）
 3. [詳細設計書](docs/memory/detailed-design-v1.0.md)（本文 v1.5）
 4. [Design Rationale](docs/memory/design-rationale-v1.3.md)（本文 v1.5 要件定義書の付録Aの正本）
+
+旧設計書とチケットは履歴として残す  新しいオーナー決定と異なる古い記述には新しい決定を優先する
 
 引き継ぎ時の注意
 
