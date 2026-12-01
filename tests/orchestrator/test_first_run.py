@@ -120,6 +120,68 @@ class FirstRunTest(unittest.TestCase):
                 self.assertFalse((self.cos / 'AGENTS.bak.md').exists())
         self.assertEqual(self.calls('agent', 'launch'), [])
 
+    def test_project_choice_does_not_replace_global_during_first_setup(self):
+        self.cos.mkdir()
+        projects.register(self.cos, self.folder, 'alpha')
+        workdir = self.cos / 'projects/alpha'
+        workdir.mkdir()
+        (self.cos / 'AGENTS.md').write_text('global owner\n')
+        (workdir / 'AGENTS.md').write_text('project owner\n')
+        done = self.run_cos('start', '--project', 'alpha', '--rules-choice', 'replace',
+                            answers='pi\nappend\n\n\n\n\n', cwd=self.cos)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn('global owner\n', (self.cos / 'AGENTS.md').read_text())
+        self.assertEqual((self.cos / 'AGENTS.bak.md').read_text(), 'global owner\n')
+        self.assertEqual((workdir / 'AGENTS.bak.md').read_text(), 'project owner\n')
+        self.assertEqual((workdir / 'AGENTS.md').read_bytes(),
+                         (projects.HOME_TEMPLATE / 'AGENTS.project.md').read_bytes())
+
+    def test_abbreviations_rejected_before_setup_with_both_scopes_untouched(self):
+        self.cos.mkdir()
+        projects.register(self.cos, self.folder, 'alpha')
+        workdir = self.cos / 'projects/alpha'
+        workdir.mkdir()
+        global_rules = self.cos / 'AGENTS.md'
+        project_rules = workdir / 'AGENTS.md'
+        global_rules.write_text('global owner\n')
+        project_rules.write_text('project owner\n')
+        cases = [('--proj', 'alpha', '--rules-choice', 'replace'),
+                 ('--project', 'alpha', '--rules-c', 'replace'),
+                 ('--global', '--rules-c', 'replace'),
+                 ('--glob', '--rules-choice', 'replace')]
+        for verb in ('start', 'restart'):
+            for args in cases:
+                for answers in (None, '\n'):
+                    with self.subTest(verb=verb, args=args, terminal=answers is not None):
+                        done = self.run_cos(verb, *args, answers=answers, cwd=self.cos)
+                        self.assertEqual(done.returncode, 2, done.stderr)
+                        self.assertIn('unrecognized arguments', done.stderr)
+                        self.assertEqual(global_rules.read_text(), 'global owner\n')
+                        self.assertEqual(project_rules.read_text(), 'project owner\n')
+                        self.assertFalse((self.cos / 'AGENTS.bak.md').exists())
+                        self.assertFalse((workdir / 'AGENTS.bak.md').exists())
+                        self.assertFalse((self.cos / 'config.toml').exists())
+        self.assertEqual(self.calls('agent', 'launch'), [])
+
+    def test_full_options_noninteractive_do_not_write_before_setup(self):
+        self.cos.mkdir()
+        projects.register(self.cos, self.folder, 'alpha')
+        workdir = self.cos / 'projects/alpha'
+        workdir.mkdir()
+        global_rules, project_rules = self.cos / 'AGENTS.md', workdir / 'AGENTS.md'
+        global_rules.write_text('global owner')
+        project_rules.write_text('project owner')
+        for args in (('--project', 'alpha', '--rules-choice', 'replace'),
+                     ('--global', '--rules-choice', 'replace'),
+                     ('--project', 'alpha', '--print', '--rules-choice', 'append')):
+            with self.subTest(args=args):
+                done = self.run_cos('start', *args, cwd=self.cos)
+                self.assertEqual(done.returncode, 2, done.stderr)
+                self.assertEqual(global_rules.read_text(), 'global owner')
+                self.assertEqual(project_rules.read_text(), 'project owner')
+                self.assertFalse((self.cos / 'AGENTS.bak.md').exists())
+                self.assertFalse((workdir / 'AGENTS.bak.md').exists())
+
     def test_set_up_cos_and_cos_start_start_without_asking(self):
         self.set_up()
         for args, title in (((), "COS Orchestrator | alpha"), (("start", "--new"), "COS Orchestrator | alpha"),
@@ -213,7 +275,8 @@ class FirstSetupChoiceRoutingTest(unittest.TestCase):
                     (root, ['--register', '--rules-choice', 'append'], []),
                 ):
                     with self.subTest(cwd=cwd, args=args), patch('pathlib.Path.cwd', return_value=cwd):
-                        self.assertEqual(dispatcher._first_setup_rules_choice(args), expected)
+                        from cos_command import start
+                        self.assertEqual(dispatcher._first_setup_rules_choice(start.parse_arguments(args)[1]), expected)
 
 
 class RerunKeepsSettingsTest(unittest.TestCase):

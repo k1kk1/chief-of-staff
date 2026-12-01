@@ -78,17 +78,8 @@ def run_sync() -> int:
     return memory.main(["ct", "sync"])
 
 
-def main(argv: list[str] | None = None, *, restart: bool = False,
-         sync: Callable[[], int] | None = None, env: Mapping[str, str] | None = None,
-         clock: Callable[[], datetime] | None = None, monotonic: Callable[[], float] = time.monotonic,
-         adapter_for: Callable[[str], object] = get_adapter,
-         sessions: Callable[[], dict | None] = legacy.sessions,
-         orca_folder: Callable[[Path], None] = legacy.ensure_orca_folder,
-         cwd: Path | None = None,
-         trust_probe: Callable[[Path, str], bool] | None = None) -> int:
-    environ = os.environ if env is None else env
-    clock = clock or (lambda: datetime.now(timezone.utc))
-    parser = argparse.ArgumentParser(prog="cos restart" if restart else "cos start",
+def argument_parser(*, restart: bool = False) -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="cos restart" if restart else "cos start", allow_abbrev=False,
                                      description="Start the orchestrator with the previous launch and open delegations")
     parser.add_argument("--host", help="orca, herdr or here")
     parser.add_argument("--project", help="registered project slug (~/.cos/projects/<slug>.md); "
@@ -104,13 +95,31 @@ def main(argv: list[str] | None = None, *, restart: bool = False,
     parser.add_argument("--new", action="store_true", help="start even if the same Orca tab title is open")
     parser.add_argument("--print", action="store_true", help="print the launch; do not synchronize, record or start")
     parser.add_argument("--rules-choice", choices=("replace", "append"), help="explicit choice for existing scope AGENTS.md")
-    args = parser.parse_args(argv)
+    return parser
 
-    home = agent_config.cos_home(environ)
+
+def parse_arguments(argv: list[str] | None, *, restart: bool = False):
+    parser = argument_parser(restart=restart)
+    args = parser.parse_args(argv)
     if args.global_ and (args.project or args.register):
         parser.error("--global cannot be combined with --project or --register")
     if args.register and args.print:
         parser.error("--register writes a registration; run it without --print")
+    return parser, args
+
+
+def main(argv: list[str] | None = None, *, restart: bool = False,
+         sync: Callable[[], int] | None = None, env: Mapping[str, str] | None = None,
+         clock: Callable[[], datetime] | None = None, monotonic: Callable[[], float] = time.monotonic,
+         adapter_for: Callable[[str], object] = get_adapter,
+         sessions: Callable[[], dict | None] = legacy.sessions,
+         orca_folder: Callable[[Path], None] = legacy.ensure_orca_folder,
+         cwd: Path | None = None,
+         trust_probe: Callable[[Path, str], bool] | None = None) -> int:
+    environ = os.environ if env is None else env
+    clock = clock or (lambda: datetime.now(timezone.utc))
+    parser, args = parse_arguments(argv, restart=restart)
+    home = agent_config.cos_home(environ)
     if args.register or not (args.project or args.global_):  # the directory decides (COS-008, COS-019)
         picked = legacy.route(home, Path.cwd() if cwd is None else cwd, register=args.register,
                               slug=args.project, dry_run=args.print, prog=parser.prog, env=environ)

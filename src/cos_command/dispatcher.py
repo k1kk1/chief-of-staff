@@ -1,7 +1,6 @@
 """Route ``cos`` commands to their existing CLI implementations."""
 from __future__ import annotations
 
-import argparse
 from pathlib import Path
 import sys
 from collections.abc import Sequence
@@ -46,19 +45,13 @@ def _setup_gaps() -> list[tuple[str, str]]:
     return status.setup_gaps(config.cos_home(), os.environ)
 
 
-def _first_setup_rules_choice(rest: list[str]) -> list[str]:
+def _first_setup_rules_choice(args) -> list[str]:
     """Forward consent only when the selected launch scope is global.
 
     A project launch's choice applies to its separate workspace, not COS_HOME.
     This routing is read-only; actual registration remains the start command's job.
     """
     from cos_orchestrator import config, projects
-    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
-    parser.add_argument('--rules-choice', choices=('replace', 'append'))
-    parser.add_argument('--project')
-    parser.add_argument('--global', dest='global_', action='store_true')
-    parser.add_argument('--register', action='store_true')
-    args, _ = parser.parse_known_args(rest)
     if not args.rules_choice or args.project or args.register:
         return []
     if args.global_:
@@ -84,13 +77,14 @@ def first_run(rest: list[str], *, restart: bool = False) -> int:
     from cos_orchestrator import status
     from . import setup, start
     prog = "cos restart" if restart else "cos start"
+    _, args = start.parse_arguments(rest, restart=restart)
     gaps = _setup_gaps()
     if gaps:
-        if not sys.stdin.isatty() or "--print" in rest or any(fix != "cos setup" for _, fix in gaps):
+        if not sys.stdin.isatty() or args.print or any(fix != "cos setup" for _, fix in gaps):
             print(status.setup_guidance(gaps, prog), file=sys.stderr)
             return 2
         print("cos: 初回の設定（cos setup）から始める。終わったら続けて起動する")
-        code = setup.main(_first_setup_rules_choice(rest))
+        code = setup.main(_first_setup_rules_choice(args))
         if code:
             return code
         gaps = _setup_gaps()
