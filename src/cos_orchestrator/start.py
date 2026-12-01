@@ -189,7 +189,8 @@ def memory_project_id(project: projects.Project | None, env: Mapping[str, str] |
     if project is None:
         return None
     allowed = projects.memory_projects(env)
-    return projects.in_memory(project, allowed) if allowed is not None else None
+    found = projects.in_memory(project, allowed) if allowed is not None else None
+    return found if found and projects.SLUG.fullmatch(found) else None
 
 
 @dataclass(frozen=True)
@@ -329,15 +330,14 @@ def verify_project_memory(workdir: Path, agent: str, memory_id: str | None,
                           env: Mapping[str, str] | None = None) -> None:
     """Read existing project settings before any writes; reject uncertain or stale Memory scope."""
     guidance = "Memory の [[projects]] と作業フォルダの MCP/hook を利用者が確認し、対象 ID に一致させてから再起動してください"
-    if not memory_id or not projects.SLUG.fullmatch(memory_id):
-        raise MemoryScopeError(f"project Memory ID が未登録・曖昧または使用不能。{guidance}")
+    known_id = memory_id if memory_id and projects.SLUG.fullmatch(memory_id) else None
     paths = {"pi": (".pi/mcp.json", ".pi/settings.json"),
              "claude": (".mcp.json", ".claude/settings.json"),
              "claude_code": (".mcp.json", ".claude/settings.json"),
              "codex": (".codex/config.toml", ".codex/hooks.json")}.get(agent, ())
     memory_home = str(memory_paths(None if env is None else dict(env)).home)
     cos_home = str(config.cos_home(env))
-    expected_args = ["-m", "cos_memory.chat.scope_mcp", "--scope", "project", "--project", memory_id]
+    expected_args = ["-m", "cos_memory.chat.scope_mcp", "--scope", "project", "--project", known_id]
 
     def inspect(value):
         if isinstance(value, dict):
@@ -349,7 +349,7 @@ def verify_project_memory(workdir: Path, agent: str, memory_id: str | None,
                         or settings_env.get("COS_HOME") != cos_home):
                     raise ValueError(f"既存 MCP の scope が一致しない。{guidance}")
             for key, child in value.items():
-                if key == "cos-memory":
+                if key == "cos-memory" and known_id:
                     if (not isinstance(child, dict) or child.get("args") != expected_args
                             or child.get("command") != sys.executable
                             or not isinstance(child.get("env"), dict)
@@ -360,12 +360,15 @@ def verify_project_memory(workdir: Path, agent: str, memory_id: str | None,
         elif isinstance(value, list):
             for item in value:
                 inspect(item)
-        elif isinstance(value, str) and "cos_memory.chat.entry" in value:
+        elif isinstance(value, str) and agent == "pi" and value.endswith("/cos_memory/chat/cos-memory.ts"):
+            if not known_id:
+                raise ValueError(f"既存 Memory extension の scope が確認不能。{guidance}")
+        elif isinstance(value, str) and ("cos_memory.chat.entry" in value or "cos-memory-managed-hook-v1" in value):
             try:
                 tokens = shlex.split(value)
                 valid = (tokens.count("--memory-scope") == 1 and tokens.count("--memory-project") == 1
                          and tokens[tokens.index("--memory-scope") + 1] == "project"
-                         and tokens[tokens.index("--memory-project") + 1] == memory_id
+                         and tokens[tokens.index("--memory-project") + 1] == known_id
                          and f"COS_MEMORY_HOME={memory_home}" in tokens
                          and f"COS_HOME={cos_home}" in tokens)
             except (ValueError, IndexError):
@@ -394,7 +397,8 @@ def managed_memory_config(workdir: Path, agent: str, *, project: str | None,
     """Install or inspect only this COS workfolder's project-level agent settings."""
     if project:
         verify_project_memory(workdir, agent, memory_project, env)
-    if agent not in ("pi", "claude", "claude_code", "codex"):
+    if (agent not in ("pi", "claude", "claude_code", "codex")
+            or (project and not projects.SLUG.fullmatch(memory_project or ""))):
         return MemoryEntryStatus()
     if not install and not workdir.exists():
         return MemoryEntryStatus()

@@ -177,7 +177,7 @@ usage = "必要なときに読む"
 - 作業場所のルール：`AGENTS.md` を起動のたびに生成（同じ COS home の共通・推奨・個人ルールと登録ファイルへのパス・担当範囲）  `CLAUDE.md` は `@AGENTS.md`  `.hermes.md` は `AGENTS.md` へのリンク  編集は各元ファイルで行う
 - Orca への登録：作業場所が Orca の作業場所に無ければ `orca repo add --kind folder` で一度だけ登録  `--worktree` を指定した場合は登録しない
 - 最初の指示：担当範囲（ルート・`git worktree list` の worktree・そのプロジェクトの Task Workspace）・範囲外の確認ルール・そのプロジェクトの会話木の入口
-- Memory 入口：登録済み ID と project scope の MCP が利用可能なら使う  ファイル入口は project との一致を証明できないため「確認不能」  ID が未登録・最長一致で曖昧、または既存 MCP/hook の scope が一致しないと起動・`--print` を止める  `memory.toml` の `[[projects]]` と作業フォルダの設定を利用者が確認する  既存設定は自動で書き換えない
+- Memory 入口：登録済み ID と project scope の MCP が利用可能なら使う  ファイル入口は project との一致を証明できないため「確認不能」  ID が未登録・曖昧でも既存の COS Memory 設定がなければ Memory を使わず起動する  既存 MCP/hook の scope を確認できない・一致しない場合は起動と `--print` を止め、利用者が `memory.toml` の `[[projects]]` と作業フォルダの設定を確認する  既存設定は自動で書き換えない
 - エージェントの決定順：`--agent` → `[projects.<slug>]` → 設定の既定
 - 範囲外の確認：範囲外への書き込み・委任・コマンド実行の前に確認のメッセージを出す  読むだけは確認しない  オーナーが「進めて」と返したら実行し 範囲外で作業したことを報告に1行残す
 - 同じタブ名のセッションが開いている場合：全体用と同じく新しく起動しない

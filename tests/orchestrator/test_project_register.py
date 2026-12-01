@@ -269,9 +269,9 @@ class AutoRegisterTest(unittest.TestCase):
         self.assertIn('Memory ID: 確認不能', projects.project_context_state(project, self.env))
         self.assertIsNone(orchestrator_start.memory_project_id(project, self.env))
         workdir = self.tmp / 'no-mcp'
-        with self.assertRaises(orchestrator_start.MemoryScopeError):
-            orchestrator_start.managed_memory_config(workdir, 'pi', project='alpha', memory_project=None,
-                                                     install=True, env=self.env)
+        state = orchestrator_start.managed_memory_config(workdir, 'pi', project='alpha', memory_project=None,
+                                                          install=True, env=self.env)
+        self.assertFalse(state.enabled)
         self.assertFalse(workdir.exists())
 
     def test_alias_memory_id_and_missing_config(self):
@@ -287,6 +287,61 @@ class AutoRegisterTest(unittest.TestCase):
         (self.memory / 'config.toml').unlink()
         self.assertIn('Memory ID: 確認不能', projects.project_context_state(project, self.env))
 
+    def test_failed_memory_registration_starts_without_managed_memory(self):
+        (self.memory / 'config.toml').unlink()
+        code, adapter, err = self.run_cos(self.repo)
+        self.assertEqual(code, 0, err)
+        self.assertIn('未登録', err)
+        self.assertIn('MCPの利用可否は確認不能', adapter.started[0].prompt)
+        data = tomllib.loads((self.repo / '.cos/project.toml').read_text())
+        self.assertEqual(data['memory']['project_id'], '')
+        self.assertFalse((self.home / 'projects/alpha/.pi/mcp.json').exists())
+        self.assertFalse((self.memory / 'config.toml').exists())
+
+    def test_unregistered_memory_all_agents_start_without_touching_unrelated_settings(self):
+        projects.register(self.home, self.repo, 'alpha')
+        (self.memory / 'config.toml').unlink()
+        workspace = self.home / 'projects/alpha'
+        files = {'.pi/settings.json': '{"extensions": ["/unrelated/extension.ts"]}',
+                 '.pi/mcp.json': '{"mcpServers": {"other": {"command": "custom"}}}',
+                 '.claude/settings.json': '{"hooks": {"SessionStart": []}}',
+                 '.mcp.json': '{"mcpServers": {"other": {"command": "custom"}}}',
+                 '.codex/config.toml': '[mcp_servers.other]\ncommand = "custom"\n',
+                 '.codex/hooks.json': '{"hooks": {"SessionStart": []}}'}
+        for name, text in files.items():
+            path = workspace / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        for agent in ('pi', 'claude', 'codex', 'hermes'):
+            with self.subTest(agent=agent):
+                code, adapter, err = self.run_cos(self.repo, '--agent', agent)
+                self.assertEqual(code, 0, err)
+                self.assertIn('MCPの利用可否は確認不能', adapter.started[0].prompt)
+                self.assertEqual(self.run_cos(self.repo, '--agent', agent, '--print')[0], 0)
+                for name, text in files.items():
+                    self.assertEqual((workspace / name).read_text(), text)
+        self.assertFalse((self.memory / 'config.toml').exists())
+
+    def test_old_agent_specific_scope_refuses_without_registration(self):
+        workspace = self.home / 'projects/alpha'
+        cases = {
+            'pi': ('.pi/settings.json', '{"extensions":["/opt/cos_memory/chat/cos-memory.ts"]}'),
+            'claude': ('.claude/settings.json', '{"hooks":{"x":[{"command":"python -m cos_memory.chat.entry"}]}}'),
+            'codex': ('.codex/config.toml', '[mcp_servers.old]\nargs = ["-m", "cos_memory.chat.scope_mcp", "--scope", "project", "--project", "old"]\n'),
+        }
+        for agent, (name, text) in cases.items():
+            with self.subTest(agent=agent):
+                path = workspace / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+                with self.assertRaises(orchestrator_start.MemoryScopeError):
+                    orchestrator_start.verify_project_memory(workspace, agent, None, self.env)
+                if agent != 'pi':
+                    with self.assertRaises(orchestrator_start.MemoryScopeError):
+                        orchestrator_start.verify_project_memory(workspace, agent, 'alpha', self.env)
+                self.assertEqual(path.read_text(), text)
+                path.unlink()
+
     def test_ambiguous_longest_registration_blocks_without_mutation(self):
         config = self.memory / 'config.toml'
         alias = self.tmp / 'repo-link'
@@ -300,12 +355,11 @@ class AutoRegisterTest(unittest.TestCase):
         self.assertEqual(tomllib.loads((self.repo / '.cos/project.toml').read_text())['memory']['project_id'], '')
         self.assertEqual(config.read_text(), text)
         self.assertIn('曖昧', '\n'.join(notes))
-        for args in ((), ('--print',)):
-            code, adapter, err = self.run_cos(self.repo, *args)
-            self.assertEqual(code, 1, err)
-            self.assertEqual(adapter.started, [])
-            self.assertIn('曖昧', err)
-            self.assertEqual(config.read_text(), text)
+        code, adapter, err = self.run_cos(self.repo)
+        self.assertEqual(code, 0, err)
+        self.assertIn('確認不能', adapter.started[0].prompt)
+        self.assertEqual(config.read_text(), text)
+        self.assertFalse((self.home / 'projects/alpha/.pi/mcp.json').exists())
 
     def test_removed_or_changed_memory_registration_blocks_old_workspace(self):
         self.assertEqual(self.run_cos(self.repo)[0], 0)
@@ -320,7 +374,7 @@ class AutoRegisterTest(unittest.TestCase):
             code, adapter, err = self.run_cos(self.repo, *args)
             self.assertEqual(code, 1, err)
             self.assertEqual(adapter.started, [])
-            self.assertIn('未登録・曖昧または使用不能', err)
+            self.assertIn('scope が一致しない', err)
             self.assertEqual(mcp.read_bytes(), original)
             self.assertEqual(db.read_bytes(), b'synthetic database')
         config.write_text(f'[[projects]]\nid = "other"\npaths = ["{self.repo}"]\nscope = "project"\n')
