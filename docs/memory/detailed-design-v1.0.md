@@ -40,7 +40,7 @@
 - 基本設計のコンポーネント C01〜C10 と処理フロー F-01〜F-07 をモジュールと CLI へ割り当てる（§4・§11）
 - 管理役の会話を辿る会話木の保存形式・取込・CLI は `conversation-tree-detailed-design.md`（CT-DD-01〜08）で決める 本書の §6・§11 はそこで schema 9 以降へ追加する分を除いて変えない
 - Hermes Agent のコード・プロンプトは参照・複製しない 本書のプロンプト骨子は上位文書の要件から独自に作成
-- Hermes の参考ロジックの記録（要件 §7.1：参考 URL・コミット／抽象化した仕様／本書での設計判断／検証ケース）は `.aidd/research/dd-09-hermes-reference.md` に記録済み（AIDD-011 検証ケース DD09-T* は未実行）本書のレビューと Curator の規則はこの記録の作成前の独自案で、記録との突き合わせは P2 の着手時に行う
+- Hermes の参考ロジックの記録（要件 §7.1：参考 URL・コミット／抽象化した仕様／本書での設計判断／検証ケース）は `docs/research/dd-09-hermes-reference.md` に記録済み（AIDD-011 検証ケース DD09-T* は未実行）本書のレビューと Curator の規則はこの記録の作成前の独自案で、記録との突き合わせは P2 の着手時に行う
 
 ## 2. 技術選定
 
@@ -64,13 +64,13 @@
 
 要検証
 
-- Pi の Python と SQLite の版 FTS5 の有無（P0 の残り オーナーの環境操作が必要 確認手順は `.aidd/research/p0-findings.md` §9）
+- Pi の Python と SQLite の版 FTS5 の有無（P0 の残り オーナーの環境操作が必要 確認手順は `docs/research/p0-findings.md` §9）
 
 ## 3. 観測対象について確認した事実
 
 **herdr は状態の通知源 会話内容の正本は各エージェントの JSONL ログ（基本設計 §2.4 と一致） P0 の確認：統合未導入の機では `agent list`/`get` にセッション ID が出ない（0/4）導入後と events での出方は未確認 両ログとも ID と cwd を持つ**
 
-出典：`.aidd/research/p0-findings.md`（v0.2）の §3〜§6 開発機（macOS）で 2026-11-19 に読み取りのみで確認 標本は Codex 1 ファイル・Claude Code 12 ファイル
+出典：`docs/research/p0-findings.md`（v0.2）の §3〜§6 開発機（macOS）で 2026-11-19 に読み取りのみで確認 標本は Codex 1 ファイル・Claude Code 12 ファイル
 
 ### 3.1 herdr 0.9.5（確認済み）
 
@@ -1474,7 +1474,7 @@ P1 で表示する項目
 | `codex_multi_command.jsonl` | 1 呼出に CommandExecution が 3 件（0・1・0）出力のない呼出と 呼出のない CommandExecution を各 1 件（DD-06） |
 | `interrupted.jsonl` | 中断（Codex：`turn_aborted` で `task_complete` なし Claude Code：中断の印を持つ `user` と `tool_result`）どちらも `turn_end`（`reason` は `interrupted`）になること |
 
-作り方（`.aidd/research/p0-findings.md` §7 に従う）
+作り方（`docs/research/p0-findings.md` §7 に従う）
 
 - 許可リスト方式（既定は置換）：残すと決めたキー名・列挙値・ツール名・数値だけを残し それ以外の文字列と辞書キーは置換する 構造（キー名・型・入れ子・順序）と値の形式（UUID・ID の接頭辞と桁数・時刻の書式・`file://`）は写す 本文は手書きの架空の短文にする（実ログの本文は入れない）
 - 変換後の自動検証：構造と形式の一致・許可リスト外の文字列の残存 0・拒否リスト語（ユーザー名・パスの各要素・プロジェクト名など）の残存 0・秘匿情報の走査（パス・メール・URL・既知のトークン形式・元の UUID と ID）の残存 0・非 ASCII の残存 0（派生ファイルのみ）
@@ -1547,7 +1547,7 @@ LLM を使うテスト：`provider = "fake"`（固定の応答を返す）で実
 
 ## 15. 未決事項と要検証
 
-**P0 の確認結果（`.aidd/research/p0-findings.md`）と独立レビュー 1 周目の判断を反映 状態：未決＝P0 の確認結果なし 一部確認済み＝P0 で一部を確認し 残りは要検証 確認済み＝P0 で確認（残りの注意を含む）仮決定＝P1 の実装に使う仮の決定（Manager の判断 確定は記載の時期）提案＝P0 の結果から追加した論点**
+**P0 の確認結果（`docs/research/p0-findings.md`）と独立レビュー 1 周目の判断を反映 状態：未決＝P0 の確認結果なし 一部確認済み＝P0 で一部を確認し 残りは要検証 確認済み＝P0 で確認（残りの注意を含む）仮決定＝P1 の実装に使う仮の決定（Manager の判断 確定は記載の時期）提案＝P0 の結果から追加した論点**
 
 | ID | 事項 | 状態 | 本書の仮置き | 確定の時期 |
 |---|---|---|---|---|
@@ -1568,7 +1568,7 @@ LLM を使うテスト：`provider = "fake"`（固定の応答を返す）で実
 | DD-06 | 終了コードの抽出規則 | 仮決定 | P1：`tool_result` に `exit_codes`（順）を持ち `exit_code` は 0 以外があれば最初の 0 以外・すべて 0 なら 0 `outcome` は 0 以外を含めば `failed`・すべて 0 なら `success`・取込の境界をまたぐ／対応なし／出力なしは `unknown` 孤立した `CommandExecution` は `ingest_stats` の `orphan_exec` に件数だけ記録（§7.5） | P1 は仮決定 確定は P1 のアダプタの実装後（追加標本で確認） |
 | DD-07 | 使用量の重複排除 | 仮決定 | Codex：`token_usage_record` から `usage` を作り `token_count` は件数だけ Claude Code：`apiBlockIndex` が 0 のレコードからだけ `usage` を作る（無状態）集計は `message_id` ごとに 1 件（同じ `message.id` の全レコードで `usage` は同一 確認済み 各 `message.id` に 0 のレコードがあるかは要検証） | P1 のアダプタ |
 | DD-08 | 大きな出力の側ファイル（`tool-results/*.txt`）を読むか | 仮決定 | 読まない（`<persisted-output>` のプレビューだけでマスク・Triage） | P2 |
-| DD-09 | Hermes 参考ロジックの記録（要件 §7.1・P0 の「仕様化」） | 記録済み（AIDD-011） | `.aidd/research/dd-09-hermes-reference.md`（URL・commit 9f47677…・抽象仕様・採否）検証ケース DD09-T* は未実行 本書の規則は独自案のまま 記録との突き合わせは P2 の着手時 | P2 の着手時 |
+| DD-09 | Hermes 参考ロジックの記録（要件 §7.1・P0 の「仕様化」） | 記録済み（AIDD-011） | `docs/research/dd-09-hermes-reference.md`（URL・commit 9f47677…・抽象仕様・採否）検証ケース DD09-T* は未実行 本書の規則は独自案のまま 記録との突き合わせは P2 の着手時 | P2 の着手時 |
 | DD-10 | 基本設計 §3.3 の仮 ID | 仮決定 | P1 は発行しない（両ログに ID があるため）ID が取れないソースは quarantine（unknown_format） | Pi・追加エージェントの標本の後 |
 
 2026-11-24 オーナー決定（本書の該当記述より優先 資料の同期は AIDD-044）
@@ -1590,9 +1590,9 @@ LLM を使うテスト：`provider = "fake"`（固定の応答を返す）で実
 - 手動と自動で同じ文が重複し得る 書込み中の古い版の読み取りは終了コード 3
 - Codex の機能名が変わると `--disable` がエラーになり得る 実際の `codex`・`claude`・`apple-fm` の呼出は未検証
 
-確認結果の詳細と未確認の操作：`.aidd/research/p0-findings.md`（Pi の確認手順は §9）
+確認結果の詳細と未確認の操作：`docs/research/p0-findings.md`（Pi の確認手順は §9）
 
-独立レビュー 1 周目の指摘（指摘の本文は `.aidd/tickets/AIDD-004.md` の「独立レビューと修正の履歴」）の追跡表（AIDD-020 で作成）：済＝本書で対応済み 一部・未検証＝残りあり
+独立レビュー 1 周目の指摘（旧 AIDD-004 の「独立レビューと修正の履歴」で管理）の追跡表（AIDD-020 で作成）：済＝本書で対応済み 一部・未検証＝残りあり
 
 | 指摘 | 論点 | 判定 | 対応節 |
 |---|---|---|---|

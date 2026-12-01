@@ -1,6 +1,0 @@
-name = "aidd_reviewer"
-description = "実装者から独立したレビューと再レビュー"
-model = "gpt-6-luna"
-model_reasoning_effort = "medium"
-role_source = "../../../../.codex/agents/aidd_reviewer.toml"
-role_body = "../../../../AGENTS.md (AIDD rules)"

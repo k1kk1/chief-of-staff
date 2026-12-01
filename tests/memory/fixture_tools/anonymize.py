@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""実ログの匿名化（許可リスト方式 既定は置換 .aidd/research/p0-findings.md §7）。
+"""実ログの匿名化（許可リスト方式 既定は置換 docs/research/p0-findings.md §7）。
 
 許可リスト（allowlist.json）にあるキー名・列挙値・組込みツール名・数値だけを残し それ以外の文字列と辞書キーは置換する。
 構造（キー名・型・入れ子・順序）と値の形式（UUID・ID の接頭辞と桁数・時刻の書式・file://）は写す。

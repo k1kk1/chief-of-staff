@@ -78,4 +78,4 @@
 - 基本設計：`docs/memory/basic-design-v1.0.md` §1〜§4・P0〜P5
 - 詳細設計：`docs/memory/detailed-design-v1.0.md` §4・§7〜§12・§15
 - 実装：`src/cos_memory/` の収集・知識管理・project projection
-- 状態：`.aidd/README.md`（未完了は AIDD-042〜044）
+- 状態：旧台帳 `.aidd/README.md` は廃止（AIDD-042〜044 完了後に運用終了）
