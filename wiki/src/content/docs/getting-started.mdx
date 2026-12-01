@@ -131,7 +131,7 @@ daily_token_budget = 200000     # 1日の上限（200,000 トークン）
 - 説明: プロジェクトの概要と対象範囲
 ```
 
-- `~/COS/AGENTS.cos.md`（共通の個別ルール）は初回起動時に未存在なら自動作成されます（既存は上書きしません）。`~/COS/projects/<slug>/AGENTS.cos.md` や `<project_root>/AGENTS.cos.md`（プロジェクト固有の個別ルール）は必要に応じて手動で作成します。
+- `~/COS/AGENTS.cos.md`（共通）と `~/COS/projects/<slug>/AGENTS.cos.md`（作業場所固有）は、それぞれの作業場所での初回起動時に未存在なら製品 `AGENTS.md` と同じルートへ自動作成されます（既存の `AGENTS.cos.md` は上書きしません）。リポジトリ側の `<project_root>/AGENTS.cos.md` は自動作成されないため必要に応じて手動で作成します。
 - 対象リポジトリの `<project_root>/AGENTS.md`・`CLAUDE.md` は `cos` が変更・作成しません。
 
 ## 3. 状態確認と起動
