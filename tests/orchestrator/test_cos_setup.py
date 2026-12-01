@@ -48,7 +48,7 @@ class SetupTests(unittest.TestCase):
         self.assertIn("Done when", local.read_text(encoding="utf-8"))
         self.assertFalse(recommended.exists())
         for name in ("AGENTS.global.md", "AGENTS.project.md"):
-            self.assertTrue((home / name).is_file())
+            self.assertFalse((home / name).exists())
         for name in ("memory_logs", "memory_search", "memory_zoom", "memory_origin", "AGENTS.cos.md"):
             self.assertIn(name, rules)
         for phrase in ("既存の変更を保護", "同時編集を避ける", "事前承認"):
@@ -57,8 +57,10 @@ class SetupTests(unittest.TestCase):
         self.assertNotIn("cos delegate", rules + local.read_text(encoding="utf-8"))
         project = tomllib.loads((Path(__file__).resolve().parents[2] / "pyproject.toml").read_text())
         patterns = project["tool"]["setuptools"]["package-data"]["cos_orchestrator"]
-        for name in ("RECOMMENDED.md", "AGENTS.global.md", "AGENTS.project.md", "AGENTS.cos.template.md"):
+        for name in ("AGENTS.global.md", "AGENTS.project.md", "AGENTS.cos.md"):
             self.assertTrue(any(fnmatch.fnmatch(f"home/{name}", p) for p in patterns))
+        for name in ("RECOMMENDED.md", "AGENTS.cos.template.md", "CLAUDE.md"):
+            self.assertFalse(any(fnmatch.fnmatch(f"home/{name}", p) for p in patterns))
         recommended.write_text("personal recommendation", encoding="utf-8")
         (home / "AGENTS.cos.md").write_text("personal rules", encoding="utf-8")
         self.assertEqual(self.run_setup()[0], 0)
@@ -74,12 +76,46 @@ class SetupTests(unittest.TestCase):
         (existing / "AGENTS.md").write_text("existing rules")
         (existing / "AGENTS.cos.md").write_text("local rules")
         with patch.dict(os.environ, {"COS_HOME": str(existing)}):
-            self.assertEqual(self.run_setup()[0], 0)
+            code, _, err = self.run_setup()
+            self.assertNotEqual(code, 0)
+            self.assertIn('choice_required', err)
         self.assertEqual((existing / "AGENTS.md").read_text(), "existing rules")
         self.assertEqual((existing / "AGENTS.cos.md").read_text(), "local rules")
         self.assertFalse((existing / "RECOMMENDED.md").exists())
-        self.assertTrue((existing / "AGENTS.global.md").is_file())
-        self.assertTrue((existing / "AGENTS.project.md").is_file())
+        self.assertFalse((existing / "AGENTS.global.md").exists())
+        self.assertFalse((existing / "AGENTS.project.md").exists())
+
+    def test_existing_user_cos_setup_skill_is_untouched(self):
+        import fnmatch
+        import tomllib
+        home = self.root / 'cos'
+        skill = home / 'skills/cos-setup/SKILL.md'
+        skill.parent.mkdir(parents=True)
+        skill.write_text('owner skill')
+        code, _, err = self.run_setup()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(skill.read_text(), 'owner skill')
+        data = tomllib.loads((Path(__file__).resolve().parents[2] / 'pyproject.toml').read_text())
+        patterns = data['tool']['setuptools']['package-data']['cos_orchestrator']
+        self.assertFalse(any(fnmatch.fnmatch('home/skills/cos-setup/SKILL.md', p) for p in patterns))
+        self.assertNotIn('cos-setup', (Path(__file__).resolve().parents[2] / 'template/AGENTS.cos.md').read_text())
+
+    def test_explicit_setup_choices_preserve_backup(self):
+        from cos_orchestrator import projects
+        for choice in ('replace', 'append'):
+            with self.subTest(choice=choice):
+                home = self.root / choice
+                home.mkdir()
+                (home / 'AGENTS.md').write_text('owner\n')
+                with patch.dict(os.environ, {'COS_HOME': str(home)}):
+                    code, _, err = self.run_setup('--rules-choice', choice)
+                self.assertEqual(code, 0, err)
+                self.assertEqual((home / 'AGENTS.bak.md').read_text(), 'owner\n')
+                scope = (projects.HOME_TEMPLATE / 'AGENTS.global.md').read_bytes()
+                target = home / ('AGENTS.md' if choice == 'replace' else 'AGENTS.global.md')
+                self.assertEqual(target.read_bytes(), scope)
+                if choice == 'append':
+                    self.assertIn('owner\n', (home / 'AGENTS.md').read_text())
 
     def test_existing_empty_and_broken_links_are_preserved(self):
         from cos_orchestrator import projects
@@ -89,7 +125,9 @@ class SetupTests(unittest.TestCase):
         (home / "AGENTS.local.md").write_text("legacy personal rules")
         (home / "AGENTS.global.md").symlink_to("missing")
         (home / "AGENTS.project.md").write_text("custom")
-        projects.place_rules(home, new_home=True)
+        with self.assertRaisesRegex(ValueError, 'conflict'):
+            projects.place_rules(home, new_home=True)
+        self.assertFalse((home / 'AGENTS.md').exists())
         self.assertEqual((home / "AGENTS.cos.md").read_text(), "")
         self.assertEqual((home / "AGENTS.local.md").read_text(), "legacy personal rules")
         self.assertTrue((home / "AGENTS.global.md").is_symlink())
@@ -105,8 +143,8 @@ class SetupTests(unittest.TestCase):
         repo = self.root / "checkout"
         templates = repo / "src" / "cos_orchestrator" / "home"
         templates.mkdir(parents=True)
-        for name in ("AGENTS.md", "RECOMMENDED.md"):
-            (templates / name).write_bytes((projects.HOME_TEMPLATE / name).read_bytes())
+        (templates / 'AGENTS.md').write_text('linked rules')
+        (templates / 'RECOMMENDED.md').write_text('personal recommendation')
         cos = repo / ".cos"
         cos.mkdir()
         (cos / "AGENTS.md").symlink_to("../src/cos_orchestrator/home/AGENTS.md")
@@ -116,24 +154,21 @@ class SetupTests(unittest.TestCase):
         linked_home = self.root / "linked-cos"
         linked_home.symlink_to(cos, target_is_directory=True)
         with patch.dict(os.environ, {"COS_HOME": str(linked_home)}):
-            self.assertEqual(self.run_setup()[0], 0)
+            code, _, err = self.run_setup()
+            self.assertNotEqual(code, 0)
+            self.assertIn('conflict', err)
         self.assertTrue((cos / "AGENTS.md").is_symlink())
         self.assertTrue((cos / "RECOMMENDED.md").is_symlink())
         self.assertEqual((templates / "AGENTS.md").read_bytes(), before)
         self.assertFalse((cos / "AGENTS.cos.md").exists())
         self.assertEqual((cos / "AGENTS.local.md").read_text(), "legacy personal rules")
-        self.assertIn("Done when", (cos / "RECOMMENDED.md").read_text())
+        self.assertEqual((cos / "RECOMMENDED.md").read_text(), 'personal recommendation')
         from cos_orchestrator import start
         prompt = start.target(linked_home, None, {}, env=dict(os.environ), print_mode=True)[2]
-        old_paths = [str(linked_home / name) for name in ("RECOMMENDED.md", "AGENTS.local.md", "AGENTS.cos.md")]
-        self.assertEqual(sorted(old_paths, key=prompt.index), old_paths)
-        (cos / "AGENTS.cos.md").write_text("new personal rules")
-        prompt = start.target(linked_home, None, {}, env=dict(os.environ), print_mode=True)[2]
-        self.assertEqual(sorted(old_paths, key=prompt.index), old_paths)
+        self.assertNotIn(str(linked_home / 'RECOMMENDED.md'), prompt)
+        self.assertNotIn(str(linked_home / 'AGENTS.local.md'), prompt)
+        self.assertIn(str(linked_home / 'AGENTS.cos.md'), prompt)
         self.assertEqual((cos / "AGENTS.local.md").read_text(), "legacy personal rules")
-        source_copy = Path(__file__).resolve().parents[2] / "template" / "RECOMMENDED.md"
-        self.assertFalse(source_copy.is_symlink())
-        self.assertEqual(source_copy.read_bytes(), (projects.HOME_TEMPLATE / "RECOMMENDED.md").read_bytes())
 
     def test_root_gitignore_protects_cos_data_without_nested_gitignore(self):
         repo = self.root / "ignore-test"
@@ -148,10 +183,11 @@ class SetupTests(unittest.TestCase):
 
     def test_template_files_are_visible_and_standalone(self):
         template = Path(__file__).resolve().parents[2] / "template"
-        rules = (template / "AGENTS.md").read_bytes()
-        self.assertEqual((template / "hermes.md").read_bytes(), rules)
-        self.assertEqual((Path(__file__).resolve().parents[2] / "src/cos_orchestrator/home/AGENTS.md").read_bytes(), rules)
-        self.assertIn("登録ルート基準の相対パス", rules.decode("utf-8"))
+        source = Path(__file__).resolve().parents[2] / 'src/cos_orchestrator/home'
+        for name in ('AGENTS.global.md', 'AGENTS.project.md', 'AGENTS.cos.md'):
+            self.assertEqual((template / name).read_bytes(), (source / name).read_bytes())
+        self.assertEqual({p.name for p in template.iterdir() if p.is_file()},
+                         {'AGENTS.global.md', 'AGENTS.project.md', 'AGENTS.cos.md'})
         for path in template.rglob("*"):
             self.assertFalse(path.name.startswith("."), path)
             self.assertFalse(path.is_symlink(), path)
@@ -309,8 +345,8 @@ class SetupTests(unittest.TestCase):
         code, _, _ = self.run_setup()
         self.assertEqual(code, 0)
         self.assertIn("COS オーケストレーター", (home / "AGENTS.md").read_text(encoding="utf-8"))
-        self.assertTrue((home / "skills" / "cos-setup" / "SKILL.md").is_file())
-        self.assertEqual(os.readlink(home / ".hermes.md"), "AGENTS.md")
+        self.assertFalse((home / "skills" / "cos-setup" / "SKILL.md").exists())
+        self.assertFalse((home / ".hermes.md").is_symlink())
         self.assertEqual((home / "CLAUDE.md").read_text(encoding="utf-8"), "mine\n")
 
     def test_register_adds_the_project_to_memory_once(self):

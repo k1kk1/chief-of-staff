@@ -463,7 +463,7 @@ def target(home: Path, project: projects.Project | None, open_sessions: dict[str
            trust_pending: bool = False, print_mode: bool = False,
            agent: str = "pi") -> tuple[str, Path, str]:
     """Tab title, working directory and entry prompt for global or project orchestrator."""
-    home = home.absolute()
+    home = Path(os.path.abspath(home))
     if project:
         memory_id = memory_project_id(project, env)
         entry = (managed_entry_prompt(agent, "project", memory_id) if managed_entry and memory_id
@@ -475,8 +475,9 @@ def target(home: Path, project: projects.Project | None, open_sessions: dict[str
     entry = (managed_entry_prompt(agent, "full", None) if managed_entry else entry_prompt(index_path(env)))
     if trust_pending and agent == "codex":
         entry += "\n\n" + codex_trust_guidance(print_mode=print_mode)
-    rules = (f"共通ルール {home / 'AGENTS.md'} と全体用ルール {home / 'AGENTS.global.md'} を読む。"
-             f"{projects.extension_rules(home)}。")
+    rules = (f"COS_HOME と作業ディレクトリは {home}。最初に {home / 'AGENTS.md'} を読み、その指示に従う。"
+             f"次に {home / 'AGENTS.cos.md'} があれば読む。登録 project に取り組む場合はその root の "
+             "AGENTS.cos.md と .cos/project.toml があれば読む。")
     return GLOBAL_TITLE, home, rules + "\n\n" + entry + "\n\n" + projects.overview(home, open_sessions, project_title, env=env)
 
 
@@ -583,6 +584,7 @@ def main(argv: list[str] | None = None, *, prog: str = "cos_orchestrator start",
     parser.add_argument("--new", action="store_true",
                         help="start even if a session with the same tab title is open or cannot be checked")
     parser.add_argument("--print", action="store_true", help="print the launch command; do not start")
+    parser.add_argument("--rules-choice", choices=("replace", "append"), help="explicit choice for existing scope AGENTS.md")
     args = parser.parse_args(argv)
 
     home = config.cos_home()
@@ -635,14 +637,16 @@ def main(argv: list[str] | None = None, *, prog: str = "cos_orchestrator start",
         return 0
     if not args.new and (code := already_open(title, open_sessions)) is not None:
         return code
-    if project:
-        try:
-            projects.prepare_workspace(home, project)
+    try:
+        if project:
+            projects.prepare_workspace(home, project, choice=args.rules_choice, interactive=sys.stdin.isatty())
             if not args.worktree:
                 ensure_orca_folder(workdir)
-        except (OSError, ValueError) as exc:
-            print(f"start: {exc}; nothing was started", file=sys.stderr)
-            return 1
+        else:
+            projects.place_rules(home, choice=args.rules_choice, interactive=sys.stdin.isatty())
+    except (OSError, ValueError) as exc:
+        print(f"start: {exc}; nothing was started", file=sys.stderr)
+        return 1
     try:
         memory_status = managed_memory_config(workdir, choice["agent"], project=slug,
                                               memory_project=memory_project_id(project), install=True,

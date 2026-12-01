@@ -13,11 +13,12 @@ from pathlib import Path
 from datetime import date
 import re
 import subprocess
+import sys
 import tempfile
 import tomllib
 from typing import Mapping
 
-from . import task_workspace
+from . import task_workspace, rule_placement
 
 UNKNOWN = "確認不能"
 SLUG = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}\Z")
@@ -28,7 +29,7 @@ GENERATED = "（`start --project` が起動のたびに生成する。編集は�
 HOME_TEMPLATE = Path(__file__).with_name("home")  # shipped as package data, so non-editable installs have it
 MARKER = Path(".cos") / "project.toml"  # <root>/.cos/project.toml: the folder was registered by cos
 TEMP_DIRS = ("/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp", "/var/folders", "/private/var/folders")
-RULE_FILES = ("AGENTS.md", "AGENTS.global.md", "AGENTS.project.md", "CLAUDE.md", "config.example.toml", "skills/cos-setup/SKILL.md")
+RULE_FILES = ("AGENTS.md",)
 
 
 @dataclass(frozen=True)
@@ -304,23 +305,43 @@ def register(home: Path, root: Path, slug: str | None = None, *, note: str = "")
     return load(home, slug)
 
 
-def place_rules(home: Path, *, new_home: bool = False) -> list[str]:
-    """Copy missing product rules; only a new home receives the editable local template."""
-    placed = []
-    for name in (*RULE_FILES, *(('AGENTS.cos.md',) if new_home else ())):
-        target = home / name
-        source = 'AGENTS.cos.template.md' if name == 'AGENTS.cos.md' else name
-        target.parent.mkdir(parents=True, exist_ok=True)
+def install_scope(directory: Path, scope: str, *, choice: str | None = None, interactive: bool = False) -> str:
+    """Place only under exclusive access; never infer consent for an existing file."""
+    directory.mkdir(parents=True, exist_ok=True)
+    template = (HOME_TEMPLATE / f"AGENTS.{scope}.md").read_text(encoding="utf-8")
+    personal = (HOME_TEMPLATE / "AGENTS.cos.md").read_text(encoding="utf-8")
+    if not os.path.lexists(directory / "AGENTS.md"):
+        for name in ("AGENTS.bak.md", f"AGENTS.{scope}.md", f".cos-rule-placement-{scope}"):
+            if os.path.lexists(directory / name):
+                raise ValueError(f"rules conflict: {directory / name} exists; inspect incomplete placement manually")
+    result = rule_placement.place_rules(directory, scope, template, personal)
+    if result.status == "choice_required":
+        print(f"{directory}: 未管理の AGENTS.md は中断した配置の可能性があります。内容、AGENTS.bak.md、.cos-rule-recovery-* を手動確認してください。\n同じ作業ディレクトリの同時編集は避けてください（原子的な競合防止はありません）。", file=sys.stderr)
+        for warning in result.warnings:
+            print(warning, file=sys.stderr)
+        if choice is None and interactive:
+            answer = input("既存ルールを置換（replace）または追記（append）？ 旧ルールは追記時に残ります: ").strip()
+            choice = answer if answer in ("replace", "append") else None
+        if choice:
+            result = rule_placement.place_rules(directory, scope, template, personal, choice=choice)
+    if result.status not in ("created", "unchanged", "replaced", "appended"):
+        raise ValueError(f"rules status={result.status}: {result.detail}; recovery={result.recovery}; "
+                         "AGENTS.md・backup・recovery・marker を手動確認してください。"
+                         "marker失敗の結果は再起動後に失われるため自動復旧・再作成しません。")
+    return result.status
+
+
+def place_rules(home: Path, *, new_home: bool = False, choice: str | None = None,
+                interactive: bool = False) -> list[str]:
+    status = install_scope(home, "global", choice=choice, interactive=interactive)
+    placed = ["AGENTS.md"] if status != "unchanged" else []
+    if new_home:
         try:
-            with target.open('xb') as output:
-                output.write((HOME_TEMPLATE / source).read_bytes())
+            with (home / "AGENTS.cos.md").open("xb") as output:
+                output.write((HOME_TEMPLATE / "AGENTS.cos.md").read_bytes())
+            placed.append("AGENTS.cos.md")
         except FileExistsError:
-            continue
-        placed.append(name)
-    hermes = home / ".hermes.md"
-    if not hermes.exists() and not hermes.is_symlink():
-        hermes.symlink_to("AGENTS.md")
-        placed.append(".hermes.md")
+            pass
     return placed
 
 
@@ -387,6 +408,11 @@ def adopt(home: Path, cwd: Path, slug: str | None = None, *, note: str = "",
     then an existing marker, then the folder name, made unique against other registrations."""
     root = registration_root(cwd)
     slug = slug or free_slug(home, read_marker(root) or suggest_slug(root))
+    if not SLUG.fullmatch(slug):
+        raise ValueError(f"invalid project slug {slug!r}")
+    workspace = workspace_dir(home, slug)
+    if not os.path.lexists(workspace):
+        install_scope(workspace, "project")
     project = register(home, root, slug, note=note)
     notes = [f"{root} を {slug} として登録（{project.registration}）"]
     memory_note = sync_memory(project, env)
@@ -571,34 +597,19 @@ def workspace_dir(home: Path, slug: str) -> Path:
 
 def extension_rules(home: Path, project_root: Path | None = None) -> str:
     """Read legacy and current user rules in increasing precedence, without migrating them."""
-    paths = [home / "RECOMMENDED.md", home / "AGENTS.local.md", home / "AGENTS.cos.md"]
+    paths = [home / "AGENTS.cos.md"]
     if project_root is not None:
         paths.append(project_root / "AGENTS.cos.md")
     return "推奨・利用者拡張（あれば順に読み、後を優先）：" + " → ".join(f"`{path}`" for path in paths)
 
 
-def prepare_workspace(home: Path, project: Project, env: Mapping[str, str] | None = None) -> Path:
+def prepare_workspace(home: Path, project: Project, env: Mapping[str, str] | None = None, *,
+                      choice: str | None = None, interactive: bool = False) -> Path:
     """Create ~/.cos/projects/<slug>/ whose rule files point at the shared rules and the registration."""
     home = home.absolute()
     directory = workspace_dir(home, project.slug)
     directory.mkdir(parents=True, exist_ok=True)
-    agents = (
-        f"# COS オーケストレーター — {project.name} 用の作業場所\n\n{GENERATED}\n\n"
-        f"- 利用時の共通ルール：`{home / 'AGENTS.md'}`（最初に読み それに従う）\n"
-        f"- プロジェクト用ルール：`{home / 'AGENTS.project.md'}`\n"
-        f"- {extension_rules(home, project.root)}\n"
-        f"- プロジェクトの登録：`{project.registration}`\n"
-        f"- プロジェクト前提：`{project.root / MARKER}`（{project_context_state(project, env)}）を読み、説明・Memory入口とID・skillsを確認する。"
-        "欠落・破損・不足は確認不能。Memoryの権限は既存の [[projects]] が正本。\n"
-        "- skills は実体がルート内の通常ファイルと確認できたものだけ必要に応じて読む。範囲外・欠落・不明なパスは明示的な確認なしに読まない。共有skillsへ登録・コピーしない。\n"
-        f"- 担当範囲：ルート `{project.root}`・その worktree・このプロジェクトの Task Workspace\n"
-        "- このディレクトリは対象プロジェクトのルートではない。対象の開発ルールは委任先が対象側で読む\n"
-    )
-    _write(directory / "AGENTS.md", agents)
-    _write(directory / "CLAUDE.md", "@AGENTS.md\n")
-    hermes = directory / ".hermes.md"
-    if not hermes.is_symlink() and not hermes.exists():
-        hermes.symlink_to("AGENTS.md")
+    install_scope(directory, "project", choice=choice, interactive=interactive)
     return directory
 
 
@@ -623,12 +634,13 @@ def _listing(label: str, values: list[str] | None, empty: str) -> list[str]:
 
 
 def scope_prompt(home: Path, project: Project, env: Mapping[str, str] | None = None) -> str:
-    home = home.absolute()
+    home = Path(os.path.abspath(home))
     workspaces = task_workspaces(project, env)
     lines = [
         f"このセッションは {project.name}（{project.slug}）用の COS Orchestrator。",
-        f"最初に共通ルール {home / 'AGENTS.md'}、プロジェクト用ルール {home / 'AGENTS.project.md'} と登録 {project.registration} を読む。"
-        f"{extension_rules(home, project.root)}。競合時は共通ルールの優先順に従う。",
+        f"COS_HOME は {home}。作業ディレクトリは {workspace_dir(home, project.slug)}、登録 project root は {project.root}（別の場所）。"
+        f"最初に {workspace_dir(home, project.slug) / 'AGENTS.md'} を読み、その指示に従う。"
+        f"次に {home / 'AGENTS.cos.md'}、{project.root / 'AGENTS.cos.md'} があれば順に読み、登録 {Path(os.path.abspath(project.registration))} を読む。",
         f"プロジェクト前提 {project.root / MARKER}（{project_context_state(project, env)}）を読み、説明・Memory入口とID・skillsを確認する。"
         "欠落・破損・不足は確認不能。Memoryの権限は既存の [[projects]] が正本。"
         "skills は実体がルート内の通常ファイルと確認できたものだけ必要に応じて読む。範囲外・欠落・不明なパスは明示的な確認なしに読まない。共有skillsへ登録・コピーしない。",

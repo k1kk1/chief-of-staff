@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import tempfile
 import unittest
 from unittest import mock
 
@@ -104,8 +105,9 @@ class LegacyStartTest(unittest.TestCase):
             if command[1:3] in (["agent", "list"], ["automations", "runs"]):
                 return done(json.dumps({"ok": True, "result": {"agents": [], "runs": []}}))
             return side_effect(command, **kw)
-        with mock.patch("subprocess.run", side_effect=listed) as run, \
-                mock.patch.dict("os.environ", {"COS_HOME": "/nonexistent-cos-home"}), \
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch("subprocess.run", side_effect=listed) as run, \
+                mock.patch.dict("os.environ", {"HOME": tmp, "COS_HOME": tmp + "/cos", "COS_MEMORY_HOME": tmp + "/mem"}), \
                 mock.patch("cos_orchestrator.config.load", return_value={
                     "default": {"agent": "pi"}, "agents": {}, "projects": {}, "functions": {}, "source": None}):
             code = start.main([])

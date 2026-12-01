@@ -85,6 +85,7 @@ def _main(argv: list[str] | None, *, prog: str) -> int:
                         help="register the current folder as a project (COS and Memory) without asking")
     parser.add_argument("--slug", help="project slug for --register (default: the folder name)")
     parser.add_argument("--yes", action="store_true", help="do not ask; use flags and defaults")
+    parser.add_argument("--rules-choice", choices=("replace", "append"), help="explicit choice for existing global AGENTS.md")
     parser.add_argument("--hook-agent", choices=("claude", "codex", "pi"),
                         help="opt in to installing a normal-session hook after setup")
     parser.add_argument("--hook-project-dir", type=Path,
@@ -140,8 +141,8 @@ def _main(argv: list[str] | None, *, prog: str) -> int:
         print(f"setup: Memory migration failed safely: {type(exc).__name__}: {exc}", file=sys.stderr)
         return _stage_failed("memory-migration", 1)
     try:
-        placed = projects.place_rules(home, new_home=new_home)
-    except OSError as exc:
+        placed = projects.place_rules(home, new_home=new_home, choice=args.rules_choice, interactive=interactive)
+    except (OSError, ValueError) as exc:
         print(f"setup: could not place the shared rules in {home}: {exc}", file=sys.stderr)
         return _stage_failed("rules", 1)
     if placed:
