@@ -22,6 +22,17 @@ import { Aside, Steps } from '@astrojs/starlight/components';
 同じタブ名の Orca セッションが開いていれば、新しく起動せずそのセッション ID を案内します。
 </Aside>
 
+### `cos start` の主なオプション
+
+| オプション | 働き |
+| --- | --- |
+| `--global` / `--project <slug>` | 全体用（`~/COS/`）または指定プロジェクト用を起動（併用不可、省略時は現在のフォルダから自動選択） |
+| `--host here` | Orca ではなく現在のターミナルで対話起動（`claude`・`codex`・`pi`・`hermes` に対応） |
+| `--agent <id>` | 起動するエージェント ID を一時指定（設定ファイルより優先） |
+| `--model <id>` / `--effort <level>` | 使用モデルと推論強度を指定（`--effort` を使うにはモデル指定が必要） |
+| `--new` | 同名の Orca タブが開いていても新規タブで起動（`[orca] stale_tab` 設定時は旧タブを改名） |
+| `--print` | 起動やファイル配置を行わず、コマンドとプロンプトを JSON で表示 |
+
 ## cos status
 
 **設定と状態を 1 画面に表示（読み取り専用）**
@@ -33,6 +44,8 @@ cos status
 | 項目 | 表示 |
 | --- | --- |
 | 機能ごとの LLM | オーケストレーター・学習・要約の agent / model / effort と設定元 |
+| 配置と端末設定 | `COS_HOME`・`COS_WORKSPACE` のパスと `[orca] stale_tab` の設定状態 |
+| 通常セッションの記憶入口 | `memory_entry` の役割別（全体・`project`・作業エージェント）の `view` / `map` / `delta` / `map_limit` |
 | プロジェクトとオーケストレーター | 全体用と `~/COS/projects/<slug>/project.md` の状態・セッションの有無 |
 | 毎朝の定期実行 | launchd 登録・前回の実行状況 |
 | 足りないもの | 「なし」なら設定完了 |
@@ -73,7 +86,7 @@ cos knowledge revoke <id> --reason "理由"   # 本人指示による理由付�
 ## フック・定期実行・バックアップ
 
 ```sh
-cos hook install claude                              # 会話入口・MCP 用最小フックの導入
+cos hook install claude                              # 対象: claude / codex / pi（--project-dir PATH 可）
 cos hook status claude                               # フックの状態確認
 cos hook uninstall claude                            # フックの削除
 cos schedule install --hour 7 --minute 0 --limit 30  # 毎朝 7:00 に backup → chat sync → learn
@@ -81,6 +94,8 @@ cos schedule status                                  # 定期実行の状態確�
 cos schedule uninstall                               # 定期実行の解除
 cos backup                                           # ~/.cos/cos.sqlite3 を安全にバックアップ
 ```
+
+- `cos hook` の対象エージェントは `claude`・`codex`・`pi` です（`--project-dir` を省略すると個人設定、指定するとその作業場所を設定します。なお `cos start` は作業場所単位で自動配置するため、オーケストレーター用途では手動実行は不要です）。
 
 <Aside type="caution">
 自動学習（`cos learn` / `cos schedule`）は許可プロジェクトの会話の要約を、確認なしにサブスクリプション内の実行役（Pi・Codex・Claude Code・Apple FM）へ送ります。日次上限（既定 200,000 トークン）に達すると停止し翌日に再開します。

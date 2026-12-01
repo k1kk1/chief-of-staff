@@ -45,6 +45,11 @@ cos --help
 [default]
 agent = "claude"  # orca agent installed の id（claude / codex / pi / hermes）
 
+# エージェントごとのモデルと effort（任意。effort には model の指定が必要）
+# [agents.claude]
+# model = "<provider model id>"
+# effort = "<effort>"
+
 # プロジェクトごとのエージェント指定（任意）
 # [projects.my-project]
 # agent = "codex"
@@ -53,10 +58,33 @@ agent = "claude"  # orca agent installed の id（claude / codex / pi / hermes�
 # [orca]
 # stale_tab = "旧 | {title} {until}まで"
 
-# 機能ごとの実行役（任意）
+# 機能ごとの実行役（任意。未指定時は [functions.default] → [default] / memory.toml [review] を参照）
+# [functions.default]
+# agent = "claude"  # その機能が使える agent のみ有効（例: hermes は learn に使えない）
 # [functions.learn]
 # agent = "pi"
 # model = "openai/gpt-6-luna"
+# [functions.ct_summary]
+# agent = "apple-fm"
+# [functions.orchestrator]
+# agent = "claude"
+
+# 通常セッションの記憶入口ポリシー（任意。省略時は役割別の既定値を使用）
+# [memory_entry.global]
+# view = true
+# map = true
+# delta = true
+# map_limit = 20
+# [memory_entry.project]
+# view = true
+# map = true
+# delta = true
+# map_limit = 20
+# [memory_entry.worker]
+# view = true
+# map = false
+# delta = false
+# map_limit = 20
 ```
 
 ### `~/.cos/memory.toml` の例
@@ -104,11 +132,13 @@ daily_token_budget = 200000     # 1日の上限（200,000 トークン）
 ## 3. 状態確認と起動
 
 ```sh
-cos status                  # 設定・プロジェクト・セッション・不足項目を確認（読み取り専用）
-cos start --project my-project   # プロジェクト用オーケストレーターを起動
-cos start --global          # 全体用オーケストレーターを起動
+cos status                        # 設定・プロジェクト・セッション・不足項目を確認（読み取り専用）
+cos start --print                 # 起動や配置を行わず、渡されるコマンドとプロンプトを確認
+cos start --project my-project    # プロジェクト用オーケストレーターを起動
+cos start --global                # 全体用オーケストレーターを起動
 ```
 
+- 起動前に `cos start --print` を実行すると、ルールや hook を書き換えずに起動コマンドとプロンプト内容を JSON で確認できます。
 - カレントディレクトリが登録プロジェクトまたは `~/COS/projects/<slug>/` に一致すれば、`cos` だけでそのプロジェクト用を起動します。
 
 ## 4. 会話の同期と学習

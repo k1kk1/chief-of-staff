@@ -1,7 +1,9 @@
 ---
 title: 記憶
-description: 取り込み・秘匿化・セッションごとの二分木と view・MCP・知識化・DB
+description: 取り込み・秘匿化・セッションごとの二分木と view・MCP・入口ポリシー・知識化・DB
 ---
+
+import { Card, CardGrid } from '@astrojs/starlight/components';
 
 **全セッションの会話を秘匿化してから二分木にし 古いほど粗い view と MCP でたどる 知識は木から作る**
 
@@ -70,6 +72,40 @@ flowchart TB
 
 - 要約の日次上限：200,000 トークン（`learn` とは別枠）
 - 上限に達したら未要約の暫定行で描き、翌日に再開します。
+
+## 役割別の記憶入口ポリシー（`memory_entry`）
+
+**`~/.cos/config.toml` の `[memory_entry.*]` で、全体用・プロジェクト用・作業エージェントの既定の記憶入口を決める**
+
+<CardGrid>
+	<Card title="全体用（[memory_entry.global]）">
+		- `view = true`
+		- `map = true`
+		- `delta = true`
+		- `map_limit = 20`
+	</Card>
+	<Card title="プロジェクト用（[memory_entry.project]）">
+		- `view = true`
+		- `map = true`
+		- `delta = true`
+		- `map_limit = 20`
+	</Card>
+	<Card title="作業エージェント（[memory_entry.worker]）">
+		- `view = true`
+		- `map = false`
+		- `delta = false`
+		- `map_limit = 20`（起動時以外は同期だけで出力なし）
+	</Card>
+</CardGrid>
+
+| 設定キー | 働き |
+| --- | --- |
+| `view`（`true` / `false`） | 起動・再開（`resume`）・圧縮（`compact` / `clear` / `fork`）時に会話の二分木 view を注入する |
+| `map`（`true` / `false`） | 起動・再開・圧縮時に最近の会話ログ一覧（別ファイルへは保存しない）を注入する |
+| `delta`（`true` / `false`） | プロンプト送信時に、可視範囲内の他セッションで増えた発言だけを差分注入する |
+| `map_limit`（`0`〜`20`） | `map` に含めるログ件数の上限（`0` を指定すると map を出力しない） |
+
+- 上記 3 ロール以外のロールが渡された場合は `worker` の設定が適用されます。
 
 ## 知識化（`cos learn`）
 

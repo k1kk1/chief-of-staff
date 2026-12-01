@@ -43,7 +43,9 @@ flowchart TB
 - `COS_WORKSPACE` の既定は `~/COS/`、`COS_HOME` の既定は `~/.cos/` です。
 - 読込順：作業場所の製品ルール `AGENTS.md` →（プロジェクト用なら `project.md`）→ `~/COS/AGENTS.cos.md` → `~/COS/projects/<slug>/AGENTS.cos.md` → `<project_root>/AGENTS.cos.md`。
 - 個別ルールはプロジェクト固有を共通より優先します。安全境界（製品ルール）や対象プロジェクトのルールと競合する場合は、実行を止めて利用者に確認します。
-- ルール配置は単一仕様です。`cos` / `cos start` は作業場所に製品 `AGENTS.md` を配置し、置換/追記の確認ダイアログ（`--rules-choice`）や退避ファイル（`AGENTS.bak.md`）は作りません。`~/COS/AGENTS.cos.md` は未存在時のみ雛形を置き、既存の個別ルールは上書きしません。
+- ルール配置は単一仕様です。`cos` / `cos start` は作業場所に製品 `AGENTS.md` を配置し、置換/追記の確認ダイアログ（`--rules-choice`）や退避ファイル（`AGENTS.bak.md`）は作りません。
+- 個別ルール雛形 `~/COS/AGENTS.cos.md` の自動配置は**全体用起動で未存在のときだけ**行い、既存の個別ルールは上書きしません。プロジェクト固有の `AGENTS.cos.md`（`~/COS/projects/<slug>/AGENTS.cos.md` / `<project_root>/AGENTS.cos.md`）は自動生成せず、必要に応じて手動で作成します。
+- 製品ルールの原本はパッケージ内の `src/cos_orchestrator/home/AGENTS.{global,project,cos}.md` であり、リポジトリ直下の `template/` は同じ 3 ファイルを単独配布用に同期した実ファイルです。
 - 不可逆な操作（破壊的 Git 操作・外部公開・課金・データ消去・秘密情報の外部送信）は利用者の事前承認を得ます。
 
 ## プロジェクト登録：`project.md` と `memory.toml`
@@ -88,6 +90,26 @@ flowchart TB
 
 <Aside type="caution">
 プロジェクト用の担当範囲外への書き込み・委任・コマンド実行の前に確認する（読むだけは確認しない）
+</Aside>
+
+## 起動プロンプトと確認
+
+**`cos start` は役割・読込順・担当範囲・Memory 入口・前回起動をまとめて渡し、`--print` で副作用なしに確認できる**
+
+| 要素 | 内容 |
+| --- | --- |
+| 役割と作業場所 | 全体用（`COS_HOME` / `COS_WORKSPACE`）またはプロジェクト用（`<slug>`・`~/COS/projects/<slug>/`・`project.root`） |
+| 読込順 | 製品 `AGENTS.md` →（プロジェクト用は `project.md`）→ `~/COS/AGENTS.cos.md` → プロジェクト固有 `AGENTS.cos.md`（推測補完・対象側ルール改変の禁止を含む） |
+| 担当範囲 | 全体用は登録済みプロジェクト一覧（ルート・`project.md`・セッション状態・Orca 定期実行の最新状況）、プロジェクト用はルート・`worktree` 一覧・`~/COS/tasks`・`repos/`（存在時） |
+| Memory 入口 | `claude` / `pi` / `codex` の作業場所 MCP/hook 案内（Codex 未信頼時は `/hooks`・MCP 承認案内、Codex/Hermes の無効時は `memory_startup_fallback`、対象外時は確認不能案内） |
+| 前回起動 | `~/.cos/state/launches/` に記録がある場合、末尾に前回の日時・起動先/エージェント・結果・session/handle を付加 |
+
+```sh
+cos start --print
+```
+
+<Aside title="--print の安全な動作">
+`--print` はルールや MCP/hook の配置、Orca フォルダ登録、Codex 信頼確認（`app-server` 呼び出し）、実 DB からの `memory_startup_fallback` 取得、エージェント起動、起動履歴の記録を行わず、`host`・`title`・`workdir`・`argv`・`prompt` を JSON で出力します。
 </Aside>
 
 ## 委任の約束

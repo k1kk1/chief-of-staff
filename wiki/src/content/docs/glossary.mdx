@@ -31,8 +31,16 @@ description: 用語とよくある疑問
 <details>
 <summary>どのエージェントで使えるか</summary>
 
-- 対応エージェント：Claude Code・Codex・Pi・Hermes のいずれか 1 つ以上
+- 正式対応エージェント：Claude Code・Codex・Pi・Hermes のいずれか 1 つ以上
 - Hermes は会話の取り込みと起動先には使えますが、学習（`cos learn`）の実行役には非対応です
+
+</details>
+
+<details>
+<summary>Antigravity で使えるか</summary>
+
+- Orca 経由の起動（`--agent`・`[default]`・`[projects.<slug>]`）のみ `orca agent launch` へ素通しで動作します
+- `[functions.*]`・`cos start --host here`・自動 MCP/hook 配置・`memory_startup_fallback`・`cos chat sync`・`cos learn`・`cos hook` は非対応です（[連携](integrations.mdx#antigravity-の現状)）
 
 </details>
 

@@ -5,7 +5,7 @@ description: 対応エージェント・対応起動先（Orca / here）と利�
 
 import { Aside, TabItem, Tabs } from '@astrojs/starlight/components';
 
-**対応エージェントは Claude Code・Codex・Pi・Hermes、対応起動先は Orca とターミナル（`here`）**
+**正式対応エージェントは Claude Code・Codex・Pi・Hermes、対応起動先は Orca とターミナル（`here`）（Antigravity は Orca 経由の起動のみ素通し）**
 
 ## サポート範囲
 
@@ -17,7 +17,8 @@ import { Aside, TabItem, Tabs } from '@astrojs/starlight/components';
 | 機能 | 内容 |
 | --- | --- |
 | 会話の取り込み | `cos chat sync`（`~/.claude/projects/`） |
-| 入口・MCP フック | `cos hook install claude` |
+| 自動配置（`cos start`） | 作業場所に `.mcp.json` と `.claude/settings.local.json` を配置 |
+| 手動フック管理 | `cos hook install\|status\|uninstall claude` |
 | 起動 | Orca・ターミナル（`here`） |
 
 </TabItem>
@@ -26,7 +27,9 @@ import { Aside, TabItem, Tabs } from '@astrojs/starlight/components';
 | 機能 | 内容 |
 | --- | --- |
 | 会話の取り込み | `cos chat sync`（`~/.codex/sessions/`） |
-| 入口・MCP フック | `cos hook install codex` |
+| 自動配置（`cos start`） | 作業場所に `.codex/config.toml` と `.codex/hooks.json` を配置 |
+| 信頼確認と代替読込 | Orca 起動時に `hooks/list` で信頼確認（未信頼時は `/hooks`・MCP 承認案内と `memory_startup_fallback`） |
+| 手動フック管理 | `cos hook install\|status\|uninstall codex` |
 | 起動 | Orca・ターミナル（`here`） |
 
 </TabItem>
@@ -34,8 +37,9 @@ import { Aside, TabItem, Tabs } from '@astrojs/starlight/components';
 
 | 機能 | 内容 |
 | --- | --- |
-| 会話の取り込み | `cos chat sync` |
-| 入口・MCP 拡張 | `cos hook install pi` |
+| 会話の取り込み | `cos chat sync`（`~/.pi/agent/sessions/`） |
+| 自動配置（`cos start`） | 作業場所に `.pi/mcp.json` と `.pi/settings.json`（`cos-memory.ts`）を配置 |
+| 手動フック管理 | `cos hook install\|status\|uninstall pi` |
 | 起動 | Orca・ターミナル（`here`） |
 
 </TabItem>
@@ -43,9 +47,19 @@ import { Aside, TabItem, Tabs } from '@astrojs/starlight/components';
 
 | 機能 | 内容 |
 | --- | --- |
-| 会話の取り込み | `cos chat sync`（対象セッションのみ。旧 `main` は対象外） |
-| 学習実行役 | 非対応（実行時依存にしない） |
+| 会話の取り込み | `cos chat sync`（設定された Hermes DB。旧 `main` は対象外） |
+| 記憶入口（代替読込） | 自動 MCP/hook なし。`cos start` が起動プロンプトへ `memory_startup_fallback` を付与 |
+| 学習・要約実行役 | 非対応（実行時依存にしない） |
 | 起動 | Orca・ターミナル（`here`） |
+
+</TabItem>
+<TabItem label="Antigravity（部分対応）">
+
+| 機能 | 内容 |
+| --- | --- |
+| Orca 経由の起動 | `--agent`・`[default]`・`[projects.<slug>]` のみ `orca agent launch` へ素通しで起動可 |
+| 設定・`here` 起動 | `[functions.*]`・`cos start --host here` は非対応 |
+| 記憶連携・学習 | 自動 MCP/hook・`memory_startup_fallback`・`cos chat sync`・`cos learn`・`cos hook` は非対応 |
 
 </TabItem>
 </Tabs>
@@ -60,14 +74,14 @@ import { Aside, TabItem, Tabs } from '@astrojs/starlight/components';
 | 起動 | `cos` / `cos start`（既定の起動先） |
 | タブ名 | `COS Orchestrator \| 全体` / `COS Orchestrator \| <slug>` |
 | 作業場所 | `~/COS/` または `~/COS/projects/<slug>/` |
-| 返却 | `orca orchestration send`・必要に応じて `~/COS/tasks/` |
+| 返却・連絡 | `orca orchestration send`（完了時は `--type worker_done`）・必要に応じて `~/COS/tasks/` |
 
 </TabItem>
 <TabItem label="ターミナル（here）">
 
 | 機能 | 内容 |
 | --- | --- |
-| 起動 | `cos start --host here` |
+| 起動 | `cos start --host here`（`claude`・`codex`・`pi`・`hermes` のみ対応） |
 | タブ名 | 対象外（タブなし） |
 | 作業場所 | `~/COS/` または `~/COS/projects/<slug>/` |
 
@@ -77,15 +91,26 @@ import { Aside, TabItem, Tabs } from '@astrojs/starlight/components';
 - `herdr` および `background` ホストはコア機能の対象外です。
 - 実ログでの取込や実エージェントでのフック・MCP 動作は実機環境での確認が必要です。
 
+### 作業場所単位の MCP / hook と代替読込
+
+- **自動配置は作業場所だけ**：`cos start` は `~/COS/`（全体用）または `~/COS/projects/<slug>/`（プロジェクト用）にだけ agent の設定ファイルを配置し、個人のグローバル設定（`~/.claude/`・`~/.codex/`・`~/.pi/`）は書き換えません。
+- **Codex の信頼確認**：Orca 経由の通常起動では、`cos start` が `codex app-server` の読み取り専用 `hooks/list` で作業フォルダの hook 信頼状態を確認します（hook 自体は実行しません）。未承認時は Codex 上での作業フォルダ信頼・`/hooks` 承認・`cos-memory` MCP 承認を促す案内をプロンプトへ添えます。
+- **Codex / Hermes の代替読込（`memory_startup_fallback`）**：`hermes` または hook 未信頼の `codex` を起動する場合（プロジェクト用では `~/.cos/memory.toml` に該当 project ID があるとき）、`cos start` は同期後に `[memory_entry.*]` の `map` / `view` に従った一時スナップショットを起動プロンプトへ含めます（DB の会話やファイルは変更しません。`--print` 時は実 DB を読みません）。
+
+### Antigravity の現状
+
+- **素通しで動く範囲**：`~/.cos/config.toml` の `[default] agent`、`[projects.<slug>] agent`、または `cos start --agent <id>` に指定すると、Orca 起動（`orca agent launch --agent <id>`）だけはそのまま通ります（Orca 側に該当エージェントが入っている前提）。
+- **動かない範囲**：`[functions.*]`（`orchestrator` / `learn` / `ct_summary` / `default`）での指定、`cos start --host here`、`cos start` による MCP/hook 自動配置、`memory_startup_fallback`、`cos chat sync`、`cos learn`、`cos hook` は対象外です。起動プロンプトの Memory 入口も「確認不能」と案内されます。
+
 ## Orca での動き
 
-**オーケストレーターが子ワークスペースでワーカーを起動し、ワーカーは終わったら `orca orchestration send` で知らせる**
+**オーケストレーターが子ワークスペースでワーカーを起動し、ワーカーは終わったら `orca orchestration send --type worker_done` で知らせる**
 
 ```mermaid
 flowchart TB
-  O[COS Orchestrator<br>全体 or slug] -->|orca worktree create| WS[子ワークスペース]
-  WS -->|orca agent launch| W[Worker]
-  W -->|orca orchestration send| O
+  O[COS Orchestrator<br>全体 or slug] -->|worker-start または<br>worktree + launch| W[Worker]
+  W -->|ask / send| O
+  W -->|完了時 worker_done| O
 ```
 
 ### タブ名と古いタブの付け替え
@@ -95,4 +120,5 @@ flowchart TB
 
 ### 返却の受け取り
 
-- ワーカーの通知を受け取ったら、返却内容や `~/COS/tasks/` の成果物を Done when と照合して完了を判断します。通知だけでは完了扱いにしません。
+- ワーカーからの確認は `orca orchestration ask`、ブロッカーは `orca orchestration send --type escalation`、完了報告は `orca orchestration send --type worker_done`（`--outcome succeeded|failed` と要約・変更ファイル等）で受け取ります。
+- 返却通知や `~/COS/tasks/` の成果物を受け取ったら、Done when と照合して完了を判断します。通知だけでは完了扱いにしません。
