@@ -26,7 +26,7 @@
 
 ## 作業・検証の結果
 
-project add/list/remove・access切替・フルアクセス時の安定IDと再発見を実装。対象94件成功。オーナー回答に従う識別と登録後の統合を実装。担当報告では全868件成功（全件確認は Manager 担当のため以後は依頼しない）。独立レビュー MAJOR 1：部分統合で digest と知識・proposal の scope が不一致となる。移動 digest に対応する知識と proposal の scope を修正、対象4件成功（担当報告）。独立再レビュー重大指摘0件。共有知識を更新対象とする proposal は部分統合後に rejected となり得る既知の問題として残す（未テスト）。全966件成功。DB backup `/Users/kikki/.cos-memory/backups/companion-20261128T122844Z.sqlite3`、設定控え `config-pre-aidd083-20261128T122854Z.toml` 後に full を有効化。discover 新規36・resolved57、ingest 182 sources・1290 events・errors0、unresolved_project の未解決0件。AGENTS.md の許可範囲は既に反映済み。
+project add/list/remove・access切替・フルアクセス時の安定IDと再発見を実装。対象94件成功。オーナー回答に従う識別と登録後の統合を実装。担当報告では全868件成功（全件確認は Manager 担当のため以後は依頼しない）。独立レビュー MAJOR 1：部分統合で digest と知識・proposal の scope が不一致となる。移動 digest に対応する知識と proposal の scope を修正、対象4件成功（担当報告）。独立再レビュー重大指摘0件。共有知識を更新対象とする proposal は部分統合後に rejected となり得る既知の問題として残す（未テスト）。全966件成功。DB backup `~/.cos-memory/backups/companion-20261128T122844Z.sqlite3`、設定控え `config-pre-aidd083-20261128T122854Z.toml` 後に full を有効化。discover 新規36・resolved57、ingest 182 sources・1290 events・errors0、unresolved_project の未解決0件。AGENTS.md の許可範囲は既に反映済み。
 
 ## 延期した確認
 

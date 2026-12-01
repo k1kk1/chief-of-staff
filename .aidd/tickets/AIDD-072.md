@@ -35,11 +35,11 @@
 
 原因：`ct build` が学習判定用の固定指示を使用 修正（ae1574e・bd8dd72） 版0.11.2（e6a336a） 対象23件・全733件成功（ResourceWarning あり） 修正差分の独立レビュー重大指摘0件
 
-本番復旧：オーナーが会話木のみの再作成を承認 DB全体の控えは `/Users/kikki/.cos-memory/backups/companion-pre-ct-rebuild-20261126T152315Z.sqlite3`（0600・integrity_check ok）
+本番復旧：オーナーが会話木のみの再作成を承認 DB全体の控えは `~/.cos-memory/backups/companion-pre-ct-rebuild-20261126T152315Z.sqlite3`（0600・integrity_check ok）
 
 控えのコピーで会話木の再作成と復元を予行後 本番の会話木のみ再作成（2026-11-27 00:38 JST・exit 0） ct_items=351・不変トリガー2件・非ct全表の内容一致・外部キー整合・view 351件の被覆を確認 要約待ち144件
 
-旧indexの控え：`/Users/kikki/.cos-memory/conversation.pre-ct-rebuild-20261126T153909Z/index.md`
+旧indexの控え：`~/.cos-memory/conversation.pre-ct-rebuild-20261126T153909Z/index.md`
 
 - 修正済み `ct build --limit 5`：exit 0・生成5・失敗0・使用2,898 tokens・要約待ち141件
 - 再生成後：ct_items=351・level=0 summary の学習判定JSON 0件・不変トリガー2件・FK整合・integrity ok

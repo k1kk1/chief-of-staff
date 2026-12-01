@@ -59,7 +59,7 @@
 - `cos ct sync` の所要時間とモデル呼び出しの有無
 - herdr でタブを作りエージェントを起動する手順（`herdr tab` / `pane split` → `herdr agent start` → `herdr agent prompt`）
 - pi・hermes の1回実行の引数
-- Orca の `--worktree path:~/.cos`（シンボリックリンク）が登録済みの実体パス `/Users/kikki/src/chief-of-staff/.cos` に一致するか
+- Orca の `--worktree path:~/.cos`（シンボリックリンク）が登録済みの実体パス `~/src/chief-of-staff/.cos` に一致するか
 
 ## 利用シナリオ（要約）
 

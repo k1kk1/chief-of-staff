@@ -31,7 +31,7 @@
 
 ## 作業・検証の結果
 
-独立レビュー2周で重大指摘0件。通常 sync の追加修正後 `./check.sh` 全966件成功。backup `/Users/kikki/.cos-memory/backups/companion-20261128T122308Z.sqlite3` 後にモデルなし ingest 1回（新規177件・失敗なし）。本番件数 main 668・global 4、project の新規木は未確認。入口は `~/.cos-memory/conversation/index.md` と `~/.cos-memory/conversation/cos-orchestrator-global/index.md`。
+独立レビュー2周で重大指摘0件。通常 sync の追加修正後 `./check.sh` 全966件成功。backup `~/.cos-memory/backups/companion-20261128T122308Z.sqlite3` 後にモデルなし ingest 1回（新規177件・失敗なし）。本番件数 main 668・global 4、project の新規木は未確認。入口は `~/.cos-memory/conversation/index.md` と `~/.cos-memory/conversation/cos-orchestrator-global/index.md`。
 
 ## 状態の履歴
 
