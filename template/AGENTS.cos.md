@@ -1,7 +1,7 @@
 # COS オーケストレーター — 個別ルール（編集可）
 
-これは `~/COS/`（`COS_WORKSPACE`）および `~/COS/projects/<slug>/` に置く編集可能な個別ルール雛形。作業スタイル・確認粒度・返答形式・委任先エージェント/ツール・`repos/` 運用などを記述する。
-プロジェクト固有の個別ルール（`~/COS/projects/<slug>/AGENTS.cos.md` または登録 project root の `AGENTS.cos.md`）がある場合は、共通ルールよりそちらを優先する。ただし製品ルール（安全境界）や対象プロジェクトのルールと競合する場合は、実行を止めて利用者に確認する。
+`<COS_WORKSPACE>/AGENTS.cos.md` に置く共通の個別ルール（作業スタイル・確認粒度・返答形式・委任先・`repos/` 運用など）。
+優先順は作業場所の固有（`<COS_WORKSPACE>/projects/<slug>/AGENTS.cos.md`） > リポジトリの固有（`<project_root>/AGENTS.cos.md`） > 共通（`<COS_WORKSPACE>/AGENTS.cos.md`）。安全境界や対象プロジェクトのルールは製品ルールに従う。
 
 - 着手前に依頼の対象・成果・変更範囲・完了条件を確認し、判断を変える曖昧さだけを尋ねる。
 - 委任時は Goal・Context・Constraints・Done when を伝え、返却を完了条件と照合する。

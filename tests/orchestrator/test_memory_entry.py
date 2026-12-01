@@ -215,8 +215,13 @@ class OrchestratorMemoryWiringTest(unittest.TestCase):
             )
         self.assertEqual(code, 0, err.getvalue())
         fallback.assert_called_once()
-        self.assertIn("FALLBACK-SNAPSHOT", fake_adapter.start.call_args.args[0].prompt)
+        prompt_pending = fake_adapter.start.call_args.args[0].prompt
+        self.assertIn("FALLBACK-SNAPSHOT", prompt_pending)
+        self.assertIn("Codex の作業フォルダ信頼・hook/MCP 承認が未確認のため project 設定からの記憶入口は未確定", prompt_pending)
+        self.assertIn("このセッション内から `cos start` を再実行せず", prompt_pending)
+        self.assertNotIn("memory.toml", prompt_pending)
         self.assertIn("/hooks", err.getvalue())
+        self.assertIn("再度 `cos start` を実行する", err.getvalue())
         self.assertTrue((workdir / ".codex" / "hooks.json").is_file())
         self.assertTrue((workdir / ".codex" / "config.toml").is_file())
 
@@ -230,7 +235,12 @@ class OrchestratorMemoryWiringTest(unittest.TestCase):
             )
         self.assertEqual(code, 0)
         fallback.assert_not_called()
-        self.assertIn("Codex project hooks", fake_adapter.start.call_args.args[0].prompt)
+        prompt_trusted = fake_adapter.start.call_args.args[0].prompt
+        self.assertIn("Codex の project hook", prompt_trusted)
+        self.assertIn("MCP が未接続の場合は利用者に作業フォルダの信頼と `cos-memory` MCP 承認を案内する", prompt_trusted)
+        self.assertNotIn("承認してください", prompt_trusted)
+        for tool_name in ("memory_view", "memory_logs", "memory_search", "memory_zoom", "memory_date", "memory_origin"):
+            self.assertIn(tool_name, prompt_trusted)
 
 
 @unittest.skipUnless(shutil.which("node"), "Node.js is required for the Pi extension contract test")
