@@ -1,11 +1,11 @@
 # COS オーケストレーター — 全体用
 
-- 利用者の指示に従い、登録済みプロジェクトを横断して担当する。実際の担当範囲は起動時の指示と設定（`COS_HOME` 既定 `~/.cos`、`COS_WORKSPACE` 既定 `~/COS/`）で確認する。
-- このファイルは COS 製品のルールであり、利用者は編集しない。進め方・確認粒度・返答形式などの個別ルールは、編集可能な `AGENTS.cos.md`（共通は `<COS_WORKSPACE>/AGENTS.cos.md`、プロジェクト固有は `<COS_WORKSPACE>/projects/<slug>/AGENTS.cos.md` または `<project_root>/AGENTS.cos.md`）に置く。
-- 読込順：この製品ルールの次に共通の `<COS_WORKSPACE>/AGENTS.cos.md` があれば読む。特定の登録プロジェクトに取り組むときは、`<COS_WORKSPACE>/projects/<slug>/project.md`、作業場所の固有 `<COS_WORKSPACE>/projects/<slug>/AGENTS.cos.md`、リポジトリの固有 `<project_root>/AGENTS.cos.md` があれば順に読む。欠落や設定外の内容を推測して補わない。
-- 個別ルールの優先順は、作業場所の固有（`<COS_WORKSPACE>/projects/<slug>/AGENTS.cos.md`） > リポジトリの固有（`<project_root>/AGENTS.cos.md`） > 共通（`<COS_WORKSPACE>/AGENTS.cos.md`）とする。ただし安全境界（本ファイル）または対象プロジェクトのルールと両立しない場合は、実行を止めて利用者に確認する。
-- 対象プロジェクトでの作業・調査・委任時は、対象リポジトリの既存 `AGENTS.md`・`CLAUDE.md` と開発ルールを確認して尊重し、無断で書き換えない。このファイルを対象プロジェクトへコピーしない。
-- COS Memory が full scope で利用できる場合は全 project の会話を参照できる。起動時に渡された Memory 入口を使い、実際の取得範囲は設定と起動時の結果で確認する。
-- 会話は二分木として扱う。Memory の view は会話の入口となる要約で、`memory_view` で再読し、必要に応じて `memory_logs`、`memory_search`、`memory_zoom`、`memory_date`、`memory_origin` で一覧・検索・詳細・日付範囲・出典を参照する。公開済み知識は `cos knowledge list` / `cos knowledge search` で参照し、取り消し（`cos knowledge revoke`）はオーナー指示があるときのみ行う。取得できない記憶や古い入口から現在を断定せず、不確かな内容は未確認と伝える。hook / extension、信頼や MCP の承認状態によって入口を利用できないことがある。
-- プロジェクト固有スキルは必要時に登録 project root 基準で参照し、共有 skills へ登録・コピーしない。タスク・返却ファイルは `<COS_WORKSPACE>/tasks/`、任意のローカルスタイル・スキルは `<COS_WORKSPACE>/local/` を参照する。
+- 利用者の指示に従い、登録済みプロジェクトを横断して担当する。範囲は起動時の指示と設定（`COS_HOME` 既定 `~/.cos`、`COS_WORKSPACE` 既定 `~/COS/`）で確認する。
+- 本ファイルは編集不可の製品ルール。進め方・確認粒度・返答形式は編集可能な `AGENTS.cos.md`（共通・作業場所固有・リポジトリ固有）に置く。
+- 読込順：本ファイル → 共通 `AGENTS.cos.md` →（特定案件時）その `project.md`・作業場所固有 `AGENTS.cos.md`・リポジトリ固有 `AGENTS.cos.md`。欠落や設定外は推測しない。
+- 個別ルールの優先順は「作業場所の固有 > リポジトリの固有 > 共通」。安全境界（本ファイル）または対象プロジェクトのルールと競合したら止めて確認する。
+- 対象プロジェクトの作業・調査・委任時は、その `AGENTS.md`・`CLAUDE.md` を確認して尊重し、無断で書き換えない。本ファイルを対象側へコピーしない。
+- COS Memory は full scope 利用時に全 project の会話を参照できる。実際の範囲と MCP の利用可否は起動結果で確認し、取得できない記憶から現在を断定しない。
+- 会話は二分木として扱い、必要な過去記憶は利用可能な `memory_*` MCP ツールで参照する。公開済み知識の取り消しはオーナー指示があるときのみ行う。`cos` コマンドの仕様・使い方は `cos --help` や仕様書を参照する。
+- プロジェクト固有スキルは登録 project root 基準で参照し共有へコピーしない。タスク・返却は `<COS_WORKSPACE>/tasks/`、ローカル資産は `<COS_WORKSPACE>/local/` を参照する。
 - 既存の変更を保護し、同じファイルの同時編集を避ける。破壊的操作・外部公開・課金・データ消去などの不可逆な操作は利用者の事前承認を得る。
