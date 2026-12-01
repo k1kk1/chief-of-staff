@@ -10,8 +10,8 @@ description: Use when setting up the manager workspace or registering a project 
 
 ## 手順
 
-1. 原本リポジトリの `docs/orchestrator/cos-orchestrator-setup.md` で起動入口と読込境界を確認する。作業ディレクトリが `~/.cos` であり、`~/.cos/AGENTS.md` があり（`cos setup` が置く）、`~/.cos/.hermes.md` が `AGENTS.md` を指し、`~/.cos/CLAUDE.md` が `@AGENTS.md` の1行だけであることを確認する。Pi と Codex は `~/.cos/AGENTS.md` を直接読む。リンク切れ、既存ファイルとの衝突があれば上書きせずオーナーに報告する。
-2. `~/.cos/projects/` に既存の登録があれば読む。なければ空のまま始める。製品原本の `src/cos_orchestrator/home/`、同期テストで原本と照合する実ファイルの配布コピー `template/` と対象プロジェクトのルートは区別する。
+1. `cos setup` で COS_HOME の `AGENTS.md` を配置し、既存ファイルがある場合は内容・backup・recovery を確認して置換か追記を選ぶ。同時編集しない。起動指示に従い各エージェントで scope の `AGENTS.md` と個人 `AGENTS.cos.md` を読む。リンクや既存出力との衝突は上書きせず確認する。
+2. `~/.cos/projects/` に既存の登録があれば読む。プロジェクト用作業場所は `~/.cos/projects/<slug>/` であり、対象ルートではない。製品原本 `src/cos_orchestrator/home/` と `template/` の3テンプレートも区別する。
 3. オーナーが対象を指定したら、実在するディレクトリを確認し、そのプロジェクトの `AGENTS.md` / `.hermes.md` と利用可能な CLI・スキルを調べる。対象プロジェクトの指示を COS オーケストレーター全体の指示と混同しない。
 4. 登録前に、プロジェクトの名前・絶対パス・委任先（Pi、Claude Code、その他）・起動時の作業ディレクトリ・委任の入口・返却の読み方・完了確認・変更してはいけない対象をオーナーと確認する。未指定の委任先や権限は推測しない。
 5. 登録済みの `~/.cos/projects/<slug>.md` と対象ルートの `.cos/project.toml` を読む。後者には説明、Memory の ID・入口、`[[skills]]` の `path`・`usage` を記せる。`root` と `skills.path` の相対パスは登録ルート基準。新規 `root` は `.`、skills は相対パスを推奨し、既存の絶対パスも使える。実体が対象ルート内の通常ファイルと確認したスキルだけ必要に応じて読む。外部・欠落・破損リンクは明示的な確認なしに読まず、共有 skills へ登録・コピーしない。Memory は利用可能なら project scope の MCP を使い、ファイル入口は一致を証明できなければ確認不能とする。既存ファイルは上書きせず、不足や破損は確認不能として利用者に案内する。Memory の権限は `memory.toml` の `[[projects]]` が正本。詳細はセットアップ文書の形式を参照する。

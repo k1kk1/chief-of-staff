@@ -103,6 +103,7 @@ def main(argv: list[str] | None = None, *, restart: bool = False,
     parser.add_argument("--worktree", help="Orca workspace selector (default: path:$COS_HOME)")
     parser.add_argument("--new", action="store_true", help="start even if the same Orca tab title is open")
     parser.add_argument("--print", action="store_true", help="print the launch; do not synchronize, record or start")
+    parser.add_argument("--rules-choice", choices=("replace", "append"), help="explicit choice for existing scope AGENTS.md")
     args = parser.parse_args(argv)
 
     home = agent_config.cos_home(environ)
@@ -160,11 +161,14 @@ def main(argv: list[str] | None = None, *, restart: bool = False,
 
     slug = project.slug if project else None
     workdir = projects.workspace_dir(home, slug) if slug else home
-    if project and not args.print:
+    if not args.print:
         try:
-            projects.prepare_workspace(home, project, environ)
-            if host == "orca" and not args.worktree:
-                orca_folder(workdir)
+            if project:
+                projects.prepare_workspace(home, project, environ, choice=args.rules_choice, interactive=sys.stdin.isatty())
+                if host == "orca" and not args.worktree:
+                    orca_folder(workdir)
+            else:
+                projects.place_rules(home, choice=args.rules_choice, interactive=sys.stdin.isatty())
         except (OSError, ValueError) as exc:
             print(f"start: {exc}; nothing was started", file=sys.stderr)
             return 1
