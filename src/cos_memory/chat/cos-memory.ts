@@ -15,34 +15,49 @@ const DEFAULTS: Record<EntryRole, EntryPolicy> = {
   worker: { view: true, map: false, delta: false, map_limit: 20 },
 };
 
-type MemoryScope = { memory_scope?: string; memory_project?: string; memory_home?: string; cos_home?: string; entry_role: EntryRole };
+type MemoryScope = {
+  memory_scope?: string;
+  memory_project?: string;
+  memory_home?: string;
+  cos_home?: string;
+  cos_workspace?: string;
+  entry_role: EntryRole;
+};
+
+function resolveDir(pathStr: string): string {
+  const abs = resolve(pathStr);
+  try { return realpathSync(abs); } catch { return abs; }
+}
 
 function memoryScope(): MemoryScope {
-  const cwd = resolve(process.cwd());
+  const cwd = resolveDir(process.cwd());
   let memoryHome: string | undefined;
   let cosHome: string | undefined;
+  let cosWorkspace: string | undefined;
   let memoryProject: string | undefined;
   try {
     const mcp = JSON.parse(readFileSync(join(cwd, ".pi", "mcp.json"), "utf8")) as {
-      mcpServers?: { [name: string]: { args?: unknown; env?: { COS_MEMORY_HOME?: unknown; COS_HOME?: unknown } } };
+      mcpServers?: { [name: string]: { args?: unknown; env?: { COS_MEMORY_HOME?: unknown; COS_HOME?: unknown; COS_WORKSPACE?: unknown } } };
     };
     const settings = mcp.mcpServers?.["cos-memory"]?.env;
     const configured = settings?.COS_MEMORY_HOME;
     const configuredCosHome = settings?.COS_HOME;
+    const configuredWorkspace = settings?.COS_WORKSPACE;
     const serverArgs = mcp.mcpServers?.["cos-memory"]?.args;
     if (typeof configured === "string" && configured) memoryHome = configured;
     if (typeof configuredCosHome === "string" && configuredCosHome) cosHome = configuredCosHome;
+    if (typeof configuredWorkspace === "string" && configuredWorkspace) cosWorkspace = configuredWorkspace;
     if (Array.isArray(serverArgs)) {
       const projectOption = serverArgs.indexOf("--project");
       const candidate = projectOption >= 0 ? serverArgs[projectOption + 1] : undefined;
       if (typeof candidate === "string" && candidate) memoryProject = candidate;
     }
   } catch { /* a trusted project without a COS MCP entry uses the normal CLI default */ }
-  let home = resolve(process.env.COS_HOME || cosHome || join(homedir(), ".cos"));
-  try { home = realpathSync(home); } catch { /* a missing COS_HOME is not a COS work folder */ }
-  const extra = { ...(memoryHome ? { memory_home: memoryHome } : {}), cos_home: home };
-  if (cwd === home) return { memory_scope: "full", entry_role: "global", ...extra };
-  if (dirname(cwd) === resolve(home, "projects"))
+  const home = resolveDir(process.env.COS_HOME || cosHome || join(homedir(), ".cos"));
+  const workspace = resolveDir(process.env.COS_WORKSPACE || cosWorkspace || join(homedir(), "COS"));
+  const extra = { ...(memoryHome ? { memory_home: memoryHome } : {}), cos_home: home, cos_workspace: workspace };
+  if (cwd === workspace) return { memory_scope: "full", entry_role: "global", ...extra };
+  if (dirname(cwd) === resolve(workspace, "projects"))
     return { memory_scope: "project", memory_project: memoryProject || basename(cwd), entry_role: "project", ...extra };
   return { entry_role: "worker", ...extra };
 }
@@ -72,6 +87,7 @@ export default function (pi: ExtensionAPI) {
   const execPython = (args: string[], options: { cwd?: string; timeout?: number; maxBuffer?: number }) => {
     const env = [
       ...(scope.cos_home ? [`COS_HOME=${scope.cos_home}`] : []),
+      ...(scope.cos_workspace ? [`COS_WORKSPACE=${scope.cos_workspace}`] : []),
       ...(scope.memory_home ? [`COS_MEMORY_HOME=${scope.memory_home}`] : []),
     ];
     return env.length
@@ -90,6 +106,7 @@ export default function (pi: ExtensionAPI) {
     pi.registerMcpServer("cos-memory", {
       command: "python3", args, cwd: process.cwd(),
       env: { ...(scope.cos_home ? { COS_HOME: scope.cos_home } : {}),
+        ...(scope.cos_workspace ? { COS_WORKSPACE: scope.cos_workspace } : {}),
         ...(scope.memory_home ? { COS_MEMORY_HOME: scope.memory_home } : {}) },
     });
     mcpRegistered = true;
@@ -147,8 +164,6 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.on("context", async (event, ctx) => {
-    // Keep the existing user/tool projection. Startup view/map is fetched before the run;
-    // subsequent work-agent turns remain untouched unless delta is explicitly enabled.
     if (preparedContext) {
       const content = preparedContext;
       preparedContext = "";
@@ -159,7 +174,6 @@ export default function (pi: ExtensionAPI) {
     return { messages: projectContext(event.messages, delta) };
   });
 
-  // Let Pi perform its native compaction. Refresh view/map before its next context request.
   pi.on("session_compact", async (_event, ctx) => {
     lifecycle = undefined;
     preparedContext = await readEntry(ctx, "refresh", "compact");
@@ -169,7 +183,6 @@ export default function (pi: ExtensionAPI) {
     preparedContext = await readEntry(ctx, "refresh", "compact");
   });
 
-  // Import is idempotent; settling makes completed turns available to other sessions.
   pi.on("agent_settled", async (_event, ctx) => {
     const result = await execPython(["-m", "cos_memory", "chat", "sync"], { timeout: 10_000 });
     if (result.code === 0) registerMcp(ctx);

@@ -4,9 +4,24 @@ from __future__ import annotations
 import json
 import subprocess
 
-from cos_orchestrator.delegate import launch_outcome, session_id
-
 from . import KNOWN, UNKNOWN, HostError, LaunchFailed, LaunchRequest, Receipt
+
+
+def launch_outcome(reply) -> dict:
+    """Return the outcome for both documented Orca launch envelopes."""
+    result = reply.get("result", reply) if isinstance(reply, dict) else {}
+    if isinstance(result, dict) and isinstance(result.get("launch"), dict):
+        result = result["launch"]
+    outcome = result.get("outcome") if isinstance(result, dict) else None
+    return outcome if isinstance(outcome, dict) else {}
+
+
+def session_id(reply) -> str:
+    outcome = launch_outcome(reply)
+    session = outcome.get("sessionId") or outcome.get("orcaSessionId")
+    if not isinstance(session, str):
+        raise KeyError("sessionId")
+    return session.removeprefix("orca_session_id:")
 
 
 class OrcaAdapter:

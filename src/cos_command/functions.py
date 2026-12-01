@@ -1,4 +1,4 @@
-"""Pure resolution of which LLM runner each COS function uses (AIDD-092 first stage).
+"""Pure resolution of which LLM runner each COS function uses.
 
 No file, environment, or model access here: callers pass already-parsed tables.
 """
@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-FUNCTIONS = ("learn", "ct_summary", "orchestrator", "delegate")
+FUNCTIONS = ("learn", "ct_summary", "orchestrator")
 
 _MEMORY_AGENTS = frozenset({"pi", "codex", "claude", "apple-fm"})
 _ORCH_AGENTS = frozenset({"pi", "codex", "claude", "hermes"})
@@ -14,11 +14,8 @@ AGENTS_BY_FUNCTION = {
     "learn": _MEMORY_AGENTS,
     "ct_summary": _MEMORY_AGENTS,
     "orchestrator": _ORCH_AGENTS,
-    "delegate": _ORCH_AGENTS,
 }
 
-# No built-in agent or model: `cos setup` picks agents from `orca agent installed`,
-# and a missing model means the agent's own default.
 _ENTRY_KEYS = frozenset({"agent", "model", "effort"})
 COMMON = "default"  # [functions.default]: explicit common agent for every function that can run it
 _ALL_AGENTS = _MEMORY_AGENTS | _ORCH_AGENTS
@@ -64,18 +61,13 @@ def resolve(function: str, *, functions: dict | None = None, common_agent: str |
     """Resolve agent/model/effort for one function.
 
     Precedence (agent): override > [functions.<f>] > [functions.default] > `common_agent` argument
-    (legacy [default], passed by the caller) > legacy Memory [review] (learn only).
-    A common agent the function cannot run is skipped; no agent at all is an error.
-    Model/effort come from the same layer that chose the agent; an entry that names only
-    effort or model keeps the agent chosen by lower layers. `agents` ([agents.<id>] legacy
-    tables) fill model/effort for orchestrator and delegate only.
+    ([default]) > Memory [review] (learn only).
     """
     if function not in FUNCTIONS:
         raise ValueError(f"unsupported function {function!r}")
     allowed = AGENTS_BY_FUNCTION[function]
-    # orchestrator/delegate keep accepting any valid Orca agent ID from --agent, [projects.<ID>] and legacy [default].
-    open_ids = function in ("orchestrator", "delegate")
-    entries = []  # (source, entry) highest first
+    open_ids = function == "orchestrator"
+    entries = []
     if override:
         entries.append(("override", dict(override)))
     functions = validate(functions)
@@ -100,16 +92,16 @@ def resolve(function: str, *, functions: dict | None = None, common_agent: str |
             agent, source = item["agent"], src
             break
     if agent is None:
-        raise ValueError(f"no agent configured for {function}: run `cos setup`, "
-                         f"set [functions.{function}] in ~/.cos/config.toml, or pass --agent")
+        raise ValueError(f"no agent configured for {function}: set [default] agent or [functions.{function}] "
+                         "in ~/.cos/config.toml (see docs/orchestrator/cos-orchestrator-setup.md), or pass --agent")
 
     model = effort = None
-    for _src, item in entries:  # an entry only contributes when it targets the chosen agent
+    for _src, item in entries:
         if item.get("agent", agent) != agent:
             continue
         model = model or item.get("model")
         effort = effort or item.get("effort")
-    if function in ("orchestrator", "delegate"):
+    if function == "orchestrator":
         legacy_agent = (agents or {}).get(agent) or {}
         model = model or legacy_agent.get("model")
         effort = effort or legacy_agent.get("effort")

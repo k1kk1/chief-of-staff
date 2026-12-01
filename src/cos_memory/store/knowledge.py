@@ -240,6 +240,26 @@ def add_manual(conn, project_id: str, text: str, *, redactor, author: str, note:
     return kid, version
 
 
+def validate_skill(content: str) -> None:
+    """Validate the portable SKILL.md subset before it can be published or projected."""
+    if not isinstance(content, str) or not content.strip() or len(content) > 8000:
+        raise ValueError("invalid SKILL.md length")
+    if not content.startswith("---\n") or "\n---\n" not in content[4:]:
+        raise ValueError("SKILL.md must have frontmatter")
+    frontmatter = content[4:content.index("\n---\n", 4)]
+    fields = {}
+    for line in frontmatter.splitlines():
+        key, separator, value = line.partition(":")
+        if not separator or key not in {"name", "description"} or key in fields:
+            raise ValueError("invalid SKILL.md frontmatter")
+        fields[key] = value.strip()
+    if not fields.get("name") or not fields.get("description"):
+        raise ValueError("SKILL.md requires name and description")
+    body = content[content.index("\n---\n", 4) + 5:]
+    if not body.strip():
+        raise ValueError("SKILL.md body is required")
+
+
 def publish_chat_candidate(conn: sqlite3.Connection, *, proposal, project_id: str, log_id: str,
                            start_seq: int, end_seq: int, redactor, provider=None, model=None,
                            effort=None, expected_base_version: int | None = None,
@@ -272,7 +292,6 @@ def publish_chat_candidate(conn: sqlite3.Connection, *, proposal, project_id: st
             raise
         conn.execute("UPDATE knowledge_origins SET origin='auto' WHERE knowledge_id=? AND version=?", (kid, version))
     else:
-        from ..distribute import validate_skill
         try:
             validate_skill(text)
         except ValueError:

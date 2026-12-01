@@ -1,11 +1,4 @@
-"""Apple Foundation Models の単発呼出 adapter（AIDD-093 初段）。
-
-`/usr/bin/fm respond` を1件ごとに subprocess で呼び、1行の要約文字列を返す。
-fallback・機能設定・日次上限は呼び出し側の責務で、ここでは失敗を例外で返すだけにする。
-`--schema` で `{"line": string}` の1行文字列を要求する。出力の実形式は実機で未確認のため、
-JSON オブジェクトなら `line` を取り、そうでなければ本文をそのまま1行候補として検査する。
-"""
-
+"""Apple Foundation Models single-line summary adapter (`/usr/bin/fm respond`)."""
 from __future__ import annotations
 
 import json
@@ -18,7 +11,6 @@ from ..review.provider import ProviderError
 FM_PATH = "/usr/bin/fm"
 DEFAULT_TIMEOUT = 60.0
 
-# `fm schema object --name Summary --string line` が出力する schema と同じ形（1行文字列）
 LINE_SCHEMA = {
     "additionalProperties": False,
     "required": ["line"],
@@ -30,15 +22,15 @@ LINE_SCHEMA = {
 
 
 class AppleFmError(Exception):
-    """Apple FM の呼出失敗（fallback の判定対象は該当1件のみ）。"""
+    """Apple FM invocation failure."""
 
 
 class AppleFmTimeout(AppleFmError):
-    """件別 timeout 超過。"""
+    """Per-item timeout exceeded."""
 
 
 class AppleFmRejected(AppleFmError):
-    """出力が1行文字列の条件を満たさない（空・複数行・JSON 形）。"""
+    """Output did not satisfy single-line constraints."""
 
 
 class AppleFmUnavailable(AppleFmError):
@@ -50,7 +42,6 @@ class AppleFmExit(AppleFmError):
 
 
 def _plain_bracketed_prefix(text: str) -> bool:
-    """明示的な [label]/ {label} と後続要約からなる通常文か判定する。"""
     if text[:1] not in ("{", "["):
         return False
     close = "}" if text[0] == "{" else "]"
@@ -63,7 +54,6 @@ def _looks_like_json(text: str) -> bool:
 
 
 def parse_line(stdout: str) -> str:
-    """fm の標準出力から1行要約を取り出す。条件外は AppleFmRejected。"""
     text = stdout.strip()
     plain_prefix = False
     if text[:1] in ("{", "["):
@@ -99,7 +89,6 @@ def summarize_line(
     timeout: float = DEFAULT_TIMEOUT,
     fm_path: str = FM_PATH,
 ) -> str:
-    """1件を要約して1行文字列を返す。失敗・timeout は AppleFmError 系の例外。"""
     with tempfile.TemporaryDirectory(prefix="cos-fm-") as tmp:
         schema = Path(tmp) / "line.schema.json"
         schema.write_text(json.dumps(LINE_SCHEMA), encoding="utf-8")
@@ -120,12 +109,10 @@ def summarize_line(
 
 
 class FallbackBudgetExhausted(ProviderError):
-    """Apple FM が失敗し fallback の実行役を使いたいが 日次上限に達している。"""
+    """Apple FM failed and fallback exceeds daily token budget."""
 
 
 class AppleFmProvider:
-    """build_tree 用の Provider。Apple FM は日次トークン上限の対象外。"""
-
     name = "apple-fm"
     model = "fm/system"
     effort = "off"
@@ -140,13 +127,6 @@ class AppleFmProvider:
 
 
 class FallbackSummaryProvider:
-    """Apple FM を先に呼び 失敗・timeout の該当1件だけ fallback の実行役（既定 luna）へ回す。
-
-    name / model / effort / last_usage は直前の呼出で実際に使った実行役のもの。
-    budget_exempt は Apple FM 側の呼出に日次上限を掛けないことを build に伝える。
-    fallback は fallback_gate()（build が日次上限で束縛する）が真のときだけ呼ぶ。
-    """
-
     budget_exempt = True
 
     def __init__(self, primary, fallback):

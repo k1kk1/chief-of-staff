@@ -1,31 +1,29 @@
-"""Start the global orchestrator, or one per registered project, with its entry in the first prompt.
+"""Start the global orchestrator in COS_WORKSPACE, or one per registered project, with its entry prompt.
 
-The entry (conversation tree, scope or project overview) is passed as launch text, so it does not depend on
-an agent's hooks or rule loading. A tab with the same title that is already open is reused, never doubled;
-when a new one is started anyway (--new), [orca] stale_tab renames the old tab so only the new one keeps the title.
+A tab with the same title that is already open is reused, never doubled; when a new one is started
+anyway (--new), [orca] stale_tab renames the old tab so only the new one keeps the title.
 """
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
-import re
 import selectors
 import shlex
-import tomllib
 import shutil
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
+import tomllib
 from typing import Callable, Mapping
 
 from cos_command.hosts import KNOWN, HostError, LaunchFailed, LaunchRequest, Receipt
-from cos_command.hosts.orca import OrcaAdapter
-from cos_memory.config import resolve_paths as memory_paths
+from cos_command.hosts.orca import OrcaAdapter, launch_outcome, session_id
 from cos_memory.chat.entry import _mcp_call, _render_map
+from cos_memory.config import resolve_paths as memory_paths
 from cos_memory.hook_install import (CODEX_CONTEXT_LIMIT, CODEX_SESSION_MATCHERS,
                                     InstallError, codex_hook_settings, install as install_memory_hook,
                                     install_codex_mcp, install_mcp, status as memory_hook_status,
@@ -34,52 +32,10 @@ from cos_memory.hook_install import (CODEX_CONTEXT_LIMIT, CODEX_SESSION_MATCHERS
 
 from . import config, projects
 from .function_launch import launch_choice
-from .delegate import launch_outcome, session_id
 
-TITLE = "COS Orchestrator | {agent}"  # cos start (cos_command) still names the tab after the agent
 GLOBAL_TITLE = "COS Orchestrator | 全体"
 PROJECT_TITLE = "COS Orchestrator | {project}"
 UNKNOWN = "確認不能"
-MAX_INDEX_CHARS = 16000
-_STATE_KEYS = ("会話", "件数", "最新 view", "未要約")
-
-
-def index_path(env: Mapping[str, str] | None = None) -> Path:
-    environ = os.environ if env is None else env
-    home = environ.get("COS_MEMORY_HOME") or str(Path(environ.get("HOME", str(Path.home()))) / ".cos-memory")
-    return Path(home) / "conversation" / "index.md"
-
-
-def entry_prompt(path: Path, *, now: datetime | None = None) -> str:
-    """Describe the index, its update time and tree state; missing values read 確認不能."""
-    now = now or datetime.now(timezone.utc)
-    try:
-        text = path.read_text(encoding="utf-8")
-        modified = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
-    except (OSError, UnicodeDecodeError) as exc:
-        text, reason = None, f"{UNKNOWN}（{type(exc).__name__}: {path}）"
-    if text is None:
-        updated = state = reason
-        body = f"{UNKNOWN}（index.md を読めない）"
-    else:
-        hours = (now - modified).total_seconds() / 3600
-        updated = f"{modified.astimezone().isoformat(timespec='seconds')}（{hours:.1f} 時間前）"
-        found = dict(re.findall(r"^- (" + "|".join(map(re.escape, _STATE_KEYS)) + r"): (.+)$", text, re.M))
-        state = "・".join(f"{key} {found[key]}" for key in _STATE_KEYS if key in found) or UNKNOWN
-        body = text if len(text) <= MAX_INDEX_CHARS else (
-            text[:MAX_INDEX_CHARS] + f"\n…（{len(text) - MAX_INDEX_CHARS} 文字を省略。全文は {path}）")
-    return (
-        "COS Orchestrator として起動した。この入口は起動コマンドが渡しており、hook やルールの読込に依存しない。\n"
-        "利用時のルールは作業ディレクトリの AGENTS.md。\n"
-        f"- 会話木の入口: {path}\n"
-        f"- 入口の更新時刻: {updated}\n"
-        f"- 会話木の状態: {state}\n"
-        "（更新時刻は index.md のもので、最終取込の時刻ではない。古い・確認不能なら会話木の内容で現在を断定しない）\n"
-        "--- index.md ここから ---\n"
-        f"{body.rstrip()}\n"
-        "--- index.md ここまで ---\n"
-        "オーナーの依頼を待つ。"
-    )
 
 
 def rename_tab(reply, title: str, orca: str = "orca") -> None:
@@ -107,7 +63,7 @@ def sessions(orca: str = "orca") -> dict[str, dict] | None:
 
 
 def ensure_orca_folder(directory: Path, orca: str = "orca") -> None:
-    """Register the project workspace as an Orca folder workspace once, so the agent starts there."""
+    """Register the workspace as an Orca folder workspace once, so the agent starts there."""
     target = directory.resolve()
     try:
         reply = json.loads(subprocess.run([orca, "worktree", "list", "--json"], text=True, capture_output=True,
@@ -337,6 +293,7 @@ def verify_project_memory(workdir: Path, agent: str, memory_id: str | None,
              "codex": (".codex/config.toml", ".codex/hooks.json")}.get(agent, ())
     memory_home = str(memory_paths(None if env is None else dict(env)).home)
     cos_home = str(config.cos_home(env))
+    cos_workspace = str(config.cos_workspace(env))
     expected_args = ["-m", "cos_memory.chat.scope_mcp", "--scope", "project", "--project", known_id]
 
     def inspect(value):
@@ -346,7 +303,8 @@ def verify_project_memory(workdir: Path, agent: str, memory_id: str | None,
                 settings_env = value.get("env")
                 if (args != expected_args or not isinstance(settings_env, dict)
                         or settings_env.get("COS_MEMORY_HOME") != memory_home
-                        or settings_env.get("COS_HOME") != cos_home):
+                        or settings_env.get("COS_HOME") != cos_home
+                        or ("COS_WORKSPACE" in settings_env and settings_env.get("COS_WORKSPACE") != cos_workspace)):
                     raise ValueError(f"既存 MCP の scope が一致しない。{guidance}")
             for key, child in value.items():
                 if key == "cos-memory":
@@ -354,7 +312,8 @@ def verify_project_memory(workdir: Path, agent: str, memory_id: str | None,
                             or child.get("command") != sys.executable
                             or not isinstance(child.get("env"), dict)
                             or child["env"].get("COS_MEMORY_HOME") != memory_home
-                            or child["env"].get("COS_HOME") != cos_home):
+                            or child["env"].get("COS_HOME") != cos_home
+                            or ("COS_WORKSPACE" in child["env"] and child["env"].get("COS_WORKSPACE") != cos_workspace)):
                         raise ValueError(f"既存 MCP の scope が一致しない。{guidance}")
                 inspect(child)
         elif isinstance(value, list):
@@ -409,11 +368,13 @@ def managed_memory_config(workdir: Path, agent: str, *, project: str | None,
     if project:
         mcp_args += ["--project", memory_project or project]
     cos_home = config.cos_home(env)
-    mcp_env = {"COS_MEMORY_HOME": str(memory_home), "COS_HOME": str(cos_home)}
+    cos_workspace = config.cos_workspace(env)
+    mcp_env = {"COS_MEMORY_HOME": str(memory_home), "COS_HOME": str(cos_home), "COS_WORKSPACE": str(cos_workspace)}
 
     role = "project" if project else "global"
     if agent == "codex":
-        hook_command = ["env", f"COS_MEMORY_HOME={memory_home}", f"COS_HOME={cos_home}", command, "-m",
+        hook_command = ["env", f"COS_MEMORY_HOME={memory_home}", f"COS_HOME={cos_home}",
+                        f"COS_WORKSPACE={cos_workspace}", command, "-m",
                         "cos_memory.chat.entry", "--hook", "--agent", "codex", "--entry-role", role,
                         "--memory-scope", scope]
         if project:
@@ -439,7 +400,8 @@ def managed_memory_config(workdir: Path, agent: str, *, project: str | None,
     if install:
         install_mcp(workdir, command=command, args=mcp_args, env=mcp_env, mcp_path=mcp_path)
         if kind == "claude":
-            hook_command = ["env", f"COS_MEMORY_HOME={memory_home}", f"COS_HOME={cos_home}", command, "-m",
+            hook_command = ["env", f"COS_MEMORY_HOME={memory_home}", f"COS_HOME={cos_home}",
+                            f"COS_WORKSPACE={cos_workspace}", command, "-m",
                             "cos_memory.chat.entry", "--hook", "--agent", "claude_code", "--entry-role", role,
                             "--memory-scope", scope]
             if project:
@@ -458,27 +420,31 @@ def managed_memory_config(workdir: Path, agent: str, *, project: str | None,
     return MemoryEntryStatus(configured=enabled, enabled=enabled)
 
 
-def target(home: Path, project: projects.Project | None, open_sessions: dict[str, dict] | None,
+def target(home: Path, workspace: Path, project: projects.Project | None, open_sessions: dict[str, dict] | None,
            env: Mapping[str, str] | None = None, *, managed_entry: bool = False,
            trust_pending: bool = False, print_mode: bool = False,
            agent: str = "pi") -> tuple[str, Path, str]:
     """Tab title, working directory and entry prompt for global or project orchestrator."""
     home = Path(os.path.abspath(home))
+    workspace = Path(os.path.abspath(workspace))
     if project:
         memory_id = memory_project_id(project, env)
         entry = (managed_entry_prompt(agent, "project", memory_id) if managed_entry and memory_id
-                 else "COS Memory のファイル入口・MCPの利用可否は確認不能。登録済み project ID と project scope を確認する。")
-        prompt = projects.scope_prompt(home, project, env) + "\n\n" + entry
+                 else "COS Memory 入口・MCP の利用可否は確認不能。~/.cos/memory.toml の [[projects]] と project ID を確認する。")
+        prompt = projects.scope_prompt(home, workspace, project) + "\n\n" + entry
         if trust_pending and agent == "codex":
             prompt += "\n\n" + codex_trust_guidance(print_mode=print_mode)
-        return project_title(project.slug), projects.workspace_dir(home, project.slug), prompt
-    entry = (managed_entry_prompt(agent, "full", None) if managed_entry else entry_prompt(index_path(env)))
+        return project_title(project.slug), projects.workspace_dir(workspace, project.slug), prompt
+    entry = (managed_entry_prompt(agent, "full", None) if managed_entry
+             else "COS Memory 入口・MCP の利用可否は確認不能。利用可能な memory_view / memory_logs / memory_search を確認する。")
     if trust_pending and agent == "codex":
         entry += "\n\n" + codex_trust_guidance(print_mode=print_mode)
-    rules = (f"COS_HOME と作業ディレクトリは {home}。最初に {home / 'AGENTS.md'} を読み、その指示に従う。"
-             f"次に {home / 'AGENTS.cos.md'} があれば読む。登録 project に取り組む場合はその root の "
-             "AGENTS.cos.md と .cos/project.toml があれば読む。")
-    return GLOBAL_TITLE, home, rules + "\n\n" + entry + "\n\n" + projects.overview(home, open_sessions, project_title, env=env)
+    rules = (f"COS_HOME は {home}、COS_WORKSPACE（作業ディレクトリ）は {workspace}。"
+             f"最初に {workspace / 'AGENTS.md'} を読み、その指示に従う。"
+             f"次に {workspace / 'AGENTS.cos.md'} があれば読む。特定の登録プロジェクトに取り組むときは "
+             f"{workspace / 'projects' / '<slug>' / 'project.md'}、{workspace / 'projects' / '<slug>' / 'AGENTS.cos.md'}、"
+             "登録 project root の AGENTS.cos.md があれば順に読む。")
+    return GLOBAL_TITLE, workspace, rules + "\n\n" + entry + "\n\n" + projects.overview(home, workspace, open_sessions, project_title)
 
 
 def already_open(title: str, open_sessions: dict[str, dict] | None, prog: str = "start") -> int | None:
@@ -507,10 +473,7 @@ def stale_name(pattern: str, title: str, found: dict, now: datetime | None = Non
 
 def retire_stale(title: str, open_sessions: dict[str, dict] | None, pattern: str | None, adapter, *,
                  now: datetime | None = None, prog: str = "start") -> str | None:
-    """Rename the open tab named `title` before the new tab takes that name; it is never closed.
-
-    Nothing happens without a pattern or such a tab. Returns a warning when the old tab kept its name.
-    """
+    """Rename the open tab named `title` before the new tab takes that name; it is never closed."""
     if not pattern or not open_sessions or title not in open_sessions:
         return None
     found = open_sessions[title]
@@ -530,53 +493,22 @@ def retire_stale(title: str, open_sessions: dict[str, dict] | None, pattern: str
     return warning
 
 
-def route(home: Path, cwd: Path, *, register: bool = False, slug: str | None = None, dry_run: bool = False,
-          prog: str = "start", env: Mapping[str, str] | None = None) -> str | None | int:
-    """Pick the orchestrator for the directory `cos start` runs in: a slug, None for 全体, or an exit code.
-
-    A registered root or its worktree opens that project's orchestrator; ~/.cos opens 全体. Any other folder
-    is registered without a question (COS-019): its root gets the marker .cos/project.toml, and `/`, the home
-    folder and temporary folders open 全体 instead. `cos project remove <slug>` undoes a registration.
-    """
-    kind, project = projects.find_for_path(home, cwd)
-    if kind == "project":
+def route(home: Path, workspace: Path, cwd: Path, *, prog: str = "start") -> str | None:
+    """Pick the orchestrator for cwd: a registered project slug, or None for 全体."""
+    kind, project = projects.find_for_path(home, workspace, cwd)
+    if kind == "project" and project is not None:
         print(f"{prog}: {cwd} は登録済みプロジェクト {project.slug} の中 → {project_title(project.slug)} を開く",
               file=sys.stderr)
-        if (not dry_run and not projects.not_registrable(home, project.root, env)
-                and (note := projects.ensure_marked(project, env))):
-            print(f"{prog}: {note}", file=sys.stderr)
         return project.slug
-    if kind == "global":
-        return None
-    root = projects.registration_root(cwd)
-    if projects.removal_marker(home, root).exists() and not register:
-        print(f"{prog}: {root} は登録解除済み。自動登録しない（再登録は cos start --register）", file=sys.stderr)
-        return None
-    reason = projects.not_registrable(home, cwd, env) or projects.not_registrable(home, root, env)
-    if reason and not register:
-        print(f"{prog}: {cwd} は{reason}のため登録しない → {GLOBAL_TITLE} を開く", file=sys.stderr)
-        return None
-    if dry_run:
-        print(f"{prog}: {cwd} は未登録（ルート {root}）。--print では登録しない。cos start で登録して開く",
-              file=sys.stderr)
-        return 2
-    try:
-        project, notes = projects.adopt(home, cwd, slug, note=f"{datetime.now().date()} cos start で登録", env=env)
-    except (OSError, ValueError) as exc:
-        print(f"{prog}: {exc}; nothing was started", file=sys.stderr)
-        return 1
-    print(f"{prog}: {notes[0]}。間違いなら cos project remove {project.slug}", file=sys.stderr)
-    for note in notes[1:]:
-        print(f"{prog}: {note}", file=sys.stderr)
-    return project.slug
+    return None
 
 
 def main(argv: list[str] | None = None, *, prog: str = "cos_orchestrator start",
          trust_probe: Callable[[Path, str], bool] | None = None) -> int:
     parser = argparse.ArgumentParser(prog=prog,
-                                     description="Start the global orchestrator in ~/.cos, or a project one in "
-                                                 "~/.cos/projects/<slug>/ with --project")
-    parser.add_argument("--project", help="registered project slug (~/.cos/projects/<slug>.md)")
+                                     description="Start the global orchestrator in ~/COS, or a project one in "
+                                                 "~/COS/projects/<slug>/ with --project")
+    parser.add_argument("--project", help="registered project slug (~/COS/projects/<slug>/project.md)")
     parser.add_argument("--agent", help="agent ID (default: config [default])")
     parser.add_argument("--model", help="override the configured model")
     parser.add_argument("--effort", help="override the configured effort")
@@ -584,14 +516,14 @@ def main(argv: list[str] | None = None, *, prog: str = "cos_orchestrator start",
     parser.add_argument("--new", action="store_true",
                         help="start even if a session with the same tab title is open or cannot be checked")
     parser.add_argument("--print", action="store_true", help="print the launch command; do not start")
-    parser.add_argument("--rules-choice", choices=("replace", "append"), help="explicit choice for existing scope AGENTS.md")
     args = parser.parse_args(argv)
 
     home = config.cos_home()
+    workspace = config.cos_workspace()
     project = None
     try:
         if args.project:
-            project = projects.load(home, args.project)
+            project = projects.load(workspace, args.project)
         cfg = config.load()
         choice = launch_choice(cfg, "orchestrator", agent=args.agent, model=args.model,
                                effort=args.effort, project_ids=[args.project] if args.project else [])
@@ -600,7 +532,7 @@ def main(argv: list[str] | None = None, *, prog: str = "cos_orchestrator start",
     open_sessions = sessions()
     slug = project.slug if project else None
     title = project_title(slug) if slug else GLOBAL_TITLE
-    workdir = projects.workspace_dir(home, slug) if slug else home
+    workdir = projects.workspace_dir(workspace, slug) if slug else workspace
     if project:
         try:
             verify_project_memory(workdir, choice["agent"], memory_project_id(project))
@@ -623,7 +555,7 @@ def main(argv: list[str] | None = None, *, prog: str = "cos_orchestrator start",
             memory_status = MemoryEntryStatus()
         if memory_status.trust_pending:
             print(f"{prog}: {codex_trust_guidance(print_mode=True)}", file=sys.stderr)
-        title, workdir, prompt = target(home, project, open_sessions,
+        title, workdir, prompt = target(home, workspace, project, open_sessions,
                                         managed_entry=memory_status.enabled,
                                         trust_pending=memory_status.trust_pending, print_mode=True,
                                         agent=choice["agent"])
@@ -639,11 +571,11 @@ def main(argv: list[str] | None = None, *, prog: str = "cos_orchestrator start",
         return code
     try:
         if project:
-            projects.prepare_workspace(home, project, choice=args.rules_choice, interactive=sys.stdin.isatty())
+            projects.prepare_workspace(workspace, project)
             if not args.worktree:
                 ensure_orca_folder(workdir)
         else:
-            projects.place_rules(home, choice=args.rules_choice, interactive=sys.stdin.isatty())
+            projects.place_rules(workspace)
     except (OSError, ValueError) as exc:
         print(f"start: {exc}; nothing was started", file=sys.stderr)
         return 1
@@ -663,7 +595,7 @@ def main(argv: list[str] | None = None, *, prog: str = "cos_orchestrator start",
               file=sys.stderr)
     if memory_status.trust_pending:
         print(f"start: {codex_trust_guidance()}", file=sys.stderr)
-    title, workdir, prompt = target(home, project, open_sessions,
+    title, workdir, prompt = target(home, workspace, project, open_sessions,
                                     managed_entry=memory_status.enabled,
                                     trust_pending=memory_status.trust_pending,
                                     agent=choice["agent"])

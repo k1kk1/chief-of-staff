@@ -1,11 +1,18 @@
-"""Interval-based learn input from the shared chat tree (never from legacy ct_*)."""
+"""Interval-based learn input from the shared chat tree (decoupled from legacy digest/ingest)."""
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+from pathlib import Path
+import re
 import sqlite3
 
+from ..util import normalize_cwd
+
 MAX_SEGMENT_CHARS = 4000
+_CORRECTION = re.compile(r"違う|そうではなく|間違|\bno,|\bactually\b|\binstead\b", re.IGNORECASE)
+_FATAL = re.compile(r"fatal|panic|traceback", re.IGNORECASE)
 
 
 def ensure_schema(conn: sqlite3.Connection) -> None:
@@ -70,7 +77,6 @@ def render_segment(conn: sqlite3.Connection, log_id: str, start_seq: int, end_se
     if [int(r[0]) for r in rows] != list(range(start_seq, end_seq + 1)):
         raise ValueError("interval is not fully present")
     ensure_schema(conn)
-    # Greedily select the largest aligned cached node wholly inside the interval.
     result: list[tuple[int, str]] = []
     pos = start_seq
     while pos <= end_seq:
@@ -84,8 +90,6 @@ def render_segment(conn: sqlite3.Connection, log_id: str, start_seq: int, end_se
             row = conn.execute("SELECT text,method FROM chat_nodes WHERE log_id=? AND level=? AND node_index=?",
                                (log_id, level, index)).fetchone()
             if row is None or row[1] == "provisional":
-                # A real lower-level cover may fit the learn budget; only queue the fold
-                # if the complete interval cannot be rendered from cached descendants.
                 if level == 0:
                     raise ValueError(f"missing leaf at seq {pos}")
                 continue
@@ -98,7 +102,6 @@ def render_segment(conn: sqlite3.Connection, log_id: str, start_seq: int, end_se
         pos += width
     rendered = "\n".join(line for _, line in result)
     if len(rendered) > max_chars:
-        # Queue a real parent only when its full aligned range is inside [a,b].
         for pos, _ in result:
             row = conn.execute("SELECT level,node_index FROM chat_nodes WHERE log_id=? AND level=0 AND node_index=?",
                                (log_id, pos)).fetchone()
@@ -115,95 +118,300 @@ def render_segment(conn: sqlite3.Connection, log_id: str, start_seq: int, end_se
     return rendered
 
 
+# --- Pure turn segmentation & deterministic triage evaluation --------------------------------------
+
+def _payload(event: dict) -> dict:
+    value = event.get("payload", {})
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _meaningful_utterance(text: object) -> bool:
+    return isinstance(text, str) and len("".join(text.split())) >= 12
+
+
+def _evaluate_segment(events: list[dict]) -> dict:
+    payloads = [_payload(e) for e in events]
+    kinds = [e.get("kind") for e in events]
+    reasons: list[str] = []
+    score = 0
+    protected = False
+
+    if any(k == "user_message" and isinstance(p.get("text"), str) and _CORRECTION.search(p["text"])
+           for k, p in zip(kinds, payloads)):
+        reasons.append("user_correction")
+        score += 3
+        protected = True
+    if any(k == "user_message" and _meaningful_utterance(p.get("text"))
+           for k, p in zip(kinds, payloads)):
+        reasons.append("owner_utterance")
+        score += 8
+        protected = True
+
+    results = [p for k, p in zip(kinds, payloads) if k == "tool_result"]
+    calls = {p.get("call_id"): p for k, p in zip(kinds, payloads) if k == "tool_call"}
+    failed = [r for r in results if r.get("outcome") == "failed"]
+
+    unresolved: set[tuple[str, str]] = set()
+    resolved = False
+    for kind, payload in zip(kinds, payloads):
+        if kind != "tool_result":
+            continue
+        call = calls.get(payload.get("call_id"), {})
+        name, args = call.get("name"), call.get("args_summary")
+        if not (isinstance(name, str) and isinstance(args, str)):
+            continue
+        if payload.get("outcome") == "failed":
+            unresolved.add((name, args))
+        elif payload.get("outcome") == "success" and (name, args) in unresolved:
+            resolved = True
+            break
+    if resolved:
+        reasons.append("error_resolved")
+        score += 3
+        protected = True
+
+    signatures = {p.get("error_signature") for p in results if isinstance(p.get("error_signature"), str)}
+    if len(signatures) >= 2:
+        reasons.append("distinct_error_signatures")
+        score += 3
+
+    error_lines: list[str] = []
+    for result in results:
+        lines = result.get("error_lines")
+        if isinstance(lines, list):
+            error_lines.extend(line for line in lines if isinstance(line, str))
+        if isinstance(result.get("body"), str):
+            error_lines.extend(result["body"].splitlines())
+    if any(_FATAL.search(line) for line in error_lines):
+        reasons.append("fatal_error")
+        score += 2
+        protected = True
+    if failed and results and results[-1].get("outcome") == "success":
+        reasons.append("final_success")
+        score += 2
+    if sum(1 for p in payloads if isinstance(p.get("name"), str)
+           and p["name"].casefold() in {"edit", "write", "multiedit", "apply_patch"}) >= 5:
+        reasons.append("impact")
+        score += 1
+
+    has_tool = any(k in ("tool_call", "tool_result") for k in kinds)
+    candidate = score >= 3 or protected
+    if not candidate:
+        reasons.insert(0, "skipped")
+        if not has_tool and not reasons[1:]:
+            reasons.append("chitchat")
+    return {"candidate": candidate, "score": score, "reasons": reasons}
+
+
+def _segment_events(events: list[dict], agent_kind: str, *, session_project_id: str | None,
+                    resolve_project, close_unfinished: bool = False) -> list[dict]:
+    segments: list[tuple[list[dict], bool]] = []
+    current: list[dict] = []
+    if agent_kind == "codex" and any(e.get("kind") in ("turn_start", "turn_end") for e in events):
+        for event in events:
+            if event["kind"] == "turn_start":
+                current = [event]
+            elif current:
+                current.append(event)
+                if event["kind"] == "turn_end":
+                    segments.append((current, True))
+                    current = []
+        if close_unfinished and current:
+            segments.append((current, True))
+    else:
+        for event in events:
+            if event["kind"] == "user_message":
+                if current:
+                    segments.append((current, True))
+                current = [event]
+            elif current:
+                current.append(event)
+        if close_unfinished and current:
+            segments.append((current, True))
+
+    decisions = []
+    for segment, closed in segments:
+        cwd = None
+        crossing = False
+        for event in segment:
+            value = _payload(event).get("cwd")
+            if isinstance(value, str):
+                cwd = value
+            if cwd is not None and resolve_project(cwd) != session_project_id:
+                crossing = True
+        result = _evaluate_segment(segment)
+        reasons = ["skipped", "cross_project"] if crossing else list(result["reasons"])
+        decisions.append({"events": segment, "closed": closed,
+                          "candidate": bool(result["candidate"] and not crossing),
+                          "score": result["score"], "reasons": reasons})
+    return decisions
+
+
+def _legacy_session_decisions(conn: sqlite3.Connection, projects, session_id: str, project_id: str | None, agent_kind: str):
+    """Read legacy `events` rows for a session when present in pre-existing DBs."""
+    def resolve(cwd):
+        if cwd is None:
+            return None
+        normalized = normalize_cwd(cwd)
+        if normalized is None:
+            return None
+        normalized = normalized.rstrip("/") or "/"
+        matches = [(len(path), project.id) for project in projects for path in project.paths
+                   if normalized == path or normalized.startswith(path.rstrip("/") + "/")]
+        return max(matches)[1] if matches else None
+
+    db_events = conn.execute(
+        """SELECT e.event_id,e.kind,e.safe_payload,e.byte_start,e.byte_end,
+                  e.source_id,e.generation,e.occurred_at
+           FROM events e WHERE e.session_id=? ORDER BY e.byte_start,e.event_id""",
+        (session_id,),
+    ).fetchall()
+    events = [
+        {"event_id": r["event_id"], "kind": r["kind"], "payload": json.loads(r["safe_payload"]),
+         "byte_start": r["byte_start"], "byte_end": r["byte_end"],
+         "source_id": r["source_id"], "generation": r["generation"], "occurred_at": r["occurred_at"],
+         "stream": (r["source_id"], r["generation"])}
+        for r in db_events
+    ]
+    latest = max((e["occurred_at"] for e in events if e["occurred_at"]), default=None)
+    timed_out = False
+    if latest:
+        try:
+            stamp = datetime.fromisoformat(latest.replace("Z", "+00:00"))
+            timed_out = stamp <= datetime.now(timezone.utc) - timedelta(minutes=30)
+        except ValueError:
+            pass
+    streams: dict[tuple[str, int], list[dict]] = {}
+    for event in events:
+        streams.setdefault(event["stream"], []).append(event)
+    for stream in streams.values():
+        yield from _segment_events(stream, agent_kind, session_project_id=project_id,
+                                   resolve_project=resolve, close_unfinished=timed_out)
+
+
+def _has_legacy_events(conn: sqlite3.Connection, log_id: str, agent: str, project: str | None) -> bool:
+    if agent not in ("codex", "claude_code"):
+        return False
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('sessions','events')")}
+    if len(tables) != 2:
+        return False
+    native_prefix = f"session:{agent}:"
+    native_id = log_id[len(native_prefix):] if log_id.startswith(native_prefix) else log_id
+    session = conn.execute("SELECT session_id,project_id FROM sessions WHERE agent_kind=? AND native_session_id=?",
+                           (agent, native_id)).fetchone()
+    if session is None or session["project_id"] != project:
+        return False
+    return conn.execute("SELECT 1 FROM events WHERE session_id=? LIMIT 1", (session["session_id"],)).fetchone() is not None
+
+
+def _chat_tree_intervals(conn: sqlite3.Connection, log_id: str, agent: str, project: str | None,
+                         *, pending_sources=()) -> tuple[list[tuple[int, int]], list[str]]:
+    pending = {key for key in pending_sources if key.startswith(agent + ":")}
+    if agent == "pi" and any(conn.execute(
+            "SELECT 1 FROM chat_source_inventory WHERE source_key=? AND signature='unreadable'", (key,)).fetchone()
+            for key in pending):
+        return [], ["triage_chat_sync_pending"]
+    members = {row[0] for row in conn.execute(
+        "SELECT source_key FROM chat_source_sessions WHERE log_id=?", (log_id,))}
+    if agent == "hermes" and pending & members:
+        return [], ["triage_chat_sync_pending"]
+    if agent == "hermes":
+        from .ingest import _sqlite_source_signature
+        for key in pending:
+            path = Path(key.partition(":")[2])
+            if path.suffix not in (".db", ".sqlite", ".sqlite3"):
+                continue
+            inventory = conn.execute("SELECT signature FROM chat_source_inventory WHERE source_key=?", (key,)).fetchone()
+            if inventory is None or _sqlite_source_signature(path) != inventory[0]:
+                return [], ["triage_chat_sync_pending"]
+    mappings = conn.execute("SELECT source_id,source_path FROM chat_sources WHERE log_id=?", (log_id,)).fetchall()
+    mapped = {f"{agent}:{Path(row['source_path']).expanduser().resolve()}" for row in mappings}
+    if pending & members - mapped:
+        return [], ["triage_chat_sync_pending"]
+    blocked_ids = {row["source_id"] for row in mappings
+                   if f"{agent}:{Path(row['source_path']).expanduser().resolve()}" in pending}
+    rows = conn.execute("""SELECT m.seq,m.kind,m.occurred_at,m.source_id,b.body,n.text,n.node_index FROM messages m
+        JOIN message_bodies b USING(body_id)
+        LEFT JOIN chat_nodes n ON n.log_id=m.log_id AND n.level=0 AND n.node_index=m.seq
+        WHERE m.log_id=? ORDER BY m.seq""", (log_id,)).fetchall()
+    if any(row["node_index"] is None for row in rows):
+        return [], ["chat_leaf_missing"]
+    kind_map = {"user": "user_message", "talk": "assistant_message", "tool": "tool",
+                "delegate": "assistant_message", "return": "assistant_message"}
+    if any(row["kind"] not in kind_map for row in rows):
+        return [], ["chat_message_kind_unmapped"]
+    events = []
+    for row in rows:
+        seq = int(row["seq"])
+        if row["kind"] == "tool":
+            try:
+                parsed = json.loads(row["body"])
+                calls = parsed.get("calls") if isinstance(parsed, dict) else None
+            except ValueError:
+                calls = None
+            if isinstance(calls, list) and calls:
+                for call in calls:
+                    if not isinstance(call, dict):
+                        continue
+                    cid = str(call.get("id") or f"chat:{seq}")
+                    events.append({"event_id": f"chat:{seq}:call:{cid}", "kind": "tool_call",
+                                   "payload": {"call_id": cid, "name": str(call.get("name") or "tool"),
+                                               "args_summary": str(call.get("input") or "")[:200]},
+                                   "seq": seq, "occurred_at": row["occurred_at"]})
+                    result_text = str(call.get("result") or "")
+                    events.append({"event_id": f"chat:{seq}:res:{cid}", "kind": "tool_result",
+                                   "payload": {"call_id": cid, "outcome": "success", "body": result_text},
+                                   "seq": seq, "occurred_at": row["occurred_at"]})
+                continue
+        events.append({"event_id": f"chat:{seq}", "kind": kind_map[row["kind"]],
+                       "payload": {"text": row["text"]}, "seq": seq, "occurred_at": row["occurred_at"]})
+    latest = max((row["occurred_at"] for row in rows if row["occurred_at"]), default=None)
+    close_unfinished = False
+    if latest:
+        try:
+            stamp = datetime.fromisoformat(latest.replace("Z", "+00:00"))
+            close_unfinished = stamp <= datetime.now(timezone.utc) - timedelta(minutes=30)
+        except ValueError:
+            pass
+    decisions = _segment_events(events, agent, session_project_id=project,
+                                resolve_project=lambda _: project, close_unfinished=close_unfinished)
+    intervals, errors = [], []
+    for decision in decisions:
+        if not decision["candidate"]:
+            continue
+        start, end = int(decision["events"][0]["seq"]), int(decision["events"][-1]["seq"])
+        if any(row["source_id"] in blocked_ids for row in rows if start <= row["seq"] <= end):
+            errors.append("triage_chat_sync_pending")
+        else:
+            intervals.append((start, end))
+    return sorted(intervals), errors
+
+
 def triage_intervals(conn: sqlite3.Connection, log_id: str, projects, *, pending_sources=()) -> tuple[list[tuple[int, int]], list[str]]:
-    """Map existing triage segments to exact chat sequence ranges without constructing digests."""
-    from datetime import datetime, timezone, timedelta
+    """Map triage segments to exact chat sequence ranges without constructing digests."""
     ensure_schema(conn)
-    from ..compress.digest import process_session_events
-    from ..store.digests import session_decisions
     log = conn.execute("SELECT agent,title,project FROM logs WHERE log_id=?", (log_id,)).fetchone()
     if log is None:
         return [], ["chat_log_missing"]
-    if log["agent"] in ("pi", "hermes"):
-        from pathlib import Path
-        pending = {key for key in pending_sources if key.startswith(log['agent'] + ':')}
-        if log['agent'] == 'pi' and any(conn.execute(
-                "SELECT 1 FROM chat_source_inventory WHERE source_key=? AND signature='unreadable'", (key,)).fetchone()
-                for key in pending):
-            return [], ['triage_chat_sync_pending']
-        # Shared sources can contain sessions that have not yet reached the row loop.
-        members = {row[0] for row in conn.execute(
-            'SELECT source_key FROM chat_source_sessions WHERE log_id=?', (log_id,))}
-        if log['agent'] == 'hermes' and pending & members:
-            return [], ['triage_chat_sync_pending']
-        if log['agent'] == 'hermes':
-            from .ingest import _sqlite_source_signature
-            for key in pending:
-                path = Path(key.partition(':')[2])
-                if path.suffix not in ('.db','.sqlite','.sqlite3'):
-                    continue
-                inventory = conn.execute('SELECT signature FROM chat_source_inventory WHERE source_key=?', (key,)).fetchone()
-                if inventory is None or _sqlite_source_signature(path) != inventory[0]:
-                    return [], ['triage_chat_sync_pending']
-        mappings = conn.execute("SELECT source_id,source_path FROM chat_sources WHERE log_id=?", (log_id,)).fetchall()
-        mapped = {f"{log['agent']}:{Path(row['source_path']).expanduser().resolve()}" for row in mappings}
-        if pending & members - mapped:
-            return [], ['triage_chat_sync_pending']
-        blocked_ids = {row['source_id'] for row in mappings
-            if f"{log['agent']}:{Path(row['source_path']).expanduser().resolve()}" in pending}
-        rows = conn.execute("""SELECT m.seq,m.kind,m.occurred_at,m.source_id,n.text,n.node_index FROM messages m
-            LEFT JOIN chat_nodes n ON n.log_id=m.log_id AND n.level=0 AND n.node_index=m.seq
-            WHERE m.log_id=? ORDER BY m.seq""", (log_id,)).fetchall()
-        if any(row["node_index"] is None for row in rows):
-            return [], ["chat_leaf_missing"]
-        # Handoff text has no structured call/result outcome in the saved tree; treat it
-        # as assistant text rather than inventing a tool result or success/failure.
-        kind_map = {"user":"user_message", "talk":"assistant_message", "tool":"assistant_message",
-                    "delegate":"assistant_message", "return":"assistant_message"}
-        if any(row["kind"] not in kind_map for row in rows):
-            return [], ["chat_message_kind_unmapped"]
-        events = []
-        for row in rows:
-            kind = kind_map[row["kind"]]
-            events.append({"event_id": f"chat:{row['seq']}", "kind": kind,
-                           "payload": {"text": row["text"]}, "seq": int(row["seq"]),
-                           "occurred_at": row["occurred_at"]})
-        latest = max((row["occurred_at"] for row in rows if row["occurred_at"]), default=None)
-        close_unfinished = False
-        if latest:
-            try:
-                stamp = datetime.fromisoformat(latest.replace("Z", "+00:00"))
-                close_unfinished = stamp <= datetime.now(timezone.utc) - timedelta(minutes=30)
-            except ValueError:
-                pass
-        decisions = process_session_events(events, agent_kind=log["agent"],
-                                           session_project_id=log["project"],
-                                           resolve_project=lambda _: log["project"],
-                                           close_unfinished=close_unfinished)
-        intervals, errors = [], []
-        for decision in decisions:
-            if not decision['candidate']:
-                continue
-            start, end = int(decision['events'][0]['seq']), int(decision['events'][-1]['seq'])
-            if any(row['source_id'] in blocked_ids for row in rows if start <= row['seq'] <= end):
-                errors.append('triage_chat_sync_pending')
-            else:
-                intervals.append((start, end))
-        return sorted(intervals), errors
-    if log["agent"] not in ("codex", "claude_code"):
-        return [], ["triage_segment_contract_unavailable"]
+    if not _has_legacy_events(conn, log_id, log["agent"], log["project"]):
+        return _chat_tree_intervals(conn, log_id, log["agent"], log["project"], pending_sources=pending_sources)
+
     native_prefix = f"session:{log['agent']}:"
     native_id = log_id[len(native_prefix):] if log_id.startswith(native_prefix) else log_id
     session = conn.execute("SELECT session_id,project_id FROM sessions WHERE agent_kind=? AND native_session_id=?",
                            (log["agent"], native_id)).fetchone()
-    if session is None or session["project_id"] != log["project"]:
-        return [], ["triage_session_unavailable"]
     errors: list[str] = []
     if log["agent"] == "codex":
-        boundary_rows = conn.execute("SELECT kind,occurred_at,source_id,generation,byte_start FROM events WHERE session_id=? ORDER BY source_id,generation,byte_start,event_id",
-                                     (session["session_id"],)).fetchall()
-        if not boundary_rows:
-            return [], ["codex_source_events_unavailable"]
+        boundary_rows = conn.execute(
+            "SELECT kind,occurred_at,source_id,generation,byte_start FROM events WHERE session_id=? "
+            "ORDER BY source_id,generation,byte_start,event_id",
+            (session["session_id"],),
+        ).fetchall()
         has_start = any(row["kind"] == "turn_start" for row in boundary_rows)
         has_end = any(row["kind"] == "turn_end" for row in boundary_rows)
         latest = max((row["occurred_at"] for row in boundary_rows if row["occurred_at"]), default=None)
@@ -216,7 +424,7 @@ def triage_intervals(conn: sqlite3.Connection, log_id: str, projects, *, pending
                 pass
         if not has_start or not has_end:
             return [], ["codex_turn_boundaries_missing"]
-        open_by_stream = {}
+        open_by_stream: dict[tuple[str, int], int] = {}
         for event in boundary_rows:
             key = (event["source_id"], event["generation"])
             opened = open_by_stream.get(key, 0)
@@ -227,15 +435,15 @@ def triage_intervals(conn: sqlite3.Connection, log_id: str, projects, *, pending
             open_by_stream[key] = opened
         if not timed_out and any(open_by_stream.values()):
             errors.append("codex_turn_boundary_unclosed")
+
     intervals: list[tuple[int, int]] = []
     sources = conn.execute("SELECT source_id,path FROM log_sources WHERE session_id=?", (session["session_id"],)).fetchall()
-    from pathlib import Path
     canonical = lambda value: str(Path(value).expanduser().resolve())
     source_paths = {row["source_id"]: canonical(row["path"]) for row in sources}
     chat_sources = {canonical(row["source_path"]): row["source_id"] for row in conn.execute(
         "SELECT source_path,source_id FROM chat_sources WHERE log_id=?", (log_id,))}
-    for decision_session, decision in session_decisions(conn, projects):
-        if decision_session["session_id"] != session["session_id"] or not decision["candidate"]:
+    for decision in _legacy_session_decisions(conn, projects, session["session_id"], session["project_id"], log["agent"]):
+        if not decision["candidate"]:
             continue
         segment = decision["events"]
         first, last = segment[0], segment[-1]
@@ -244,8 +452,7 @@ def triage_intervals(conn: sqlite3.Connection, log_id: str, projects, *, pending
             errors.append("triage_stream_unmappable")
             continue
         path = next(iter(paths))
-        sync_pending = f"{log['agent']}:{path}" in pending_sources
-        if sync_pending:
+        if f"{log['agent']}:{path}" in pending_sources:
             errors.append("triage_chat_sync_pending")
             continue
         chat_source_id = chat_sources.get(path)
@@ -259,15 +466,13 @@ def triage_intervals(conn: sqlite3.Connection, log_id: str, projects, *, pending
         if any(row["byte_start"] is None or row["byte_end"] is None for row in rows):
             errors.append("chat_source_offsets_missing")
             continue
-        covered = [row for row in rows if row["byte_end"] > first["byte_start"]
-                   and row["byte_start"] < last["byte_end"]]
+        covered = [row for row in rows if row["byte_end"] > first["byte_start"] and row["byte_start"] < last["byte_end"]]
         if not covered:
             errors.append("triage_segment_has_no_chat_messages")
             continue
         start, end = min(row["seq"] for row in covered), max(row["seq"] for row in covered)
-        mixed = conn.execute("SELECT 1 FROM messages WHERE log_id=? AND seq BETWEEN ? AND ? AND source_id<>? LIMIT 1",
-                             (log_id, start, end, chat_source_id)).fetchone()
-        if mixed:
+        if conn.execute("SELECT 1 FROM messages WHERE log_id=? AND seq BETWEEN ? AND ? AND source_id<>? LIMIT 1",
+                        (log_id, start, end, chat_source_id)).fetchone():
             errors.append("triage_segments_interleave_chat_sources")
             continue
         intervals.append((int(start), int(end)))
@@ -281,9 +486,6 @@ def triage_intervals(conn: sqlite3.Connection, log_id: str, projects, *, pending
 
 
 def _extract_native_triage_candidates(conn: sqlite3.Connection, log_id: str, projects, *, pending_sources=()) -> tuple[list[dict], list[str]]:
-    """Resolve native Codex/Claude decisions to exact source IDs, even across interleaved seqs."""
-    from pathlib import Path
-    from ..store.digests import session_decisions
     log = conn.execute("SELECT agent,project FROM logs WHERE log_id=?", (log_id,)).fetchone()
     agent = log["agent"]
     native_id = log_id[len(f"session:{agent}:"):] if log_id.startswith(f"session:{agent}:") else log_id
@@ -299,8 +501,8 @@ def _extract_native_triage_candidates(conn: sqlite3.Connection, log_id: str, pro
     if len(set(native_paths.values())) != len(native_rows) or len(path_to_chat) != len(chat_rows):
         return [], ["candidate_source_lineage_ambiguous"]
     candidates, errors = [], []
-    for decision_session, decision in session_decisions(conn, projects):
-        if decision_session["session_id"] != session["session_id"] or not decision["candidate"]:
+    for decision in _legacy_session_decisions(conn, projects, session["session_id"], session["project_id"], agent):
+        if not decision["candidate"]:
             continue
         events = decision["events"]
         stream_keys = {(event["source_id"], int(event["generation"])) for event in events}
@@ -320,8 +522,8 @@ def _extract_native_triage_candidates(conn: sqlite3.Connection, log_id: str, pro
             JOIN chat_sources cs ON cs.source_id=p.source_id AND cs.fingerprint=p.fingerprint
             WHERE cs.log_id=? AND p.source_id=? AND p.native_source_id=?""",
             (log_id, source_id, native_source)).fetchone()
-        if proof is None or int(proof['generation']) != generation or int(proof['committed_offset']) < events[-1]['byte_end']:
-            errors.append('candidate_generation_unverified')
+        if proof is None or int(proof["generation"]) != generation or int(proof["committed_offset"]) < last["byte_end"]:
+            errors.append("candidate_generation_unverified")
             continue
         rows = conn.execute("""SELECT m.seq,m.source_id,m.source_uid,o.byte_start,o.byte_end
             FROM messages m JOIN chat_message_generations g
@@ -332,7 +534,7 @@ def _extract_native_triage_candidates(conn: sqlite3.Connection, log_id: str, pro
         decision_start, decision_end = first["byte_start"], last["byte_end"]
         known = [row for row in rows if row["byte_start"] is not None and row["byte_end"] is not None]
         monotonic = all(a["byte_start"] <= b["byte_start"] and a["byte_end"] <= b["byte_end"]
-                       for a, b in zip(known, known[1:]))
+                        for a, b in zip(known, known[1:]))
         has_missing_offsets = any(row["source_uid"] is None or row["byte_start"] is None or row["byte_end"] is None
                                   for row in rows)
         if not monotonic and has_missing_offsets:
@@ -358,7 +560,6 @@ def _extract_native_triage_candidates(conn: sqlite3.Connection, log_id: str, pro
             continue
         covered = [row for row in known if row["byte_end"] > decision_start and row["byte_start"] < decision_end]
         if not covered:
-            # Decisions without corresponding ingested chat messages are not learn candidates.
             continue
         ids = [str(row["source_uid"]) for row in covered]
         if len(set(ids)) != len(ids):
@@ -373,93 +574,59 @@ def _extract_native_triage_candidates(conn: sqlite3.Connection, log_id: str, pro
             ON CONFLICT(candidate_id) DO UPDATE SET start_seq=excluded.start_seq,end_seq=excluded.end_seq,
             message_ids_json=excluded.message_ids_json,message_ids_hash=excluded.message_ids_hash""",
             (candidate_id, log_id, agent, source_id, generation, start, end, encoded, digest))
-        candidates.append({"candidate_id":candidate_id,"log_id":log_id,"agent":agent,"source_id":source_id,
-                           "generation":generation,"start_seq":start,"end_seq":end,
-                           "message_ids":ids,"message_ids_hash":digest})
-    # A missing mapping/offset invalidates only that decision. Retain complete
-    # candidates found in this pass while pruning stale rows for the log.
+        candidates.append({"candidate_id": candidate_id, "log_id": log_id, "agent": agent, "source_id": source_id,
+                           "generation": generation, "start_seq": start, "end_seq": end,
+                           "message_ids": ids, "message_ids_hash": digest})
     keep = [candidate["candidate_id"] for candidate in candidates]
     if keep:
         marks = ",".join("?" for _ in keep)
-        conn.execute(f"DELETE FROM chat_triage_candidates WHERE log_id=? AND candidate_id NOT IN ({marks})", (log_id,*keep))
+        conn.execute(f"DELETE FROM chat_triage_candidates WHERE log_id=? AND candidate_id NOT IN ({marks})", (log_id, *keep))
     else:
         conn.execute("DELETE FROM chat_triage_candidates WHERE log_id=?", (log_id,))
     return candidates, errors
 
 
 def extract_triage_candidates(conn: sqlite3.Connection, log_id: str, projects, *, pending_sources=()) -> tuple[list[dict], list[str]]:
-    """Persist and return candidates with exact ordered message identities and source lineage.
-
-    IDs are content-stable over the source/generation/message identity set, not seq coordinates.
-    Incomplete or cross-source intervals are rejected rather than broadened.
-    """
+    """Persist and return candidates with exact ordered message identities and source lineage."""
     ensure_schema(conn)
-    log_row = conn.execute("SELECT agent FROM logs WHERE log_id=?", (log_id,)).fetchone()
-    if log_row is not None and log_row["agent"] in ("codex", "claude_code"):
+    log_row = conn.execute("SELECT agent,project FROM logs WHERE log_id=?", (log_id,)).fetchone()
+    if log_row is not None and _has_legacy_events(conn, log_id, log_row["agent"], log_row["project"]):
         return _extract_native_triage_candidates(conn, log_id, projects, pending_sources=pending_sources)
     intervals, errors = triage_intervals(conn, log_id, projects, pending_sources=pending_sources)
     if errors:
-        # A stale, formerly exact candidate must not remain consumable after its source
-        # mapping becomes incomplete. Published origins live in separate tables.
         conn.execute("DELETE FROM chat_triage_candidates WHERE log_id=?", (log_id,))
         return [], errors
     log = conn.execute("SELECT agent FROM logs WHERE log_id=?", (log_id,)).fetchone()
     candidates = []
     for start, end in intervals:
-        rows = conn.execute("""SELECT m.seq,m.source_id,m.source_uid,o.byte_start,o.byte_end
-            FROM messages m LEFT JOIN chat_message_offsets o
-            ON o.log_id=m.log_id AND o.source_id=m.source_id AND o.source_uid=m.source_uid
-            WHERE m.log_id=? AND m.seq BETWEEN ? AND ? ORDER BY m.seq""",
+        rows = conn.execute("""SELECT m.seq,m.source_id,m.source_uid
+            FROM messages m WHERE m.log_id=? AND m.seq BETWEEN ? AND ? ORDER BY m.seq""",
             (log_id, start, end)).fetchall()
-        if len(rows) != end - start + 1 or len({r['source_id'] for r in rows}) != 1:
-            errors.append('candidate_source_or_message_set_incomplete')
+        if len(rows) != end - start + 1 or len({r["source_id"] for r in rows}) != 1:
+            errors.append("candidate_source_or_message_set_incomplete")
             continue
-        source_id = str(rows[0]['source_id'])
-        if any(r['source_uid'] is None for r in rows):
-            errors.append('candidate_message_identity_missing')
+        source_id = str(rows[0]["source_id"])
+        if any(r["source_uid"] is None for r in rows):
+            errors.append("candidate_message_identity_missing")
             continue
-        # Generation is derived only when offsets map to one native event stream;
-        # Chat-only sources use generation zero.
         generation = 0
-        if log['agent'] in ('codex', 'claude_code'):
-            native_prefix = f"session:{log['agent']}:"
-            native_id = log_id[len(native_prefix):] if log_id.startswith(native_prefix) else log_id
-            source = conn.execute("""SELECT s.session_id,ls.source_id FROM chat_sources cs
-                JOIN logs l ON l.log_id=cs.log_id
-                JOIN sessions s ON s.agent_kind=l.agent AND s.native_session_id=?
-                JOIN log_sources ls ON ls.session_id=s.session_id
-                WHERE cs.log_id=? AND cs.source_id=? AND ls.path=cs.source_path""", (native_id, log_id, source_id)).fetchone()
-            if source is None:
-                errors.append('candidate_source_lineage_missing')
-                continue
-            generations = set()
-            if rows[0]['byte_start'] is None or rows[-1]['byte_end'] is None:
-                errors.append('candidate_source_offsets_missing')
-                continue
-            for event in conn.execute("SELECT generation,byte_start,byte_end FROM events WHERE session_id=? AND source_id=? AND byte_end>? AND byte_start<?",
-                                      (source['session_id'], source['source_id'], rows[0]['byte_start'], rows[-1]['byte_end'])):
-                generations.add(int(event['generation']))
-            if len(generations) != 1:
-                errors.append('candidate_generation_ambiguous')
-                continue
-            generation = generations.pop()
-        identities = [str(r['source_uid']) for r in rows]
-        encoded = json.dumps(identities, ensure_ascii=False, separators=(',', ':'))
+        identities = [str(r["source_uid"]) for r in rows]
+        encoded = json.dumps(identities, ensure_ascii=False, separators=(",", ":"))
         digest = hashlib.sha256(encoded.encode()).hexdigest()
-        candidate_id = 'chat-candidate:' + hashlib.sha256(
+        candidate_id = "chat-candidate:" + hashlib.sha256(
             f"{log_id}|{source_id}|{generation}|{digest}".encode()).hexdigest()[:24]
         conn.execute("""INSERT INTO chat_triage_candidates VALUES (?,?,?,?,?,?,?,?,?)
             ON CONFLICT(candidate_id) DO UPDATE SET start_seq=excluded.start_seq,end_seq=excluded.end_seq""",
-            (candidate_id, log_id, log['agent'], source_id, generation, start, end, encoded, digest))
-        candidates.append({'candidate_id':candidate_id, 'log_id':log_id, 'agent':log['agent'],
-                           'source_id':source_id, 'generation':generation, 'start_seq':start,
-                           'end_seq':end, 'message_ids':identities, 'message_ids_hash':digest})
+            (candidate_id, log_id, log["agent"], source_id, generation, start, end, encoded, digest))
+        candidates.append({"candidate_id": candidate_id, "log_id": log_id, "agent": log["agent"],
+                           "source_id": source_id, "generation": generation, "start_seq": start,
+                           "end_seq": end, "message_ids": identities, "message_ids_hash": digest})
     if errors:
         conn.execute("DELETE FROM chat_triage_candidates WHERE log_id=?", (log_id,))
         return [], errors
-    keep = [candidate['candidate_id'] for candidate in candidates]
+    keep = [candidate["candidate_id"] for candidate in candidates]
     if keep:
-        placeholders = ','.join('?' for _ in keep)
+        placeholders = ",".join("?" for _ in keep)
         conn.execute(f"DELETE FROM chat_triage_candidates WHERE log_id=? AND candidate_id NOT IN ({placeholders})",
                      (log_id, *keep))
     else:
@@ -485,7 +652,7 @@ def process_fold_queue(conn: sqlite3.Connection, log_id: str, summarize) -> bool
                      (log_id, level, index))
         return False
     children = conn.execute("SELECT text FROM chat_nodes WHERE log_id=? AND level=? AND node_index IN (?,?) ORDER BY node_index",
-                             (log_id, level-1, index*2, index*2+1)).fetchall()
+                            (log_id, level - 1, index * 2, index * 2 + 1)).fetchall()
     if len(children) != 2:
         if level <= 1:
             return False

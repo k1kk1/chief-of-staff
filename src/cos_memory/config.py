@@ -14,7 +14,7 @@ from .providers import EFFORTS
 from .util import normalize_cwd, normalize_path, path_within, sha256_hex
 
 ENV_HOME = "COS_MEMORY_HOME"
-LEGACY_ENV_HOME = "AI_COMPANION_HOME"  # 旧名（当面の互換として読む ENV_HOME を優先）
+COS_HOME_ENV = "COS_HOME"
 DEFAULT_HOME = "~/.cos"
 
 SCOPES = ("project", "global")
@@ -179,28 +179,23 @@ class Paths:
 
 
 def home_override(environ) -> str | None:
-    """環境変数で指定された home（無ければ None）。"""
-    return environ.get(ENV_HOME) or environ.get(LEGACY_ENV_HOME)
+    """環境変数で指定された home（COS_MEMORY_HOME 優先、次に COS_HOME、無ければ None）。"""
+    return environ.get(ENV_HOME) or environ.get(COS_HOME_ENV)
 
 
 def resolve_paths(env: dict | None = None) -> Paths:
-    """$COS_MEMORY_HOME（既定 ~/.cos）から各パスを決める。明示された旧homeは旧ファイル名を保つ。"""
+    """$COS_MEMORY_HOME（未設定時は $COS_HOME、既定 ~/.cos）から各パスを決める。"""
     environ = os.environ if env is None else env
     override = home_override(environ)
-    raw = override or DEFAULT_HOME
+    if override:
+        raw = override
+    else:
+        raw = str(Path(environ.get("HOME", str(Path.home()))) / ".cos")
     home = Path(os.path.abspath(os.path.expanduser(raw)))
-    # Until `cos setup` performs the staged move, an existing legacy default is
-    # still readable. Explicit overrides always retain their original layout.
-    if override is None:
-        legacy_home = Path(os.path.abspath(os.path.expanduser("~/.cos-memory")))
-        if not (home / "cos.sqlite3").exists() and (legacy_home / "companion.sqlite3").exists():
-            home = legacy_home
-    # Explicit legacy home overrides and the compatibility fallback keep old filenames.
-    legacy_layout = override is not None or home.name == ".cos-memory"
     return Paths(
         home=home,
-        config=home / ("config.toml" if legacy_layout else "memory.toml"),
-        db=home / ("companion.sqlite3" if legacy_layout else "cos.sqlite3"),
+        config=home / "memory.toml",
+        db=home / "cos.sqlite3",
         lock=home / "lock",
         redact_key=home / "redact.key",
         logs=home / "logs",
@@ -219,21 +214,21 @@ def validate_home(home: Path, *, create: bool = False) -> None:
         except FileExistsError:
             pass
         except OSError as exc:
-            raise ConfigError(f"COS_MEMORY_HOME を作成できない: {exc}") from None
+            raise ConfigError(f"COS_HOME / COS_MEMORY_HOME を作成できない: {exc}") from None
     try:
         info = home.lstat()
     except FileNotFoundError:
-        raise ConfigError("ホームディレクトリが無い（先に init を実行する）") from None
+        raise ConfigError(f"ホームディレクトリ {home} が無い（docs/orchestrator/cos-orchestrator-setup.md を参照）") from None
     except OSError as exc:
-        raise ConfigError(f"COS_MEMORY_HOME を確認できない: {exc}") from None
+        raise ConfigError(f"COS_HOME / COS_MEMORY_HOME を確認できない: {exc}") from None
     if stat.S_ISLNK(info.st_mode):
-        raise ConfigError("COS_MEMORY_HOME はシンボリックリンクにできない")
+        raise ConfigError("COS_HOME / COS_MEMORY_HOME はシンボリックリンクにできない")
     if not stat.S_ISDIR(info.st_mode):
-        raise ConfigError("COS_MEMORY_HOME はディレクトリでなければならない")
+        raise ConfigError("COS_HOME / COS_MEMORY_HOME はディレクトリでなければならない")
     if hasattr(os, "getuid") and info.st_uid != os.getuid():
-        raise ConfigError("COS_MEMORY_HOME の所有者が現在のユーザーではない")
+        raise ConfigError("COS_HOME / COS_MEMORY_HOME の所有者が現在のユーザーではない")
     if info.st_mode & 0o077:
-        raise ConfigError("COS_MEMORY_HOME に group/other 権限がある（内容を確認して mode 0700 にする）")
+        raise ConfigError("COS_HOME / COS_MEMORY_HOME に group/other 権限がある（内容を確認して mode 0700 にする）")
 
 
 def _table(data: dict, key: str, where: str = "") -> dict:
@@ -402,8 +397,8 @@ def _parse_projects(data: dict, require_projects: bool = True) -> tuple[ProjectD
                 normalized.append(norm)
         projects.append(ProjectDef(id=pid, paths=tuple(normalized), scope=scope))
 
-    if not projects and require_projects:  # projects.paths が 1 つもない場合は起動を拒否（§5.1）
-        raise ConfigError("[[projects]] の paths が 1 つもない（許可する project を config.toml に定義する）")
+    if not projects and require_projects:
+        raise ConfigError("[[projects]] の paths が 1 つもない（memory.toml に許可する project を定義する。参照: docs/orchestrator/cos-orchestrator-setup.md）")
     return tuple(projects)
 
 
@@ -461,7 +456,7 @@ def load_config(path: Path, *, require_projects: bool = True) -> Config:
         with open(path, "rb") as fh:
             data = tomllib.load(fh)
     except FileNotFoundError:
-        raise ConfigError(f"{Path(path).name} が無い（先に init を実行する）") from None
+        raise ConfigError(f"{path} が無い（docs/orchestrator/cos-orchestrator-setup.md を参照して作成してください）") from None
     except tomllib.TOMLDecodeError as exc:
         raise ConfigError(f"{Path(path).name} を解析できない: {exc}") from None
     except OSError as exc:

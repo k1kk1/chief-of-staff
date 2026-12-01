@@ -11,12 +11,13 @@ from typing import Callable, TypeVar
 from pathlib import Path
 
 from .provider import Provider, ProviderError
-from .skill_patch import SkillPatchBaseUnavailable, SkillPatchInputTooLarge
 from ..store.db import connect
 from ..store.review_jobs import (
     ReviewJob,
     CandidateSensitiveData,
     InvalidEvidenceRefs,
+    SkillPatchBaseUnavailable,
+    SkillPatchInputTooLarge,
     claim_review_job,
     fail_review_job,
     finish_review_job,

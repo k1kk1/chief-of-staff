@@ -7,14 +7,67 @@ import sqlite3
 import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from math import ceil
 from typing import Callable
 
 from .db import write_transaction
 from ..util import now_iso, sha256_hex
 
+MAX_SKILL_CHARS = 8000
 MAX_ATTEMPTS = 5
 DAY_SECONDS = 86400
 MAX_RETRY_DAYS = 7
+
+
+class SkillPatchBaseUnavailable(Exception):
+    """基底版が読めず、次回の再試行で復旧する可能性がある。"""
+
+
+class SkillPatchInputTooLarge(Exception):
+    """完全な基底入力が固定上限を超え、再試行で解消しない。"""
+
+
+@dataclass(frozen=True)
+class SkillPatchContext:
+    target_id: str
+    base_version: int
+    base_text: str
+    prompt: str
+
+
+@dataclass(frozen=True)
+class SkillPatchCandidate:
+    target_id: str
+    base_version: int
+    candidate_text: str
+
+
+def make_skill_patch_context(
+    target_id: str,
+    base_version: int,
+    base_text: str,
+    prompt: str,
+    *,
+    max_input_tokens: int,
+) -> SkillPatchContext | None:
+    if not isinstance(target_id, str) or not target_id.strip():
+        return None
+    if not isinstance(base_version, int) or isinstance(base_version, bool) or base_version < 1:
+        return None
+    if not isinstance(base_text, str) or len(base_text) > MAX_SKILL_CHARS or not isinstance(prompt, str):
+        return None
+    if isinstance(max_input_tokens, bool) or not isinstance(max_input_tokens, int) or max_input_tokens < 1:
+        return None
+    full_prompt = f"{prompt}\n\n[skill_patch base: {target_id} version {base_version}]\n{base_text}"
+    if ceil(len(full_prompt) / 3) > max_input_tokens:
+        return None
+    return SkillPatchContext(target_id, base_version, base_text, full_prompt)
+
+
+def make_skill_patch_candidate(context: SkillPatchContext, candidate_text: str) -> SkillPatchCandidate:
+    if not isinstance(candidate_text, str) or len(candidate_text) > MAX_SKILL_CHARS:
+        raise ValueError("skill_patch 候補は完全な 8,000 文字以内の文字列でなければならない")
+    return SkillPatchCandidate(context.target_id, context.base_version, candidate_text)
 
 
 @dataclass(frozen=True)
@@ -63,13 +116,6 @@ def prepare_skill_patch_context(
     conn: sqlite3.Connection, *, target_id: str, prompt: str, max_input_tokens: int
 ):
     """現行 published 版を読む read-before-call API。失敗種別ごとの処置は呼出側で行う。"""
-    from ..review.skill_patch import (
-        MAX_SKILL_CHARS,
-        SkillPatchBaseUnavailable,
-        SkillPatchInputTooLarge,
-        make_skill_patch_context,
-    )
-
     base = read_current_skill(conn, target_id)
     if base is None:
         raise SkillPatchBaseUnavailable(target_id)

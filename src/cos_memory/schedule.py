@@ -41,10 +41,8 @@ def _default_home() -> Path:
 
 
 def plist_home(data: dict) -> Path:
-    """plist が動かす COS Memory の home。plist 固有の HOME で旧 home fallback も解決する。"""
+    """plist が動かす COS Memory の home。"""
     env = data.get("EnvironmentVariables") or {}
-    # resolve_paths/expanduser use this process's HOME; launchd can provide a
-    # different HOME in the plist, so expand only the leading current-user ~ here.
     home = env.get("HOME") or str(Path.home())
 
     def expand(raw: str) -> Path:
@@ -54,12 +52,7 @@ def plist_home(data: dict) -> Path:
         return Path(os.path.abspath(value))
 
     override = home_override(env)
-    target = expand(override or DEFAULT_HOME)
-    if override is None:
-        legacy = expand("~/.cos-memory")
-        if not (target / "cos.sqlite3").exists() and (legacy / "companion.sqlite3").exists():
-            target = legacy
-    return target
+    return expand(override or DEFAULT_HOME)
 
 
 def log_path(paths: Paths) -> Path:
@@ -143,10 +136,10 @@ def _path_dirs() -> list[str]:
 def check_ready(cfg: Config, path_dirs: list[str], provider: str | None = None) -> str:
     """登録前の設定検査。足りなければ ConfigError。実行役の名前を返す。"""
     if not cfg.projects:
-        raise ConfigError("許可 project が無い（config の [[projects]] を設定する）")
+        raise ConfigError("許可 project が無い（memory.toml の [[projects]] を設定する）")
     provider = provider or select_function("learn", cfg).provider
     if provider in ("none", "fake") or provider not in PROVIDER_COMMANDS:
-        raise ConfigError("learn の実行役（~/.cos の [functions.learn] か review.provider）が none / fake のままでは自動の learn は動かない（pi / codex / claude / apple-fm を設定する）")
+        raise ConfigError("learn の実行役（~/.cos/config.toml の [functions.learn] か memory.toml の [review]）が none / fake のままでは自動の learn は動かない（pi / codex / claude / apple-fm を設定する）")
     command = PROVIDER_COMMANDS[provider]
     if not shutil.which(command, path=os.pathsep.join(path_dirs)):
         raise ConfigError(f"実行役のコマンド {command} が PATH に無い")
@@ -409,3 +402,20 @@ def status_lines(cfg: Config, paths: Paths) -> list[str]:
     lines.append(last_learn(paths.db, cfg.timezone) if paths.db.exists() else "前回の learn: DB なし")
     lines.append(last_run(paths, cfg.timezone))
     return lines
+
+
+def write_run_log(paths: Paths, timezone_name: str, command: str, fields: dict, exit_code: int) -> None:
+    """logs/<日付>.log へ 1 行追記する。失敗してもコマンドは失敗させない。"""
+    try:
+        try:
+            from zoneinfo import ZoneInfo
+            now = datetime.now(ZoneInfo(timezone_name))
+        except Exception:  # noqa: BLE001
+            now = datetime.now().astimezone()
+        paths.logs.mkdir(parents=True, exist_ok=True)
+        detail = " ".join(f"{k}={v}" for k, v in fields.items())
+        line = f"{now.isoformat(timespec='seconds')} command={command} exit={exit_code} {detail}".rstrip()
+        with open(Path(paths.logs) / f"{now.strftime('%Y-%m-%d')}.log", "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+    except OSError:
+        pass

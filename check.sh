@@ -20,12 +20,12 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-unset AI_COMPANION_HOME XDG_DATA_HOME CHIEF_OF_STAFF_WORKSPACE_ROOT
+unset AI_COMPANION_HOME XDG_DATA_HOME CHIEF_OF_STAFF_WORKSPACE_ROOT COS_MEMORY_HOME
 export HOME="$TEST_ROOT/home"
 export COS_HOME="$TEST_ROOT/cos"
-export COS_MEMORY_HOME="$TEST_ROOT/memory"
+export COS_WORKSPACE="$TEST_ROOT/workspace"
 export CODEX_HOME="$TEST_ROOT/codex"
-mkdir -p "$HOME" "$COS_HOME" "$COS_MEMORY_HOME"
+mkdir -p "$HOME" "$COS_HOME" "$COS_WORKSPACE"
 
 python3 -m compileall -q src
 python3 -m unittest discover -s tests

@@ -17,13 +17,12 @@ from math import ceil
 from pathlib import Path
 
 from .config import Config
-from .review.pipeline import InputTooLarge, process_next_review
-from .review.skill_patch import SkillPatchInputTooLarge
 from .review.provider import Provider, ProviderError, ProviderUsageLimit
 from .review.validate import InvalidReviewResponse, validate_response
 from .store.db import connect, write_transaction
-from .store.review_jobs import (ReviewJob, StaleSkillPatch, prepare_skill_patch_context,
-                                requeue_after_usage_limit, save_skill_patch_candidate)
+from .store.knowledge import validate_skill
+from .store.review_jobs import (SkillPatchContext, SkillPatchInputTooLarge,
+                                make_skill_patch_candidate, prepare_skill_patch_context)
 from .util import local_day_start_utc, now_iso, sha256_hex
 
 
@@ -186,7 +185,6 @@ def run_chat_learn(db_path: Path | str, cfg: Config, provider: Provider, redacto
                 if base is None:
                     raise InvalidReviewResponse("skill_patch_base_missing")
                 _validate_skill_candidate(proposal.candidate_text)
-                from .review.skill_patch import SkillPatchContext, make_skill_patch_candidate
                 try:
                     make_skill_patch_candidate(SkillPatchContext(proposal.target_id, base[0], base[1], ""),
                                                proposal.candidate_text)
@@ -505,7 +503,6 @@ def has_completed_duplicate(conn, project_id: str, digest_id: str, key: str) -> 
 
 
 def _validate_skill_candidate(text: str) -> None:
-    from .distribute import validate_skill
     try:
         validate_skill(text)
     except ValueError:
@@ -535,183 +532,9 @@ def _record(db_path, kind: str, ref: str, inp: int, out: int, retries: int, elap
 
 def run_learn(db_path: Path | str, cfg: Config, provider: Provider, redactor, *, limit: int = 5,
               chat_interval: tuple[str, int, int] | None = None, retry_request_id: int | None = None) -> LearnReport:
-    """既定は旧digest job。chat_interval 指定時は新chat区間経路だけを実行する。"""
-    if chat_interval is not None:
-        if len(chat_interval) != 3:
-            raise ValueError("chat_interval must be (log_id,start_seq,end_seq)")
-        return run_chat_learn(db_path, cfg, provider, redactor, log_id=chat_interval[0],
-                              start_seq=chat_interval[1], end_seq=chat_interval[2], retry_request_id=retry_request_id)
-    report = LearnReport()
-    measured = _Measured(provider)
-    ctx: dict = {}
-    max_input = cfg.review.review_max_input_tokens
-    started = time.monotonic()
-
-    def prompt_for(job: ReviewJob) -> str:
-        with closing(connect(db_path, create=False)) as conn:
-            row = conn.execute("SELECT project_id, safe_digest FROM digests WHERE digest_id=?",
-                               (job.digest_id,)).fetchone()
-            if row is None or not row["project_id"]:
-                raise ValueError("digest が無いか project が未解決")
-            key = content_key(row["safe_digest"])
-            if key and has_completed_duplicate(conn, row["project_id"], job.digest_id, key):
-                measured.duplicate = True
-                text = f"project_id: {row['project_id']}\ndigest_id: {job.digest_id}\n"
-                ctx.update(digest_id=job.digest_id, project_id=row["project_id"], text=text)
-                return text
-            text = build_input(job.digest_id, row["project_id"], row["safe_digest"])
-            if estimate_tokens(text) > max_input:
-                raise InputTooLarge()
-            text = revoked_section(conn, row["project_id"], text, max_input)
-            text = published_section(conn, row["project_id"], text, max_input)
-            patch_bases = {}
-            skill_rows = conn.execute(
-                """SELECT s.skill_id, v.version, v.content FROM skills s JOIN skill_versions v USING(skill_id)
-                   WHERE s.scope=? AND v.status='published' ORDER BY v.created_at DESC,s.skill_id LIMIT ?""",
-                (row["project_id"], PUBLISHED_MAX_ITEMS)).fetchall()
-            for skill in skill_rows:
-                try:
-                    candidate = prepare_skill_patch_context(
-                        conn, target_id=skill["skill_id"],
-                        prompt=text + f"\\nExisting skill update target: {skill['skill_id']} v{skill['version']}",
-                        max_input_tokens=max_input)
-                except SkillPatchInputTooLarge:
-                    continue
-                if candidate.base_version != skill["version"] or candidate.base_text != skill["content"]:
-                    continue
-                if estimate_tokens(candidate.prompt) <= max_input:
-                    text = candidate.prompt
-                    patch_bases[skill["skill_id"]] = (skill["version"], skill["content"])
-        ctx.update(digest_id=job.digest_id, project_id=row["project_id"], text=text,
-                   patch_bases=patch_bases if 'patch_bases' in locals() else {})
-        return text
-
-    def validate(raw: str):
-        result = validate_response(strip_code_fence(raw), digest_id=ctx["digest_id"], project_id=ctx["project_id"],
-                                   input_text=ctx["text"], max_input_tokens=max_input)
-        for proposal in result.proposals:
-            if proposal.scope != ctx["project_id"]:
-                raise InvalidReviewResponse("unsupported_proposal")
-            if proposal.type == "memory":
-                if proposal.target_id is not None:
-                    raise InvalidReviewResponse("unsupported_proposal")
-            elif proposal.type == "skill_new":
-                _validate_skill_candidate(proposal.candidate_text)
-            elif proposal.type == "skill_patch":
-                base = ctx.get("patch_bases", {}).get(proposal.target_id)
-                if base is None:
-                    raise InvalidReviewResponse("skill_patch_base_missing")
-                _validate_skill_candidate(proposal.candidate_text)
-                from .review.skill_patch import (SkillPatchContext, SkillPatchInputTooLarge,
-                                                 make_skill_patch_candidate)
-                try:
-                    make_skill_patch_candidate(SkillPatchContext(proposal.target_id, base[0], base[1], ""),
-                                               proposal.candidate_text)
-                except ValueError:
-                    raise InvalidReviewResponse("invalid_skill_patch") from None
-            else:
-                raise InvalidReviewResponse("unsupported_proposal")
-        return result
-
-    def persist(conn, job: ReviewJob, result) -> None:
-        seen = {normalize_statement(r["statement"]) for r in conn.execute(
-            "SELECT statement FROM memory_entries WHERE scope=? AND status='published'", (ctx["project_id"],))}
-        ctx["dups"] = ctx["new"] = 0
-        for p in result.proposals:
-            norm = normalize_statement(p.candidate_text)
-            if p.type == "memory" and norm in seen:
-                ctx["dups"] += 1
-                continue
-            if p.type == "memory":
-                seen.add(norm)
-            ctx["new"] += 1
-            if p.type == "skill_patch":
-                base_version, _ = ctx["patch_bases"][p.target_id]
-                save_skill_patch_candidate(
-                    conn, job_id=job.job_id, target_id=p.target_id, base_version=base_version,
-                    candidate_text=p.candidate_text, scope=p.scope, summary=p.summary,
-                    evidence_refs=(job.digest_id,), redactor=redactor, uncertainties=p.uncertainties)
-                continue
-            proposal_id = "proposal:" + sha256_hex(f"{job.idempotency_key}|{p.type}|{p.target_id or ''}|{p.candidate_text}")[:16]
-            target_id = p.target_id
-            if p.type == "skill_new":
-                target_id = "skill-" + sha256_hex(f"{job.idempotency_key}|{p.candidate_text}")[:16]
-            evidence = json.dumps({"digest_id": job.digest_id, "evidence_refs": [job.digest_id]},
-                                  ensure_ascii=False, separators=(",", ":"))
-            conn.execute(
-                """INSERT INTO knowledge_proposals
-                   (proposal_id, job_id, type, target_id, base_version, scope, summary, candidate_text, evidence_json, uncertainties, state, created_at)
-                   VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, 'draft', ?)
-                   ON CONFLICT(proposal_id) DO NOTHING""",
-                (proposal_id, job.job_id, p.type, target_id, p.scope, p.summary, p.candidate_text, evidence,
-                 json.dumps(list(p.uncertainties), ensure_ascii=False), now_iso()))
-
-    budget = cfg.review.daily_token_budget
-    budget_exempt = getattr(provider, "name", None) == "apple-fm"
-    audit_kind = "apple_fm_learn" if budget_exempt else "learn"
-    model_calls = provider_errors = 0
-    failed_job_ids: set[int] = set()
-    while model_calls < limit and report.processed < limit + EXTRA_DUPLICATE_JOBS:
-        with closing(connect(db_path, create=False)) as conn:
-            if not budget_exempt and tokens_used_today(conn, cfg.timezone) >= budget:
-                report.stopped = "budget"
-                break
-        measured.reset()
-        ctx.clear()
-        result = process_next_review(db_path, measured, prompt_for, validate, persist,
-                                     nice=cfg.nice, redactor=redactor, origin=measured.origin,
-                                     exclude_job_ids=frozenset(failed_job_ids))
-        if result.state in ("idle", "pending"):
-            report.stopped = "idle"
-            break
-        if measured.usage_limit and result.job_id:
-            with closing(connect(db_path, create=False)) as conn:
-                requeue_after_usage_limit(conn, result.job_id, error_code=measured.error_kind)
-            report.input_tokens += measured.input_tokens
-            report.output_tokens += measured.output_tokens
-            _record(db_path, audit_kind, f"job:{result.job_id}:usage_limit", measured.input_tokens,
-                    measured.output_tokens, 0, measured.elapsed_ms)
-            report.stopped = "usage_limit"
-            break
-        report.processed += 1
-        if measured.called:
-            model_calls += 1
-        outcome = "failed"
-        if result.state == "completed" and measured.duplicate:
-            outcome = "duplicate"
-            report.duplicate += 1
-        elif result.state == "completed":
-            if result.value.proposals:
-                with closing(connect(db_path, create=False)) as conn:
-                    approved = conn.execute(
-                        "SELECT COUNT(*) FROM knowledge_proposals WHERE job_id=? AND state='approved'",
-                        (result.job_id,)).fetchone()[0]
-                dups = ctx.get("dups", 0)
-                outcome = "published" if approved else ("duplicate" if dups and not ctx.get("new") else "failed")
-                report.published += approved
-                report.duplicate += dups
-            else:
-                outcome = "no_learn"
-        if outcome == "no_learn":
-            report.no_learn += 1
-        elif outcome == "failed":
-            if result.job_id is not None:
-                failed_job_ids.add(result.job_id)
-            report.failed += 1
-            kind = measured.error_kind or ("validation" if result.state == "quarantined" else result.state)
-            report.failures[kind] = report.failures.get(kind, 0) + 1
-        report.input_tokens += measured.input_tokens
-        report.output_tokens += measured.output_tokens
-        _record(db_path, audit_kind, f"job:{result.job_id}:{outcome}", measured.input_tokens,
-                measured.output_tokens, 0 if outcome != "failed" else 1, measured.elapsed_ms)
-        if measured.called:
-            provider_errors = provider_errors + 1 if measured.error_kind else 0
-        if provider_errors >= MAX_PROVIDER_ERRORS:
-            report.stopped = "provider_error"
-            break
-    report.elapsed_ms = int((time.monotonic() - started) * 1000)
-    _record(db_path, "apple_fm_learn_run" if budget_exempt else "learn_run",
-            f"published={report.published} no_learn={report.no_learn} failed={report.failed}"
-            f" duplicate={report.duplicate}",
-            report.input_tokens, report.output_tokens, 0, report.elapsed_ms)
-    return report
+    """Learn from a chat tree interval (legacy digest fallback removed)."""
+    del limit
+    if chat_interval is None or len(chat_interval) != 3:
+        raise ValueError("chat_interval must be (log_id,start_seq,end_seq)")
+    return run_chat_learn(db_path, cfg, provider, redactor, log_id=chat_interval[0],
+                          start_seq=chat_interval[1], end_seq=chat_interval[2], retry_request_id=retry_request_id)
