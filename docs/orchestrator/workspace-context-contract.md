@@ -1,6 +1,8 @@
 # タスクWorkspaceのコンテキスト契約
 
-**HermesがタスクごとのWorkspaceを識別し 必要な情報だけをPiへ渡すための設計契約**
+**過去のタスク Workspace 設計記録：Hermes から Pi への情報の受け渡し**
+
+この文書の実装状態・コマンド・ファイル配置は当時の記録であり、現行の操作手順ではない。`pi_delegate`・`collect_pi_return`・`verify_return` による委任・回収経路は廃止済み。現在の委任と返却確認は [セットアップと利用](cos-orchestrator-setup.md#委任pi-manager-と-orca) に従う。
 
 > 状態：オーナーとの対話で採用した方針と その方針を具体化した設計案
 > 実装状態：タスクmetadata作成・ID指定の再開・Orca管理worktreeの作成（実Orcaで作成と削除を確認）とそこからのPi起動・返却の収集・Hermesの照合結果を合成データで検証  自動監視・実Pi起動のE2E・横断検索は未検証または未実装
@@ -53,6 +55,8 @@
 3. 適用範囲が合う公開済み知識だけを必要に応じて取得  出所・版・失効を確認
 4. FreshなPiセッションへ4要素のbrief  許可したファイル・差分  必要な知識の要点と出所だけを渡す  過去会話や原JSONLの全文は渡さない
 5. Piの返却をDone whenと照合  未確認と判断待ちを区別してOverviewを更新
+
+**以下の2段落は旧実装の記録（実行しない）**
 
 `PYTHONPATH=src python3 -m cos_orchestrator.pi_delegate --workspace <絶対パス> --repo-alias <別名>`は既存タスクのbriefを照合し  該当worktreeでPiを起動  起動直前に`launch-pending.json`を排他的に作成  予約後にも既存セッションを再確認して時間差の並行起動を拒否  成功したセッションIDを`launches/`へ移した後だけ予約を解消  Orcaが`ok:false`を返した場合は起動していないことが確実なので予約を消す  応答不明や起動中断では予約を残しOrcaで照合するまで再起動しない  省略時の従来の現在作業ツリー起動も残す
 

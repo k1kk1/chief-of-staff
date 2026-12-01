@@ -14,7 +14,9 @@
 
 **ルール配置の新設計は [セットアップ](cos-orchestrator-setup.md#共通スコープ個人ルール) を優先する（実装統合前）**
 
-以下は策定時の設計記録  旧 `AGENTS.local.md` の自動参照や旧配置の記述は新設計では採用しない  個人拡張は COS home と任意の project root の `AGENTS.cos.md` に置く
+以下は策定時の設計記録  「今」「既存」「before」は当時の状態、「after」「予定」は当時の計画であり、現行の実装や利用手順を示さない  現在の委任・返却は [セットアップと利用](cos-orchestrator-setup.md#委任pi-manager-と-orca) を参照する  廃止した CLI や旧内部 API は使わない
+
+旧 `AGENTS.local.md` の自動参照や旧配置の記述は新設計では採用しない  個人拡張は COS home と任意の project root の `AGENTS.cos.md` に置く
 
 **cos を「記憶と設定のコマンド」に絞り 起動・委任の手順はルールとスキル Orca・herdr 固有の処理は入れ替えられるパックへ移す**
 
@@ -27,13 +29,13 @@
 - サポート範囲：エージェントは Claude Code・Codex・Pi・Hermes ツールは herdr・Orca・ターミナル起動（here） それ以外は拡張で足し 本体の保証外（§14〜§16）
 - プロジェクトは `cos` を打ったフォルダのルートで自動登録（§18 実装済み COS-019）
 
-## 1. before / after
+## 1. before / after（策定当時の状態と計画）
 
 | 項目 | before（2026-11-29 の main） | after |
 | --- | --- | --- |
 | コマンドの範囲 | 記憶・設定・起動・委任・返却の回収と照合・herdr 通知 | 記憶・設定の書き込み・status |
-| 委任 | `cos delegate` が Task Workspace（`~/.local/share/chief-of-staff/workspaces/`）と Orca の worktree を作り `orca agent launch` で起動（`delegate.py:76` `:170`） | task-brief スキルの4要素の依頼文を 入れたパックの起動ルールで渡す |
-| 返却 | `cos collect` が `orca agent read` で回収し `cos verify` が照合を記録（`task_workspace.py:387-394` `:356`） | ワーカーが `~/.cos/tasks/<task>/returns/` にファイルを置く 照合はルール Orca の `orchestration send` はパックの追加 |
+| 委任 | 当時の `cos delegate` が Task Workspace（`~/.local/share/chief-of-staff/workspaces/`）と Orca の worktree を作り `orca agent launch` で起動（`delegate.py:76` `:170`） | task-brief スキルの4要素の依頼文を 入れたパックの起動ルールで渡す |
+| 返却 | 当時の `cos collect` が `orca agent read` で回収し `cos verify` が照合を記録（`task_workspace.py:387-394` `:356`） | ワーカーが `~/.cos/tasks/<task>/returns/` にファイルを置く 照合はルール Orca の `orchestration send` はパックの追加 |
 | Codex の起動 | `cos launch` が知識を起動の指示へ入れて exec（`cli.py:1103`） | AIDD-118 の hook（フォルダで開けば足りる） |
 | herdr 通知 | `cos hint` が hints 表へ追記（`cli.py:1327`）受信実績 0 | 廃止 |
 | オーケストレーターの起動 | `cos start` が Orca のタブ一覧・フォルダ登録・タブ名の付け替えを直接呼ぶ（`cos_orchestrator/start.py:72-109`） | 既定は hook＋今のターミナルで開く（`cos start --host here` は機能） Orca・herdr で開く処理はパック |
@@ -104,7 +106,7 @@
 
 | コマンド | コードの位置 | 廃止の理由 | 置き換え |
 | --- | --- | --- | --- |
-| `cos delegate` | `src/cos_command/dispatcher.py:13` `:21` `:95-97`・`src/cos_orchestrator/__main__.py:9` `:18-20`・`src/cos_orchestrator/delegate.py:76`・`pi_delegate.py:9`・`task_workspace.py:80` `:152` `:262` | 実運用で未使用 オーケストレーターはルールと `orca` CLI で委任している | task-brief スキル＋パックの起動ルール |
+| `cos delegate` | 当時の `src/cos_command/dispatcher.py:13` `:21` `:95-97`・`src/cos_orchestrator/__main__.py:9` `:18-20`・`src/cos_orchestrator/delegate.py:76`・`pi_delegate.py:9`・`task_workspace.py:80` `:152` `:262` | 実運用で未使用 オーケストレーターはルールと `orca` CLI で委任している | task-brief スキル＋パックの起動ルール |
 | `cos collect` | `src/cos_orchestrator/pi_task_return.py:11` `:30-31`・`task_workspace.py:387-394`（`collect_pi_return` `orca agent read`） | 実運用で未使用 Orca 前提 | `~/.cos/tasks/<task>/returns/` のファイルを読む（§8） |
 | `cos verify` | `pi_task_return.py:33`・`task_workspace.py:356`（`verify_return`） | 実運用で未使用 照合はモデルの判断 | task-brief の完了時の照合（ルール） |
 | `cos launch` | `dispatcher.py:20` `:79-84`・`src/cos_memory/cli.py:1103`（`cmd_start`）・parser `:1563` | 起動の指示へ知識を入れる方式 hook で置き換わる | AIDD-118 の `cos hook install codex` |

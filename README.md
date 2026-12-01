@@ -61,7 +61,7 @@ cos                # 今のフォルダのプロジェクト用オーケスト�
 cos start --global # 全体用のオーケストレーターを開く
 ```
 
-開いたチャットに やりたいことを書くだけ 委任・回収・照合はオーケストレーターが `cos delegate`・`cos collect`・`cos verify` で行う
+開いたチャットに やりたいことを書く  委任・返却・照合は [オーケストレーターの利用手順](docs/orchestrator/cos-orchestrator-setup.md#委任pi-manager-と-orca) に従う  `cos delegate`・`cos collect`・`cos verify` は廃止済み
 
 **全体像を見る**
 
