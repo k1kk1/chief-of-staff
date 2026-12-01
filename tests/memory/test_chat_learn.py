@@ -235,3 +235,44 @@ class ChatLearnTests(unittest.TestCase):
         self.assertEqual((result.input_tokens, result.output_tokens), (77, 19))
         self.assertGreaterEqual(result.elapsed_ms, 0)
 
+    def test_interval_prompt_exposes_interval_id_matching_validator_and_skill_rule(self):
+        import re
+        from cos_memory.chat.segment import interval_id
+        from cos_memory.review.pi_provider import RULES_PATH
+
+        class _EchoHeaderProvider:
+            name = "fake"
+            model = "m"
+            effort = None
+
+            def __init__(self):
+                self.prompts = []
+
+            def complete(self, prompt: str) -> str:
+                self.prompts.append(prompt)
+                project = re.search(r"^project_id: (\S+)$", prompt, re.M).group(1)
+                ref = re.search(r"^interval_id: (\S+)$", prompt, re.M).group(1)
+                return json.dumps({
+                    "action": "propose_memory",
+                    "proposals": [{
+                        "type": "memory",
+                        "target_id": None,
+                        "scope": project,
+                        "summary": "header ref",
+                        "candidate_text": "Synthetic fact referencing prompt interval_id.",
+                        "evidence_refs": [ref],
+                        "uncertainties": [],
+                    }],
+                    "needs_evidence": [],
+                })
+
+        with connect(self.path) as db:
+            db.execute("INSERT INTO chat_nodes VALUES ('log',4,0,'cached fold','summary','now')")
+        provider = _EchoHeaderProvider()
+        result = run_chat_learn(self.path, self.cfg, provider, self.redactor, log_id='log', start_seq=0, end_seq=15)
+        self.assertEqual((result.published, result.failed, result.stopped), (1, 0, 'limit'))
+        self.assertIn(f"\ninterval_id: {interval_id('log', 0, 15)}\n", provider.prompts[0])
+        rules = RULES_PATH.read_text(encoding="utf-8")
+        self.assertIn("`interval_id`", rules)
+        self.assertNotIn("<log_id>:<start>-<end>", rules)
+

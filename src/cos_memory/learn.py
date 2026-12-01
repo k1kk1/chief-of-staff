@@ -121,7 +121,7 @@ def run_chat_learn(db_path: Path | str, cfg: Config, provider: Provider, redacto
         elif conn.execute("SELECT state FROM chat_learn_jobs WHERE job_id=?", (job_id,)).fetchone()[0] == "completed":
             report.stopped = "idle"
             return report
-        input_text = (f"project_id: {project_id}\nlog_id: {log_id}\ninterval: [{start_seq},{end_seq}]\n"
+        input_text = (f"project_id: {project_id}\ninterval_id: {interval}\nlog_id: {log_id}\ninterval: [{start_seq},{end_seq}]\n"
                       f"chat_tree:\n{rendered}\n")
         if estimate_tokens(input_text) > cfg.review.review_max_input_tokens:
             report.failed = 1
