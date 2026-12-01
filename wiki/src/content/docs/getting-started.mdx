@@ -1,120 +1,129 @@
 ---
 title: はじめに
-description: 0.20.0b4 の導入と隔離環境での初期設定
+description: cos の導入と設定ファイル原本主義による初期設定
 ---
 
-import { Aside } from '@astrojs/starlight/components';
+import { Aside, Steps } from '@astrojs/starlight/components';
 
-**0.20.0b4 は試験運用向けのリリース準備版　配布物がある場合に隔離環境で初期設定を試せる**
+**`cos` を導入し、`~/.cos/` の設定ファイル原本と `~/COS/projects/<slug>/project.md` を作成すればすぐに使える**
 
-- 公開ダウンロード URL：なし
-- 実環境の既存 DB の移行・復旧：本版では未検証
-- 詳細：利用者のローカルリポジトリに存在する場合は `docs/releases/0.20.0b4.md` を参照　サイト上の公開ページではない
+<Aside title="設定ファイル原本主義">
+`cos` には対話セットアップや設定生成コマンド（`cos setup` / `cos init` / `cos project`）はありません。以下の原本例をコピーして編集し、`cos status` で状態を確認します。DB（`~/.cos/cos.sqlite3`）と鍵（`~/.cos/redact.key`）は `cos chat sync` や `cos learn` などの Memory コマンド初回実行時に自動初期化されます。
+</Aside>
 
 ## 必要なもの
 
-- Python 3.11 以上
-- `uv`
-- Orca と対応エージェント：Pi・Codex・Claude Code のいずれか1つ以上
-- 取り込みを許可するプロジェクト
+- macOS（毎朝の定期実行は launchd を使用）
+- Python 3.11 以上（標準ライブラリだけで動作）
+- `uv`（ない場合は `brew install uv`）
+- Orca またはターミナル、および対応エージェント（Claude Code・Codex・Pi・Hermes）のいずれか1つ以上
 
 ## 1. 導入
 
-**この Mac に wheel がある場合はファイルを指定して導入する**
-
 ```sh
-uv tool install "$HOME/src/chief-of-staff/dist/chief_of_staff-0.20.0b4-py3-none-any.whl"
+uv tool install /path/to/chief-of-staff              # 通常の導入
+uv tool install --editable /path/to/chief-of-staff   # 開発中
 cos --help
 ```
 
-- wheel がない場合：このパスは使えない　公開ダウンロード URL もない
-- `cos --version` は存在しない　版は wheel のファイル名で確認
-- `uv` がない場合：macOS では `brew install uv`
-- 旧 `cos-memory` コマンドは廃止　コマンドは `cos`
+- `uv` がない場合は `pipx install [--editable] <パス>` または `python3 -m pip install --user [-e] <パス>` を使います。
+- 旧 `cos-memory` コマンドは廃止済みです。公開コマンドは `cos` です。
 
-## 2. 既存環境への注意
+## 2. 設定ファイルの作成
 
-<Aside type="caution" title="普段の HOME で初期設定する前に確認">
-`cos setup` は旧 `~/.cos-memory` を自動移行する場合あり　初回の `cos` と `cos start` も setup を呼ぶ場合あり
-</Aside>
+<Steps>
+1. `~/.cos/config.toml`（端末ごとの起動・実行役設定）を作成
+2. `~/.cos/memory.toml`（許可プロジェクト・取込・学習設定）を作成
+3. `~/COS/projects/<slug>/project.md`（プロジェクト登録）を作成
+4. `cos status` で足りないものが無いことを確認
+</Steps>
 
-- 条件：`COS_MEMORY_HOME` と `AI_COMPANION_HOME` が未設定で旧 `~/.cos-memory` が存在
-- 移行先：`~/.cos/cos.sqlite3` と `~/.cos/memory.toml`　旧 home は保持
-- 移行先 DB が存在する場合：移行済みと確認できなければ上書きせず停止
-- `COS_MEMORY_HOME` または旧名 `AI_COMPANION_HOME` の明示指定時：自動移行を省略し指定先の旧形式を使用
-- 導入前：定期実行と書込みを停止しロックを確認　旧 home 全体と整合した SQLite の控えを別に確保
-- 導入判断前：移行先の既存データと復旧先での控えの整合性・復旧方法を確認
-- 本版の実既存 DB の移行・復旧と利用者向け停止・復旧コマンド手順は未検証　不明な場合は実環境への導入を保留
-- 既存 hook・launchd 登録は導入時に自動変更しない
+### `~/.cos/config.toml` の例
 
-## 3. 隔離環境で初期設定
+```toml
+# 端末ごとの設定（原本例: src/cos_orchestrator/home/config.example.toml）
+[default]
+agent = "claude"  # orca agent installed の id（claude / codex / pi / hermes）
 
-**実 HOME と環境変数を引き継がない一時環境で setup を試す**
+# プロジェクトごとのエージェント指定（任意）
+# [projects.my-project]
+# agent = "codex"
 
-```sh
-COS_BIN="$(command -v cos)"
-SANDBOX="$(mktemp -d)"
-chmod 700 "$SANDBOX"
-env -i HOME="$SANDBOX" PATH="$PATH" "$COS_BIN" setup --yes
-env -i HOME="$SANDBOX" PATH="$PATH" "$COS_BIN" status
+# cos start --new で開き直すときの古いタブ付け替え書式（任意）
+# [orca]
+# stale_tab = "旧 | {title} {until}まで"
+
+# 機能ごとの実行役（任意）
+# [functions.learn]
+# agent = "pi"
+# model = "openai/gpt-6-luna"
 ```
 
-- 事前に `command -v cos` で導入したコマンドの参照先を確認
-- この例は初期設定と状態確認のみ　hook・定期実行の登録や実モデル呼び出しは含まない
-- `COS_MEMORY_HOME` は指定しない　明示指定時は既定と DB 名が異なる
-- sandbox の設定や登録は普段の HOME には引き継がれない
-- 通常の既定保存先：`~/.cos/cos.sqlite3` と `~/.cos/memory.toml`　旧 `~/.cos-memory` は移行前または明示指定時の互換用
+### `~/.cos/memory.toml` の例
 
-## 4. プロジェクトを登録して起動
+```toml
+# COS Memory の設定
+[general]
+timezone = "Asia/Tokyo"
+nice = 10
 
-**普段の HOME で使う場合は既存環境への注意を確認してから進む**
+# 取り込みと学習を許可するプロジェクト
+[[projects]]
+id = "my-project"
+paths = ["~/src/my-project"]
+scope = "project"
 
-1. Orca と利用するエージェントを準備し `orca agent installed` で一覧を確認
-2. 取り込みを許可するプロジェクトのフォルダで `cos` を実行
-3. 初回の対話で既定のエージェントと機能ごとの LLM を選び プロジェクト登録に回答
-4. 設定が完了するとオーケストレーターが起動
-5. `cos status` の「足りないもの」を確認
+[sources.codex]
+enabled = true
+root = "~/.codex/sessions"
+globs = ["**/rollout-*.jsonl"]
 
-- 登録先：`~/.cos/projects/<slug>.md` と Memory の設定
-- 登録の目印：プロジェクトルートの `.cos/project.toml`　Git の `.git/info/exclude` も変更し `.gitignore` は変更しない
-- 間違えた場合：`cos project list` で確認し `cos project remove <slug>`　学習済みの知識・会話・作業場所は残る　再登録は `cos start --register`
-- 目印の扱い：0.20.0b4 では解除後も `.cos/project.toml` と Git 除外を保持する　旧版は一致する目印を削除するため 記入内容を解除前に退避する
-- プロジェクト前提の形式と記入方法：[プロジェクト前提](orchestrator.mdx#プロジェクト前提)
-- ホーム直下・一時フォルダ・`/` は自動登録せず全体用を開く
-- 質問なしの登録：対象フォルダで `cos setup --register`
+[sources.claude_code]
+enabled = true
+root = "~/.claude/projects"
+globs = ["*/*.jsonl", "*/*/subagents/agent-*.jsonl"]
 
-## 5. 会話の同期と学習
-
-**登録したプロジェクトの会話を同期し 学習結果を確認する**
-
-1. `cos status` で登録と機能ごとの LLM を確認
-2. `cos chat sync` で発見されたセッションログを同期
-3. `cos learn --limit 5` で最大5件を処理
-4. `cos knowledge list` で公開中の知識を確認
-
-```sh
-cos status
-cos chat sync
-cos learn --limit 5
-cos knowledge list
+[review]
+provider = "pi"                 # pi / codex / claude / apple-fm / none
+max_concurrent = 1
+daily_token_budget = 200000     # 1日の上限（200,000 トークン）
 ```
 
-- 同期：設定済みの会話ログを読み DB に保存　出力の `pending` が残る場合は再度 `cos chat sync`
-- 学習：設定された実行役を呼び出す　外部サービスへの送信が発生する場合あり
-- `--limit 5`：1回の処理上限　公開件数の保証ではない
-- この手順は実 HOME で実行すると実データを使用　前節の sandbox とは別
+### `~/COS/projects/<slug>/project.md` の例
 
-## 本版の制約
+```markdown
+# My Project
 
-- 確認済み：一時 HOME での合成会話の同期と Mock learn
-- 未検証：実 HOME・既存 DB の移行と復旧、実 MCP クライアント・hook・定期実行・モデル、実 fallback の監査・実 sidechain
-- 解消未確認：hook 子プロセスの timeout　同期は期限の確認前にファイル全体を読み解析するため進捗を失う場合あり
-- 旧版の既知事項：複数の MCP 呼び出し全体に共通の期限なし　本版での解消は未確認
-- 未確認：移行後の定期実行登録の問題と停止・復旧の利用者向け手順
-- 実行結果の `waiting_fold` は学習や公開の完了を意味しない
+- ルート: ~/src/my-project
+- 説明: プロジェクトの概要と対象範囲
+```
+
+- 必要に応じて `~/COS/AGENTS.cos.md`（共通の個別ルール）や `~/COS/projects/<slug>/AGENTS.cos.md`（プロジェクト固有の個別ルール）を作成できます。
+- 対象リポジトリの `<project_root>/AGENTS.md`・`CLAUDE.md` は `cos` が変更・作成しません。
+
+## 3. 状態確認と起動
+
+```sh
+cos status                  # 設定・プロジェクト・セッション・不足項目を確認（読み取り専用）
+cos start --project my-project   # プロジェクト用オーケストレーターを起動
+cos start --global          # 全体用オーケストレーターを起動
+```
+
+- カレントディレクトリが登録プロジェクトまたは `~/COS/projects/<slug>/` に一致すれば、`cos` だけでそのプロジェクト用を起動します。
+
+## 4. 会話の同期と学習
+
+```sh
+cos chat sync        # 会話ログを同期（初回は DB と redact.key も自動作成）
+cos learn --limit 5  # 会話木から最大5件を学習し知識を公開
+cos knowledge list   # 公開中の知識を確認
+```
+
+- 学習は設定された実行役を呼び出し、サブスクリプション内で動作します（従量課金は使わない）。
+- 1日のトークン上限（`daily_token_budget`、既定 200,000 トークン）に達すると停止し、翌日に再開します。
 
 ## 次の操作
 
 - 開いたオーケストレーターのチャットに依頼を書く：[Tips](tips.mdx#依頼の書き方4要素)
-- 毎日の流れ：[使い方](usage.mdx)
-- 自動学習：`cos schedule install` は launchd を登録する操作　実行前に既存環境への影響を確認
+- 毎日の流れと全コマンド：[使い方](usage.mdx)
+- 定期実行：`cos schedule install --hour 7 --minute 0 --limit 30`

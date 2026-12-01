@@ -1,12 +1,11 @@
 ---
 title: Tips
-description: 依頼の書き方・好みの設定・記憶のたどり方・費用・困ったとき
+description: 依頼の書き方・個別ルール（AGENTS.cos.md）・記憶のたどり方・費用・困ったとき
 ---
 
 import { Aside } from '@astrojs/starlight/components';
-import Tag from '../../components/Tag.astro';
 
-**依頼は4要素で書き 好みは `AGENTS.cos.md` に置き 記憶は推測の前に原文まで開く**
+**依頼は 4 要素で書き、好みは `AGENTS.cos.md` に置き、記憶は推測の前に `memory_*` で原文まで開く**
 
 ## 依頼の書き方（4要素）
 
@@ -35,37 +34,28 @@ Done when: ページの条件が install.sh と一致し リンク切れが 0
 
 ## 返答と質問の形式を自分好みにする
 
-**COS home の `AGENTS.cos.md` に個人の好みを書く（任意  既定の場所は `~/.cos/AGENTS.cos.md`）**
-
-<details>
-<summary><Tag t="例" /> オーナーの設定（要約）</summary>
+**`~/COS/AGENTS.cos.md`（共通）や `~/COS/projects/<slug>/AGENTS.cos.md`（固有）に個人の好みを書く**
 
 ```markdown
-# 追加ルール（この端末のオーナー用 追跡外）
+# 個別ルール（編集可）
 
-- 返答は「届けたもの・やったこと・あなたに求めること・次の一手」の4見出し
-- やったことは最大5行 全体の目安は30行
-- 「あなたに求めること」は連番を振り 各項目に「課題：」「提案：」を1行ずつ
-- 起動したほかのセッションの表示名も先頭に役割を入れる（例 `Worker | …`）
+- 確認粒度は曖昧な判断のみ尋ねる。
+- 返答は「結論・やったこと・確認依頼・次の一手」でまとめる。
+- 委任先エージェントや `~/COS/projects/<slug>/repos/` の運用ルールもここに書ける。
 ```
 
-</details>
-
-- 製品ルールの後に COS home の `AGENTS.cos.md`、プロジェクト用はさらに登録ルートの `AGENTS.cos.md` を参照する
-- 共通の前提を守り 進め方が競合するときは対象プロジェクトのルールと利用者の指示・個人設定を推奨より優先する  プロジェクトのルールと利用者の指示が両立しない場合は確認する
-- 旧 `AGENTS.local.md` や `RECOMMENDED.md` は自動参照せず既存ファイルは削除しない  既存ルールの移行は[オーケストレーター](orchestrator.mdx#共通ルール)を参照
-- `cos delegate` はコマンドごと廃止（`--style` を含む）  旧互換入口も利用しない  委任は現行の Orca と適用されるルールに従う
-- 既存の `local/styles/` は保持されるが 旧スタイルなどの自動適用は保証されない
+- 読込順：製品ルール `AGENTS.md` →（プロジェクト用なら `project.md`）→ `~/COS/AGENTS.cos.md` → `~/COS/projects/<slug>/AGENTS.cos.md` → `<project_root>/AGENTS.cos.md`。
+- プロジェクト固有の個別ルールを共通より優先します。安全境界（製品ルール）や対象プロジェクトのルールと競合する場合は停止して確認します。
+- 旧 `AGENTS.local.md` や `RECOMMENDED.md` は自動参照しません。`~/COS/local/` に任意で置いたスタイル・スキルは必要時に参照します。
 
 ## 記憶のたどり方
 
 **推測の前に いちばん新しい言及を探し 原文まで開いてから使う**
 
-- <Tag t="今" /> `cos ct search` → `cos ct expand` で元の発言へ
-- <Tag t="予定" /> view で探す → `memory_zoom` で原文 → 無ければ `memory_search`・`memory_logs` で他のセッション
+- 会話の view で全体を確認 → `memory_zoom` で原文を展開 → 他のセッションは `memory_search`・`memory_logs` で探す → 知識の出所は `memory_origin` で確認。
 
 <Aside type="caution">
-起動時の入口に「確認不能」とあれば 会話木の内容で現在を断定しない
+取得できない記憶や未確認の入口から現在を断定せず、不確かな内容は「未確認」と伝えます。
 </Aside>
 
 ## 費用の上限
@@ -76,16 +66,7 @@ Done when: ページの条件が install.sh と一致し リンク切れが 0
 | --- | --- |
 | 実行役 | Pi・Codex・Claude Code・Apple FM（サブスクリプション内） |
 | learn の日次上限 | `daily_token_budget`（既定 200,000 トークン） |
-| 要約の日次上限 <Tag t="予定" /> | 200,000 トークン（learn とは別枠） |
-
-## タブ名
-
-**オーケストレーターのタブ名は `cos start` が付ける 変えない**
-
-- オーケストレーター：`COS Orchestrator | 全体`・`COS Orchestrator | <slug>`
-- 会話の記録と二重起動の判定にタブ名を使用
-- <Tag t="例" /> ほかのセッション（オーナー）：`Pi Manager N | …`・`Worker | …`
-- 開き直したときの古いタブ：[連携](integrations.mdx#今の-orca-での動き)
+| 要約の日次上限 | 200,000 トークン（learn とは別枠） |
 
 ## 困ったとき
 
@@ -93,13 +74,11 @@ Done when: ページの条件が install.sh と一致し リンク切れが 0
 
 | 症状 | 確認 |
 | --- | --- |
-| `cos` が起動しない | `cos status` の「足りないもの」 |
-| 端末でない場所で止まる | `cos setup --register` で質問なしに設定 |
-| 既定のエージェントが無い | `cos setup` か `--agent <ID>` |
-| 取り込まれない | 許可プロジェクトの登録（そのフォルダで `cos`）と `cos status --ingest` |
-| 間違えて登録した | `cos project list` → `cos project remove <slug>`（知識と会話は残る　目印は新版では残るが 0.20.0b1 など旧版では削除されるため事前に退避） |
+| `cos` が起動しない | `cos status` の「足りないもの」と `~/.cos/config.toml` を確認 |
+| プロジェクトとして開かない | `~/COS/projects/<slug>/project.md` の `- ルート:` パスを確認 |
+| 会話が取り込まれない | `~/.cos/memory.toml` の `[[projects]]` を確認し `cos chat sync` を実行 |
 | 誤った知識が出る | `cos knowledge revoke <id> --reason "理由"` |
-| 学習が止まった | 日次上限 翌日に再開 `cos schedule status` |
-| Orca の一覧が取れない | 起動しない 重複を承知なら `cos start --new` |
+| 学習が止まった | 日次上限（200,000 トークン）のため翌日に再開 `cos schedule status` で確認 |
+| Orca の一覧が取れない | 重複を承知で起動する場合のみ `cos start --new` |
 
 ほかの疑問：[用語集・FAQ](glossary.mdx#faq)

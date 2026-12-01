@@ -4,16 +4,13 @@ description: AI エージェントへの依頼と全セッションの記憶の�
 ---
 
 import { Aside, Card, CardGrid, Steps } from '@astrojs/starlight/components';
-import Tag from '../../components/Tag.astro';
 
-**AI エージェントへの作業の依頼と 全セッションの記憶の再利用を 1つの `cos` コマンドで行うツール**
+**AI エージェントへの作業の依頼と 全セッションの記憶の再利用を 8 つのコア機能だけで行う `cos` コマンド**
 
-<Aside title="版と印">
-- 2026-11-29 時点の内容（構成の確認用 今後更新）
-- <Tag t="今" />：この時点で使える動き
-- <Tag t="予定" />：改修中の内容（COS Memory v2・COS-015） 今の動きと分けて記載
-- <Tag t="未検証" />：仕組みの有無・形が未確認
-- <Tag t="例" />：オーナー（作者）の使い方 既定の動きではない
+<Aside title="設計方針">
+- 内部設定・DB（`~/.cos/`）と人間向け作業場所・ルール（`~/COS/`）を明確に分離
+- 対話ウィザードや生成コマンドを持たず、設定ファイル原本（`config.toml`・`memory.toml`・`project.md`）を正とする
+- 機能は 8 つのコアコマンドに絞り、単一仕様でシンプルに保つ
 </Aside>
 
 ## 2つの機能
@@ -22,14 +19,14 @@ import Tag from '../../components/Tag.astro';
 
 <CardGrid>
 	<Card title="COS Orchestrator" icon="rocket">
-		- 全体の記憶を管理する自律エージェント
-		- 依頼を整理して作業エージェントへ渡す
+		- 全体（`~/COS/`）またはプロジェクト用（`~/COS/projects/<slug>/`）の作業場所で起動
+		- 依頼を 4 要素に整理して作業エージェントへ渡す
 		- 戻った結果を完了条件と照らして報告
 	</Card>
 	<Card title="COS Memory" icon="open-book">
-		- 全セッションの記憶を蓄積して参照する層
-		- 会話から知識・スキルを獲得
-		- 過去の調査を読み出す
+		- 許可プロジェクトの全セッションの会話を秘匿化して二分木に保存
+		- `memory_*` MCP ツールで過去の調査と出典を参照
+		- 会話木から知識を学習して次のセッションへ渡す
 	</Card>
 </CardGrid>
 
@@ -37,34 +34,32 @@ import Tag from '../../components/Tag.astro';
 
 - 複数の AI エージェント（Claude Code・Codex・Pi・Hermes）を並べて開発する個人
 - 前の会話で調べたことを次の作業で使い直したい人
-- 依頼と結果の照合をエージェントに任せたい人
+- 依頼と結果の照合をオーケストレーターに任せたい人
 
 ## サポート範囲
 
-**本体が保証するのは 4つのエージェントと 3つのツール それ以外は拡張で足す（2026-11-29 オーナー決定）**
-
 | 区分 | 内容 |
 | --- | --- |
-| 対応エージェント | Claude Code・Codex・Pi・Hermes |
-| 対応ツール（セッションを開く道具） | Orca・herdr・ターミナル（`cos start --host here`） |
-| 範囲外 | 拡張として足せる ベストエフォート（本体の保証外） |
+| 対応エージェント | Claude Code・Codex・Pi・Hermes（Hermes は会話入力元・起動先であり学習実行役には非対応） |
+| 対応起動先 | Orca・ターミナル（`cos start --host here`） |
+| コア機能 | `cos`/`start`・`status`・`chat sync\|view\|mcp`・`learn`・`knowledge list\|search\|add\|revoke`・`hook`・`schedule`・`backup` |
 
-- 機能ごとの今・予定・未検証：[連携](integrations.mdx#サポート範囲)
+- 機能ごとの詳細：[連携](integrations.mdx)
 
 ## 全体図
 
-**依頼は利用者 → オーケストレーター → 作業エージェントと流れ 両者の会話ログが COS Memory に貯まる**
+**依頼は利用者 → オーケストレーター → 作業エージェントと流れ 会話ログが `~/.cos/cos.sqlite3` に貯まる**
 
 <Steps>
-1. 利用者がオーケストレーターに依頼
-2. オーケストレーターが4要素の依頼文で作業エージェント（Pi / Codex / Claude Code）へ渡す
+1. 利用者が `~/COS/`（全体）または `~/COS/projects/<slug>/`（プロジェクト）で起動したオーケストレーターに依頼
+2. オーケストレーターが 4 要素（Goal・Context・Constraints・Done when）の依頼文で作業エージェントへ渡す
 3. 作業エージェントが返却
-4. オーケストレーターが利用者へ報告
+4. オーケストレーターが Done when と照合して利用者へ報告
 </Steps>
 
 ```mermaid
 flowchart TB
-  O[COS Orchestrator] <-->|会話ログ ⇄ 知識・過去の会話| M[(COS Memory)]
+  O[COS Orchestrator<br>~/COS/ or ~/COS/projects/&lt;slug&gt;/] <-->|会話ログ ⇄ 知識・二分木 view / MCP| M[(COS Memory<br>~/.cos/cos.sqlite3)]
   W[作業エージェント] <-->|会話ログ ⇄ 知識| M
 ```
 

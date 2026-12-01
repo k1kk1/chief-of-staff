@@ -1,10 +1,9 @@
 ---
 title: オーケストレーター
-description: 依頼の流れ・共通ルール・範囲・委任の約束
+description: 依頼の流れ・製品ルールと個別ルールの境界・範囲・委任の約束
 ---
 
 import { Aside, Card, CardGrid } from '@astrojs/starlight/components';
-import Tag from '../../components/Tag.astro';
 
 **依頼を4要素に整理して委任し 返却を Done when と照合して報告する**
 
@@ -28,96 +27,72 @@ flowchart TB
   F --> G[報告]
 ```
 
-## 共通ルール
+## ルール境界と読込順
 
-**作業場所ごとの製品ルールと利用者の進め方を分ける**
+**COS 製品の仕組み・安全境界（`AGENTS.md`）と、利用者の進め方（`AGENTS.cos.md`）を明確に分ける**
 
-| ファイル | 役割 |
-| --- | --- |
-| `~/.cos/AGENTS.md` | 全体用作業場所の製品ルール（`AGENTS.global.md` 原本） |
-| `~/.cos/projects/<slug>/AGENTS.md` | プロジェクト用作業場所の製品ルール（`AGENTS.project.md` 原本） |
-| `~/.cos/AGENTS.cos.md` | 全体用とプロジェクト用に共通する利用者の進め方 |
-| 登録ルートの `AGENTS.cos.md` | そのプロジェクトの COS 用の進め方 |
-| 対象プロジェクト自身の `AGENTS.md` | 対象の開発ルール　COS 用の個人設定とは別 |
+| ファイル | 区分 | 編集可否 | 役割 |
+| --- | --- | --- | --- |
+| `~/COS/AGENTS.md` | 製品ルール（全体用） | 不可（`cos` が配置） | スコープ分離・読込順・Memory 規則・安全境界 |
+| `~/COS/projects/<slug>/AGENTS.md` | 製品ルール（プロジェクト用） | 不可（`cos` が配置） | スコープ分離・読込順・Memory 規則・安全境界 |
+| `~/COS/AGENTS.cos.md` | 個別ルール（共通） | 可 | 確認粒度・返答形式・委任先・`repos/` 運用等の好み |
+| `~/COS/projects/<slug>/AGENTS.cos.md` | 個別ルール（固有・任意） | 可 | プロジェクト固有の作業スタイル（共通より優先） |
+| `<project_root>/AGENTS.cos.md` | 個別ルール（固有・任意） | 可 | リポジトリ側に置く任意の個別ルール |
+| `<project_root>/AGENTS.md`・`CLAUDE.md` | 対象プロジェクトのルール | 対象側が所有 | 対象の開発ルール（`cos` は作成・改変しない） |
 
-- COS home は既定 `~/.cos`　`COS_HOME` で変更できる
-- 製品ルールの後に COS home の個人拡張、プロジェクト用はさらに登録ルートの個人拡張を参照する　対象のルールと利用者の指示が両立しなければ確認する
-- 対象 project root の `AGENTS.md` は生成・改変せず、個人拡張も自動作成しない
-- 旧 `CLAUDE.md`・`.hermes.md`・`RECOMMENDED.md`・`AGENTS.local.md` は新規生成・自動参照しない　既存ファイルは削除しない
-- 作業場所に未管理の `AGENTS.md` がある場合、選択前は元ファイルを移動・変更せず控えも作らない　選択後に控え `AGENTS.bak.md` を作り原本で置換するか、控えを作って既存内容を保持しスコープ名で保存した原本への自然言語の参照を末尾に追記するか選ぶ
-- 選択前に旧ファイルの `RECOMMENDED.md`・`AGENTS.local.md` への指示が、内容保持方式では引き続き実行され得ると警告する
-- 既存の控え・スコープ名、壊れたリンク、部分失敗は上書きせず案内する　非対話で未選択なら配置を止める　中断後は未管理ファイルと部分作成を区別できない場合があり、元の `AGENTS.md`・控え・回復領域を手動確認する
-- 配置・回復の間は利用者が作業場所の排他アクセスを確保する　同じファイルの同時編集や開いたままの旧ファイル記述子からの書き込みは禁止　最終確認と置換の間の競合は自動で防げず、控えの保護にもこの前提が必要
-- 非対話で全体用の方式を指定する例：`cos setup --yes --rules-choice replace` または `cos setup --yes --rules-choice append`　登録済みプロジェクト用は setup 完了後に `cos start --project <slug> --rules-choice replace` または `cos start --project <slug> --rules-choice append` を使う　選択は指定したスコープに限る
-- 初回のプロジェクト用起動の選択は全体用 setup に引き継がない　未設定の非対話起動・`--print` は停止する　`--print` や既存 Orca セッションの再利用では配置しない
-- setup は配置前に設定や Memory 移行を進める場合があるため、未選択時もコマンド全体の無変更は保証しない
-- Claude Code などには起動時に作業場所の `AGENTS.md` を読む指示を渡す　実機での遵守は未検証
-- 不可逆な操作はオーナーの事前承認を得る
+- `COS_WORKSPACE` の既定は `~/COS/`、`COS_HOME` の既定は `~/.cos/` です。
+- 読込順：作業場所の製品ルール `AGENTS.md` →（プロジェクト用なら `project.md`）→ `~/COS/AGENTS.cos.md` → `~/COS/projects/<slug>/AGENTS.cos.md` → `<project_root>/AGENTS.cos.md`。
+- 個別ルールはプロジェクト固有を共通より優先します。安全境界（製品ルール）や対象プロジェクトのルールと競合する場合は、実行を止めて利用者に確認します。
+- ルール配置は単一仕様です。`cos` / `cos start` は作業場所に製品 `AGENTS.md` を配置し、置換/追記の確認ダイアログ（`--rules-choice`）や退避ファイル（`AGENTS.bak.md`）は作りません。`~/COS/AGENTS.cos.md` は未存在時のみ雛形を置き、既存の個別ルールは上書きしません。
+- 不可逆な操作（破壊的 Git 操作・外部公開・課金・データ消去・秘密情報の外部送信）は利用者の事前承認を得ます。
 
-## プロジェクト前提
+## プロジェクト登録：`project.md` と `memory.toml`
 
-**登録情報と利用者のルールは別のファイルに置く**
-
-0.20.0b4 では登録解除後も目印を保持する　0.20.0b1 など旧版では削除されるため 内容を記入した場合は解除前に退避する
+**生成コマンドではなく設定ファイル原本を正とする**
 
 | 置き場所 | 役割 |
 | --- | --- |
-| `~/.cos/projects/<slug>.md` | オーケストレーターのプロジェクト登録 |
-| プロジェクトルートの `AGENTS.cos.md` | 利用者が書くプロジェクト用の進め方　必要に応じて前提ファイルを参照 |
-| プロジェクトルートの `.cos/project.toml` | 登録の目印とプロジェクトの説明・Memory 参照・スキルへの道案内 |
+| `~/COS/projects/<slug>/project.md` | オーケストレーターが認識するプロジェクト登録・対象ルート・概要 |
+| `~/.cos/memory.toml` | COS Memory が取り込み・学習を許可する `[[projects]]` 設定 |
+| `~/COS/projects/<slug>/AGENTS.cos.md` | プロジェクト固有の個別ルール（任意） |
+| `~/COS/projects/<slug>/repos/` | 利用者が任意に管理するチェックアウト（任意） |
 
-記入例：
+`~/COS/projects/<slug>/project.md` の例：
 
-```toml
-slug = "example"
-root = "."
-description = "プロジェクトの説明"
+```markdown
+# Example Project
 
-[memory]
-project_id = "example"
-entry = ""
-
-[[skills]]
-path = "skills/example/SKILL.md"
-usage = "必要なときに読む"
+- ルート: ~/src/example
+- 説明: プロジェクトの概要・対象範囲
 ```
 
-- 新規ファイルには slug・登録日・root・空の description と Memory 参照を置く　ID は Memory 登録と照合し不明なら空　ファイル入口は一致を証明できなければ設定しない
-- 会話と知識の本文は Memory の DB に残り TOML は参照と説明だけ　Memory の権限は `memory.toml` の `[[projects]]` が正本
-- `root` とスキルの `path` の相対パスは登録ルート基準　新規 `root` は `.`、スキルは相対パスを推奨し既存の絶対パスも使える　リンク解決後にルート内の通常ファイルと確認できるものだけ必要時に読む　外部・欠落・破損リンクは明示確認なしに読まず 共有 Codex skills に登録・コピーしない
-- 利用可能なら project scope の MCP を使う　不足・破損・登録との不一致は確認不能として案内する　旧形式や未知項目を含む既存 TOML は自動で書き換えず 利用者が確認して補う　TOML 内のコマンドは自動実行しない
-- 登録時の Git 除外は従来どおり `.git/info/exclude` を使う　Git 管理できることは保証しない
-- 登録ルートの `AGENTS.cos.md` は自動作成しない　個人拡張の読み順は上記のとおり
-
-### 別のホームへ移すとき
-
-`~/...` の登録を移しても、Memory の `[[projects]].paths` に旧ホームの絶対パスが残ると移行先のルートと照合できない。ID は推測で断定せず、パス不一致や登録の曖昧さを理由として Memory 設定の確認先を案内する。
-
-1. 移行先のルートが存在し旧登録と同じプロジェクトか確認する。登録・`.cos/project.toml`・Memory 設定の控えを取り、ID と他の paths を確認する。
-2. 利用中の Memory 設定（通常 `~/.cos/memory.toml`、`COS_MEMORY_HOME` 指定や旧形式ではその home の `config.toml`）の該当 `[[projects]].paths` を、利用者が `~/src/example` など移行先のパスに明示的に修正する。ホーム外は絶対パスを使う。既存設定は自動変更しない。
-3. 新しい環境でルートと Memory ID の一致を確認する。`cos project remove <slug>` は同じ slug の Memory 登録がルートを包含する場合だけそれを外すため、旧パスのままでは外れず、異なる ID も自動削除しない。
+- プロジェクト用作業場所と対象プロジェクトのルートは別ディレクトリであり、対象プロジェクトの開発ルールとオーケストレーターの製品ルールを混ぜません。
+- 会話と知識の本文は `~/.cos/cos.sqlite3` に保持されます。
 
 ## 範囲
 
-**全体用は制限なし プロジェクト用は登録したプロジェクトの中だけ**
+**全体用は登録プロジェクト横断 プロジェクト用は対象プロジェクトの中だけ**
 
 <CardGrid>
 	<Card title="全体用">
+		- 作業場所：`~/COS/`
 		- タブ名：`COS Orchestrator | 全体`
-		- 範囲：制限なし
+		- 範囲：登録済みプロジェクト横断
 	</Card>
 	<Card title="プロジェクト用">
+		- 作業場所：`~/COS/projects/<slug>/`
 		- タブ名：`COS Orchestrator | <slug>`
-		- 範囲：登録したルート・その worktree・そのプロジェクトの Task Workspace
+		- 範囲：登録ルート・その worktree・`~/COS/tasks/`・任意の `repos/`
 	</Card>
 </CardGrid>
 
 <Aside type="caution">
-範囲外への書き込み・委任・コマンド実行の前に確認 読むだけは確認しない
+プロジェクト用の担当範囲外への書き込み・委任・コマンド実行の前に確認する（読むだけは確認しない）
 </Aside>
 
 ## 委任の約束
 
 **依頼文の4要素と返却の照合**
 
-- `cos delegate`・`cos collect`・`cos verify` は廃止　現行の Orca の手順と適用ルールに従い委任・返却を照合する
+- `cos` には旧委任コマンド（`delegate`・`collect`・`verify`）は存在しません。Orca 等の利用ツールの手順とルール（4 要素：Goal・Context・Constraints・Done when と照合）に従って委任・返却確認を行います。
+- 返却ファイルが必要な場合は `~/COS/tasks/` を使います。

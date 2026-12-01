@@ -3,100 +3,67 @@ title: 用語集・FAQ
 description: 用語とよくある疑問
 ---
 
-import Tag from '../../components/Tag.astro';
-
 **cos の文書と会話で使う言葉と よくある疑問**
 
 ## 用語集
 
-**機能・役割・範囲・記憶の言葉をまとめる**
-
 | 用語 | 意味 |
 | --- | --- |
-| cos | Chief of Staff の公開コマンド |
-| COS Orchestrator | 依頼を整理して委任し 返却を照合する自律エージェント |
-| COS Memory | 全セッションの会話を蓄積し 知識と過去の調査を渡す層 |
-| 全体用 | 範囲に制限のないオーケストレーター（`COS Orchestrator \| 全体`） |
-| プロジェクト用 | 登録したプロジェクトだけを担当するオーケストレーター（`COS Orchestrator \| <slug>`） |
-| slug | プロジェクトの登録名（`~/.cos/projects/<slug>.md`） |
-| 目印 | 登録したルートの `.cos/project.toml`　登録時に Git のローカル除外を設定　[プロジェクト前提](orchestrator.mdx#プロジェクト前提)も参照 |
+| `cos` | Chief of Staff の公開コマンド（8 コア機能） |
+| COS Orchestrator | 依頼を 4 要素に整理して委任し、返却を照合する自律エージェント |
+| COS Memory | 全セッションの会話を二分木と知識にして保存・参照する層 |
+| `COS_HOME`（`~/.cos/`） | 設定（`config.toml`・`memory.toml`）・DB（`cos.sqlite3`）・`redact.key` 等の内部格納先 |
+| `COS_WORKSPACE`（`~/COS/`） | 人間向けの作業場所・ルール（`AGENTS.md`・`AGENTS.cos.md`・`projects/`・`tasks/`・`local/`） |
+| 全体用 | 登録済みプロジェクトを横断して扱うオーケストレーター（`~/COS/`、`COS Orchestrator \| 全体`） |
+| プロジェクト用 | 指定プロジェクトを担当するオーケストレーター（`~/COS/projects/<slug>/`、`COS Orchestrator \| <slug>`） |
+| `project.md` | `~/COS/projects/<slug>/project.md` に置くプロジェクト登録と概要 |
+| `AGENTS.md`（COS 配置） | `cos` が `~/COS/` と `~/COS/projects/<slug>/` に配置する編集不可の製品ルール |
+| `AGENTS.cos.md` | 利用者が編集できる個別ルール（共通 `~/COS/AGENTS.cos.md`・固有 `~/COS/projects/<slug>/AGENTS.cos.md` 等） |
 | 4要素 | Goal・Context・Constraints・Done when |
 | Done when | 達成を確かめられる完了条件 |
-| 照合 | 返却を Done when と1件ずつ照らすこと |
-| Manager | AIDD の台帳を動かす親セッション |
-| Worker | 1チケットを担当する作業セッション |
-| 子ワークスペース | ワーカーが使う委任ごとの worktree |
-| Task Workspace | 委任ごとの作業場所　`cos delegate` は廃止 |
-| 共通ルール | `~/.cos/AGENTS.md` 全端末で同じ利用時のルール |
-| AGENTS.cos.md | COS home や登録プロジェクトの利用者拡張ルール　プロジェクト前提の `.cos/project.toml` とは別 |
-| パック | 道具ごとの起動・返却の処理 <Tag t="予定" />（COS-015） |
-| 対応エージェント | 本体が保証するエージェント：Claude Code・Codex・Pi・Hermes |
-| 対応ツール | 本体が保証するセッションを開く道具：Orca・herdr・ターミナル（here） |
-| 同梱 | 本体が保守する対応ツール・エージェントの実装 拡張と同じ形で保証の対象 |
-| 拡張 | 範囲外のエージェント・ツールを足す仕組み（`~/.cos/agents/`・`~/.cos/hosts/`） ベストエフォート |
-| ベストエフォート | 本体の保証外 失敗しても本体は止まらず `cos status` に出す |
-| 秘匿化 | 秘密情報を `[REDACTED:…]` へ置き換える処理 |
-| 知識 | 会話から learn が作る短い文 公開と取り消しができる |
-| learn | 会話から知識を作る処理（`cos learn`） |
-| digest | 今の learn の入力の要約 <Tag t="予定" /> 廃止 |
-| 会話木 | 会話を二分木にした記憶（<Tag t="今" /> v0.x <Tag t="予定" /> v2） |
-| 葉 | 発言1件 |
-| view | ログ全体を覆う行の列 古いほど粗い |
-| 畳む | view の兄弟2行を親1行に置き換えること |
-| 入口 | view をエージェントへ渡す仕組み（起動の指示・hook・Pi 拡張） |
-| 道具 | MCP サーバーの `memory_*` |
-| returns/ | <Tag t="予定" /> 返却の置き場所（作業フォルダの下） |
+| 秘匿化 | 秘密情報を `[REDACTED:<種類>:<HMAC8文字>]` へ置き換える不可逆処理 |
+| 二分木 / view | 発言を葉、隣接 2 つを親とする木と、予算内で全体を覆う行一覧 |
+| `memory_*` | `cos chat mcp` が提供する MCP ツール（`memory_view`・`memory_zoom`・`memory_search`・`memory_logs`・`memory_date`・`memory_origin`） |
+| 知識 | 会話木から `cos learn` が生成・公開する短い文（オーナー指示で `revoke` 可） |
 
 ## FAQ
-
-**よくある疑問 開いて読む**
 
 <details>
 <summary>どのエージェントで使えるか</summary>
 
-- 対応エージェント：Claude Code・Codex・Pi・Hermes のいずれか1つ以上
-- Hermes は会話の取り込みと起動だけ 知識の受け渡し・毎ターンの入口・MCP は <Tag t="未検証" />
-- それ以外のエージェントは拡張で足す（本体の保証外 [連携](integrations.mdx#サポート範囲)）
-- 会話木への記録：<Tag t="今" /> Claude Code で起動したオーケストレーターだけ <Tag t="予定" /> 全エージェント種
+- 対応エージェント：Claude Code・Codex・Pi・Hermes のいずれか 1 つ以上
+- Hermes は会話の取り込みと起動先には使えますが、学習（`cos learn`）の実行役には非対応です
 
 </details>
 
 <details>
 <summary>会話はどこへ送られるか</summary>
 
-- 取り込みと保存は端末の中（秘匿化してから保存）
-- learn と要約だけ サブスクリプション内の実行役へ要約を送る 従量課金は使わない
+- 取り込みと保存は端末の中（秘匿化してから `~/.cos/cos.sqlite3` へ保存）
+- `cos learn` と要約だけ、サブスクリプション内の実行役へ要約を送ります（従量課金は使わない）
+
+</details>
+
+<details>
+<summary>設定やプロジェクト登録はどう行うか</summary>
+
+- `~/.cos/config.toml`、`~/.cos/memory.toml`、`~/COS/projects/<slug>/project.md` を直接編集します（`cos setup`・`cos init`・`cos project` は廃止）
+- 確認は `cos status` で行います
+
+</details>
+
+<details>
+<summary>DB の初期化は必要か</summary>
+
+- 不要です。`~/.cos/cos.sqlite3` と `~/.cos/redact.key` は、`cos chat sync` や `cos learn` などの Memory コマンド初回実行時に自動初期化されます
 
 </details>
 
 <details>
 <summary>知識が間違っていたら</summary>
 
-- `cos knowledge revoke <id> --reason "理由"`
-- 次の起動に含まれず 次の learn で再提案しない
-
-</details>
-
-<details>
-<summary>設定をやり直したい</summary>
-
-- `cos setup` をもう一度（変えた項目だけを書き換える）
-- 作り直すなら `~/.cos/config.toml` を消してから `cos setup`
-
-</details>
-
-<details>
-<summary>別のプロジェクトを足したい</summary>
-
-- そのフォルダで `cos`（未登録なら自動で登録する 取り消しは `cos project remove <slug>`）
-
-</details>
-
-<details>
-<summary>今と予定の区別は</summary>
-
-- 各ページの <Tag t="今" /> <Tag t="予定" /> の印で区別
-- 予定の正本：リポジトリの `docs/orchestrator/memory-v2.md` と COS-015 の仕様書（未統合）
+- `cos knowledge revoke <id> --reason "理由"` を実行します
+- 次の起動に含まれず、次の `learn` でも再提案されません
 
 </details>
 

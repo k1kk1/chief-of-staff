@@ -1,11 +1,11 @@
 # COS Memory 基本設計
 
 > **文書ID**：AC-BD-001  
-> **版**：v2.1
-> **更新日**：2026-12-01
-> **位置づけ**：現行の要件と実装を結ぶ基本設計 状態のない構想を実装済みとは扱わない
-> **上位文書**：[要件定義](requirements-v1.3.md) 最新のオーナー決定は古い記述に優先
-> **関連文書**：[Memory v2 の要件と設計](../orchestrator/memory-v2.md)・[詳細設計](detailed-design-v1.0.md)・[設計根拠](design-rationale-v1.3.md)・[CLI ガイド](cli-guide.md)
+> **版**：v2.2  
+> **更新日**：2026-12-01  
+> **位置づけ**：現行の要件と 8 コア実装を結ぶ基本設計（Stage 2/3 で旧経路のコード整理を実施。未検証事項を実装確認済みとは扱わない）  
+> **上位文書**：[要件定義](requirements-v1.3.md) 最新のオーナー決定は古い記述に優先  
+> **関連文書**：[Memory v2 の要件と設計](../orchestrator/memory-v2.md)・[詳細設計](detailed-design-v1.0.md)・[設計根拠](design-rationale-v1.3.md)
 
 ## 目的と対象
 
@@ -19,7 +19,7 @@
 
 ## 構成とデータの正本
 
-**外部ログを一次資料とし 会話と知識を SQLite に分けて保持**
+**外部ログを一次資料とし 会話と知識を `~/.cos/cos.sqlite3` に分けて保持**
 
 | 対象 | 役割 |
 | --- | --- |
@@ -28,17 +28,17 @@
 | 本文 | 秘匿化した本文を属性や木と別の表に保存 原ログがなくても保存済み本文を参照 |
 | 二分木と view | 会話を予算内でたどるための行と要約 本文の代替正本ではない |
 | 知識と由来 | 公開済み知識・版・出所・取り消しの記録 会話本文とは別に保持 |
-| 配布内容 | 知識や view から生成する利用時の文脈 正本ではない |
+| 設定原本 | `~/.cos/memory.toml`（許可プロジェクト・ソース・予算） |
 
-- 既定の home は `~/.cos` DB は `~/.cos/cos.sqlite3` 設定は `~/.cos/memory.toml`
-- `COS_MEMORY_HOME` の明示指定は旧形式の `config.toml`・`companion.sqlite3` を使用 旧 DB が存在し新 DB がない場合にも旧 home へフォールバック
-- SQLite の構造と旧データの扱いは [実装](../../src/cos_memory/store/)・[移行実装](../../src/cos_memory/migration_v2.py)を参照 既存データや設定の無断消去・上書きはしない
-- project 登録解除後も保存済みの会話と知識を保持
-- 旧設計にある概念図や移行手順は履歴を含む 現行の配置と操作はコードと CLI ガイドを優先
+- `COS_HOME`（既定 `~/.cos/`）に `config.toml`、`memory.toml`、`cos.sqlite3`、`redact.key`、`lock`、`backups/`、`logs/`、`state/` のみを置く
+- 旧 `~/.cos-memory` と `AI_COMPANION_HOME` フォールバック・自動移行経路は廃止する
+- DB（`cos.sqlite3`）と `redact.key` は Memory コマンド（`cos chat sync`、`cos learn`、`cos knowledge`、`cos backup`）の初回実行時に欠落していれば自動初期化する
+- オーケストレーターの作業場所（`~/COS/`・`~/COS/projects/<slug>/`）と設定・DB 格納場所（`~/.cos/`）は分離する
+- project 登録解除後も保存済みの会話と知識を保持する
 
 ## 機能と流れ
 
-### 会話の取込
+### 会話の取込（`cos chat sync`）
 
 **`cos chat sync` が各形式を正規化し 再同期時の重複を抑える**
 
@@ -47,10 +47,10 @@
 - tool 呼出と結果はターン単位にまとめ 明示的な委任・返却も扱う
 - 委任先の対応が一意に決まらない場合は未結合のまま保持
 - 処理予算は概ね2秒 入力全体の読込・解析を含む厳密な実時間上限ではなく 残りは次回に回す
-- project は cwd と登録パスから解決 登録外 worktree は git common-dir が一意に一致する場合に対応付け
+- project は cwd と `~/.cos/memory.toml` の `[[projects]]` から解決 登録外 worktree は git common-dir が一意に一致する場合に対応付け
 - 各形式の実ログは未検証 合成データによる確認の範囲
 
-### view と要約
+### view と要約（`cos chat view`）
 
 **会話全体を二分木の行で覆い 必要な兄弟だけを畳む**
 
@@ -61,21 +61,18 @@
 - 要約の日次枠は learn と別の 200,000 トークン 予約と実使用量を記録 単一呼出の実使用量は事後に枠を超える可能性あり
 - ローカル Apple FM の使用量はサブスクリプション枠とは別に記録
 
-### 学習と知識
+### 学習と知識（`cos learn`・`cos knowledge`）
 
-**取込と選別の後 会話の範囲から学習入力を作り project の知識を公開**
+**会話木の枝から学習入力を作り project の知識を公開**
 
-1. 増分取込と triage で学習対象の区間または候補を選択
-2. 木の枝や候補用 view を最大4,000文字で描画 要約が不足する場合は処理を保留
+1. 増分取込と選別で学習対象の木の枝を選択
+2. 木の枝を最大4,000文字で描画 要約が不足する場合は処理を保留（旧 digest フォールバックは廃止）
 3. 実行役が知識候補または学習なしを返し 検証を通った project の memory を承認待ちなしで公開
-4. 知識の版・実行役・モデル・根拠を記録し 一覧や参照に使う
-5. 重複候補を抑え 利用上限や日次枠到達時は停止して後から再開
+4. 知識の版・実行役・モデル・根拠（ログと区間）を記録し 一覧や参照に使う
+5. 重複候補を抑え 日次枠（200,000 トークン）到達時は停止して後から再開
 
-- 手動の `cos knowledge add`・`list`・`revoke` を提供 取り消しはオーナーの指示による操作
-- 要件上の learn 日次上限は 200,000 トークン 現行実装は設定されたタイムゾーンで計上し 上限値を設定可能
-- 自動 learn は global 知識を作らない 手動知識と自動知識の操作条件は [CLI ガイド](cli-guide.md)を参照
-- 会話由来の新しい知識はログと区間を記録 旧 digest 由来の知識は同じ形式で追跡できるとは限らない
-- スキル候補の生成・更新・配布や前版への復元を learn 全体の完成済み機能として扱わない 要件と既存実装の対応は今後整理
+- `cos knowledge list | search | add | revoke` を提供（取り消しはオーナーの指示による理由付き操作 未実装の `reject` と冗長な `rollback`/`history` 分岐は削除対象）
+- 自動 learn は global 知識を作らない
 
 ## 利用境界と設定
 
@@ -83,37 +80,28 @@
 
 - project scope：同じ project のログを参照
 - full scope：project 未確定を含む全ログを参照
-- scope はオーケストレーターの作業場所または Memory のアクセス設定で決まる
+- scope はオーケストレーターの作業場所または `~/.cos/memory.toml` のアクセス設定で決まる
 - 秘匿化・project 分離・取り消しの実装は維持 安全境界やモデル品質の評価はオーナー方針で対象外
 - モデル利用はサブスクリプション内に限定 従量課金は不可 手動または毎日1回の自動実行を許可
-- `review.provider`・モデル・effort・予算と `functions` の選択を設定可能 `init` の雛形とキー省略時の既定は異なる
 - Hermes は取込元として対応 learn の実行役としては未対応
 
-### 読込入口と MCP
+### 読込入口と MCP（`cos chat mcp`・`cos hook`）
 
 - `cos chat mcp --log <log ID>`：標準入出力の MCP サーバー
 - 道具：`memory_view`・`memory_zoom`・`memory_date`・`memory_logs`・`memory_search`・`memory_origin`
 - MCP の view は要約 Provider を呼ばず 保存済みの行や暫定行を使用
-- 新形式の由来を log と区間で参照 旧 knowledge origin は scope を証明できず未対応
-- オーケストレーターの作業フォルダに Pi・Claude Code・Codex の入口と MCP 設定を配置 Codex の hook は信頼確認が必要
-- 役割ごとの view・セッション一覧・差分はオーケストレーター設定で選択 実エージェントでの読込は未検証
-- `cos hook install codex` は Codex の会話入口と MCP を導入 `cos hook install claude` は project 知識の SessionStart hook を明示導入
-- 公開 CLI の `cos launch` は廃止済み 代替として Codex の hook 導入を案内し 旧処理は実行しない
-- 内部 CLI の `python3 -m cos_memory start` には Codex へ project 知識を渡す処理が残存 公開 CLI の `cos start` とは別経路
+- `cos hook`：会話入口と MCP の最小フック導入・状態確認・削除（旧 `hook context` や `cos launch`・`cos start codex` は廃止）
 - 既存の `AGENTS.md`・`CLAUDE.md` や個人設定を無断で書き換えない
 
-### 定期実行
+### 定期実行とバックアップ（`cos schedule`・`cos backup`）
 
-- macOS の `cos schedule install` は launchd に毎日の learn を登録 既定は 07:00・最大10件
-- 実行時は DB の控えの後に chat sync と learn を実行 控えに失敗した場合は learn を実行しない
+- macOS の `cos schedule install` は launchd に毎日の実行を登録（`cos backup` → `cos chat sync` → `cos learn`）
+- バックアップに失敗した場合は `learn` を実行しない
+- `cos backup` は `~/.cos/cos.sqlite3` の安全なバックアップを `~/.cos/backups/` に作成する
 - 復帰後の launchd 実行と実環境での定期処理は未検証
-- 詳細な操作・制約は [CLI ガイド](cli-guide.md)を参照 同ガイドの旧 home 表記は上記の現行配置に読み替え
 
-## 主な未確定・既知制限
+## Stage 2/3 整理対象と未確定事項
 
+- 現行コードベースに残存する旧経路（`cos init`・`cos ct`・`discover`/`ingest`/`run`/`triage`/`replay`/`skills setup`/`start codex`/`migration_v2`/`~/.cos-memory` フォールバック・`judge-reject`・`knowledge rollback/history`・`hook context`）は Stage 2/3 の作業で削除・統合する
 - 会話木の更新を起動のたびに行うか 開き直し時だけにするかは未決定
-- 実ログ形式・hook・MCP の実エージェント動作・herdr の発火と運用環境は未検証
-- オーケストレーターの再起動をまたぐ同一ログの参照と 会話から知識への参照は要件 現行の対応範囲は要確認
-- 旧由来の MCP 参照・スキルの自動管理・全 scope の知識還流は現行要件に対する残課題
-- 既存の旧 `ct` コマンドや旧 digest 経路は残存 新設計への移行完了を一律に仮定しない
-- 取込・要約・学習・配布の詳細と既知の制約は [Memory v2](../orchestrator/memory-v2.md)・[CLI ガイド](cli-guide.md)・[実装](../../src/cos_memory/)を参照 両資料には旧状態や推奨案を含む
+- 実ログ形式・hook・MCP の実エージェント動作・実環境での launchd 実行は未検証
