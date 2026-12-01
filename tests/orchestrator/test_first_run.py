@@ -96,6 +96,30 @@ class FirstRunTest(unittest.TestCase):
         (self.memory / 'config.toml').write_text(
             f'[[projects]]\nid = "alpha"\npaths = ["{self.folder}"]\nscope = "project"\n')
 
+    def test_first_global_start_forwards_explicit_choice_to_setup(self):
+        self.cos.mkdir()
+        (self.cos / 'AGENTS.md').write_text('owner rules\n')
+        done = self.run_cos('start', '--global', '--rules-choice', 'replace',
+                            answers='pi\n\n\n\n\n', cwd=self.cos)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual((self.cos / 'AGENTS.bak.md').read_text(), 'owner rules\n')
+        self.assertEqual((self.cos / 'AGENTS.md').read_bytes(),
+                         (projects.HOME_TEMPLATE / 'AGENTS.global.md').read_bytes())
+        self.assertEqual(len(self.calls('agent', 'launch')), 1)
+
+    def test_first_global_print_and_noninteractive_never_apply_choice(self):
+        self.cos.mkdir()
+        (self.cos / 'AGENTS.md').write_text('owner rules\n')
+        for args in (('start', '--global', '--rules-choice', 'replace'),
+                     ('start', '--global', '--print', '--rules-choice', 'replace'),
+                     ('restart', '--global', '--rules-choice', 'replace')):
+            with self.subTest(args=args):
+                done = self.run_cos(*args, cwd=self.cos)
+                self.assertEqual(done.returncode, 2, done.stderr)
+                self.assertEqual((self.cos / 'AGENTS.md').read_text(), 'owner rules\n')
+                self.assertFalse((self.cos / 'AGENTS.bak.md').exists())
+        self.assertEqual(self.calls('agent', 'launch'), [])
+
     def test_set_up_cos_and_cos_start_start_without_asking(self):
         self.set_up()
         for args, title in (((), "COS Orchestrator | alpha"), (("start", "--new"), "COS Orchestrator | alpha"),
@@ -143,6 +167,53 @@ class FirstRunTest(unittest.TestCase):
             self.assertIn("入力が終わったため中断した", err.getvalue())
             start.assert_not_called()
             self.assertFalse(self.cos.exists() or self.memory.exists())
+
+
+class FirstSetupChoiceRoutingTest(unittest.TestCase):
+    def test_first_start_and_restart_forward_only_global_choice(self):
+        terminal = io.StringIO()
+        terminal.isatty = lambda: True
+        for restart in (False, True):
+            for choice in ('replace', 'append'):
+                args = ['--global', '--rules-choice', choice]
+                with self.subTest(restart=restart, choice=choice), \
+                        patch('sys.stdin', terminal), \
+                        patch('cos_command.dispatcher._setup_gaps', side_effect=[[('setup', 'cos setup')], []]), \
+                        patch('cos_command.setup.main', return_value=0) as setup, \
+                        patch('cos_command.start.main', return_value=0) as launch, \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(dispatcher.first_run(args, restart=restart), 0)
+                    setup.assert_called_once_with(['--rules-choice', choice])
+                    launch.assert_called_once_with(args, restart=restart)
+
+    def test_print_never_runs_setup_even_interactive(self):
+        terminal = io.StringIO()
+        terminal.isatty = lambda: True
+        with patch('sys.stdin', terminal), \
+                patch('cos_command.dispatcher._setup_gaps', return_value=[('setup', 'cos setup')]), \
+                patch('cos_command.setup.main') as setup, patch('cos_command.start.main') as launch, \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(dispatcher.first_run(['--global', '--print', '--rules-choice', 'append']), 2)
+            setup.assert_not_called()
+            launch.assert_not_called()
+
+    def test_only_global_scope_choice_is_forwarded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / 'cos'
+            home.mkdir()
+            root = Path(tmp) / 'project'
+            root.mkdir()
+            with patch.dict(os.environ, {'HOME': tmp, 'COS_HOME': str(home)}):
+                projects.register(home, root, 'alpha')
+                for cwd, args, expected in (
+                    (home, ['--rules-choice=append'], ['--rules-choice', 'append']),
+                    (root, ['--rules-choice', 'replace'], []),
+                    (home, ['--project', 'alpha', '--rules-choice', 'replace'], []),
+                    (root, ['--global', '--rules-choice', 'replace'], ['--rules-choice', 'replace']),
+                    (root, ['--register', '--rules-choice', 'append'], []),
+                ):
+                    with self.subTest(cwd=cwd, args=args), patch('pathlib.Path.cwd', return_value=cwd):
+                        self.assertEqual(dispatcher._first_setup_rules_choice(args), expected)
 
 
 class RerunKeepsSettingsTest(unittest.TestCase):

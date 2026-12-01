@@ -85,6 +85,21 @@ class SetupTests(unittest.TestCase):
         self.assertFalse((existing / "AGENTS.global.md").exists())
         self.assertFalse((existing / "AGENTS.project.md").exists())
 
+    def test_existing_user_cos_setup_skill_is_untouched(self):
+        import fnmatch
+        import tomllib
+        home = self.root / 'cos'
+        skill = home / 'skills/cos-setup/SKILL.md'
+        skill.parent.mkdir(parents=True)
+        skill.write_text('owner skill')
+        code, _, err = self.run_setup()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(skill.read_text(), 'owner skill')
+        data = tomllib.loads((Path(__file__).resolve().parents[2] / 'pyproject.toml').read_text())
+        patterns = data['tool']['setuptools']['package-data']['cos_orchestrator']
+        self.assertFalse(any(fnmatch.fnmatch('home/skills/cos-setup/SKILL.md', p) for p in patterns))
+        self.assertNotIn('cos-setup', (Path(__file__).resolve().parents[2] / 'template/AGENTS.cos.md').read_text())
+
     def test_explicit_setup_choices_preserve_backup(self):
         from cos_orchestrator import projects
         for choice in ('replace', 'append'):
