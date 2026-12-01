@@ -148,7 +148,10 @@ class SetupTests(unittest.TestCase):
 
     def test_template_files_are_visible_and_standalone(self):
         template = Path(__file__).resolve().parents[2] / "template"
-        self.assertEqual((template / "hermes.md").read_bytes(), (template / "AGENTS.md").read_bytes())
+        rules = (template / "AGENTS.md").read_bytes()
+        self.assertEqual((template / "hermes.md").read_bytes(), rules)
+        self.assertEqual((Path(__file__).resolve().parents[2] / "src/cos_orchestrator/home/AGENTS.md").read_bytes(), rules)
+        self.assertIn("登録ルート基準の相対パス", rules.decode("utf-8"))
         for path in template.rglob("*"):
             self.assertFalse(path.name.startswith("."), path)
             self.assertFalse(path.is_symlink(), path)
