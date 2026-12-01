@@ -235,6 +235,8 @@ https://gist.github.com/VictorTaelin/91837951a5ce5b38f341ec1ba1df6449/3c190e06f3
 
 ### 6.1 置き場所
 
+ルール配置は後の [承認済み設計](cos-orchestrator-setup.md#共通スコープ個人ルール) が優先する（実装統合前）。以下の図と移行結果は当時の記録であり、旧 `CLAUDE.md` や `AGENTS.local.md` を新規生成・自動参照する設計ではない。
+
 **`~/.cos` を利用者のフォルダ（0700）にし DB は `~/.cos/cos.sqlite3` 1つ（2026-11-29 オーナー決定）**
 
 ```text
