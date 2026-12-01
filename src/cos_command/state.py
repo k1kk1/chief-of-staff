@@ -37,14 +37,26 @@ def _write(path: Path, record: dict) -> None:
     os.replace(staged, path)
 
 
-def begin(home: Path, *, agent: str, host: str, command: list[str], now: datetime | None = None) -> Path:
+def begin(home: Path, *, agent: str, host: str, command: list[str], now: datetime | None = None,
+          scope: str | None = None, project: str | None = None) -> Path:
     """Create the record before launching; raises OSError when it cannot be saved."""
     now = now or datetime.now(timezone.utc)
     directory = launches_dir(home)
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     path = directory / f"{now.strftime('%Y%m%dT%H%M%S%fZ')}-{uuid.uuid4().hex[:8]}.json"
-    _write(path, {"schema_version": 1, "started_at": now.isoformat(), "agent": agent, "host": host,
-                  "command": command, "result": STARTING})
+    record: dict = {
+        "schema_version": 1,
+        "started_at": now.isoformat(),
+        "agent": agent,
+        "host": host,
+        "command": command,
+        "result": STARTING,
+    }
+    if scope is not None:
+        record["scope"] = scope
+    if project is not None:
+        record["project"] = project
+    _write(path, record)
     return path
 
 
@@ -56,8 +68,8 @@ def finish(path: Path, **fields) -> dict:
     return record
 
 
-def last(home: Path) -> dict | None:
-    """Newest readable record; unreadable files are skipped rather than hiding older history."""
+def last(home: Path, *, scope: str | None = None, project: str | None = None) -> dict | None:
+    """Newest readable record matching scope/project (or newest overall when both omitted)."""
     directory = launches_dir(home)
     if not directory.is_dir():
         return None
@@ -66,8 +78,13 @@ def last(home: Path) -> dict | None:
             record = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if isinstance(record, dict) and isinstance(record.get("started_at"), str):
-            return record
+        if not (isinstance(record, dict) and isinstance(record.get("started_at"), str)):
+            continue
+        if scope is not None and (record.get("scope") != scope or record.get("project") != project):
+            continue
+        if scope is None and project is not None and record.get("project") != project:
+            continue
+        return record
     return None
 
 

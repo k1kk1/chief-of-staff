@@ -34,6 +34,8 @@ from . import config, projects
 GLOBAL_TITLE = "COS Orchestrator | 全体"
 PROJECT_TITLE = "COS Orchestrator | {project}"
 UNKNOWN = "確認不能"
+MEMORY_TOOLS = "memory_view / memory_logs / memory_search / memory_zoom / memory_date / memory_origin"
+WAIT_INSTRUCTION = "読込と確認を終えたら、未確認の作業を勝手に開始せず、簡潔に準備完了を伝えて利用者の依頼を待つ。"
 
 
 def sessions(orca: str = "orca") -> dict[str, dict] | None:
@@ -106,26 +108,26 @@ def memory_startup_fallback(scope: str, project: str | None, *, env: Mapping[str
                     value = value.get("text", "")
                 if isinstance(value, str) and value and not value.startswith('{"error"'):
                     sections.append(value[:9_000])
-        sections.append("memory_view / memory_logs / memory_search / memory_zoom で範囲内の記憶を確認する。")
+        sections.append(f"{MEMORY_TOOLS} で範囲内の記憶を確認する。")
         return "\n\n".join(sections)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, TypeError):
         return ("COS Memory prompt fallback: ローカル記憶を取得できなかった。会話・設定を変更せず、"
-                "利用可能な memory_view / memory_logs / memory_search / memory_zoom を使う。")
+                f"利用可能な {MEMORY_TOOLS} を使う。")
 
 
 def managed_entry_prompt(agent: str, scope: str, project: str | None) -> str:
     scope_text = f"project `{project}` と自セッションの会話" if project else "全 project の会話"
-    approval = ("初回はこのCOS作業folderを信頼し、`cos-memory` MCP serverを承認してください。"
-                "個人global設定は変更していません。")
+    approval = ("MCP が未接続の場合は利用者に作業フォルダの信頼と `cos-memory` MCP 承認を案内する"
+                "（個人用の global 設定は変更していない）。")
     if agent == "pi":
-        setup = "Pi project extension が各API requestにviewを注入します。"
+        setup = "Pi の project extension が各 API リクエストに view を注入する。"
     elif agent == "codex":
-        setup = "Codex project hooks がstartup/resume/compact/clear と各promptへview/deltaを注入します。"
+        setup = "Codex の project hook が startup / resume / compact / clear と各プロンプトへ view / delta を注入する。"
     else:
-        setup = "Claude project hook が起動・resume・compact・各promptへview/deltaを注入します。"
-    return (f"COS Memory入口はこの作業folderのproject設定から読み込む。{setup} "
-            f"設定上の可視範囲は{scope_text}（{scope}）。実際の入口・範囲・MCPの利用可否を確認する。{approval} "
-            "<memory log=...> を memory_view(log=...) で再読し、memory_logs / memory_search / memory_zoom で必要な記憶を探す。")
+        setup = "Claude の project hook が起動・resume・compact・各プロンプトへ view / delta を注入する。"
+    return (f"COS Memory 入口はこの作業フォルダの project 設定から読み込む。{setup}"
+            f"設定上の可視範囲は {scope_text}（{scope}）。実際の入口・範囲・MCP の利用可否を確認する。{approval}"
+            f"<memory log=...> を memory_view(log=...) で再読し、必要に応じて {MEMORY_TOOLS} で記憶を探す。")
 
 
 def memory_project_id(project: projects.Project | None, env: Mapping[str, str] | None = None) -> str | None:
@@ -253,16 +255,25 @@ def _codex_probe(workdir: Path, expected_command: str, *, timeout: float = 5.0) 
                 pass
 
 
-def codex_trust_guidance(*, print_mode: bool = False) -> str:
+def codex_trust_guidance(*, print_mode: bool = False, for_agent: bool = False) -> str:
+    if for_agent:
+        if print_mode:
+            return ("--print では Codex の信頼状態を確認していないため project 設定からの記憶入口は未確定。"
+                    "作業フォルダの信頼・`/hooks` 承認・`cos-memory` MCP 承認は利用者の操作が必要なため、"
+                    "このセッション内から `cos start` を再実行せず、必要なら利用者に確認と承認を案内する。")
+        return ("Codex Memory hook の信頼状態が未確認のため project 設定からの記憶入口は未確定"
+                "（確認時は hook を実行していない）。作業フォルダの信頼・`/hooks` 承認・`cos-memory` MCP 承認は"
+                "利用者の操作が必要なため、このセッション内から `cos start` を再実行せず、"
+                "必要なら利用者に確認と承認を案内する。")
     if print_mode:
-        return ("Codex trust status was not checked by --print; the project file entry is unconfirmed. "
-                "Only a normal `cos start` performs the read-only app-server check. If needed, trust this COS "
-                "workfolder, review/approve its hooks with `/hooks` and approve the `cos-memory` MCP server, "
-                "then run `cos start` again.")
-    return ("Codex Memory hook trust is not confirmed; the project file entry is unconfirmed. "
-            "In Codex, trust this COS workfolder, review/approve the project hooks with `/hooks`, "
-            "and approve the `cos-memory` MCP server if prompted, then run `cos start` again. "
-            "The check does not execute hooks.")
+        return ("--print では Codex の信頼状態を確認していないため project 設定からの記憶入口は未確定。"
+                "通常の `cos start` のみ読み取り専用の app-server 確認を行う。必要ならこの COS 作業フォルダを信頼し、"
+                "`/hooks` で project hook を確認・承認し、`cos-memory` MCP server を承認したうえで、"
+                "再度 `cos start` を実行する。")
+    return ("Codex Memory hook の信頼状態が未確認のため project 設定からの記憶入口は未確定"
+            "（読み取り専用確認のため hook は実行していない）。Codex でこの COS 作業フォルダを信頼し、"
+            "`/hooks` で project hook を確認・承認し、求められた場合は `cos-memory` MCP server を承認したうえで、"
+            "再度 `cos start` を実行する。")
 
 
 class MemoryScopeError(ValueError):
@@ -409,6 +420,26 @@ def managed_memory_config(workdir: Path, agent: str, *, project: str | None,
     return MemoryEntryStatus(configured=enabled, enabled=enabled)
 
 
+def _unmanaged_entry_prompt(agent: str, scope: str, memory_id: str | None, *,
+                            trust_pending: bool, env: Mapping[str, str] | None) -> str:
+    if scope == "project" and memory_id is None:
+        memory_cfg = memory_paths(None if env is None else dict(env)).config
+        return f"COS Memory 入口・MCP の利用可否は確認不能。{memory_cfg} の [[projects]] と project ID を確認する。"
+    scope_label = f"project `{memory_id}` と自セッションの会話（project）" if memory_id else "全 project の会話（full）"
+    if trust_pending and agent == "codex":
+        return (f"Codex の作業フォルダ信頼・hook/MCP 承認が未確認のため project 設定からの記憶入口は未確定"
+                f"（設定上の可視範囲: {scope_label}）。"
+                f"起動時スナップショットと利用可能な {MEMORY_TOOLS} を確認する。")
+    if agent in ("hermes", "antigravity"):
+        label = "Hermes" if agent == "hermes" else "Antigravity"
+        return (f"{label} は自動 MCP/hook 導入の対象外のため、起動時スナップショットを記憶入口として使う"
+                f"（設定上の可視範囲: {scope_label}）。"
+                f"利用可能な {MEMORY_TOOLS} を確認する。")
+    return (f"作業フォルダの COS Memory MCP/hook 設定が未確認のため、記憶入口は未確定"
+            f"（設定上の可視範囲: {scope_label}）。"
+            f"作業フォルダの MCP/hook 状態と利用可能な {MEMORY_TOOLS} を確認する。")
+
+
 def target(home: Path, workspace: Path, project: projects.Project | None, open_sessions: dict[str, dict] | None,
            env: Mapping[str, str] | None = None, *, managed_entry: bool = False,
            trust_pending: bool = False, print_mode: bool = False,
@@ -419,21 +450,29 @@ def target(home: Path, workspace: Path, project: projects.Project | None, open_s
     if project:
         memory_id = memory_project_id(project, env)
         entry = (managed_entry_prompt(agent, "project", memory_id) if managed_entry and memory_id
-                 else "COS Memory 入口・MCP の利用可否は確認不能。~/.cos/memory.toml の [[projects]] と project ID を確認する。")
+                 else _unmanaged_entry_prompt(agent, "project", memory_id,
+                                              trust_pending=trust_pending, env=env))
         prompt = projects.scope_prompt(home, workspace, project) + "\n\n" + entry
-        if trust_pending and agent == "codex":
-            prompt += "\n\n" + codex_trust_guidance(print_mode=print_mode)
+        if trust_pending and agent == "codex" and memory_id:
+            prompt += "\n\n" + codex_trust_guidance(print_mode=print_mode, for_agent=True)
+        prompt += "\n\n" + WAIT_INSTRUCTION
         return project_title(project.slug), projects.workspace_dir(workspace, project.slug), prompt
     entry = (managed_entry_prompt(agent, "full", None) if managed_entry
-             else "COS Memory 入口・MCP の利用可否は確認不能。利用可能な memory_view / memory_logs / memory_search を確認する。")
+             else _unmanaged_entry_prompt(agent, "full", None,
+                                          trust_pending=trust_pending, env=env))
     if trust_pending and agent == "codex":
-        entry += "\n\n" + codex_trust_guidance(print_mode=print_mode)
-    rules = (f"COS_HOME は {home}、COS_WORKSPACE（作業ディレクトリ）は {workspace}。"
-             f"最初に {workspace / 'AGENTS.md'} を読み、その指示に従う。"
-             f"次に {workspace / 'AGENTS.cos.md'} があれば読む。特定の登録プロジェクトに取り組むときは "
-             f"{workspace / 'projects' / '<slug>' / 'project.md'}、{workspace / 'projects' / '<slug>' / 'AGENTS.cos.md'}、"
-             "登録 project root の AGENTS.cos.md があれば順に読む。")
-    return GLOBAL_TITLE, workspace, rules + "\n\n" + entry + "\n\n" + projects.overview(home, workspace, open_sessions, project_title)
+        entry += "\n\n" + codex_trust_guidance(print_mode=print_mode, for_agent=True)
+    rules = "\n".join([
+        "このセッションは全体用の COS Orchestrator。",
+        f"COS_HOME は {home}、COS_WORKSPACE（作業ディレクトリ）は {workspace}。",
+        f"最初に {workspace / 'AGENTS.md'} を読み、その指示に従う。",
+        f"次に {workspace / 'AGENTS.cos.md'} があれば読む。特定の登録プロジェクトに取り組むときは "
+        f"{workspace / 'projects' / '<slug>' / 'project.md'}、{workspace / 'projects' / '<slug>' / 'AGENTS.cos.md'}、"
+        "登録 project root の AGENTS.cos.md があれば順に読む。",
+        "欠落や設定外の内容を推測して補わない。対象プロジェクトの AGENTS.md・CLAUDE.md は改変しない。",
+    ])
+    prompt = rules + "\n\n" + entry + "\n\n" + projects.overview(home, workspace, open_sessions, project_title) + "\n\n" + WAIT_INSTRUCTION
+    return GLOBAL_TITLE, workspace, prompt
 
 
 def already_open(title: str, open_sessions: dict[str, dict] | None, prog: str = "start") -> int | None:

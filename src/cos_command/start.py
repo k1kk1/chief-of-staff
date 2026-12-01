@@ -80,7 +80,9 @@ def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
         print(f"{parser.prog}: {cfg_path}: {exc} (see {SETUP_DOC})", file=sys.stderr)
         return 2
 
-    previous = state.last(home)
+    slug = project.slug if project else None
+    launch_scope = "project" if project else "global"
+    previous = state.last(home, scope=launch_scope, project=slug)
     last_line = state.describe(previous, clock()) if previous else None
     if last_line:
         print(last_line)
@@ -91,7 +93,6 @@ def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
         if code is not None:
             return code
 
-    slug = project.slug if project else None
     workdir = projects.workspace_dir(workspace, slug) if slug else workspace
     if project:
         try:
@@ -159,7 +160,8 @@ def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
 
     command = [host, choice["agent"], *request.options]
     try:
-        record = state.begin(home, agent=choice["agent"], host=host, command=command, now=clock())
+        record = state.begin(home, agent=choice["agent"], host=host, command=command, now=clock(),
+                             scope=launch_scope, project=slug)
     except OSError as exc:
         print(f"start: could not save the launch record ({exc}); nothing was started", file=sys.stderr)
         return 1

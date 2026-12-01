@@ -16,7 +16,7 @@ from unittest import mock
 from cos_command import start, state
 from cos_command.hosts import KNOWN, UNKNOWN, HostError, LaunchFailed, Receipt
 from cos_command.hosts.orca import OrcaAdapter
-from cos_orchestrator import projects
+from cos_orchestrator import projects, start as orch_start
 try:
     from . import fake_orca
 except ImportError:
@@ -117,6 +117,26 @@ class SingleSpecRulePlacementTest(Base):
         self.assertEqual(personal.read_text(encoding="utf-8"), "# owner custom\n")
         self.assert_cos_home_pure()
 
+    def test_project_first_launch_creates_common_cos_md_once_without_project_specific_files(self):
+        repo = self.register("alpha")
+        proj = projects.load(self.workspace, "alpha")
+        self.assertFalse((self.workspace / "AGENTS.cos.md").exists())
+
+        proj_dir = projects.prepare_workspace(self.workspace, proj)
+        self.assertEqual((proj_dir / "AGENTS.md").read_bytes(),
+                         (projects.HOME_TEMPLATE / "AGENTS.project.md").read_bytes())
+        common = self.workspace / "AGENTS.cos.md"
+        self.assertTrue(common.is_file())
+        self.assertEqual(common.read_bytes(), (projects.HOME_TEMPLATE / "AGENTS.cos.md").read_bytes())
+        self.assertFalse((proj_dir / "AGENTS.cos.md").exists())
+        self.assertFalse((repo / "AGENTS.cos.md").exists())
+
+        common.write_text("# user customized common\n", encoding="utf-8")
+        projects.prepare_workspace(self.workspace, proj)
+        self.assertEqual(common.read_text(encoding="utf-8"), "# user customized common\n")
+        self.assertFalse((proj_dir / "AGENTS.cos.md").exists())
+        self.assertFalse((repo / "AGENTS.cos.md").exists())
+
     def test_symlink_agents_md_is_refused_in_global_and_project(self):
         target = self.root / "outside.md"
         target.write_text("do not touch", encoding="utf-8")
@@ -198,8 +218,62 @@ class RoutingAndDirectorySeparationTest(Base):
                         self.assertIn(str(self.workspace / "tasks"), req.prompt)
                     self.assertNotIn("RECOMMENDED.md", req.prompt)
                     self.assertNotIn("index.md", req.prompt)
+                    self.assertIn("読込と確認を終えたら、未確認の作業を勝手に開始せず、簡潔に準備完了を伝えて利用者の依頼を待つ。", req.prompt)
+                    if scope == "global":
+                        self.assertTrue(req.prompt.startswith("このセッションは全体用の COS Orchestrator。"))
+                        self.assertIn("欠落や設定外の内容を推測して補わない。対象プロジェクトの AGENTS.md・CLAUDE.md は改変しない。", req.prompt)
+                    for tool_name in ("memory_view", "memory_logs", "memory_search",
+                                      "memory_zoom", "memory_date", "memory_origin"):
+                        self.assertIn(tool_name, req.prompt)
                     self.assert_cos_home_pure()
         self.assertEqual((repo / "AGENTS.md").read_text(encoding="utf-8"), "target repo rules")
+
+    def test_memory_unconfirmed_prompts_are_separated_by_cause(self):
+        repo = self.register("alpha", "Alpha App")
+        proj = projects.load(self.workspace, "alpha")
+        custom_memory_home = self.root / "mem-home"
+        env = {**self.env, "COS_MEMORY_HOME": str(custom_memory_home)}
+
+        # 1. memory_id is None (unregistered or mismatched memory.toml)
+        (self.home / "memory.toml").unlink()
+        _, _, prompt_missing = orch_start.target(self.home, self.workspace, proj, {}, env,
+                                                 managed_entry=False, agent="pi")
+        self.assertIn(str(custom_memory_home / "memory.toml"), prompt_missing)
+        self.assertNotIn("~/.cos/memory.toml", prompt_missing)
+
+        # Restore memory.toml in custom COS_MEMORY_HOME so memory_id matches "alpha"
+        custom_memory_home.mkdir(parents=True, exist_ok=True)
+        (custom_memory_home / "memory.toml").write_text(
+            f'[[projects]]\nid = "alpha"\npaths = ["{repo}"]\nscope = "project"\n',
+            encoding="utf-8",
+        )
+
+        # 2. Codex trust pending -> does not blame memory.toml, forbids recursive cos start
+        _, _, prompt_codex = orch_start.target(self.home, self.workspace, proj, {}, env,
+                                               managed_entry=False, trust_pending=True, agent="codex")
+        self.assertIn("Codex の作業フォルダ信頼・hook/MCP 承認が未確認のため project 設定からの記憶入口は未確定", prompt_codex)
+        self.assertIn("このセッション内から `cos start` を再実行せず", prompt_codex)
+        self.assertNotIn("memory.toml", prompt_codex)
+
+        # 3. Hermes / Antigravity -> startup snapshot guidance, no memory.toml
+        for agent in ("hermes", "antigravity"):
+            _, _, prompt_snap = orch_start.target(self.home, self.workspace, proj, {}, env,
+                                                  managed_entry=False, agent=agent)
+            self.assertIn("起動時スナップショット", prompt_snap)
+            self.assertNotIn("memory.toml", prompt_snap)
+
+        # 4. Other unmanaged (e.g. pi/claude without installed hooks) -> working folder MCP/hook unconfirmed
+        _, _, prompt_other = orch_start.target(self.home, self.workspace, proj, {}, env,
+                                               managed_entry=False, agent="pi")
+        self.assertIn("作業フォルダの COS Memory MCP/hook 設定が未確認", prompt_other)
+        self.assertNotIn("memory.toml", prompt_other)
+
+        # 5. memory_startup_fallback includes all 6 tool names even on error fallback
+        err_fallback = orch_start.memory_startup_fallback(
+            "project", "alpha", env=env, run=mock.Mock(side_effect=OSError("no db")))
+        for tool_name in ("memory_view", "memory_logs", "memory_search",
+                          "memory_zoom", "memory_date", "memory_origin"):
+            self.assertIn(tool_name, err_fallback)
 
     def test_missing_or_invalid_config_exits_2_with_doc_guidance(self):
         (self.home / "config.toml").unlink()
@@ -266,6 +340,63 @@ class StateAndLaunchLifecycleTest(Base):
                                        clock=lambda: NOW + timedelta(hours=2))
         self.assertEqual(code, 1)
         self.assertIn("not named", err)
+
+    def test_state_last_is_scoped_and_ignores_legacy_records_when_scope_given(self):
+        self.register("alpha")
+        self.register("beta")
+        # Legacy record without scope/project
+        legacy_path = state.begin(self.home, agent="pi", host="orca", command=["orca", "pi"], now=NOW)
+        state.finish(legacy_path, result=state.STARTED, session="legacy-s")
+
+        self.assertEqual(state.last(self.home)["session"], "legacy-s")
+        self.assertIsNone(state.last(self.home, scope="global", project=None))
+        self.assertIsNone(state.last(self.home, scope="project", project="alpha"))
+
+        # Global launch does not see legacy record
+        code, out, _, adapter_g1 = self.run_cos(
+            ["--global"], adapter=FakeAdapter(Receipt("orca", "pi", KNOWN, "chat", "s-global")),
+            clock=lambda: NOW + timedelta(minutes=1),
+        )
+        self.assertEqual(code, 0)
+        self.assertNotIn("前回起動:", out)
+        self.assertNotIn("前回起動:", adapter_g1.started[0].prompt)
+
+        # Project alpha launch does not see global launch
+        code, out, _, adapter_a1 = self.run_cos(
+            ["--project", "alpha"], adapter=FakeAdapter(Receipt("orca", "pi", KNOWN, "chat", "s-alpha")),
+            clock=lambda: NOW + timedelta(minutes=2),
+        )
+        self.assertEqual(code, 0)
+        self.assertNotIn("前回起動:", out)
+        self.assertNotIn("s-global", adapter_a1.started[0].prompt)
+
+        # Project beta launch does not see alpha or global
+        code, out, _, adapter_b1 = self.run_cos(
+            ["--project", "beta"], adapter=FakeAdapter(Receipt("orca", "pi", KNOWN, "chat", "s-beta")),
+            clock=lambda: NOW + timedelta(minutes=3),
+        )
+        self.assertEqual(code, 0)
+        self.assertNotIn("前回起動:", out)
+
+        # Second alpha launch sees s-alpha only; second global sees s-global only
+        code, out_a2, _, adapter_a2 = self.run_cos(
+            ["--project", "alpha"], clock=lambda: NOW + timedelta(minutes=4),
+        )
+        self.assertEqual(code, 0)
+        self.assertIn("s-alpha", out_a2)
+        self.assertIn("s-alpha", adapter_a2.started[0].prompt)
+        self.assertNotIn("s-global", adapter_a2.started[0].prompt)
+        self.assertNotIn("s-beta", adapter_a2.started[0].prompt)
+
+        code, out_g2, _, adapter_g2 = self.run_cos(
+            ["--global"], clock=lambda: NOW + timedelta(minutes=5),
+        )
+        self.assertEqual(code, 0)
+        self.assertIn("s-global", out_g2)
+        self.assertIn("s-global", adapter_g2.started[0].prompt)
+        self.assertNotIn("s-alpha", adapter_g2.started[0].prompt)
+
+        self.assertEqual(state.last(self.home, scope="project", project="beta")["session"], "s-beta")
 
     def test_open_tab_reused_unlisted_stops_and_stale_tab_renamed_on_new(self):
         self.register("alpha")
