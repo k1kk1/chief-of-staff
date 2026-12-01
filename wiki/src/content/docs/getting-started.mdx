@@ -16,7 +16,7 @@ import { Aside, Steps } from '@astrojs/starlight/components';
 - macOS（毎朝の定期実行は launchd を使用）
 - Python 3.11 以上（標準ライブラリだけで動作）
 - `uv`（ない場合は `brew install uv`）
-- Orca またはターミナル、および対応エージェント（Claude Code・Codex・Pi・Hermes）のいずれか1つ以上
+- Orca またはターミナル、および対応エージェント（Claude Code・Codex・Pi・Hermes、または Orca 経由の Antigravity）のいずれか1つ以上
 
 ## 1. 導入
 
@@ -43,7 +43,7 @@ cos --help
 ```toml
 # 端末ごとの設定（原本例: src/cos_orchestrator/home/config.example.toml）
 [default]
-agent = "claude"  # orca agent installed の id（claude / codex / pi / hermes）
+agent = "claude"  # orca agent installed の id（claude / codex / pi / hermes / antigravity。antigravity は Orca のみ）
 
 # エージェントごとのモデルと effort（任意。effort には model の指定が必要）
 # [agents.claude]
@@ -60,7 +60,7 @@ agent = "claude"  # orca agent installed の id（claude / codex / pi / hermes�
 
 # 機能ごとの実行役（任意。未指定時は [functions.default] → [default] / memory.toml [review] を参照）
 # [functions.default]
-# agent = "claude"  # その機能が使える agent のみ有効（例: hermes は learn に使えない）
+# agent = "claude"  # その機能が使える agent のみ有効（例: hermes・antigravity は learn に使えない）
 # [functions.learn]
 # agent = "pi"
 # model = "openai/gpt-6-luna"
@@ -111,6 +111,11 @@ enabled = true
 root = "~/.claude/projects"
 globs = ["*/*.jsonl", "*/*/subagents/agent-*.jsonl"]
 
+[sources.antigravity]
+enabled = true
+root = "~/.gemini/antigravity-cli/brain"
+globs = ["*/.system_generated/logs/transcript.jsonl"]
+
 [review]
 provider = "pi"                 # pi / codex / claude / apple-fm / none
 max_concurrent = 1
@@ -126,7 +131,7 @@ daily_token_budget = 200000     # 1日の上限（200,000 トークン）
 - 説明: プロジェクトの概要と対象範囲
 ```
 
-- 必要に応じて `~/COS/AGENTS.cos.md`（共通の個別ルール）や `~/COS/projects/<slug>/AGENTS.cos.md`（プロジェクト固有の個別ルール）を作成できます。
+- `~/COS/AGENTS.cos.md`（共通の個別ルール）は初回起動時に未存在なら自動作成されます（既存は上書きしません）。`~/COS/projects/<slug>/AGENTS.cos.md` や `<project_root>/AGENTS.cos.md`（プロジェクト固有の個別ルール）は必要に応じて手動で作成します。
 - 対象リポジトリの `<project_root>/AGENTS.md`・`CLAUDE.md` は `cos` が変更・作成しません。
 
 ## 3. 状態確認と起動

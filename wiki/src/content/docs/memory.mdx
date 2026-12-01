@@ -13,7 +13,7 @@ import { Card, CardGrid } from '@astrojs/starlight/components';
 
 ```mermaid
 flowchart TB
-  L[原ログ<br>Pi / Claude Code / Codex / Hermes] -->|読み取り専用| I[cos chat sync]
+  L[原ログ<br>Pi / Claude Code / Codex / Hermes / Antigravity] -->|読み取り専用| I[cos chat sync]
   I --> R[秘匿化]
   R --> T[セッションごとの二分木]
 ```
@@ -31,7 +31,8 @@ flowchart TB
 
 **原ログを読み取り専用で読み `~/.cos/memory.toml` の許可プロジェクトだけを取り込む**
 
-- `cos chat sync` が Pi・Claude Code・Codex の会話ログおよび設定された Hermes DB をセッションごとに取り込みます（Hermes の旧会話 `main` は対象外）。
+- `cos chat sync` が Pi・Claude Code・Codex・Antigravity の会話ログおよび設定された Hermes DB（5形式）をセッションごとに取り込みます（Hermes の旧会話 `main` は対象外）。
+- Antigravity は既定で有効な `[sources.antigravity]`（`~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript.jsonl`）を対象とし、同階層の `conversation_summaries.db` の `workspace_uris` から fail-closed（複数プロジェクトへ跨がる場合は紐付けしない）で `cwd` を解決します。
 - 実ログでの取込と実環境動作は検証が必要な項目を含みます。
 
 ## 秘匿化
@@ -111,8 +112,8 @@ flowchart TB
 
 **会話木の枝から知識を作り プロジェクト知識を自動公開する**
 
-- `cos learn` は会話木の枝（最大 4,000 文字）を入力として事実・判断・手順を抽出し、プロジェクト知識を自動公開します（旧 digest フォールバックは廃止）。
-- 公開知識にはログと区間の出所が記録され、`memory_origin` で参照できます。
+- `cos learn` は会話木の枝（`interval_id`・最大 4,000 文字）を入力として事実・判断・手順を抽出し、プロジェクト知識を自動公開します（旧 digest フォールバックは廃止）。
+- 公開知識にはログと区間（`interval_id` / `candidate_id`）の出所が記録され、`memory_origin` で参照できます。
 - 学習の日次上限は `daily_token_budget`（既定 200,000 トークン）です。
 
 ## DB と保存先

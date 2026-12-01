@@ -36,15 +36,16 @@ flowchart TB
 | `~/COS/AGENTS.md` | 製品ルール（全体用） | 不可（`cos` が配置） | スコープ分離・読込順・Memory 規則・安全境界 |
 | `~/COS/projects/<slug>/AGENTS.md` | 製品ルール（プロジェクト用） | 不可（`cos` が配置） | スコープ分離・読込順・Memory 規則・安全境界 |
 | `~/COS/AGENTS.cos.md` | 個別ルール（共通） | 可 | 確認粒度・返答形式・委任先・`repos/` 運用等の好み |
-| `~/COS/projects/<slug>/AGENTS.cos.md` | 個別ルール（固有・任意） | 可 | プロジェクト固有の作業スタイル（共通より優先） |
-| `<project_root>/AGENTS.cos.md` | 個別ルール（固有・任意） | 可 | リポジトリ側に置く任意の個別ルール |
+| `~/COS/projects/<slug>/AGENTS.cos.md` | 個別ルール（作業場所固有・任意） | 可 | プロジェクト固有の作業スタイル（最優先） |
+| `<project_root>/AGENTS.cos.md` | 個別ルール（リポジトリ固有・任意） | 可 | リポジトリ側に置く任意の個別ルール（共通より優先） |
 | `<project_root>/AGENTS.md`・`CLAUDE.md` | 対象プロジェクトのルール | 対象側が所有 | 対象の開発ルール（`cos` は作成・改変しない） |
 
 - `COS_WORKSPACE` の既定は `~/COS/`、`COS_HOME` の既定は `~/.cos/` です。
 - 読込順：作業場所の製品ルール `AGENTS.md` →（プロジェクト用なら `project.md`）→ `~/COS/AGENTS.cos.md` → `~/COS/projects/<slug>/AGENTS.cos.md` → `<project_root>/AGENTS.cos.md`。
-- 個別ルールはプロジェクト固有を共通より優先します。安全境界（製品ルール）や対象プロジェクトのルールと競合する場合は、実行を止めて利用者に確認します。
+- 個別ルールの優先順は **「作業場所の固有 > リポジトリの固有 > 共通」** です。安全境界（製品ルール）や対象プロジェクトのルールと競合する場合は、実行を止めて利用者に確認します。
+- 製品ルール `AGENTS.md` は利用者の独自拡張ルールと合わせて 150〜200 行以内に余裕をもって収まるよう極力簡潔に保ち、コマンドの細かな仕様や使い方は `cos --help` や仕様書を参照する方針としています。
 - ルール配置は単一仕様です。`cos` / `cos start` は作業場所に製品 `AGENTS.md` を配置し、置換/追記の確認ダイアログ（`--rules-choice`）や退避ファイル（`AGENTS.bak.md`）は作りません。
-- 個別ルール雛形 `~/COS/AGENTS.cos.md` の自動配置は**全体用起動で未存在のときだけ**行い、既存の個別ルールは上書きしません。プロジェクト固有の `AGENTS.cos.md`（`~/COS/projects/<slug>/AGENTS.cos.md` / `<project_root>/AGENTS.cos.md`）は自動生成せず、必要に応じて手動で作成します。
+- 個別ルール雛形 `~/COS/AGENTS.cos.md` の自動配置は**全体用・プロジェクト用どちらの初回起動時でも未存在なら**行い、既存の個別ルールは上書きしません。プロジェクト固有の `AGENTS.cos.md`（`~/COS/projects/<slug>/AGENTS.cos.md` / `<project_root>/AGENTS.cos.md`）は自動生成せず、必要に応じて手動で作成します。
 - 製品ルールの原本はパッケージ内の `src/cos_orchestrator/home/AGENTS.{global,project,cos}.md` であり、リポジトリ直下の `template/` は同じ 3 ファイルを単独配布用に同期した実ファイルです。
 - 不可逆な操作（破壊的 Git 操作・外部公開・課金・データ消去・秘密情報の外部送信）は利用者の事前承認を得ます。
 
@@ -94,15 +95,18 @@ flowchart TB
 
 ## 起動プロンプトと確認
 
-**`cos start` は役割・読込順・担当範囲・Memory 入口・前回起動をまとめて渡し、`--print` で副作用なしに確認できる**
+**`cos start` は役割・読込順・担当範囲・Memory 入口・待機指示・前回起動をまとめて渡し、`--print` で副作用なしに確認できる**
 
 | 要素 | 内容 |
 | --- | --- |
-| 役割と作業場所 | 全体用（`COS_HOME` / `COS_WORKSPACE`）またはプロジェクト用（`<slug>`・`~/COS/projects/<slug>/`・`project.root`） |
+| 役割と作業場所 | 全体用は冒頭で全体用オーケストレーターである旨を宣言（`COS_HOME` / `COS_WORKSPACE`）、プロジェクト用は `<slug>`・`~/COS/projects/<slug>/`・`project.root` を明示 |
 | 読込順 | 製品 `AGENTS.md` →（プロジェクト用は `project.md`）→ `~/COS/AGENTS.cos.md` → プロジェクト固有 `AGENTS.cos.md`（推測補完・対象側ルール改変の禁止を含む） |
 | 担当範囲 | 全体用は登録済みプロジェクト一覧（ルート・`project.md`・セッション状態・Orca 定期実行の最新状況）、プロジェクト用はルート・`worktree` 一覧・`~/COS/tasks`・`repos/`（存在時） |
-| Memory 入口 | `claude` / `pi` / `codex` の作業場所 MCP/hook 案内（Codex 未信頼時は `/hooks`・MCP 承認案内、Codex/Hermes の無効時は `memory_startup_fallback`、対象外時は確認不能案内） |
-| 前回起動 | `~/.cos/state/launches/` に記録がある場合、末尾に前回の日時・起動先/エージェント・結果・session/handle を付加 |
+| Memory 入口 | 原因別に案内（`claude` / `pi` / `codex` 有効時は作業場所 MCP/hook、`codex` 未信頼時は未確定理由とスナップショット、`hermes` / `antigravity` は自動導入対象外のため `memory_startup_fallback`、project ID 未登録・未確認時は原因ごとの確認箇所） |
+| 待機指示 | 末尾に「読込と確認を終えたら、未確認の作業を勝手に開始せず、簡潔に準備完了を伝えて利用者の依頼を待つ」を付加（プロンプト全体は日本語常体で統一） |
+| 前回起動 | `~/.cos/state/launches/` から**同じスコープ（`global` / `project`）・同じプロジェクト**の直近記録だけを選び、前回の日時・起動先/エージェント・結果・session/handle を末尾へ付加 |
+
+- **人間向け案内とエージェント向け指示の分離**：Codex で信頼状態が未確認のとき、`/hooks`・`cos-memory` MCP 承認と `cos start` 再実行の案内はコマンドの標準エラー出力（人間向け）へ出し、プロンプト内（エージェント向け）には「セッション内から `cos start` を再実行せず、必要なら利用者に確認と承認を案内する」指示を渡します。
 
 ```sh
 cos start --print
