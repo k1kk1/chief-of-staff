@@ -68,7 +68,7 @@ PYTHONPATH=src python3 -m cos_orchestrator delegate \
 - 起動時の `git status --short --untracked-files=all` をプロンプトに添付し 既存変更の保護を明示する
 - 4要素の欠落・空欄・未知のスタイル・指定されたスタイルまたは frontmatter が参照するスキルの欠落・Git 状態取得失敗では起動しない
 - レビューと調査の読み取り専用はスタイル・スキルの指示上の制約であり、選択エージェントのツール権限では強制されない
-- 不可逆な操作の承認と既存変更の保護は共通。COS オーケストレーターの開発では `.hermes.md`・`AGENTS.md` と `config/orchestrator/delegation.md`、COS Memory の開発では AIDD Manager が `AGENTS.md` とAIDD固有ルールを参照する（両者の役割・台帳・検証例外を混ぜない）
+- 不可逆な操作の承認と既存変更の保護は共通。COS オーケストレーターの開発では `AGENTS.md`・`.aidd/tickets/COS-001.md` と `config/orchestrator/delegation.md`、COS Memory の開発では AIDD Manager が `AGENTS.md` とAIDD固有ルールを参照する（両者の役割・台帳・検証例外を混ぜない）
 - 起動後は `orca agent list` と `orca agent read` で返却・未検証を確認する
 - `.aidd/scripts/pi-manager.sh [--model provider/model] [--] [指示]` は AIDD 専用の再開入口。モデル省略時は `openai/gpt-6.1-terra`、指定時はタブ名にモデル識別子を付ける。`--` の後は `-` で始まる指示も渡せる
 - Claude で再開する場合：既存 Manager と同時稼働しないことを確認し Orca で新規セッションを開き `AGENTS.md` → 台帳 `.aidd/README.md` の「キュー」「次の一手」→ 引き継ぎの順に読む

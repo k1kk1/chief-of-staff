@@ -106,7 +106,7 @@ cos schedule install --hour 7 --minute 0 --limit 30   # 毎朝 7:00 に30件ま�
 
 ## 開発者向け
 
-- 開発規則：[`AGENTS.md`](AGENTS.md)（COS Memory の AIDD 開発）・[`.hermes.md`](.hermes.md)（オーケストレーターの開発）
+- 開発規則：[`AGENTS.md`](AGENTS.md)（共通・COS Memory の AIDD 開発）・[`COS-001`](.aidd/tickets/COS-001.md)（オーケストレーターの開発）
 - 台帳とチケット：[`.aidd/README.md`](.aidd/README.md)
 - 統合確認：`./check.sh`
 - パッケージ：`cos_command`（公開入口 `cos`）・`cos_memory`（内部実装）・`cos_orchestrator`
