@@ -1,7 +1,7 @@
 # COS Memory 基本設計
 
 > **文書ID**：AC-BD-001  
-> **版**：v2.0
+> **版**：v2.1
 > **更新日**：2026-12-01
 > **位置づけ**：現行の要件と実装を結ぶ基本設計 状態のない構想を実装済みとは扱わない
 > **上位文書**：[要件定義](requirements-v1.3.md) 最新のオーナー決定は古い記述に優先
@@ -33,6 +33,7 @@
 - 既定の home は `~/.cos` DB は `~/.cos/cos.sqlite3` 設定は `~/.cos/memory.toml`
 - `COS_MEMORY_HOME` の明示指定は旧形式の `config.toml`・`companion.sqlite3` を使用 旧 DB が存在し新 DB がない場合にも旧 home へフォールバック
 - SQLite の構造と旧データの扱いは [実装](../../src/cos_memory/store/)・[移行実装](../../src/cos_memory/migration_v2.py)を参照 既存データや設定の無断消去・上書きはしない
+- project 登録解除後も保存済みの会話と知識を保持
 - 旧設計にある概念図や移行手順は履歴を含む 現行の配置と操作はコードと CLI ガイドを優先
 
 ## 機能と流れ
@@ -71,7 +72,7 @@
 5. 重複候補を抑え 利用上限や日次枠到達時は停止して後から再開
 
 - 手動の `cos knowledge add`・`list`・`revoke` を提供 取り消しはオーナーの指示による操作
-- learn の既定日次枠は設定されたタイムゾーンで 200,000 トークン 上限は設定可能
+- 要件上の learn 日次上限は 200,000 トークン 現行実装は設定されたタイムゾーンで計上し 上限値を設定可能
 - 自動 learn は global 知識を作らない 手動知識と自動知識の操作条件は [CLI ガイド](cli-guide.md)を参照
 - 会話由来の新しい知識はログと区間を記録 旧 digest 由来の知識は同じ形式で追跡できるとは限らない
 - スキル候補の生成・更新・配布や前版への復元を learn 全体の完成済み機能として扱わない 要件と既存実装の対応は今後整理
@@ -94,9 +95,11 @@
 - 道具：`memory_view`・`memory_zoom`・`memory_date`・`memory_logs`・`memory_search`・`memory_origin`
 - MCP の view は要約 Provider を呼ばず 保存済みの行や暫定行を使用
 - 新形式の由来を log と区間で参照 旧 knowledge origin は scope を証明できず未対応
-- オーケストレーターの作業フォルダに Pi・Claude Code の入口と MCP 設定を配置 Codex は hook の信頼確認まで起動時の指示を使用
+- オーケストレーターの作業フォルダに Pi・Claude Code・Codex の入口と MCP 設定を配置 Codex の hook は信頼確認が必要
 - 役割ごとの view・セッション一覧・差分はオーケストレーター設定で選択 実エージェントでの読込は未検証
-- 別経路として `cos launch` は Codex に project 知識を渡し Claude Code の SessionStart hook は明示導入で知識を渡す
+- `cos hook install codex` は Codex の会話入口と MCP を導入 `cos hook install claude` は project 知識の SessionStart hook を明示導入
+- 公開 CLI の `cos launch` は廃止済み 代替として Codex の hook 導入を案内し 旧処理は実行しない
+- 内部 CLI の `python3 -m cos_memory start` には Codex へ project 知識を渡す処理が残存 公開 CLI の `cos start` とは別経路
 - 既存の `AGENTS.md`・`CLAUDE.md` や個人設定を無断で書き換えない
 
 ### 定期実行
@@ -110,6 +113,7 @@
 
 - 会話木の更新を起動のたびに行うか 開き直し時だけにするかは未決定
 - 実ログ形式・hook・MCP の実エージェント動作・herdr の発火と運用環境は未検証
+- オーケストレーターの再起動をまたぐ同一ログの参照と 会話から知識への参照は要件 現行の対応範囲は要確認
 - 旧由来の MCP 参照・スキルの自動管理・全 scope の知識還流は現行要件に対する残課題
 - 既存の旧 `ct` コマンドや旧 digest 経路は残存 新設計への移行完了を一律に仮定しない
 - 取込・要約・学習・配布の詳細と既知の制約は [Memory v2](../orchestrator/memory-v2.md)・[CLI ガイド](cli-guide.md)・[実装](../../src/cos_memory/)を参照 両資料には旧状態や推奨案を含む
