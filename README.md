@@ -35,6 +35,8 @@ cos --help
 
 ## はじめての設定
 
+ルール配置の新設計は承認済みですが、実装は統合前です。既存ファイルの移行を含む詳細は [セットアップ](docs/orchestrator/cos-orchestrator-setup.md#共通スコープ個人ルール) を参照してください。
+
 1. 取り込みを許可するプロジェクトのフォルダで `cos`（`cos start` も同じ）を実行
    - 初回は `cos setup` の質問（既定のエージェント・機能ごとの LLM・プロジェクト登録）に答えると 続けてオーケストレーターを開く
    - `~/.cos/config.toml`（既定のエージェント）・`~/.cos/AGENTS.md`（共通ルール）・`~/.cos-memory/`（DB と設定）を作成
@@ -96,7 +98,7 @@ cos schedule install --hour 7 --minute 0 --limit 30   # 毎朝 7:00 に30件ま�
 
 - [COS Memory コマンドの詳細](docs/memory/cli-guide.md)：learn の実行役・フック・定期実行の仕様
 - [オーケストレーターの初期セットアップ](docs/orchestrator/cos-orchestrator-setup.md)
-- [オーケストレーターの利用ルール](template/AGENTS.md)
+- [オーケストレーターのルール配置と移行設計](docs/orchestrator/cos-orchestrator-setup.md#共通スコープ個人ルール)
 
 ## ライセンス
 

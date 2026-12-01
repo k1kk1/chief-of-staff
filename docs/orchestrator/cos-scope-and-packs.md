@@ -12,6 +12,10 @@
 > - 要検証：herdr パックの起動手順（herdr 0.9.5 の実機で未確認）
 > **関連**：`docs/orchestrator/memory-v2.md`（AIDD-111〜118）・`docs/orchestrator/cos-command-*.md`（cos コマンドの旧設計）
 
+**ルール配置の新設計は [セットアップ](cos-orchestrator-setup.md#共通スコープ個人ルール) を優先する（実装統合前）**
+
+以下は策定時の設計記録  旧 `AGENTS.local.md` の自動参照や旧配置の記述は新設計では採用しない  個人拡張は COS home と任意の project root の `AGENTS.cos.md` に置く
+
 **cos を「記憶と設定のコマンド」に絞り 起動・委任の手順はルールとスキル Orca・herdr 固有の処理は入れ替えられるパックへ移す**
 
 - コマンドは「エージェントの外で決まった処理をするもの」だけ（記憶・設定の書き込み・status）
