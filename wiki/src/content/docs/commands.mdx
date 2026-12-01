@@ -72,6 +72,7 @@ cos start --print
 `--print` は設定・プロンプト・起動引数の確認専用であり、以下を**一切行わずに** `title`・`workdir`・`argv`・`prompt` の JSON を出力して終了コード `0` で終了します。
 
 - 作業場所へのルール配置（`AGENTS.md` / `AGENTS.cos.md`）および MCP / hook 設定の書き込み
+- Codex の `app-server`（`hooks/list`）呼び出しによる信頼状態確認
 - 実 DB への `chat sync` や `memory_startup_fallback` の取得
 - `~/.cos/state/launches/` への起動履歴記録とエージェント起動
 

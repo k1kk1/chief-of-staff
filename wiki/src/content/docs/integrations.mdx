@@ -28,7 +28,7 @@ import { Aside, TabItem, Tabs } from '@astrojs/starlight/components';
 | --- | --- |
 | 会話の取り込み | `cos chat sync`（`~/.codex/sessions/`） |
 | 自動配置（`cos start`） | 作業場所に `.codex/config.toml` と `.codex/hooks.json` を配置 |
-| 信頼と代替読込 | `cos start` は信頼状態を確認しないため、`/hooks`・MCP 承認の案内と `memory_startup_fallback` を常に付与 |
+| 信頼確認と代替読込 | `cos start`（`--print` 以外）が `hooks/list` で信頼確認（未信頼時は `/hooks`・MCP 承認案内と `memory_startup_fallback`） |
 | 手動フック管理 | `cos hook install\|status\|uninstall codex` |
 | 起動 | `cos start`（いまのターミナル） |
 
@@ -79,8 +79,8 @@ import { Aside, TabItem, Tabs } from '@astrojs/starlight/components';
 ### 作業場所単位の MCP / hook と代替読込
 
 - **自動配置は作業場所だけ**：`cos start` は `~/COS/`（全体用）または `~/COS/projects/<slug>/`（プロジェクト用）にだけ agent の設定ファイルを配置し、個人のグローバル設定（`~/.claude/`・`~/.codex/`・`~/.pi/`）は書き換えません。
-- **Codex の信頼**：`cos start` は Codex の作業フォルダ信頼・hook 承認の状態を確認しません。そのため Codex では、作業フォルダ信頼・`/hooks` 承認・`cos-memory` MCP 承認を促す案内と起動時スナップショットを常にプロンプトへ添えます。
-- **Codex / Hermes の代替読込（`memory_startup_fallback`）**：`hermes` または `codex` を起動する場合（プロジェクト用では `~/.cos/memory.toml` に該当 project ID があるとき）、`cos start` は同期後に `[memory_entry.*]` の `map` / `view` に従った一時スナップショットを起動プロンプトへ含めます（DB の会話やファイルは変更しません。`--print` 時は実 DB を読みません）。
+- **Codex の信頼確認**：`--print` 以外の起動では、`cos start` が `codex app-server` の読み取り専用 `hooks/list` で作業フォルダの hook 信頼状態を確認します（hook 自体は実行しません）。信頼済みならスナップショットと承認案内は付けません。未承認時は Codex 上での作業フォルダ信頼・`/hooks` 承認・`cos-memory` MCP 承認を促す案内をプロンプトへ添えます。
+- **Codex / Hermes の代替読込（`memory_startup_fallback`）**：`hermes` または hook 未信頼の `codex` を起動する場合（プロジェクト用では `~/.cos/memory.toml` に該当 project ID があるとき）、`cos start` は同期後に `[memory_entry.*]` の `map` / `view` に従った一時スナップショットを起動プロンプトへ含めます（DB の会話やファイルは変更しません。`--print` 時は実 DB を読みません）。
 
 ### Antigravity の現状
 

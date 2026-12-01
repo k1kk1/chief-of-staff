@@ -200,29 +200,54 @@ class OrchestratorMemoryWiringTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             orch_start.verify_project_memory(claude_work, "claude", "memory-alpha", self.env)
 
-    def test_codex_always_gets_prompt_snapshot_because_trust_is_not_checked(self):
+    def test_codex_trust_pending_falls_back_to_prompt_snapshot_until_trusted(self):
         (self.cos_home / "config.toml").write_text('[default]\nagent = "codex"\n', encoding="utf-8")
         workdir = self.cos_ws / "projects" / "alpha"
         run = Mock(return_value=subprocess.CompletedProcess([], 0))
-        for argv in (["--project", "alpha"], ["--project", "alpha", "--print"]):
-            run.reset_mock()
-            out, err = io.StringIO(), io.StringIO()
-            with self.subTest(argv=argv), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
-                    patch("cos_orchestrator.start.memory_startup_fallback", return_value="FALLBACK-SNAPSHOT") as fallback:
-                code = cos_start.main(argv, env=self.env, run=run)
-                self.assertEqual(code, 0, err.getvalue())
-                fallback.assert_called_once()
-                prompt = json.loads(out.getvalue())["prompt"] if "--print" in argv else run.call_args.args[0][-1]
-                self.assertIn("FALLBACK-SNAPSHOT", prompt)
-                self.assertIn("Codex の作業フォルダ信頼・hook/MCP 承認が未確認のため project 設定からの記憶入口は未確定", prompt)
-                self.assertIn("このセッション内から `cos start` を再実行せず", prompt)
-                self.assertNotIn("Codex の project hook", prompt)
-                self.assertNotIn("memory.toml", prompt)
-                self.assertIn("/hooks", err.getvalue())
-                self.assertIn("cos start は Codex の信頼状態を確認しない", err.getvalue())
+        out, err = io.StringIO(), io.StringIO()
+        probe = Mock(return_value=False)
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+                patch("cos_orchestrator.start.memory_startup_fallback", return_value="FALLBACK-SNAPSHOT") as fallback:
+            code = cos_start.main(["--project", "alpha"], env=self.env, run=run, trust_probe=probe)
+        self.assertEqual(code, 0, err.getvalue())
+        probe.assert_called_once()
+        self.assertEqual(probe.call_args.args[0], workdir)
+        fallback.assert_called_once()
+        prompt_pending = run.call_args.args[0][-1]
+        self.assertIn("FALLBACK-SNAPSHOT", prompt_pending)
+        self.assertIn("Codex の作業フォルダ信頼・hook/MCP 承認が未確認のため project 設定からの記憶入口は未確定", prompt_pending)
+        self.assertIn("このセッション内から `cos start` を再実行せず", prompt_pending)
+        self.assertNotIn("memory.toml", prompt_pending)
+        self.assertIn("/hooks", err.getvalue())
+        self.assertIn("再度 `cos start` を実行する", err.getvalue())
         self.assertTrue((workdir / ".codex" / "hooks.json").is_file())
         self.assertTrue((workdir / ".codex" / "config.toml").is_file())
-        self.assertFalse(hasattr(orch_start, "_codex_probe"))
+
+        # Trusted: managed entry only, no snapshot and no approval guidance.
+        run.reset_mock()
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err), \
+                patch("cos_orchestrator.start.memory_startup_fallback") as fallback:
+            code = cos_start.main(["--project", "alpha"], env=self.env, run=run,
+                                  trust_probe=lambda _w, _cmd: True)
+        self.assertEqual(code, 0, err.getvalue())
+        fallback.assert_not_called()
+        prompt_trusted = run.call_args.args[0][-1]
+        self.assertIn("Codex の project hook", prompt_trusted)
+        self.assertIn("MCP が未接続の場合は利用者に作業フォルダの信頼と `cos-memory` MCP 承認を案内する", prompt_trusted)
+        self.assertNotIn("未確認のため", prompt_trusted)
+        self.assertNotIn("/hooks", err.getvalue())
+        for tool_name in ("memory_view", "memory_logs", "memory_search", "memory_zoom", "memory_date", "memory_origin"):
+            self.assertIn(tool_name, prompt_trusted)
+
+        # --print never probes; trust stays unconfirmed.
+        probe = Mock(side_effect=AssertionError("--print must not probe"))
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cos_start.main(["--project", "alpha", "--print"], env=self.env, run=run, trust_probe=probe)
+        self.assertEqual(code, 0, err.getvalue())
+        self.assertIn("--print では Codex の信頼状態を確認していない", json.loads(out.getvalue())["prompt"])
+        self.assertIn("--print では Codex の信頼状態を確認していない", err.getvalue())
 
 
 @unittest.skipUnless(shutil.which("node"), "Node.js is required for the Pi extension contract test")

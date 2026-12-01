@@ -47,7 +47,8 @@ def parse_arguments(argv: list[str] | None):
 def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
          clock: Callable[[], datetime] | None = None,
          run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
-         cwd: Path | None = None) -> int:
+         cwd: Path | None = None,
+         trust_probe: Callable[[Path, str], bool] | None = None) -> int:
     environ = os.environ if env is None else env
     clock = clock or (lambda: datetime.now(timezone.utc))
     parser, args = parse_arguments(argv)
@@ -110,7 +111,7 @@ def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
     try:
         memory_status = managed_memory_config(
             workdir, choice["agent"], project=slug, memory_project=memory_project_id(project, environ),
-            install=not args.print, env=environ)
+            install=not args.print, env=environ, probe_trust=not args.print, trust_probe=trust_probe)
     except orch_start.MemoryScopeError as exc:
         print(f"{parser.prog}: {exc}; nothing was started", file=sys.stderr)
         return 1
@@ -123,13 +124,13 @@ def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
             print(f"start: project memory settings were not installed ({type(exc).__name__}); "
                   "entry is unconfirmed", file=sys.stderr)
     if memory_status.trust_pending:
-        print(f"{parser.prog}: {codex_trust_guidance()}", file=sys.stderr)
+        print(f"{parser.prog}: {codex_trust_guidance(print_mode=args.print)}", file=sys.stderr)
 
     title, workdir, prompt = orch_start.target(
         home, workspace, project, environ,
         managed_entry=memory_status.enabled,
         trust_pending=memory_status.trust_pending,
-        agent=choice["agent"],
+        print_mode=args.print, agent=choice["agent"],
     )
     if choice["agent"] in ("codex", "hermes") and not memory_status.enabled and (not project or memory_project_id(project, environ)):
         prompt += "\n\n" + orch_start.memory_startup_fallback(
