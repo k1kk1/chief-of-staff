@@ -122,6 +122,8 @@ class OrchestratorConfigAndFunctionsTests(unittest.TestCase):
             '[functions.delegate]\nagent = "codex"\n',
             '[functions.bogus]\nagent = "pi"\n',
             '[functions.learn]\nagent = "hermes"\n',
+            '[functions.learn]\nagent = "antigravity"\n',
+            '[functions.ct_summary]\nagent = "antigravity"\n',
             '[functions.learn]\nfoo = "x"\n',
             '[functions.default]\nagent = "pi"\nmodel = "m"\n',
         ):
@@ -134,6 +136,19 @@ class OrchestratorConfigAndFunctionsTests(unittest.TestCase):
                 with self.assertRaises(mem_config.ConfigError):
                     mem_cfg = mem_config.parse_config({"projects": [{"id": "a", "paths": ["/tmp/a"]}]})
                     function_select.select_function("learn", mem_cfg, cos_config_path=self.path)
+
+    def test_antigravity_allowed_for_orchestrator_and_default_only(self):
+        mem_none = mem_config.parse_config({"projects": [{"id": "a", "paths": ["/tmp/a"]}]})
+        mem_codex = mem_config.parse_config({"projects": [{"id": "a", "paths": ["/tmp/a"]}], "review": {"provider": "codex"}})
+        for table in ('[functions.default]\nagent = "antigravity"\n',
+                      '[functions.orchestrator]\nagent = "antigravity"\n'):
+            with self.subTest(table=table):
+                cfg = config.load(self.write(table))
+                host_config.load(self.path)
+                self.assertEqual(config.resolve_function(cfg, "orchestrator").agent, "antigravity")
+                self.assertEqual(function_select.select_function("learn", mem_none, cos_config_path=self.path).provider, "none")
+                self.assertEqual(function_select.select_function("learn", mem_codex, cos_config_path=self.path).provider, "codex")
+                self.assertEqual(function_select.select_function("ct_summary", mem_none, cos_config_path=self.path).provider, "apple-fm")
 
     def test_memory_entry_policy_defaults_and_validation(self):
         defaults = config.load(self.path.with_name("missing.toml"))

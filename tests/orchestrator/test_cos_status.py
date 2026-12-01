@@ -135,6 +135,22 @@ class StatusTest(unittest.TestCase):
             dispatcher.main(["status", "--ingest"])
         self.assertEqual(caught.exception.code, 2)
 
+    def test_antigravity_in_functions_default_resolves_orchestrator_and_keeps_memory_choices(self):
+        (self.home / "config.toml").write_text('[functions.default]\nagent = "antigravity"\n', encoding="utf-8")
+        (self.home / "memory.toml").write_text(
+            f'[[projects]]\nid = "alpha"\npaths = ["{self.repo}"]\nscope = "project"\n'
+            f'[[projects]]\nid = "beta"\npaths = ["{self.tmp / "beta"}"]\nscope = "project"\n',
+            encoding="utf-8",
+        )
+        text = self.show(
+            installed=lambda: ["claude", "pi", "antigravity"],
+            memory=None,
+            port_open=lambda host, port: True,
+        )
+        self.assertIn("antigravity モデル既定 ← [functions.default]", text)
+        self.assertNotIn("確認不能", text)
+        self.assertIn("足りないもの\n  なし", text)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -175,7 +175,7 @@ class RoutingAndDirectorySeparationTest(Base):
         ws_repos = self.workspace / "projects" / "alpha" / "repos"
         ws_repos.mkdir()
 
-        for agent in ("pi", "codex", "claude", "hermes"):
+        for agent in ("pi", "codex", "claude", "hermes", "antigravity"):
             for scope in ("global", "project"):
                 with self.subTest(agent=agent, scope=scope), \
                         mock.patch("cos_command.start.managed_memory_config", return_value=start.MemoryEntryStatus()), \

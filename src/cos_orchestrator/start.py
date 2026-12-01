@@ -71,7 +71,7 @@ def project_title(slug: str) -> str:
 def memory_startup_fallback(scope: str, project: str | None, *, env: Mapping[str, str] | None = None,
                             print_mode: bool = False, run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
                             mcp_call=None) -> str:
-    """Build an ephemeral prompt snapshot for Codex/Hermes when native hooks cannot supply context."""
+    """Build an ephemeral prompt snapshot for Codex/Hermes/Antigravity when native hooks cannot supply context."""
     role = "project" if project else "global"
     if print_mode:
         return ("COS Memory hook/prompt fallback: --print は実DBを読まず、通常起動で同期後に設定済みの"

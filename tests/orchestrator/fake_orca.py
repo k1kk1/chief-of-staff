@@ -37,7 +37,7 @@ elif argv[:2] == ["agent", "installed"]:
     if os.environ.get("ORCA_INSTALLED_FAIL") == "1":
         sys.exit(1)
     print(json.dumps({"ok": True, "result": {"agents": [
-        {"id": name, "name": name, "default": name == "claude"} for name in ("claude", "codex", "pi", "hermes")]}}))
+        {"id": name, "name": name, "default": name == "claude"} for name in ("claude", "codex", "pi", "hermes", "antigravity")]}}))
 elif argv[:2] in (["chat", "rename"], ["terminal", "rename"]):
     if os.environ.get("ORCA_RENAME_FAIL") == "1":
         refuse("rename_failed")
