@@ -4,7 +4,7 @@
 
 - 手順のコマンドはすべて導入後の `cos`（実行する場所は各手順に記載 原本リポジトリのルートで実行する必要はない）
 - 利用ルールの新設計：全体用は `$COS_HOME/AGENTS.md`、プロジェクト用は `$COS_HOME/projects/<slug>/AGENTS.md`（既定の COS home は `~/.cos`）
-- 以下の配置・移行はオーナー承認済みの設計  実装は統合前であり現行版の動作を保証しない
+- 以下の配置・移行は承認済みの方式  エージェントが起動時の読込指示に従うかは実機未検証
 - 対象プロジェクトの開発ルール：そのプロジェクト自身のルール
 - COS Memory の Pi Manager：オーケストレーターとは別の役割
 
@@ -34,17 +34,20 @@
 
 1. 取り込みを許可するプロジェクトのフォルダで `cos`（または `cos start`）を実行（setup の質問に答えると そのまま起動する 未登録のフォルダはこのとき自動で登録）  質問なしで済ませるなら `cos setup --register`（端末から `--register` なしで実行すると対話）
 2. `~/.cos/config.toml`（既定のエージェント 対話では `orca agent installed` の一覧から選び Enter で Orca の既定）を作成
-3. ルール配置は下記の新設計へ移行予定  既存の配置先がある場合の選択と控えを確認する
+3. 全体用の製品ルールを COS home に配置する  既存の配置先がある場合は下記の選択と控えを確認する
 4. COS Memory の `~/.cos-memory/`（DB・設定・鍵）を作成
 5. 今のフォルダを `~/.cos/projects/<slug>.md` と `~/.cos-memory/config.toml` の `[[projects]]` に登録
 6. `cos status` の「足りないもの」が「なし」なら完了
 
-- 製品原本と配布コピーの同期方針は [配布用テンプレートの同期](template-sync.md) を参照  新設計の配置は統合前
+- 製品原本と配布コピーの同期方針は [配布用テンプレートの同期](template-sync.md) を参照
 - プロジェクトの登録の連動：`cos setup` は `~/.cos/projects/` の登録をすべて COS Memory の `[[projects]]` にも登録する  ルートを含む `[[projects]]` があれば足さない  同じ ID で別のパスがあれば足さずに表示する  既存の記述は変えない
 - `cos` の自動登録・`cos start --register` で登録した場合も COS Memory に登録する  `~/.cos-memory/` が無い場合は案内だけを出し 次の `cos setup` で登録する
 - 非対話：`cos setup --yes`（Orca の既定のエージェント・モデルは指定なし）  別のエージェント：`cos setup --agent <ID> --model <モデルID> --effort high`  未管理の全体用 `AGENTS.md` がある場合は方式を明示しなければ停止する
 - 全体用の配置だけに同意する例：`cos setup --yes --rules-choice replace` または `cos setup --yes --rules-choice append`  それぞれ置換・内容保持と参照追記を選ぶ
 - 登録済みプロジェクト用の配置だけに同意する例：setup 完了後に `cos start --project <slug> --rules-choice replace` または `cos start --project <slug> --rules-choice append`  指定はそのプロジェクトの作業場所にだけ適用され、全体用の配置の同意にはならない  全体用は別途 `cos setup` で選ぶ
+- 初回起動時、全体用起動の `--rules-choice` は全体用 setup にも引き継ぐ  プロジェクト用起動の選択は全体用 setup に引き継がない  setup が未完了で非対話または `--print` の場合は選択を指定しても案内して停止する
+- `--print` は配置しない  同名の Orca セッションが既に開いていれば通常は配置せずそのセッションを案内する  配置を伴う新規起動が必要なら `--new` を使う
+- setup はルール配置の前に設定や Memory 移行の段階を進める場合がある  未選択時もコマンド全体が無変更とは限らない
 - 既存の設定ファイルは上書きしない  作り直す場合は `~/.cos/config.toml` を消してから `cos setup`
 - `cos setup` の対話（端末から実行し `--yes` なしの場合）：`cos status` と同じ順に 機能ごとの LLM（オーケストレーター・委任・学習・会話木の要約 Enter で変更なし）→ プロジェクト登録（今のフォルダが未登録なら slug を入力して登録）
 - 既存の設定への機能ごとの変更：`cos setup --<機能>-agent <ID>`（`--orchestrator-`・`--delegate-`・`--learn-`・`--ct-summary-` と `-model`・`-effort`）  その `[functions.<機能>]` だけを書き換え 他の行は残す  agent を変えると旧 agent の model・effort は外れる  不正な値では書き換えない
@@ -65,7 +68,7 @@
 
 ## 共通・スコープ・個人ルール
 
-**承認済みの配置設計（実装統合前）**
+**作業場所ごとの製品ルールと個人拡張**
 
 | ファイル | 役割 |
 | --- | --- |
@@ -196,7 +199,7 @@ usage = "必要なときに読む"
 3. 作業場所 `~/.cos/projects/<slug>/` が作られ タブ名が `COS Orchestrator | <slug>` になる
 
 - 作業場所：対象のルートではなく専用ディレクトリ  対象の開発用ルールとオーケストレーターのルールを混ぜない
-- 作業場所のルール：新設計ではプロジェクト用の製品原本を作業場所の `AGENTS.md` に置く  既存ファイルがある場合は上記の選択に従う（統合前）
+- 作業場所のルール：プロジェクト用の製品原本を作業場所の `AGENTS.md` に置く  既存ファイルがある場合は上記の選択に従う
 - Orca への登録：作業場所が Orca の作業場所に無ければ `orca repo add --kind folder` で一度だけ登録  `--worktree` を指定した場合は登録しない
 - 最初の指示：担当範囲（ルート・`git worktree list` の worktree・そのプロジェクトの Task Workspace）・範囲外の確認ルール・そのプロジェクトの会話木の入口
 - Memory 入口：登録済み ID と project scope の MCP が利用可能なら使う  ファイル入口は project との一致を証明できないため「確認不能」  ID が未登録・曖昧でも既存の COS Memory 設定がなければ Memory を使わず起動する  既存 MCP/hook の scope を確認できない・一致しない場合は起動と `--print` を止め、利用者が `memory.toml` の `[[projects]]` と作業フォルダの設定を確認する  既存設定は自動で書き換えない

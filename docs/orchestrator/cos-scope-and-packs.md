@@ -12,7 +12,7 @@
 > - 要検証：herdr パックの起動手順（herdr 0.9.5 の実機で未確認）
 > **関連**：`docs/orchestrator/memory-v2.md`（AIDD-111〜118）・`docs/orchestrator/cos-command-*.md`（cos コマンドの旧設計）
 
-**ルール配置の新設計は [セットアップ](cos-orchestrator-setup.md#共通スコープ個人ルール) を優先する（実装統合前）**
+**ルール配置は [セットアップ](cos-orchestrator-setup.md#共通スコープ個人ルール) を優先する**
 
 以下は策定時の設計記録  「今」「既存」「before」は当時の状態、「after」「予定」は当時の計画であり、現行の実装や利用手順を示さない  現在の委任・返却は [セットアップと利用](cos-orchestrator-setup.md#委任pi-manager-と-orca) を参照する  廃止した CLI や旧内部 API は使わない
 
