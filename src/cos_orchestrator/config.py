@@ -1,7 +1,6 @@
 """Per-host orchestrator settings: the default agent, per-agent model, per-project choice."""
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 import re
@@ -15,13 +14,20 @@ from cos_memory import entry_policy as _memory_entry_policy
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
 STALE_FIELDS = frozenset({"title", "until"})
 MEMORY_ENTRY_DEFAULTS = _memory_entry_policy.DEFAULTS
-NO_AGENT = "no default agent: run `cos setup` (picks from `orca agent installed`) or pass --agent"
+NO_AGENT = ("no default agent: set [default] agent in ~/.cos/config.toml "
+            "(see docs/orchestrator/cos-orchestrator-setup.md) or pass --agent")
 
 
 def cos_home(env: Mapping[str, str] | None = None) -> Path:
     environ = os.environ if env is None else env
     override = environ.get("COS_HOME")
     return Path(override) if override else Path(environ.get("HOME", str(Path.home()))) / ".cos"
+
+
+def cos_workspace(env: Mapping[str, str] | None = None) -> Path:
+    environ = os.environ if env is None else env
+    override = environ.get("COS_WORKSPACE")
+    return Path(override) if override else Path(environ.get("HOME", str(Path.home()))) / "COS"
 
 
 def config_path(env: Mapping[str, str] | None = None) -> Path:
@@ -99,37 +105,20 @@ def stale_tab(config: dict) -> str | None:
     return (config.get("orca") or {}).get("stale_tab")
 
 
-def resolve(config: dict, *, agent: str | None = None, project_ids: list[str] = (),
-            model: str | None = None, effort: str | None = None) -> dict:
-    """Pick the agent: explicit flag, then the first registered project, then the default."""
-    if agent is None:
-        agent = next((config["projects"][project]["agent"] for project in project_ids
-                      if "agent" in config["projects"].get(project, {})), config["default"].get("agent"))
-    if agent is None:
-        raise ValueError(NO_AGENT)
-    agent = _agent_id(agent, "--agent")
-    settings = config["agents"].get(agent, {})
-    model = model or settings.get("model")
-    effort = effort or settings.get("effort")
-    return {"agent": agent, "model": model, "effort": effort if model else None}
-
-
 def resolve_function(config: dict, function: str, *, agent: str | None = None,
                      project_ids: list[str] = (), review: dict | None = None) -> function_choice.Choice:
-    """Resolve one COS function (learn, ct_summary, orchestrator, delegate).
+    """Resolve one COS function (learn, ct_summary, orchestrator).
 
-    Order: --agent > [projects.<ID>] (orchestrator/delegate) > [functions.<f>] > [functions.default]
-    > legacy [default] agent (orchestrator/delegate) > learn's legacy review; nothing chosen is an error.
-    `setup` always writes `[default] agent`, so the legacy table never reaches learn/ct_summary
-    (it would replace Memory's own summary choice); `[functions.default]` is the explicit common agent.
+    Order: --agent > [projects.<ID>] (orchestrator) > [functions.<f>] > [functions.default]
+    > [default] agent (orchestrator) > learn's legacy review; nothing chosen is an error.
     """
     override = {"agent": _agent_id(agent, "--agent")} if agent else None
     common = None
-    if function in ("orchestrator", "delegate"):
+    if function == "orchestrator":
         project_agent = next((config["projects"][project]["agent"] for project in project_ids
                               if "agent" in config["projects"].get(project, {})), None)
         if override is None and project_agent:
-            override = {"agent": project_agent}  # a project is more specific than [functions.<name>]
+            override = {"agent": project_agent}
         common = config["default"].get("agent")
     return function_choice.resolve(function, functions=config.get("functions"), common_agent=common,
                                    agents=config["agents"], review=review, override=override)
@@ -143,41 +132,3 @@ def launch_options(choice: dict) -> list[str]:
         if choice["effort"]:
             options += ["--effort", choice["effort"]]
     return options
-
-
-def render(agent: str, agents: dict[str, dict], installed: list[str],
-           functions: dict[str, dict] | None = None) -> str:
-    """Write TOML by hand: the stdlib reads TOML but cannot write it."""
-    lines = ["# COS オーケストレーターの端末ごとの設定（python3 -m cos_orchestrator setup が作成）",
-             "# 委任・起動のエージェントは --agent > [projects.<ID>] > [default] の順に決まる", "",
-             "[default]", f"agent = {json.dumps(agent)}", ""]
-    for name in sorted(set(agents) | {agent} | set(installed)):
-        settings = agents.get(name, {})
-        key = name if re.fullmatch(r"[A-Za-z0-9_-]+", name) else json.dumps(name)
-        lines.append(f"[agents.{key}]")
-        lines += [f"{key} = {json.dumps(settings[key], ensure_ascii=False)}"
-                  for key in ("model", "effort") if settings.get(key)]
-        if not settings:
-            lines.append("# model = \"<provider model id>\"  # effort には model が必要")
-        lines.append("")
-    lines += ["# プロジェクトごとの委任先（ID は Task Workspace の project_ids）", "# [projects.<ID>]",
-              "# agent = \"<agent ID>\"", "",
-              "# 機能ごとの実行役（learn・ct_summary は pi/codex/claude/apple-fm、orchestrator・delegate は pi/codex/claude/hermes）",
-              "# [functions.default] は全機能の共通 agent  未指定は orchestrator・delegate=[default]、learn・ct_summary=Memory の設定 model 未指定はエージェント自身の既定", "",
-             "# 会話入口（既定: 全体/projectは全機能on、workerはviewだけ）。mapは毎回DBから生成し、ファイル保存しない。",
-             "# 各 role の map_limit は0..20（0は地図なし）。省略時20。unknown key は入口処理で無視する。",
-             "# [memory_entry.global] / [memory_entry.project] / [memory_entry.worker]",
-             "# view = true   # 起動・再開時の直近会話view",
-             "# map = true    # 起動・再開・圧縮時の会話一覧",
-             "# delta = true  # 各promptの新着分（falseなら同期だけして出力なし）",
-             "# map_limit = 20", ""]
-    for name in (function_choice.COMMON, *function_choice.FUNCTIONS):
-        entry = (functions or {}).get(name)
-        if entry:
-            lines.append(f"[functions.{name}]")
-            lines += [f"{key} = {json.dumps(entry[key], ensure_ascii=False)}"
-                      for key in ("agent", "model", "effort") if entry.get(key)]
-            lines.append("")
-        else:
-            lines += [f"# [functions.{name}]", "# agent = \"<agent ID>\"", ""]
-    return "\n".join(lines)

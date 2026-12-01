@@ -148,87 +148,6 @@ class ChatIngestTests(unittest.TestCase):
             offset_count=self.db.execute("SELECT COUNT(*) FROM chat_message_offsets WHERE log_id=?",(f'session:{agent}:{session}',)).fetchone()[0]
             self.assertEqual(offset_count,0 if agent=='hermes' else 2)
 
-    def test_schema_11_to_12_adds_chat_constraints_without_touching_ct_data(self):
-        from cos_memory.store.migrate import ensure_schema
-        ensure_schema(self.db,target=11)
-        self.db.execute("INSERT INTO ct_conversations VALUES ('main','created')")
-        self.db.commit()
-        ensure_schema(self.db,target=12)
-        self.assertEqual(self.db.execute("SELECT created_at FROM ct_conversations WHERE conv_id='main'").fetchone()[0],'created')
-        self.assertIn('cwd',{r[1] for r in self.db.execute('PRAGMA table_info(logs)')})
-        from cos_memory.chat.store import put_body
-        body=put_body(self.db,'text')
-        now='now'
-        for log in ('session:pi:a','session:pi:b'):
-            self.db.execute('INSERT INTO logs(log_id,agent,title,created_at,updated_at) VALUES (?,?,?,?,?)',(log,'pi',log,now,now))
-        self.db.execute("INSERT INTO messages VALUES ('session:pi:a',0,'user','t','same-source','1','same-uid',?,4)",(body,))
-        self.db.execute("INSERT INTO messages VALUES ('session:pi:b',0,'user','t','same-source','1','same-uid',?,4)",(body,))
-        with self.assertRaises(sqlite3.IntegrityError):
-            self.db.execute("INSERT INTO messages VALUES ('session:pi:a',1,'user','t','same-source','2','same-uid',?,4)",(body,))
-
-    def test_pi_tool_call_with_task_workspace_becomes_delegate_leaf(self):
-        p=Path(self.tmp.name)/'pi-tool.jsonl'
-        rows=[{'type':'session','id':'pi-tool-session','cwd':str(self.tmp.name)},
-              {'type':'message','id':'u1','parentId':None,'timestamp':'2026-01-01T00:00:00Z','message':{'role':'user','content':'do task'}},
-              {'type':'message','id':'a1','parentId':'u1','timestamp':'2026-01-01T00:00:01Z','message':{'role':'assistant','content':[{'type':'toolCall','name':'terminal','arguments':{'command':'cos delegate --workspace /tmp/task-a'}}]}}]
-        p.write_text(''.join(json.dumps(row)+'\n' for row in rows))
-        result=ingest_file(self.db,'pi',p,self.redactor)
-        kind,body=self.db.execute("SELECT m.kind,b.body FROM messages m JOIN message_bodies b USING(body_id) WHERE m.log_id=? AND m.source_uid='a1'",(result['log_id'],)).fetchone()
-        self.assertEqual(kind,'delegate')
-        self.assertIn('/tmp/task-a',body)
-
-    def test_task_workspace_record_return_receipt_links_exact_return_leaf_to_worker_log(self):
-        from cos_orchestrator.task_workspace import record_launch,record_return
-        from cos_memory.chat.links import reconcile_task_workspaces,from_leaf
-        from cos_memory.chat.store import ensure_schema,put_body
-        ensure_schema(self.db)
-        root=Path(self.tmp.name)/'workspaces'; workspace=root/'task-return'; task=workspace/'task'
-        for part in ('launches','returns'): (task/part).mkdir(parents=True,exist_ok=True)
-        repo=workspace/'repo'/'sample'; repo.mkdir(parents=True)
-        (task/'index.yaml').write_text(json.dumps({'schema_version':1,'task_id':'task-return'}))
-        (task/'overview.md').write_text('# task')
-        (task/'launch-pending.json').write_text('{}')
-        record_launch(workspace,'worker-return',agent='codex')
-        report='Completed synthetic task.'
-        receipt=record_return(workspace,'worker-return',report,verified=False)
-        data=json.loads(receipt.read_text())
-        self.assertEqual(data,{'session_id':'worker-return','report':report,'verified':False})
-        self.db.execute("INSERT INTO logs(log_id,agent,title,cwd,created_at,updated_at) VALUES ('session:codex:worker-return','codex','worker',?,'now','now')",(str(repo),))
-        self.db.execute("INSERT INTO logs(log_id,agent,title,created_at,updated_at) VALUES ('session:claude_code:manager','claude_code','manager','now','now')")
-        body=put_body(self.db,report)
-        self.db.execute("INSERT INTO messages VALUES ('session:claude_code:manager',0,'return','2026-01-01T00:00:04+00:00','return-source','1','r1',?,?)",(body,len(report.encode())))
-        self.assertEqual(reconcile_task_workspaces(self.db,root,self.redactor),1)
-        ref=from_leaf(self.db,'session:claude_code:manager',0)[0]
-        self.assertEqual((ref['ref_type'],ref['target_log_id'],ref['state']),('return','session:codex:worker-return','linked'))
-
-    def test_task_workspace_return_with_duplicate_leaf_candidates_stays_unlinked(self):
-        from cos_orchestrator.task_workspace import record_launch,record_return
-        from cos_memory.chat.links import reconcile_task_workspaces,to_worker,from_leaf
-        from cos_memory.chat.store import ensure_schema,put_body
-        ensure_schema(self.db)
-        root=Path(self.tmp.name)/'workspaces'; workspace=root/'task-ambiguous'; task=workspace/'task'
-        for part in ('launches','returns'): (task/part).mkdir(parents=True,exist_ok=True)
-        repo=workspace/'repo'/'sample'; repo.mkdir(parents=True)
-        (task/'index.yaml').write_text(json.dumps({'schema_version':1,'task_id':'task-ambiguous'}))
-        (task/'overview.md').write_text('# task'); (task/'launch-pending.json').write_text('{}')
-        record_launch(workspace,'worker-ambiguous',agent='codex')
-        report='Repeated report text.'; record_return(workspace,'worker-ambiguous',report,verified=False)
-        self.db.execute("INSERT INTO logs(log_id,agent,title,cwd,created_at,updated_at) VALUES ('session:codex:worker-ambiguous','codex','worker',?,'now','now')",(str(repo),))
-        self.db.execute("INSERT INTO logs(log_id,agent,title,created_at,updated_at) VALUES ('session:claude_code:manager','claude_code','manager','now','now')")
-        known_report='Previously confirmed return.'
-        known_body=put_body(self.db,known_report); body=put_body(self.db,report)
-        for seq,text,body_id in ((0,known_report,known_body),(1,report,body),(2,report,body)):
-            self.db.execute("INSERT INTO messages VALUES ('session:claude_code:manager',?,'return','2026-01-01T00:00:04+00:00','return-source',?,?,?,?)",(seq,str(seq),f'r{seq}',body_id,len(text.encode())))
-        from cos_memory.chat.links import attach
-        attach(self.db,'session:claude_code:manager',0,target_log='session:codex:worker-ambiguous',ref_type='return')
-        worker_body=put_body(self.db,'worker')
-        self.db.execute("INSERT INTO messages VALUES ('session:codex:worker-ambiguous',0,'talk','2026-01-01T00:00:04+00:00','worker-source','1','w1',?,6)",(worker_body,))
-        self.assertEqual(reconcile_task_workspaces(self.db,root,self.redactor),0)
-        preserved=to_worker(self.db,'session:codex:worker-ambiguous')
-        self.assertEqual([(ref['source_seq'],ref['state']) for ref in preserved],[(0,'linked')])
-        self.assertEqual(from_leaf(self.db,'session:claude_code:manager',1)[0]['state'],'unlinked')
-        self.assertEqual(from_leaf(self.db,'session:claude_code:manager',2)[0]['state'],'unlinked')
-
     def test_explicit_return_target_resolves_after_target_arrives(self):
         from cos_memory.chat.links import from_leaf, resolve_candidates
         target='session:codex:sub:x'
@@ -254,42 +173,6 @@ class ChatIngestTests(unittest.TestCase):
         report=ingest_file(self.db,'claude_code',path,self.redactor)
         ref=from_leaf(self.db,report['log_id'],0)[0]
         self.assertEqual((ref['state'],ref['target_log_id'] ),('linked','session:codex:worker-x'))
-
-    def test_task_launch_receipt_links_unique_delegate_leaf_to_matching_worker_cwd(self):
-        from cos_memory.chat.links import reconcile_task_workspaces,from_leaf,to_worker
-        from cos_memory.chat.store import ensure_schema,put_body
-        ensure_schema(self.db)
-        root=Path(self.tmp.name)/'workspaces'; workspace=root/'task-a'; task=workspace/'task'; launches=task/'launches'
-        launches.mkdir(parents=True)
-        repo=workspace/'repo'/'sample'; repo.mkdir(parents=True)
-        (task/'index.yaml').write_text(json.dumps({'task_id':'task-a','schema_version':1}))
-        (launches/'worker-1.json').write_text(json.dumps({'session_id':'worker-1','launched_at':'2026-01-01T00:00:03+00:00'}))
-        self.db.execute("INSERT INTO logs(log_id,agent,title,cwd,created_at,updated_at) VALUES ('session:claude_code:manager','claude_code','manager',NULL,'now','now')")
-        self.db.execute("INSERT INTO logs(log_id,agent,title,cwd,created_at,updated_at) VALUES ('session:codex:worker-1','codex','worker',?, 'now','now')",(str(repo),))
-        body=put_body(self.db,str(workspace.resolve()))
-        self.db.execute("INSERT INTO messages VALUES ('session:claude_code:manager',0,'delegate','2026-01-01T00:00:02+00:00','synthetic','1','d1',?,?)",(body,len(str(workspace).encode())))
-        worker_body=put_body(self.db,'worker')
-        self.db.execute("INSERT INTO messages VALUES ('session:codex:worker-1',0,'talk','2026-01-01T00:00:04+00:00','synthetic-worker','1','w1',?,6)",(worker_body,))
-        self.assertEqual(reconcile_task_workspaces(self.db,root),1)
-        self.assertEqual(from_leaf(self.db,'session:claude_code:manager',0)[0]['target_log_id'],'session:codex:worker-1')
-        self.assertEqual(to_worker(self.db,'session:codex:worker-1')[0]['source_log_id'],'session:claude_code:manager')
-
-    def test_task_launch_without_unique_candidate_remains_unlinked(self):
-        from cos_memory.chat.links import reconcile_task_workspaces,from_leaf
-        from cos_memory.chat.store import ensure_schema,put_body
-        ensure_schema(self.db)
-        root=Path(self.tmp.name)/'workspaces'; workspace=root/'task-b'; task=workspace/'task'; launches=task/'launches'
-        launches.mkdir(parents=True); repo=workspace/'repo'/'sample'; repo.mkdir(parents=True)
-        (task/'index.yaml').write_text(json.dumps({'task_id':'task-b'}))
-        (launches/'worker-2.json').write_text(json.dumps({'session_id':'worker-2','launched_at':'2026-01-01T00:00:03+00:00'}))
-        self.db.execute("INSERT INTO logs(log_id,agent,title,cwd,created_at,updated_at) VALUES ('session:codex:worker-2','codex','worker',?,'now','now')",(str(repo),))
-        self.db.execute("INSERT INTO logs(log_id,agent,title,created_at,updated_at) VALUES ('session:claude_code:manager','claude_code','manager','now','now')")
-        body=put_body(self.db,str(workspace.resolve()))
-        self.db.execute("INSERT INTO messages VALUES ('session:claude_code:manager',0,'delegate','2026-01-01T00:00:02+00:00','src','1','d1',?,30)",(body,))
-        self.db.execute("INSERT INTO messages VALUES ('session:claude_code:manager',1,'delegate','2026-01-01T00:00:04+00:00','src','2','d2',?,30)",(body,))
-        worker_body=put_body(self.db,'worker'); self.db.execute("INSERT INTO messages VALUES ('session:codex:worker-2',0,'talk','2026-01-01T00:00:04+00:00','src-worker','1','w2',?,6)",(worker_body,))
-        self.assertEqual(reconcile_task_workspaces(self.db,root),0)
-        self.assertEqual(from_leaf(self.db,'session:codex:worker-2',0)[0]['state'],'unlinked')
 
     def test_same_uid_in_distinct_sessions_is_not_dropped(self):
         data=''.join(json.dumps({'type':'user','uuid':'same','sessionId':sid,'message':{'content':sid}})+'\n' for sid in ('sess-a','sess-b'))
@@ -683,6 +566,44 @@ class ChatIngestTests(unittest.TestCase):
         self.assertNotIn('sekret',body)
         self.assertEqual(self.db.execute('SELECT COUNT(*) FROM message_bodies').fetchone()[0],1)
         self.assertEqual(self.db.execute('SELECT COUNT(*) FROM messages').fetchone()[0],2)
+
+    def test_same_source_id_and_uid_across_two_logs_updates_only_matching_log(self):
+        import hashlib
+        from cos_memory.chat.ingest import sync
+        from cos_memory.chat.links import from_leaf
+        from cos_memory.chat.store import ensure_schema, put_body
+        path = Path(self.tmp.name) / 'shared-source.jsonl'
+        source_id = 'claude_code:' + hashlib.sha256(str(path.resolve()).encode()).hexdigest()[:24]
+        ensure_schema(self.db)
+        self.db.execute("INSERT INTO logs(log_id,agent,project,title,created_at,updated_at,total) VALUES('session:claude_code:log-b','claude_code','p','b','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z',10)")
+        bid_b = put_body(self.db, 'keep-log-b')
+        self.db.execute("INSERT INTO messages VALUES('session:claude_code:log-b',0,'tool','2026-01-01T00:00:00Z',?,'1','tool:shared-call',?,?)",
+                        (source_id, bid_b, len('keep-log-b')))
+        self.db.execute("INSERT INTO messages VALUES('session:claude_code:log-b',9,'talk','2026-01-01T00:00:01Z',?,'2','shared-ref-uid',?,?)",
+                        (source_id, bid_b, len('keep-log-b')))
+        records = [
+            {'type': 'user', 'uuid': 'u1', 'sessionId': 'log-a', 'message': {'content': 'hi'}},
+            {'type': 'assistant', 'uuid': 'a1', 'sessionId': 'log-a',
+             'message': {'content': [{'type': 'tool_use', 'id': 'shared-call', 'name': 'Read', 'input': {'path': 'a'}}]}},
+            {'type': 'assistant', 'uuid': 'shared-ref-uid', 'sessionId': 'log-a',
+             'message': {'content': 'delegate'}, 'cos_memory_ref': {'type': 'delegate', 'target_log': 'session:claude_code:worker'}},
+        ]
+        path.write_text(''.join(json.dumps(r) + '\n' for r in records), encoding='utf-8')
+        sync(self.db, [('claude_code', path)], self.redactor, time_budget_seconds=None)
+        result = {'type': 'user', 'uuid': 'r1', 'sessionId': 'log-a',
+                  'message': {'content': [{'type': 'tool_result', 'tool_use_id': 'shared-call', 'content': 'ok-log-a'}]}}
+        with path.open('a', encoding='utf-8') as stream:
+            stream.write(json.dumps(result) + '\n')
+        sync(self.db, [('claude_code', path)], self.redactor, time_budget_seconds=None)
+        body_a = self.db.execute(
+            "SELECT b.body FROM messages m JOIN message_bodies b USING(body_id) WHERE m.log_id='session:claude_code:log-a' AND m.source_uid='tool:shared-call'"
+        ).fetchone()[0]
+        body_b = self.db.execute(
+            "SELECT b.body FROM messages m JOIN message_bodies b USING(body_id) WHERE m.log_id='session:claude_code:log-b' AND m.source_uid='tool:shared-call'"
+        ).fetchone()[0]
+        self.assertIn('ok-log-a', body_a)
+        self.assertEqual(body_b, 'keep-log-b')
+        self.assertEqual(from_leaf(self.db, 'session:claude_code:log-a', 2)[0]['source_seq'], 2)
 
 
 if __name__=='__main__': unittest.main()

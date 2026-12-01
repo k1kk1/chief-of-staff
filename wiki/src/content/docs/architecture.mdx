@@ -1,73 +1,44 @@
 ---
 title: 仕組み
-description: 3層・コマンド一覧 記憶とオーケストレーターへの入口
+description: ~/.cos と ~/COS の分離・ルール境界・8つのコアコマンド
 ---
 
 import { Card, CardGrid } from '@astrojs/starlight/components';
-import Tag from '../../components/Tag.astro';
 
-**cos は「機能・パック・カスタム」の3層 記憶は全セッションの会話を木にして蓄積し オーケストレーターは共通ルールで委任する**
-
-- <Tag t="今" />：2026-11-29 時点で動く内容
-- <Tag t="予定" />：COS Memory v2（`docs/orchestrator/memory-v2.md`）と COS-015（範囲と拡張パック）の内容
+**`~/.cos/`（内部設定・DB）と `~/COS/`（作業場所・ルール）を分離し、`cos` を 8 つのコア機能に絞って単一仕様で動かす**
 
 <CardGrid>
 	<Card title="記憶">[取り込み・秘匿化・二分木と view・知識化](memory.mdx)</Card>
-	<Card title="オーケストレーター">[共通ルール・範囲・委任の約束](orchestrator.mdx)</Card>
+	<Card title="オーケストレーター">[製品ルールと個別ルール・範囲・委任の約束](orchestrator.mdx)</Card>
 </CardGrid>
 
-## 3層
+## ディレクトリ分離
 
-**別の道具でも要るものは機能 特定の道具が無いと意味がないものはパック 好みはカスタム**
+| 場所 | 変数（既定） | 置くもの |
+| --- | --- | --- |
+| `~/.cos/` | `COS_HOME` | `config.toml`、`memory.toml`、`cos.sqlite3`、`redact.key`、`lock`、`backups/`、`logs/`、`state/` のみ |
+| `~/COS/` | `COS_WORKSPACE` | 全体用 `AGENTS.md` / `AGENTS.cos.md`、`projects/<slug>/`、`tasks/`、任意の `local/` |
 
-<CardGrid>
-	<Card title="カスタム（追跡外）" icon="pencil">
-		- `AGENTS.cos.md`
-		- `local/` の styles・skills
-		- `config.toml` の値
-	</Card>
-	<Card title="拡張パック" icon="puzzle">
-		- Orca パック（同梱）
-		- herdr パック（同梱）
-		- 利用者の拡張（保証外）
-	</Card>
-	<Card title="cos の機能" icon="setting">
-		- 記憶
-		- 委任の約束
-		- 登録・設定・状態
-	</Card>
-</CardGrid>
+- `~/.cos/` にはプロジェクトフォルダ、`AGENTS.md`、`AGENTS.cos.md`、`tasks/`、`local/` を置きません。旧 `~/.cos-memory` と `AI_COMPANION_HOME` フォールバックは使いません。
+- プロジェクト用作業場所 `~/COS/projects/<slug>/` には `AGENTS.md`（製品ルール）、任意の `AGENTS.cos.md`（プロジェクト固有個別ルール）、`project.md`（プロジェクト登録・概要）、任意の利用者管理 `repos/` を置きます。
 
-カスタムはパックの上に パックは機能の上に載る
+## ルール境界
 
-- <Tag t="今" /> 機能とパックの区別はなく Orca・herdr の処理はコアのコードに直書き
-- <Tag t="今" /> 利用者の進め方は `~/.cos/AGENTS.cos.md` と任意の登録ルートの `AGENTS.cos.md` に置く　旧 `AGENTS.local.md` は自動参照しない
-- <Tag t="予定" /> パックを `~/.cos/hosts/<名前>/` に分離（COS-015）
-- 現在の読み順と優先順位：[共通ルール](orchestrator.mdx#共通ルール)
-- <Tag t="予定" /> Orca・herdr は本体が保守する同梱パック 範囲外のツール・エージェントは同じ形の拡張（ベストエフォート COS-017）
-- サポート範囲：[連携](integrations.mdx#サポート範囲) 詳細：[連携](integrations.mdx)
+- **製品ルール（`AGENTS.md`・編集不可・`cos` が配置）**：スコープ分離、読込順、COS Memory の二分木と `memory_*` ツール規則、未確認事項の断定禁止、対象プロジェクトの `AGENTS.md` / `CLAUDE.md` と既存変更の保護、同時編集の回避、不可逆操作の事前承認を定めます。
+- **個別ルール（`AGENTS.cos.md`・利用者が編集可）**：共通 `~/COS/AGENTS.cos.md`、任意の `~/COS/projects/<slug>/AGENTS.cos.md`、任意の `<project_root>/AGENTS.cos.md` に作業スタイル・確認粒度・返答形式・委任先等を記述します。
+- 進め方は個別ルール（プロジェクト固有 > 共通）を優先し、安全境界や対象プロジェクトのルールと競合する場合は停止して利用者に確認します。
 
-## コマンド一覧
+## 8つのコアコマンド
 
-**起動・記憶・入口のコマンドを使い 委任は現行の Orca の手順で行う**
-
-<Tag t="今" />
-
-| 区分 | コマンド |
+| コマンド | 役割 |
 | --- | --- |
-| 起動・設定・状態 | `cos`・`cos start`・`cos restart`・`cos setup`・`cos status` |
-| 記憶 | `cos ingest`・`cos run`・`cos learn`・`cos knowledge`・`cos backup`・`cos replay`・`cos init` |
-| 記憶 v2（実装済み 実運用前） | `cos chat sync`・`cos chat view`・`cos chat mcp` |
-| 会話木 v0.x | `cos ct` |
-| 入口と定期実行 | `cos hook`・`cos schedule`・`cos skills`・`cos launch` |
-| その他 | `cos project`・`cos discover`・`cos hint`・`cos triage`・`cos judge-reject` |
+| `cos` / `cos start` | 全体用（`~/COS/`）またはプロジェクト用（`~/COS/projects/<slug>/`）オーケストレーターを Orca / `here` で起動 |
+| `cos status` | 設定・登録プロジェクト・セッション・スケジュール・不足項目を読み取り専用で表示 |
+| `cos chat sync \| view \| mcp` | 会話ログの取り込み・二分木 view 表示・stdio MCP サーバー |
+| `cos learn` | 会話木から学習してプロジェクト知識を公開（日次 200,000 トークン上限） |
+| `cos knowledge list \| search \| add \| revoke` | 公開済み知識の一覧・検索・手動追加・理由付き取り消し |
+| `cos hook` | 会話入口・MCP 用最小フックの導入・状態確認・削除 |
+| `cos schedule` | macOS launchd による毎日の `backup` + `chat sync` + `learn` |
+| `cos backup` | `~/.cos/cos.sqlite3` の安全なバックアップを `~/.cos/backups/` へ作成 |
 
-<Tag t="予定" /> COS-015（2026-11-29 オーナー承認）
-
-| 項目 | 内容 |
-| --- | --- |
-| 残す基準 | エージェントの外で決まった処理をするものだけ |
-| 廃止済み | `delegate`・`collect`・`verify` |
-| 整理予定 | `launch`・`hint` |
-| `cos start` | Orca パックの近道として残す |
-| `cos ct`・`cos triage` | 会話木 v0.x と digest の廃止に合わせて整理 |
+- `cos setup`・`cos init`・`cos restart`・`cos project`・`herdr`/`background`・`cos ct`・旧 `delegate`/`collect`/`verify`/`launch`/`hint`・旧 v1 経路は削除・対象外です。

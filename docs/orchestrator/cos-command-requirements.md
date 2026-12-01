@@ -1,36 +1,40 @@
 # COS コマンド 要件
 
+> **位置づけ**：公開 `cos` コマンドの要件定義（8 コア機能・設定ファイル原本主義の単一仕様）
+
 ## 目的
 
-**`cos` を入口とする Memory とオーケストレーターの設定・起動・状態確認**
+**最小の 8 コア機能でオーケストレーター起動・状態確認・Memory 運用を行う**
 
 ## 制約
 
-- 保存済み DB・会話・知識の出所と利用者の設定の保護
-- プロジェクトの開発ルールの無断変更禁止 配置先に既存の `AGENTS.md` があるときは利用者が方式を選択
-- 旧 CLI や旧ルール配置の互換は要件外
-- エージェントの外で行う決まった処理をコマンドに配置 依頼・委任・返却の手順はルールとスキルで実施
+- 保存済み DB・会話・知識の出所と利用者の設定（`~/.cos/config.toml`、`~/.cos/memory.toml`、`~/COS/AGENTS.cos.md` 等）の保護
+- 対象プロジェクトの開発ルール（`<project_root>/AGENTS.md`・`CLAUDE.md`）の無断変更禁止
+- 対話ウィザード・生成コマンド・互換フォールバックを持たず、設定ファイル原本を正とする
+- ルール配置は単一仕様とし、置換/追記の二択や確認・退避・回復分岐を設けない
+- エージェントの外で行う決まった処理だけをコマンドに配置し、依頼・委任・返却の照合はルールとスキルで実施する
 
-## 起動と設定
+## コアコマンド（8機能）
 
-- 引数なしの `cos` は `cos start` と同じ起動要求 全体用と登録プロジェクト用を選択可能
-- 設定とプロジェクト登録および `cos status` による状態確認 登録解除時も学習済み知識と会話を保持
-- 既存の配置先 `AGENTS.md` は控えを残し 置換または内容保持と製品ルールへの参照追記を選択可能
+1. **`cos` / `cos start`**：全体用（`~/COS/`）またはプロジェクト用（`~/COS/projects/<slug>/`）のオーケストレーターを Orca または `here` で起動する。作業場所に単一仕様の製品 `AGENTS.md` を配置し、既定の `~/COS/AGENTS.cos.md` が無ければ作成する（既存個別ルールは上書きしない）
+2. **`cos status`**：`~/.cos/config.toml`、`~/.cos/memory.toml`、`~/COS/projects/<slug>/project.md`、セッション状況、launchd スケジュール、不足項目を読み取り専用で表示する
+3. **`cos chat sync | view | mcp`**：許可プロジェクトの会話取り込み、二分木 view の表示、stdio MCP サーバーの提供
+4. **`cos learn`**：会話木から学習してプロジェクト知識を公開する（日次 200,000 トークン上限）
+5. **`cos knowledge list | search | add | revoke`**：公開済み知識の一覧・検索・手動追加・理由付き取り消し
+6. **`cos hook`**：会話入口と MCP 用の最小フックの導入・状態確認・削除
+7. **`cos schedule`**：macOS launchd による毎日の DB バックアップ + `chat sync` + `learn` の登録・状態確認・解除
+8. **`cos backup`**：SQLite DB の安全なバックアップ作成
 
-## 記憶と作業の依頼
+## 対象外（削除・非サポート）
 
-- `cos` からの会話の取り込み・学習・知識の参照・追加・取り消し
-- 全体またはプロジェクトの範囲の利用と `.cos/project.toml` のパスからのプロジェクト前提・`skills` の参照
-- 作業依頼と返却の照合はオーケストレーターのルールとスキルで実施 `delegate`・`collect`・`verify`・`launch`・`hint` は製品コマンドの要件外
-
-## 現状と未決定
-
-- 実際のコマンドと使い方：[セットアップ](cos-orchestrator-setup.md)・[Memory CLI ガイド](../memory/cli-guide.md)
-- here・Orca・herdr の対応と未検証事項：[範囲と拡張パック](cos-scope-and-packs.md#14-サポート範囲) パックの細部には推奨案を含む
-- 未決定：会話木の更新を起動のたびに行うか開き直し時だけにするか
+- `cos setup`・`cos init`・`cos restart`・`cos project`（原本ファイルを直接編集し、`cos status` で確認する）
+- ルール配置の置換/追記選択（`--rules-choice`、`AGENTS.bak.md`、回復領域）
+- `herdr`・`background` ホスト
+- 廃止済みコマンド・旧機能：`delegate`・`collect`・`verify`・`launch`・`hint`・Task Workspace・`.aidd` 読取・`cos ct`・旧 v1（`discover`/`ingest`/`run`/`triage`/`replay`/`skills setup`/`start codex`/`migration_v2`/`~/.cos-memory` フォールバック）・`judge-reject`・`knowledge rollback/history`・`hook context`
 
 ## 関連資料
 
 - 製品全体：[要件の概要](../requirements.md)
+- コマンド基本設計：[COS コマンド基本設計](cos-command-basic-design.md)
+- 設定例と利用手順：[セットアップ](cos-orchestrator-setup.md)
 - Memory の詳細要件：[Memory 要件定義書](../memory/requirements-v1.3.md)
-- 旧基本設計・詳細設計：履歴として保存

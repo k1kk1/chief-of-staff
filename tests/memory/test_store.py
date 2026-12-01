@@ -159,51 +159,40 @@ class TransactionTest(unittest.TestCase):
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM meta WHERE key = 'dup'").fetchone()[0], 1)
 
 
-class LockAndHintTest(unittest.TestCase):
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.tmp = Path(tmp.name)
-
+class LockAndBackupTest(helpers.MemoryCase):
     def test_writer_lock_is_exclusive_and_nonblocking(self):
-        lock = self.tmp / "lock"
+        lock = self.root / "lock"
         with db.WriterLock(lock):
             with self.assertRaises(db.LockBusy):
                 with db.WriterLock(lock):
                     self.fail("2 つ目のロックは取れない")
-        with db.WriterLock(lock):   # 解放後は取れる
+        with db.WriterLock(lock):
             pass
         self.assertEqual(oct(lock.stat().st_mode & 0o777), "0o600")
 
-    def test_hint_append_does_not_take_the_lock_and_touches_only_hints(self):
-        conn = fresh(self.tmp)
-        conn.close()
-        path = self.tmp / "x.sqlite3"
-        with db.WriterLock(self.tmp / "lock"):    # 書き手がロックを持っていても hint は追記できる
-            first = db.append_hint(path, "herdr", "pane.agent_detected", {"pane_id": "w1:p1"})
-            second = db.append_hint(path, "manual", "x")
-        self.assertEqual((first, second), (1, 2))
-        conn = sqlite3.connect(path)
-        self.addCleanup(conn.close)
-        rows = conn.execute("SELECT origin, name, detail, consumed_at FROM hints ORDER BY hint_id").fetchall()
-        self.assertEqual(rows[0][:2], ("herdr", "pane.agent_detected"))
-        self.assertEqual(json.loads(rows[0][2]), {"pane_id": "w1:p1"})
-        self.assertIsNone(rows[1][2])
-        self.assertIsNone(rows[0][3])
-        for table in ("events", "sessions", "log_sources", "watermarks", "quarantine", "ingest_stats"):
-            self.assertEqual(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0)
-
-    def test_hint_requires_an_initialized_database(self):
-        with self.assertRaises(db.DatabaseMissing):
-            db.append_hint(self.tmp / "none.sqlite3", "manual", "x")
-
     def test_query_only_connection_cannot_write(self):
-        conn = fresh(self.tmp)
+        conn = fresh(self.root)
         conn.close()
-        ro = db.connect(self.tmp / "x.sqlite3", query_only=True)
+        ro = db.connect(self.root / "x.sqlite3", query_only=True)
         self.addCleanup(ro.close)
         with self.assertRaises(sqlite3.OperationalError):
             ro.execute("INSERT INTO meta VALUES ('k', 'v')")
+
+    def test_backup_creates_0600_copy_and_never_overwrites_existing(self):
+        self.write_config()
+        self.ok("knowledge", "add", "Keep me safely backed up.", "--project", "proj-a")
+        out = self.ok("backup")
+        self.assertIn("backup: path=", out)
+        dest = self.root / "custom-backup.sqlite3"
+        out2 = self.ok("backup", "--output", str(dest))
+        self.assertIn(f"backup: path={dest}", out2)
+        self.assertEqual(dest.stat().st_mode & 0o777, 0o600)
+        copy = sqlite3.connect(dest)
+        self.addCleanup(copy.close)
+        self.assertEqual(copy.execute("SELECT COUNT(*) FROM memory_entries").fetchone()[0], 1)
+        code, _, err = self.cli("backup", "--output", str(dest))
+        self.assertEqual(code, 2)
+        self.assertIn("上書きしない", err)
 
 
 if __name__ == "__main__":

@@ -1,150 +1,98 @@
 ---
 title: 連携
-description: サポート範囲・Orca での今の動き
+description: 対応エージェント・対応起動先（Orca / here）と利用時の動き
 ---
 
 import { Aside, TabItem, Tabs } from '@astrojs/starlight/components';
-import Tag from '../../components/Tag.astro';
 
-**今は Orca を前提に動き 予定では Orca・herdr などの道具ごとの処理を入れ替えられるパックへ移す 範囲外の道具とエージェントは拡張で足す**
-
-- パックと拡張の形：[パックと拡張](packs.mdx)
+**対応エージェントは Claude Code・Codex・Pi・Hermes、対応起動先は Orca とターミナル（`here`）**
 
 ## サポート範囲
-
-**対応エージェントは Claude Code・Codex・Pi・Hermes 対応ツールは Orca・herdr・ターミナル（here）（2026-11-29 オーナー決定）**
-
-- <Tag t="今" />：2026-11-29 時点で動く（合成データ・Mock での確認を含む）
-- <Tag t="予定" />：チケットで作る（AIDD-111〜118・COS-015 の S-1〜S-4）
-- <Tag t="未検証" />：仕組みの有無・形が未確認 確認まで約束しない
 
 ### エージェント × 機能
 
 <Tabs syncKey="agent">
 <TabItem label="Claude Code">
 
-| 機能 | 状態 |
+| 機能 | 内容 |
 | --- | --- |
-| 会話の取り込み | <Tag t="今" /> |
-| 知識の受け渡し | <Tag t="今" />（`cos hook install claude`） |
-| 毎ターンの入口 | <Tag t="予定" />（AIDD-114・118） |
-| 道具（MCP） | <Tag t="予定" />（AIDD-114） |
-| 起動 | <Tag t="今" /> |
+| 会話の取り込み | `cos chat sync`（`~/.claude/projects/`） |
+| 入口・MCP フック | `cos hook install claude` |
+| 起動 | Orca・ターミナル（`here`） |
 
 </TabItem>
 <TabItem label="Codex">
 
-| 機能 | 状態 |
+| 機能 | 内容 |
 | --- | --- |
-| 会話の取り込み | <Tag t="今" /> |
-| 知識の受け渡し | <Tag t="今" />（`cos launch`）→ <Tag t="予定" />（AIDD-118 の hook） |
-| 毎ターンの入口 | <Tag t="予定" />（AIDD-114） |
-| 道具（MCP） | <Tag t="予定" />（AIDD-114） |
-| 起動 | <Tag t="今" /> |
+| 会話の取り込み | `cos chat sync`（`~/.codex/sessions/`） |
+| 入口・MCP フック | `cos hook install codex` |
+| 起動 | Orca・ターミナル（`here`） |
 
 </TabItem>
 <TabItem label="Pi">
 
-| 機能 | 状態 |
+| 機能 | 内容 |
 | --- | --- |
-| 会話の取り込み | <Tag t="今" /> |
-| 知識の受け渡し | <Tag t="予定" />（AIDD-114・118） |
-| 毎ターンの入口 | <Tag t="予定" />（AIDD-114） |
-| 道具（MCP） | <Tag t="予定" />（AIDD-114） |
-| 起動 | <Tag t="今" /> |
+| 会話の取り込み | `cos chat sync` |
+| 入口・MCP 拡張 | `cos hook install pi` |
+| 起動 | Orca・ターミナル（`here`） |
 
 </TabItem>
 <TabItem label="Hermes">
 
-| 機能 | 状態 |
+| 機能 | 内容 |
 | --- | --- |
-| 会話の取り込み | <Tag t="今" />（新しいセッション） |
-| 知識の受け渡し | <Tag t="未検証" /> |
-| 毎ターンの入口 | <Tag t="未検証" /> |
-| 道具（MCP） | <Tag t="未検証" /> |
-| 起動 | <Tag t="今" />（実起動は <Tag t="未検証" />） |
+| 会話の取り込み | `cos chat sync`（対象セッションのみ。旧 `main` は対象外） |
+| 学習実行役 | 非対応（実行時依存にしない） |
+| 起動 | Orca・ターミナル（`here`） |
 
 </TabItem>
 </Tabs>
 
-### ツール × 機能
+### 起動先 × 機能
 
 <Tabs syncKey="tool">
 <TabItem label="Orca">
 
-| 機能 | 状態 |
+| 機能 | 内容 |
 | --- | --- |
-| 起動 | <Tag t="今" /> → <Tag t="予定" />（S-2 で同梱パック） |
-| タブ名 | <Tag t="今" /> → <Tag t="予定" />（S-2） |
-| 作業場所 | 現行の Orca の手順に従う　`cos delegate` は廃止 |
-| 返却 | <Tag t="今" />（`orchestration send`）→ <Tag t="予定" />（S-3 `returns/`） |
-
-</TabItem>
-<TabItem label="herdr">
-
-| 機能 | 状態 |
-| --- | --- |
-| 起動 | <Tag t="未検証" />（実機未確認） |
-| タブ名 | <Tag t="未検証" /> |
-| 作業場所 | <Tag t="未検証" /> |
-| 返却 | <Tag t="予定" />（S-3 共通形） |
+| 起動 | `cos` / `cos start`（既定の起動先） |
+| タブ名 | `COS Orchestrator \| 全体` / `COS Orchestrator \| <slug>` |
+| 作業場所 | `~/COS/` または `~/COS/projects/<slug>/` |
+| 返却 | `orca orchestration send`・必要に応じて `~/COS/tasks/` |
 
 </TabItem>
 <TabItem label="ターミナル（here）">
 
-| 機能 | 状態 |
+| 機能 | 内容 |
 | --- | --- |
-| 起動 | <Tag t="今" /> |
+| 起動 | `cos start --host here` |
 | タブ名 | 対象外（タブなし） |
-| 作業場所 | <Tag t="今" />（今のフォルダ） |
-| 返却 | <Tag t="予定" />（S-3 共通形） |
+| 作業場所 | `~/COS/` または `~/COS/projects/<slug>/` |
 
 </TabItem>
 </Tabs>
 
-- 実ログでの取込は4種とも <Tag t="未検証" />（合成ログで確認）
-- 正本：リポジトリの `docs/orchestrator/cos-scope-and-packs.md` §14〜§16
+- `herdr` および `background` ホストはコア機能の対象外です。
+- 実ログでの取込や実エージェントでのフック・MCP 動作は実機環境での確認が必要です。
 
-## 今の Orca での動き
+## Orca での動き
 
-**オーケストレーターが子ワークスペースを作ってワーカーを起動し ワーカーは終わったら `orchestration send` で知らせる**
+**オーケストレーターが子ワークスペースでワーカーを起動し、ワーカーは終わったら `orca orchestration send` で知らせる**
 
 ```mermaid
 flowchart TB
-  O[COS Orchestrator<br>全体 or slug] -->|orca worktree create| WS[子ワークスペース<br>1チケット1つ]
-  WS -->|orca agent launch| W[Worker 件名]
+  O[COS Orchestrator<br>全体 or slug] -->|orca worktree create| WS[子ワークスペース]
+  WS -->|orca agent launch| W[Worker]
   W -->|orca orchestration send| O
 ```
 
-### 子ワークスペース
+### タブ名と古いタブの付け替え
 
-- ワーカーは1チケットにつき1つの子ワークスペース（worktree）で作業
-- 現行の Orca の委任手順を使う　`cos delegate` は廃止
+- `cos start` がオーケストレーターに `COS Orchestrator | 全体` か `COS Orchestrator | <slug>` を付けます。
+- `cos start --new` で開き直すとき、`~/.cos/config.toml` の `[orca]` に `stale_tab = "旧 | {title} {until}まで"` を設定していると、同じ名前の古いタブを付け替えます（未設定なら付け替えません。古いタブは閉じません）。
 
-<Aside type="caution">
-登録元の未コミットの変更は含まれない 必要な変更は委任前にコミット
-</Aside>
+### 返却の受け取り
 
-### タブ名
-
-- `cos start` がオーケストレーターに `COS Orchestrator | 全体` か `COS Orchestrator | <slug>` を付ける
-- 会話木は `COS Orchestrator |` で始まるタブだけを取り込む（今は Claude Code で起動した会話だけ）
-- <Tag t="例" /> ほかのセッション（オーナー）：`Pi Manager N | …`・`Worker | …`
-
-### 古いタブ
-
-- `cos start --new` で開き直したとき 同じ名前の古いタブを付け替える
-- 設定：`~/.cos/config.toml` の `[orca]` に `stale_tab = "旧 | {title} {until}まで"`
-- 未設定なら付け替えない 古いタブは閉じない
-
-### orchestration send
-
-**ワーカーは終わったら オーケストレーター宛てに結果を通知**
-
-```sh
-orca orchestration send --to <宛先> --type status --subject "<件名> の結果" --body-file <file>
-```
-
-- 判断が要るときは `--type question` で1問だけ
-- 通知や収集だけでは完了扱いにしない 照合で完了を決める
-
+- ワーカーの通知を受け取ったら、返却内容や `~/COS/tasks/` の成果物を Done when と照合して完了を判断します。通知だけでは完了扱いにしません。

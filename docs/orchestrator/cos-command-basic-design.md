@@ -1,103 +1,81 @@
 # COS コマンドとオーケストレーター 基本設計
 
-**`cos` を入口に全体またはプロジェクトの範囲を選び 作業依頼と会話の知識を利用**
+> **位置づけ**：`cos` コマンドとオーケストレーターの基本設計（8 コア機能・単一仕様・未検証事項は末尾に記す）
+
+**`cos` を入口に 8 つのコア機能で全体またはプロジェクトの作業場所を開き 作業依頼と会話の知識を利用する**
 
 - 要件の正本：[製品要件](../requirements.md)・[COS コマンド要件](cos-command-requirements.md)
-- 現行手順：[セットアップと利用](cos-orchestrator-setup.md)
-- 本書の対象：利用者から見た構成・データ・処理と現行実装の差
+- 設定例と手順：[セットアップと利用](cos-orchestrator-setup.md)
 
 ## 構成と責務
 
 | 構成 | 責務 |
 | --- | --- |
-| `cos`・`src/cos_command/` | 引数の振り分け・設定・登録・起動・状態確認 |
-| `src/cos_orchestrator/` | スコープの解決・ルール配置・起動文脈・状態の組み立て |
-| 製品ルール・個人ルール・スキル | 依頼の整理・作業担当への受け渡し・返却の照合 |
-| COS Memory | 会話の取込・知識の保存と参照・会話木の入口 |
-| 起動先 | here・Orca・herdr ごとのエージェント起動 |
+| `cos`・`src/cos_command/` | 8 コアコマンドの引数振り分け・起動・状態確認・Memory 呼び出し |
+| `src/cos_orchestrator/` | スコープ解決・単一仕様のルール配置・起動文脈・状態の組み立て |
+| 製品ルール・個別ルール・スキル | 依頼の整理（4要素）・作業担当への受け渡し・返却の照合 |
+| COS Memory (`src/cos_memory/`) | 会話の取込・秘匿化・二分木と view・MCP・学習と知識管理・hook/schedule/backup |
+| 起動先 | Orca・端末（`here`）でのエージェント起動 |
 
-- コードの役割：エージェントの外で行う設定・振り分け・配置などの決まった処理
-- ルールの役割：エージェントによる判断と行動の指示 ルールの記述自体は操作の強制ではない
-- 対応エージェント：Claude Code・Codex・Pi・Hermes 対応の意味と確認状況は[サポート範囲](cos-scope-and-packs.md#14-サポート範囲)を参照
-- 旧 `delegate`・`collect`・`verify`・`launch`・`hint` は製品コマンドの要件外 旧 CLI と旧配置の互換維持も要件外
+- コードの役割：設定読込・スコープ解決・単一仕様のルール配置・起動・DB 管理などの決定的処理
+- ルールの役割：エージェントによる判断と行動の指示（ルールの記述自体はコードによる強制ではない）
+- 対応エージェント：Claude Code・Codex・Pi・Hermes（Hermes は会話入力元または起動エージェントであり学習実行役には使わない）
 
-## 全体とプロジェクト
+## ディレクトリ分離：`~/.cos/` と `~/COS/`
 
-| 範囲 | 作業場所 | 対象 |
+| 区分 | パス（環境変数・既定） | 用途・配置物 |
 | --- | --- | --- |
-| 全体 | `$COS_HOME` | 利用者の指示に応じた登録プロジェクト横断の作業 |
-| プロジェクト | `$COS_HOME/projects/<slug>/` | 登録ルート・その worktree・対象プロジェクトの Task Workspace |
+| 内部設定・DB | `COS_HOME`（既定 `~/.cos/`） | `config.toml`・`memory.toml`・`cos.sqlite3`・`redact.key`・`lock`・`backups/`・`logs/`・`state/` |
+| 人間向け作業場所 | `COS_WORKSPACE`（既定 `~/COS/`） | 全体用（`AGENTS.md`・`AGENTS.cos.md`）、`projects/<slug>/`、`tasks/`、任意の `local/` |
 
-- 既定の COS home：`~/.cos` 環境変数 `COS_HOME` で変更可能
-- 登録：`$COS_HOME/projects/<slug>.md` に対象ルートを保存 COS Memory の `[[projects]]` と対応
-- プロジェクト用の作業場所と対象 project root は別のディレクトリ 対象の開発ルールとオーケストレーター用ルールの分離
-- プロジェクト用の範囲外への書き込み・委任・コマンド実行は事前確認という個人ルールの雛形 参照・調査は確認不要という区別 操作をコードで一律に遮断する仕組みではない
-- 登録解除：登録を退避し対応する Memory 登録を条件付きで解除 会話・知識・`.cos/project.toml`・作業場所は保持
+- `~/.cos/` にはプロジェクトフォルダ・`AGENTS.md`・`AGENTS.cos.md`・`tasks/`・`local/` を置かない。旧 `~/.cos-memory` と `AI_COMPANION_HOME` フォールバックは使用しない。
+- `~/COS/projects/<slug>/` にはプロジェクト用 `AGENTS.md`、任意のプロジェクト固有 `AGENTS.cos.md`、`project.md`（プロジェクト登録・概要）、任意の利用者管理 `repos/` を置く。
 
-## 製品ルールの配置と個人ルール
+## ルール境界と単一仕様配置
 
-| 場所 | 内容 |
-| --- | --- |
-| `$COS_HOME/AGENTS.md` | 全体用の製品ルール 原本 `src/cos_orchestrator/home/AGENTS.global.md` |
-| `$COS_HOME/projects/<slug>/AGENTS.md` | プロジェクト用の製品ルール 原本 `src/cos_orchestrator/home/AGENTS.project.md` |
-| `$COS_HOME/AGENTS.cos.md` | 全体とプロジェクト共通の編集可能な個人ルール |
-| project root の `AGENTS.cos.md` | 利用者が任意に作成するプロジェクト用の個人ルール |
+| 場所 | 区分 | 管理 | 役割 |
+| --- | --- | --- | --- |
+| `~/COS/AGENTS.md` | 製品ルール | `cos` が配置（編集不可） | 全体用の仕組み・安全境界・Memory 規則・読込順 |
+| `~/COS/projects/<slug>/AGENTS.md` | 製品ルール | `cos` が配置（編集不可） | プロジェクト用の仕組み・安全境界・Memory 規則・読込順 |
+| `~/COS/AGENTS.cos.md` | 個別ルール（共通） | 利用者が編集 | 確認粒度・返答形式・委任先・`repos/` 運用等の作業スタイル |
+| `~/COS/projects/<slug>/AGENTS.cos.md` | 個別ルール（固有・任意） | 利用者が編集 | 特定プロジェクト向けの作業スタイル（共通より優先） |
+| `<project_root>/AGENTS.cos.md` | 個別ルール（固有・任意） | 利用者が編集 | リポジトリ側に置く任意のプロジェクト用作業スタイル |
+| `<project_root>/AGENTS.md`・`CLAUDE.md` | 対象ルール | 対象プロジェクト所有 | 対象の開発ルール（`cos` は作成・改変・上書きしない） |
 
-- 配布用コピー：`template/AGENTS.global.md`・`template/AGENTS.project.md`・`template/AGENTS.cos.md`
-- 読込指示：製品ルールの後に COS home の個人ルール 対象プロジェクトでは root の個人ルールも参照
-- 対象 project root の `AGENTS.md`・`CLAUDE.md` は対象プロジェクトの開発ルール 無断変更や製品ルールのコピーは禁止
+- **単一仕様の配置**：`cos` / `cos start` は対象作業場所（`~/COS/` または `~/COS/projects/<slug>/`）に製品ルール `AGENTS.md` を配置する。置換/追記の二択（`--rules-choice`）・対話確認・`AGENTS.bak.md`・回復領域分岐は持たない。
+- `~/COS/AGENTS.cos.md` は未存在時のみ雛形を置き、既存の個別ルールは絶対に上書きしない。プロジェクト固有の `AGENTS.cos.md` は利用者が任意に作成する。
+- 個別ルールが安全境界（製品ルール）や対象プロジェクトのルールと両立しない場合は、実行を止めて利用者に確認する。
 
-配置先の `AGENTS.md` が未管理で存在する場合の二択
+## 設定ファイル原本主義とプロジェクト登録
 
-1. 既存内容を `AGENTS.bak.md` に控え 製品原本で置換
-2. 同じ控えを作成し既存内容を保持 製品原本を `AGENTS.global.md` または `AGENTS.project.md` に保存し参照を追記
+- **`~/.cos/config.toml`**：端末ごとの起動エージェント・モデル・effort・機能別 LLM・Orca タブ付け替え（`[orca] stale_tab`）・Memory 入口設定。
+- **`~/.cos/memory.toml`**：タイムゾーン・取込ソース・許可プロジェクト（`[[projects]]`）・学習の日次上限（`daily_token_budget = 200000`）。
+- **`~/COS/projects/<slug>/project.md`**：オーケストレーターが認識するプロジェクト登録・対象ルート（`- ルート: ~/...` または絶対パス）・概要。
+- これらは利用者が原本例を参考に直接編集する（`cos setup`・`cos init`・`cos project` による生成や自動書き換えは行わない）。
+- SQLite DB（`~/.cos/cos.sqlite3`）と秘密情報マスキング鍵（`~/.cos/redact.key`）は Memory コマンド初回実行時に自動初期化する。
 
-- 選択前の元ファイル変更・控え作成なし 非対話で未選択なら配置停止
-- 既存の控え・スコープファイル・不正なリンクなどとの衝突時は上書きせず停止
-- 現行実装：配置状態の marker と部分失敗時の recovery 領域を使用 marker の回復処理も存在
-- 前提：配置と回復の間は利用者による排他アクセス 最終確認と置換の間の競合や完全な自動復旧は保証外
-- 中断時：元ファイル・控え・回復領域の確認 部分作成の残存可能性
+## 8つのコア機能の動作
 
-## 設定とプロジェクト前提
+1. **`cos` / `cos start`**：
+   - `--global`・`--project <slug>`・カレントディレクトリ（登録済み `project.md` のルート/worktree または `~/COS/projects/<slug>/` に一致すればそのプロジェクト、それ以外は全体用）でスコープを決定する。未登録フォルダの自動登録や未設定時の対話 setup は行わない。
+   - Orca または `--host here`（端末）で起動する。Orca で同名タブが開いている場合は既存セッションを案内する（`--new` 指定時は `[orca] stale_tab` に従って古いタブをリネームして新規起動）。
+   - `--print` は起動や配置を行わず起動指示の内容のみ表示する。
+2. **`cos status`**：
+   - `~/.cos/config.toml`、`~/.cos/memory.toml`、`~/COS/projects/<slug>/project.md`、Orca セッション状態、launchd スケジュール、不足項目を読み取り専用で表示する。
+3. **`cos chat sync | view | mcp`**：
+   - `memory.toml` の許可プロジェクトに属するセッションログを同期し、二分木と秘匿化本文を `~/.cos/cos.sqlite3` に保存する。`view` で予算内表示、`mcp` で stdio MCP サーバー（`memory_view`・`memory_zoom`・`memory_date`・`memory_logs`・`memory_search`・`memory_origin`）を提供する。
+4. **`cos learn`**：
+   - 会話木の枝から学習し、プロジェクト知識を自動公開する（日次 200,000 トークン上限、legacy digest フォールバックなし）。
+5. **`cos knowledge list | search | add | revoke`**：
+   - 公開済み知識の一覧・検索・手動追加・オーナー指示による理由付き取り消しを提供する。
+6. **`cos hook`**：
+   - エージェントの会話入口および MCP 設定の最小フックを導入・確認・削除する。
+7. **`cos schedule`**：
+   - macOS launchd に日次ジョブ（`backup` → `chat sync` → `learn`）を登録・確認・解除する。
+8. **`cos backup`**：
+   - `~/.cos/cos.sqlite3` の安全なオンラインバックアップを `~/.cos/backups/` に作成する。
 
-- `$COS_HOME/config.toml`：既定 agent・agent ごとの model と effort・機能別設定・起動先などの端末設定
-- `cos setup`：不足する設定とルールの導入 機能別設定の明示変更時は対象の表だけを更新
-- `cos status`：設定・登録・セッション・Memory と定期実行の状態を表示 状態確認自体は設定や DB を変更しない
-- project root の `.cos/project.toml`：`slug`・`root`・`description`・`[memory]` の `project_id` と `entry`・任意の `[[skills]]` の `path` と `usage`
-- `root` と `skills.path` の相対パス：登録ルート基準 スキルはリンク解決後にルート内の通常ファイルと確認できたものを必要時に参照 共有先へのコピーなし
-- 既存 TOML：破損・旧形式・未知項目を含め自動変更なし 欠落・不一致やルート外のスキルは確認不能として利用者に確認
-- Memory のアクセス範囲：Memory 設定の `[[projects]]` が正本 project.toml の参照による権限拡大なし
+## 削除済み旧経路と未検証事項
 
-## 起動と委任・返却
-
-1. 引数なしの `cos` または `cos start` で起動 未設定の端末では setup 後に起動 非対話または `--print` で setup 未完了なら案内して停止
-2. カレントディレクトリ・登録・明示された `--global` または `--project` から範囲を決定 未登録の通常フォルダは登録 ホーム・一時フォルダなどは既定で全体用
-3. 設定と agent・host を解決し 作業場所のルールと Memory 設定を準備 起動時の指示に担当範囲と利用可能な Memory 入口を組み込み
-4. 起動先へ指示を渡す Orca で同名セッションが開いている場合は通常そのセッションを案内 起動結果不明時は重複起動せず確認
-5. オーケストレーターが Goal・Context・Constraints・Done when と変更可能範囲を整理し 利用する道具の手順で作業担当へ委任
-6. 担当の返却・変更・検証結果を完了条件と照合 未確認事項を区別して利用者へ報告
-
-- `--print`：起動せず内容を表示 ルール配置や未登録フォルダの登録なし
-- `restart`：会話木同期の成功後に起動 通常の `start` は同期なし 更新タイミングの要件は未決定
-- 返却：利用する道具の通知と必要に応じた `$COS_HOME/tasks/<task>/returns/` のファイルを確認 通知だけで完了扱いにしない
-- 依頼・照合の実施はルールとスキルの責務 現行 `cos` は旧5コマンドを廃止案内と終了コード 2 で処理
-
-## Memory 連携
-
-- `cos` から会話の取込・学習・知識の参照・追加・取り消しを Memory に振り分け
-- 全体用：利用可能な full scope と起動時の会話木入口を使用
-- プロジェクト用：登録 ID と利用可能な project scope の MCP を使用 ファイル入口だけでは対象との一致を証明できないため確認不能
-- 既存 MCP・hook の範囲を確認できない場合や不一致の場合：プロジェクト用の起動を停止 既存設定の自動変更なし
-- 会話・知識の本文は Memory の DB に保持 登録解除で消去しない 知識の取り消しはオーナー指示時のみ
-- 参照：`memory_view` の入口から必要に応じて一覧・検索・詳細・出典へ移動 利用可否は設定と承認状態による
-
-## 現行の差と未確認
-
-**要件外の旧処理の残存と 未実装・未検証の区別**
-
-- 残存実装：起動履歴の記録と旧 Task Workspace の未照合委任一覧を起動指示に追加する処理 旧 `collect`・`verify` に言及する文面も残存 要件上の委任・照合手順とは別
-- 残存実装：`src/cos_orchestrator/` に旧委任・返却関連コードが存在 公開 `cos` での旧処理実行を意味しない
-- 未実装：スコープ資料のパック配置・拡張の細部は提案を含み 現行の実装済み機能として扱わない 現行の起動先処理は `src/cos_command/hosts/` に存在
-- 未検証：現行配置で各エージェントがルール読込指示に従うこと herdr 実機起動と各エージェントの実ログ取込
-- 未決定：会話木の更新を起動ごとに行うか開き直し時だけにするか
-- 実装の整理や旧コードの削除は提案段階 現行の marker・recovery を削除済みとは扱わない
+- 本書および関連仕様書の単一仕様（8 コア機能・`~/.cos` と `~/COS` の分離・設定ファイル原本主義）に基づき、旧経路（`cos setup`・`cos init`・`cos restart`・`cos project`・`rule_placement` 二択分岐・`herdr`/`background` ホスト・旧 Task Workspace / `.aidd` 読取・`cos ct`・旧 v1 経路）は削除・統合済み。
+- 現行配置での実エージェント（Claude Code・Codex・Pi・Hermes）のルール読込順、実ログ取込、実環境での MCP/hook/launchd 動作は実機検証が必要であり、未検証事項を実装確認済みとして扱わない。

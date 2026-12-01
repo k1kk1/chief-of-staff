@@ -1,4 +1,4 @@
-"""Reader for Pi's documented JSONL session format; branch selection is explicit when ambiguous."""
+"""Minimal reader for Pi's documented JSONL session format."""
 from __future__ import annotations
 
 import hashlib
@@ -40,39 +40,9 @@ def _previous_state(value: str | None):
         return None, None, None
 
 
-def registered_branch_leaf(path: str, ancestor_id: str) -> str | None:
-    """Return the unique current leaf following a registered branch point."""
-    parent_by_id = {}
-    for raw in Path(path).read_bytes().splitlines()[1:]:
-        try:
-            record = json.loads(raw)
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            continue
-        if isinstance(record, dict) and isinstance(record.get("id"), str):
-            parent_by_id.setdefault(record["id"], record.get("parentId"))
-    parents = {parent for parent in parent_by_id.values() if parent is not None}
-    leaves = [uid for uid in parent_by_id if uid not in parents]
-    matching = []
-    for leaf_id in leaves:
-        cursor = leaf_id
-        seen = set()
-        while cursor is not None and cursor not in seen:
-            if cursor == ancestor_id:
-                matching.append(leaf_id)
-                break
-            seen.add(cursor)
-            cursor = parent_by_id.get(cursor)
-    return matching[0] if len(matching) == 1 else None
-
-
-def read(path: str, offset: int, previous_fingerprint: str | None, *, full: bool = False, leaf_id: str | None = None, strict_header: bool = False, include_empty: bool = False):
-    """Return (session, entry-id, role, timestamp, text, byte-position) rows.
-
-    Validates the committed byte prefix with a SHA-256 digest, so same-inode
-    rewrites rewind to byte zero without parsing all entries on ordinary appends.
-    Pi's file format has no persisted active-leaf marker: a unique leaf is safe to
-    infer; a fork requires the caller to specify a leaf entry ID.
-    """
+def read(path: str, offset: int, previous_fingerprint: str | None, *, full: bool = False,
+         leaf_id: str | None = None, strict_header: bool = False, include_empty: bool = False):
+    """Return (session, entry-id, role, timestamp, text, byte-position) rows."""
     data = Path(path).read_bytes()
     st = os.stat(path)
     start = 0 if full else max(0, offset)
@@ -148,10 +118,8 @@ def read(path: str, offset: int, previous_fingerprint: str | None, *, full: bool
     selected_path = list(reversed(reverse_path))
     if prior_leaf is not None and prior_leaf not in selected_path:
         raise PiSessionFormatError("selected Pi branch differs from already imported history; import a new source/session")
-    chosen_leaf = selected_leaf
-    fp = _fingerprint(data, st, complete_end, chosen_leaf)
+    fp = _fingerprint(data, st, complete_end, selected_leaf)
     rows = []
-    # Prefix rewrites restart at byte zero; unchanged appends only inspect new path entries.
     for uid in selected_path:
         if positions[uid] < start:
             continue

@@ -107,6 +107,12 @@ class ChatMCPTests(unittest.TestCase):
         response = self.server.handle({'jsonrpc':'2.0','id':100,'method':'initialize','params':{'protocolVersion':'unknown'}})
         self.assertEqual(response['result']['protocolVersion'], '2025-03-26')
 
+    def test_full_scope_allows_cross_project_while_project_scope_isolates(self):
+        full_server = MemoryMCP(self.db, own_log='own', scope='full', project=None)
+        self.assertIn('saved leaf outside', full_server.call('memory_view', {'log': 'outside'})['text'])
+        self.assertEqual(len(full_server.call('memory_logs', {})), 3)
+        self.assertEqual(self.server.call('memory_search', {'query': 'hello outside'}), [])
+
 
 if __name__ == '__main__':
     unittest.main()

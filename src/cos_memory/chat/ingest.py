@@ -44,7 +44,7 @@ def _rows(agent: str, path: Path, hermes_sources=('local',)):
     if agent=='hermes' and path.suffix in ('.db','.sqlite','.sqlite3'):
         yield from _sqlite_session_rows(path,hermes_sources); return
     if agent=='pi':
-        from ..conversation.pi_jsonl import read
+        from .pi_jsonl import read
         parsed,_,_=read(str(path),0,None,full=True,strict_header=True,include_empty=True)
         raw_records={}
         for raw in path.read_bytes().splitlines()[1:]:
@@ -292,7 +292,7 @@ def _rows(agent: str, path: Path, hermes_sources=('local',)):
 
 
 def _sqlite_session_rows(path,sources):
-    from ..conversation import hdb
+    from . import hdb
     source=hdb.open_readonly(path)
     try:
         for msg in hdb.read_messages(source,tuple(sources),0):
@@ -523,6 +523,32 @@ def _project_for_cwd(cwd,projects):
     return next(iter(repo_matches)) if len(repo_matches)==1 else None
 
 
+def _judge_generation(fd: int, st: os.stat_result, wm) -> str | None:
+    if wm is None:
+        return "first"
+    if str(st.st_ino) != wm["ino"]:
+        return "ino"
+    if st.st_size < wm["committed_offset"]:
+        return "shrunk"
+    head_len = wm["head_len"]
+    if head_len > 0:
+        buf = b""
+        while len(buf) < head_len:
+            chunk = os.pread(fd, head_len - len(buf), len(buf))
+            if not chunk:
+                break
+            buf += chunk
+        if len(buf) < head_len or hashlib.sha256(buf).hexdigest() != wm["head_hash"]:
+            return "head"
+    return None
+
+
+def _latest_watermark(conn: sqlite3.Connection, source_id: str):
+    return conn.execute(
+        "SELECT * FROM watermarks WHERE source_id = ? ORDER BY generation DESC LIMIT 1", (source_id,)
+    ).fetchone()
+
+
 def _sqlite_source_signature(path):
     parts=[]
     for item in (Path(path),Path(str(path)+'-wal')):
@@ -576,12 +602,11 @@ def ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=Non
         native=[r for r in conn.execute('SELECT source_id,path FROM log_sources WHERE agent_kind=?',(agent,))
                 if Path(r[1]).expanduser().resolve()==file.resolve()]
         if len(native)==1:
-            from ..ingest import judge_generation, latest_watermark
-            wm=latest_watermark(conn,native[0][0])
+            wm=_latest_watermark(conn,native[0][0])
             if wm is not None:
                 with file.open('rb') as current:
                     st=os.fstat(current.fileno())
-                    if judge_generation(current.fileno(),st,wm) is None and hashlib.sha256(current.read()).hexdigest()==fingerprint:
+                    if _judge_generation(current.fileno(),st,wm) is None and hashlib.sha256(current.read()).hexdigest()==fingerprint:
                         generation=int(wm['generation'])
     previous=conn.execute('SELECT generation FROM chat_source_generation_state WHERE source_id=?',(source_id,)).fetchone()
     if agent in ('codex','claude_code') and generation is None and (native or previous) and conn.execute(
@@ -626,7 +651,7 @@ def ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=Non
             existing=conn.execute('SELECT seq,body_id,byte_len,kind,occurred_at FROM messages WHERE log_id=? AND source_id=? AND source_uid=?',(log_id,source_id,uid)).fetchone()
             if existing and (existing['body_id']!=body_id or existing['byte_len']!=len(safe.encode()) or existing['kind']!=kind or existing['occurred_at']!=stamp):
                 seq=int(existing['seq'])
-                conn.execute('UPDATE messages SET body_id=?,byte_len=?,kind=?,occurred_at=?,source_position=? WHERE source_id=? AND source_uid=?',(body_id,len(safe.encode()),kind,stamp,str(pos),source_id,uid))
+                conn.execute('UPDATE messages SET body_id=?,byte_len=?,kind=?,occurred_at=?,source_position=? WHERE log_id=? AND source_id=? AND source_uid=?',(body_id,len(safe.encode()),kind,stamp,str(pos),log_id,source_id,uid))
                 modified_sequences.setdefault(log_id,set()).add((source_id,uid))
                 cur=type('Updated',(),{'rowcount':0})()
             else:
@@ -649,7 +674,7 @@ def ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=Non
             conn.execute('INSERT INTO chat_source_resume(source_key,fingerprint,row_index,prefix_hash) VALUES (?,?,?,?) ON CONFLICT(source_key) DO UPDATE SET fingerprint=excluded.fingerprint,row_index=excluded.row_index,prefix_hash=excluded.prefix_hash',(resume_key,fingerprint,index+1,_prefix_digest(prefix_state,index+1)))
             if cur.rowcount and isinstance(reference,dict):
                 from .links import attach
-                seq=conn.execute('SELECT seq FROM messages WHERE source_id=? AND source_uid=?',(source_id,uid)).fetchone()[0]
+                seq=conn.execute('SELECT seq FROM messages WHERE log_id=? AND source_id=? AND source_uid=?',(log_id,source_id,uid)).fetchone()[0]
                 target=reference.get('target_log')
                 if isinstance(target,str):
                     exists=conn.execute('SELECT 1 FROM logs WHERE log_id=?',(target,)).fetchone()
@@ -715,7 +740,7 @@ def ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=Non
             actual={(r[0],str(r[1])) for r in conn.execute('SELECT log_id,source_uid FROM chat_message_generations WHERE source_id=? AND generation=?',(source_id,generation))}
             with file.open('rb') as current:
                 st=os.fstat(current.fileno())
-                same=judge_generation(current.fileno(),st,wm) is None and hashlib.sha256(current.read()).hexdigest()==fingerprint
+                same=_judge_generation(current.fileno(),st,wm) is None and hashlib.sha256(current.read()).hexdigest()==fingerprint
             if expected==actual and same:
                 conn.execute('INSERT INTO chat_source_generation_proofs VALUES (?,?,?,?,?)',
                              (source_id,native[0][0],generation,wm['committed_offset'],fingerprint))

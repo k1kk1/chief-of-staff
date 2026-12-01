@@ -1,6 +1,7 @@
-"""A synthetic Orca CLI that creates real Git worktrees under its own directory."""
+"""A synthetic Orca CLI helper for isolated orchestrator tests."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import sys
 
@@ -83,17 +84,8 @@ def install(bin_dir: Path) -> Path:
     return orca
 
 
-def finish_setup(cos_home: Path, memory_home: Path) -> None:
-    """What `cos setup` leaves behind besides config.toml, so `cos start` is allowed to run (COS-013)."""
-    from cos_orchestrator import projects
-    projects.place_rules(cos_home)
-    memory_home.mkdir(parents=True, exist_ok=True)
-    (memory_home / "config.toml").touch()
-
-
 def calls(orca: Path) -> list[dict]:
     log = orca.parent / "calls.jsonl"
     if not log.exists():
         return []
-    import json
     return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]

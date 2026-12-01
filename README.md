@@ -5,18 +5,14 @@
 2つの機能で構成
 
 - COS オーケストレーター：依頼を整理して作業エージェントへ渡し 戻った結果を完了条件と照らして報告
-- COS Memory：Codex・Claude Code の会話ログを取り込み 知識にして次の作業へ渡す
-
-画面つきの全体像：[`docs/usage.html`](docs/usage.html)（コマンドはこの README の「使い方」）
+- COS Memory：Codex・Claude Code・Pi・Hermes の会話ログを取り込み 二分木と知識にして次の作業へ渡す
 
 ## 必要なもの
 
 - macOS（毎朝の自動実行は launchd を使用）
 - Python 3.11 以上（標準ライブラリだけで動作）
-- 使う AI エージェントのいずれか1つ以上：Claude Code・Codex・Pi・Hermes（対応エージェント）
-- セッションを開く道具のいずれか1つ：Orca・herdr・ターミナル（`cos start --host here`）（対応ツール）
-- 上記以外のエージェント・道具：拡張で足す ベストエフォート（本体の保証外）
-- 機能ごとの対応状況（今・予定・未検証）：[`docs/orchestrator/cos-scope-and-packs.md`](docs/orchestrator/cos-scope-and-packs.md) §14
+- 使う AI エージェントのいずれか1つ以上：Claude Code・Codex・Pi・Hermes
+- セッションを開く道具のいずれか1つ：Orca・ターミナル（`cos start --host here`）
 
 ## 導入
 
@@ -30,75 +26,86 @@ cos --help
 
 - uv がない場合：`pipx install [--editable] <パス>` または `python3 -m pip install --user [-e] <パス>`
 - 更新：`uv tool install --reinstall <同じパス>`（`--editable` なら不要）
-- 既存登録済み hook・launchd は自動変更しません。実登録の切替はオーナー承認後に指定担当が行います。
-- 導入しない場合：`bin/cos` を PATH に置く（symlink 可）
+- 既存登録済み hook・launchd は自動変更しません。
 
-## はじめての設定
+## はじめての設定（設定ファイル原本主義）
 
-ルール配置と既存ファイルの移行については [セットアップ](docs/orchestrator/cos-orchestrator-setup.md#共通スコープ個人ルール) を参照してください。
+`cos` は対話セットアップ（`cos setup` / `cos init` / `cos project`）を持たず、原本ファイルを直接編集して設定します。DB（`~/.cos/cos.sqlite3`）と鍵（`~/.cos/redact.key`）は `cos chat sync` や `cos learn` などの Memory コマンド初回実行時に自動初期化されます。
 
-1. 取り込みを許可するプロジェクトのフォルダで `cos`（`cos start` も同じ）を実行
-   - 初回は `cos setup` の質問（既定のエージェント・機能ごとの LLM・プロジェクト登録）に答えると 続けてオーケストレーターを開く
-   - `~/.cos/config.toml`（既定のエージェント）・`~/.cos/AGENTS.md`（共通ルール）・`~/.cos-memory/`（DB と設定）を作成
-   - 今のフォルダを `~/.cos/projects/<slug>.md` と `~/.cos-memory/config.toml` の `[[projects]]` に登録
-2. `cos status`：設定と状態を確認 「足りないもの」が「なし」なら完了
+1. `~/.cos/config.toml` を作成（原本例：[`src/cos_orchestrator/home/config.example.toml`](src/cos_orchestrator/home/config.example.toml)）：
 
-- 2回目からの `cos`・`cos start`：設定済みの既定で開く  未管理の配置先 `AGENTS.md` があれば方式の選択が必要で、非対話で未選択なら起動を止める
-- 既定を変える：`cos setup` をもう一度（変えた項目だけを書き換え ほかの設定は残す）
-- 質問なしで設定する：`cos setup --register`（端末でない場所では `cos` と `cos start` は案内を出して止まる）
-- 別のプロジェクトを足す：そのフォルダで `cos`（未登録なら質問せずに登録し ルートに目印 `.cos/project.toml` を作る ホーム直下・一時フォルダは登録しない）
-- 間違えて登録した：`cos project list` で確認し `cos project remove <slug>`（学習済みの知識と会話の記録は残る）
-- 既存のファイルと登録は上書きしない 何度実行しても同じ登録は増えない
-- 許可するプロジェクトが無い間は 取り込みと学習は動かない
-- 毎朝の自動学習（`cos schedule install`）と `~/.cos/local/` のスタイルは任意
-
-## 使い方
-
-**作業を頼む**
-
-```sh
-cos                # 今のフォルダのプロジェクト用オーケストレーターを開く
-cos start --global # 全体用のオーケストレーターを開く
+```toml
+[default]
+agent = "claude"
 ```
 
-開いたチャットに やりたいことを書く  委任・返却・照合は [オーケストレーターの利用手順](docs/orchestrator/cos-orchestrator-setup.md#委任pi-manager-と-orca) に従う  `cos delegate`・`cos collect`・`cos verify` は廃止済み
+2. `~/.cos/memory.toml` を作成（許可プロジェクトを指定）：
 
-**全体像を見る**
+```toml
+[general]
+timezone = "Asia/Tokyo"
 
-```sh
-cos status   # 機能ごとの LLM・プロジェクトとセッション・定期実行・足りないもの
+[[projects]]
+id = "my-project"
+paths = ["~/src/my-project"]
+scope = "project"
+
+[review]
+provider = "pi"
+daily_token_budget = 200000
 ```
 
-**知識を育てる**
+3. プロジェクト作業場所に `~/COS/projects/<slug>/project.md` を作成：
 
-```sh
-cos learn --limit 5                            # 会話を取り込み 知識を作る
-cos knowledge list                             # 公開中の知識と id
-cos knowledge revoke <id> --reason "理由"      # 誤った知識を取り消す
-cos knowledge add "文" --project my-project    # 手動で知識を足す
+```markdown
+# My Project
+
+- ルート: ~/src/my-project
+- 説明: プロジェクトの概要
 ```
 
-**知識を自動で渡す**
+4. `cos status` で設定・登録プロジェクト・セッション・不足項目を確認（読み取り専用）
+
+詳しい設定例と読込順は [セットアップと利用](docs/orchestrator/cos-orchestrator-setup.md) を参照してください。
+
+## 8つのコアコマンド
+
+| コマンド | 役割 |
+| --- | --- |
+| `cos` / `cos start` | 全体用（`~/COS/`）またはプロジェクト用（`~/COS/projects/<slug>/`）オーケストレーターを Orca / `here` で起動 |
+| `cos status` | 設定・プロジェクト・セッション・定期実行・不足項目を読み取り専用で表示 |
+| `cos chat sync \| view \| mcp` | 会話ログの取り込み・二分木 view 表示・stdio MCP サーバー |
+| `cos learn` | 会話木から学習しプロジェクト知識を公開（日次 200,000 トークン上限） |
+| `cos knowledge list \| search \| add \| revoke` | 公開知識の一覧・検索・手動追加・本人指示による理由付き取り消し |
+| `cos hook` | 会話入口・MCP フックの導入・状態確認・削除 |
+| `cos schedule` | macOS launchd による毎日の DB バックアップ + `chat sync` + `learn` |
+| `cos backup` | SQLite DB の安全なバックアップを作成 |
 
 ```sh
-cos hook install claude                               # Claude Code の起動時に知識を渡す
-cos schedule install --hour 7 --minute 0 --limit 30   # 毎朝 7:00 に30件まで自動で学習
+cos                                                  # 今の場所に応じてオーケストレーターを起動
+cos start --global                                   # 全体用（~/COS/）を起動
+cos status                                           # 設定と状態を確認
+cos chat sync                                        # 会話を取り込み
+cos learn --limit 5                                  # 会話木から学習し知識を作る
+cos knowledge list                                   # 公開中の知識と id
+cos knowledge revoke <id> --reason "理由"            # 誤った知識を取り消す
+cos hook install claude                              # 最小フックの導入
+cos schedule install --hour 7 --minute 0 --limit 30  # 毎朝 7:00 に自動バックアップ・同期・学習
+cos backup                                           # DB バックアップ
 ```
 
-- 自動学習は 許可プロジェクトの会話の要約を確認なしに実行役のサービスへ送る
-- 1日のトークン上限（`daily_token_budget`）に達すると止まり 翌日に続きから再開
+- 自動学習は 許可プロジェクトの会話の要約を確認なしにサブスクリプション内の実行役へ送ります。
+- 1日のトークン上限（`daily_token_budget`、既定 200,000 トークン）に達すると止まり 翌日に続きから再開します。
 
-## 保存先
+## 保存先とルール境界
 
-- `~/.cos/`：オーケストレーターの設定・プロジェクト登録
-- `~/.cos-memory/`：知識の DB・設定・ログ・控え
-  - 環境変数 `COS_MEMORY_HOME` で変更可（旧名 `AI_COMPANION_HOME` も互換で読む）
+- **`~/.cos/`（`COS_HOME`）**：内部設定・DB 専用（`config.toml`、`memory.toml`、`cos.sqlite3`、`redact.key`、`lock`、`backups/`、`logs/`、`state/`）
+- **`~/COS/`（`COS_WORKSPACE`）**：人間向け作業場所とルール
+  - 全体用：`~/COS/AGENTS.md`（製品ルール・編集不可）・`~/COS/AGENTS.cos.md`（共通個別ルール・編集可）
+  - プロジェクト用：`~/COS/projects/<slug>/AGENTS.md`（製品ルール）・任意の `AGENTS.cos.md`（プロジェクト固有個別ルール）・`project.md`・任意の `repos/`
+  - その他：`~/COS/tasks/`（タスク・返却ファイル）・任意の `~/COS/local/`（ローカルスタイル・スキル）
 
-## 詳しい資料
-
-- [COS Memory コマンドの詳細](docs/memory/cli-guide.md)：learn の実行役・フック・定期実行の仕様
-- [オーケストレーターの初期セットアップ](docs/orchestrator/cos-orchestrator-setup.md)
-- [オーケストレーターのルール配置と移行設計](docs/orchestrator/cos-orchestrator-setup.md#共通スコープ個人ルール)
+対象プロジェクトの `<project_root>/AGENTS.md`・`CLAUDE.md` は作成・改変しません。
 
 ## ライセンス
 
@@ -110,22 +117,18 @@ cos schedule install --hour 7 --minute 0 --limit 30   # 毎朝 7:00 に30件ま�
 
 - 開発規則：[`AGENTS.md`](AGENTS.md)
 - 要件・設計の入口：[製品要件](docs/requirements.md)・[COS コマンド要件](docs/orchestrator/cos-command-requirements.md)・[COS コマンド基本設計](docs/orchestrator/cos-command-basic-design.md)
+- 利用手順と原本例：[セットアップと利用](docs/orchestrator/cos-orchestrator-setup.md)
 - 統合確認：`./check.sh`
 - パッケージ：`cos_command`（公開入口 `cos`）・`cos_memory`（内部実装）・`cos_orchestrator`
 
-製品全体の入口：[要件の概要](docs/requirements.md)（目的・機能・制約・現状）  コマンドの要件：[COS コマンド要件](docs/orchestrator/cos-command-requirements.md)  利用手順と現在の配置：[セットアップ](docs/orchestrator/cos-orchestrator-setup.md)
-
 Memory の仕様書の参照順（上ほど優先。概要は Memory 要件定義書を置き換えない）
 
-1. [Memory 要件定義書](docs/memory/requirements-v1.3.md)（本文 v1.6）
-2. [基本設計書](docs/memory/basic-design-v1.0.md)（本文 v1.2）
-3. [詳細設計書](docs/memory/detailed-design-v1.0.md)（本文 v1.5）
-4. [Design Rationale](docs/memory/design-rationale-v1.3.md)（本文 v1.5 要件定義書の付録Aの正本）
-
-旧設計書とチケットは履歴として残す  新しいオーナー決定と異なる古い記述には新しい決定を優先する
+1. [Memory 要件定義書](docs/memory/requirements-v1.3.md)（本文 v2.0）
+2. [基本設計書](docs/memory/basic-design-v1.0.md)（本文 v2.2）
+3. [詳細設計書](docs/memory/detailed-design-v1.0.md)（本文 v1.6・履歴参照）
+4. [Design Rationale](docs/memory/design-rationale-v1.3.md)（本文 v1.5 要件定義書の付録Aの正本・設計根拠）
 
 引き継ぎ時の注意
 
 - Hermes Agent は実行時に依存しない コードやプロンプトのコピー・機械的な移植は禁止
 - 資料の「確定方針」「推奨案」「要検証」を区別し 推奨案と要検証を確定仕様として扱わない
-- herdr イベント・ログ形式・実行環境は 実機確認前に確定仕様として扱わない

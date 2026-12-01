@@ -1,3 +1,4 @@
+from contextlib import closing
 import json
 import sqlite3
 import tempfile
@@ -10,9 +11,13 @@ from cos_memory.chat.store import put_body
 from cos_memory.chat.view import ensure_schema as ensure_view_schema
 from cos_memory.learn import run_chat_learn
 from cos_memory.normalize.redact import Redactor
-from cos_memory.review.provider import FakeProvider
-from cos_memory.store.db import connect
+from cos_memory.review.provider import FakeProvider, ProviderError
+from cos_memory.store.db import connect as _raw_connect
 from cos_memory.store.migrate import ensure_schema
+
+
+def connect(path):
+    return closing(_raw_connect(path))
 
 
 class ChatLearnTests(unittest.TestCase):
@@ -177,3 +182,56 @@ class ChatLearnTests(unittest.TestCase):
         with connect(self.path) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM memory_entries WHERE memory_id=?",(kid,)).fetchone()[0], 1)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_knowledge_origins").fetchone()[0], 0)
+
+    def test_global_scope_proposal_is_never_auto_published_and_revoked_blocks_reproposal(self):
+        from cos_memory.chat.segment import interval_id
+        from cos_memory.store.knowledge import add_manual, revoke
+        interval = interval_id('log', 0, 15)
+        global_resp = json.dumps({'action': 'propose_memory', 'proposals': [{
+            'type': 'memory', 'target_id': None, 'scope': 'global',
+            'summary': 'g', 'candidate_text': 'Should stay quarantined.',
+            'evidence_refs': [interval], 'uncertainties': []}], 'needs_evidence': []})
+        with connect(self.path) as db:
+            db.execute("INSERT INTO chat_nodes VALUES ('log',4,0,'cached fold','summary','now')")
+            kid, _ = add_manual(db, 'p', 'Previously revoked fact.', redactor=self.redactor, author='owner')
+            revoke(db, kid, actor='owner', reason='obsolete')
+        provider = FakeProvider(global_resp)
+        result = run_chat_learn(self.path, self.cfg, provider, self.redactor, log_id='log', start_seq=0, end_seq=15)
+        self.assertIn('Previously revoked fact.', provider.prompts[0])
+        self.assertEqual(result.published, 0)
+        with connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM memory_entries WHERE scope='global'").fetchone()[0], 0)
+
+    def test_learn_cli_is_noop_when_nothing_to_learn(self):
+        import helpers
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mem = root / 'cos'
+            mem.mkdir(mode=0o700)
+            (mem / 'memory.toml').write_text('[[projects]]\nid = "p"\npaths = ["/tmp/p"]\n[review]\nprovider = "pi"\n', encoding='utf-8')
+            env = {**__import__('os').environ, 'HOME': str(root), 'COS_HOME': str(mem), 'COS_MEMORY_HOME': str(mem)}
+            with __import__('unittest').mock.patch.dict(__import__('os').environ, env):
+                out = __import__('io').StringIO()
+                with __import__('contextlib').redirect_stdout(out):
+                    code = __import__('cos_memory.cli', fromlist=['main']).main(['learn'])
+            self.assertEqual(code, 0)
+            self.assertIn('stopped=idle', out.getvalue())
+            self.assertIn('published=0', out.getvalue())
+
+    def test_provider_failure_records_tokens_and_elapsed_on_report(self):
+        class _FailingProvider:
+            name = "fake"
+            model = "m"
+            effort = None
+            def complete(self, prompt: str) -> str:
+                err = ProviderError("boom")
+                err.usage = (77, 19)
+                raise err
+
+        with connect(self.path) as db:
+            db.execute("INSERT INTO chat_nodes VALUES ('log',4,0,'cached fold','summary','now')")
+        result = run_chat_learn(self.path, self.cfg, _FailingProvider(), self.redactor, log_id='log', start_seq=0, end_seq=15)
+        self.assertEqual((result.failed, result.stopped), (1, 'provider_error'))
+        self.assertEqual((result.input_tokens, result.output_tokens), (77, 19))
+        self.assertGreaterEqual(result.elapsed_ms, 0)
+

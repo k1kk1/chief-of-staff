@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import re
 from datetime import datetime, timezone
 from typing import Callable
 from urllib.parse import unquote, urlsplit
@@ -59,78 +58,6 @@ def sha256_hex(data: str | bytes) -> str:
     if isinstance(data, str):
         data = data.encode("utf-8", "surrogatepass")
     return hashlib.sha256(data).hexdigest()
-
-
-def make_source_id(agent_kind: str, path: str) -> str:
-    return "src:" + sha256_hex(f"{agent_kind}|{path}")[:16]
-
-
-def make_session_id(agent_kind: str, native_session_id: str) -> str:
-    return "sess:" + sha256_hex(f"{agent_kind}|{native_session_id}")[:16]
-
-
-def make_event_id(source_id: str, generation: int, byte_start: int, byte_end: int,
-                  parser_version: str, ordinal: int) -> str:
-    key = f"{source_id}|{generation}|{byte_start}|{byte_end}|{parser_version}|{ordinal}"
-    return "evt:" + sha256_hex(key)[:24]
-
-
-def make_item_key(source_id: str, generation: int | None, byte_start: int | None,
-                  byte_end: int | None, reason: str) -> str:
-    """quarantine.item_key。ソース単位の隔離は generation・byte_start・byte_end を空にして作る。"""
-    def part(v: int | None) -> str:
-        return "" if v is None else str(v)
-
-    key = f"{source_id}|{part(generation)}|{part(byte_start)}|{part(byte_end)}|{reason}"
-    return "q:" + sha256_hex(key)[:16]
-
-
-def make_ref(source_id: str, generation: int, byte_start: int, byte_end: int) -> str:
-    """原ログへの参照（詳細設計 §8.2 の形）。"""
-    return f"{source_id}#{generation}:{byte_start}-{byte_end}"
-
-
-# --- 文字列の安全化 ----------------------------------------------------------------
-
-_SAFE_NAME = re.compile(r"[A-Za-z0-9_.:/\-]{1,64}")
-
-
-def safe_name(value: object, default: str = "<invalid>") -> str:
-    """隔離項目の safe_meta へ入れる種別名。識別子の形だけを通し 任意の文字列は入れない。"""
-    if isinstance(value, str) and _SAFE_NAME.fullmatch(value):
-        return value
-    return default
-
-
-_SAFE_ID = re.compile(r"[A-Za-z0-9_.:\-]{1,128}")
-
-
-def safe_id(value: object) -> str | None:
-    """保存する識別子（format_version・native_session_id）。安全な識別子形式だけ通し それ以外は None。"""
-    return value if isinstance(value, str) and _SAFE_ID.fullmatch(value) else None
-
-
-def clean_str(s: str) -> str:
-    """孤立サロゲートなど UTF-8 にできない文字を置換する（SQLite へ保存できる形にする）。"""
-    try:
-        s.encode("utf-8")
-        return s
-    except UnicodeEncodeError:
-        return s.encode("utf-8", "surrogatepass").decode("utf-8", "replace")
-
-
-def truncate_bytes(text: str, max_bytes: int) -> tuple[str, bool]:
-    """UTF-8 の文字境界で max_bytes 以内へ切り詰める。戻り値は (本文, 切り詰めたか)。"""
-    raw = text.encode("utf-8")
-    if len(raw) <= max_bytes:
-        return text, False
-    return raw[:max_bytes].decode("utf-8", "ignore"), True
-
-
-def truncate_chars(text: str, max_chars: int) -> tuple[str, bool]:
-    if len(text) <= max_chars:
-        return text, False
-    return text[:max_chars], True
 
 
 # --- パス --------------------------------------------------------------------------

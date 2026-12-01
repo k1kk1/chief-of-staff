@@ -38,10 +38,8 @@ class LaunchRequest:
     options: tuple[str, ...] = ()
     worktree: str | None = None
     cwd: Path | None = None
-    model: str | None = None  # used by hosts that build native agent arguments (herdr/here/background)
+    model: str | None = None  # used by hosts that build native agent arguments (here)
     effort: str | None = None
-    name: str | None = None  # herdr agent name
-    output: Path | None = None  # background output file
 
 
 @dataclass(frozen=True)
@@ -69,13 +67,7 @@ def get_adapter(host: str) -> HostAdapter:
     if host == "orca":
         from .orca import OrcaAdapter
         return OrcaAdapter()
-    if host == "herdr":
-        from .herdr import HerdrAdapter
-        return HerdrAdapter()
     if host == "here":
         from .here import HereAdapter
         return HereAdapter()
-    if host == "background":
-        from .background import BackgroundAdapter
-        return BackgroundAdapter()
-    raise HostError(f"host {host!r} has no adapter yet")
+    raise HostError(f"host {host!r} is not supported (supported: orca, here)")

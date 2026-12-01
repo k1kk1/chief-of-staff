@@ -1,103 +1,87 @@
 ---
 title: 使い方
-description: 毎日の流れ・cos status・記憶の読み出し・知識・自動学習
+description: 毎日の流れ・cos status・記憶の読み出し・知識・自動学習・バックアップ
 ---
 
 import { Aside, Steps } from '@astrojs/starlight/components';
-import Tag from '../../components/Tag.astro';
 
-**毎日はオーケストレーターに頼むだけ 状態は `cos status` 記憶は道具とコマンドで読み出す**
+**毎日はオーケストレーターに頼むだけ 状態は `cos status` 記憶は MCP の道具と 8 コアコマンドで扱う**
 
 ## 毎日の流れ
 
-**依頼 → 委任 → 返却 → 照合して報告 会話は翌朝に知識になる**
+**依頼 → 委任 → 返却 → 照合して報告 会話は翌朝に同期・学習される**
 
 <Steps>
-1. プロジェクトのフォルダで `cos`（未登録なら自動で登録 全体用は `cos start --global`）
-2. チャットに依頼を書く オーケストレーターが4要素の依頼文で作業エージェントへ委任
-3. 作業エージェントの返却を オーケストレーターが照合して報告 報告を読み 求められた判断に答える
-4. 毎朝 COS Memory が会話を取り込み 知識を作る（自動学習を設定した場合） 次の起動で知識・会話をオーケストレーターへ渡す
+1. `cos`（登録済みプロジェクトのフォルダ内ならそのプロジェクト用、全体用は `cos start --global`）を実行
+2. チャットに依頼を書く オーケストレーターが 4 要素の依頼文で作業エージェントへ委任
+3. 作業エージェントの返却を オーケストレーターが Done when と照合して報告
+4. 毎朝 `cos schedule` が DB バックアップ → `cos chat sync` → `cos learn` を実行し、次の起動で知識と会話木を利用できる
 </Steps>
 
 <Aside>
-同じタブ名のセッションが開いていれば 新しく起動せず そのセッションへ案内
+同じタブ名の Orca セッションが開いていれば、新しく起動せずそのセッション ID を案内します。
 </Aside>
 
 ## cos status
 
-**設定と状態を1画面に表示 読み取りだけ**
+**設定と状態を 1 画面に表示（読み取り専用）**
 
 ```sh
-cos status            # 設定と状態
-cos status --ingest   # 取込の状況
+cos status
 ```
 
 | 項目 | 表示 |
 | --- | --- |
-| 機能ごとの LLM | オーケストレーター・委任・学習・会話木の要約と設定元 |
-| プロジェクトとオーケストレーター | 全体用と登録済みプロジェクトのセッションの有無 目印と登録の食い違い |
-| 毎朝の定期実行 | 登録・前回の learn・前回の自動実行 |
-| 足りないもの | 「なし」なら設定は完了 |
+| 機能ごとの LLM | オーケストレーター・学習・要約の agent / model / effort と設定元 |
+| プロジェクトとオーケストレーター | 全体用と `~/COS/projects/<slug>/project.md` の状態・セッションの有無 |
+| 毎朝の定期実行 | launchd 登録・前回の実行状況 |
+| 足りないもの | 「なし」なら設定完了 |
 
-## 過去の調査の読み出し
+## 過去の調査の読み出し（`cos chat` と MCP）
 
-**今は会話木のコマンド 予定では MCP の道具だけでたどる**
+**二分木 view と `memory_*` MCP ツールで会話と知識の出所をたどる**
 
-<Tag t="今" />
-
-| 使い方 | 方法 |
-| --- | --- |
-| 起動時 | 会話木の入口（`index.md`）がオーケストレーターの最初の指示に入る |
-| 検索 | `cos ct search <語>`・`cos ct ask <問い>` |
-| 枝を開く | `cos ct expand` |
-| 知識から出所へ | `cos ct origin` |
-| MCP（実装済み <Tag t="未検証" /> 実MCP） | MCP サーバー `cos chat mcp` の道具 `memory_*` |
-
-<Tag t="予定" /> COS Memory v2：たどるのは MCP の道具だけ（md・grep は使わない）
+```sh
+cos chat sync                 # 会話ログを DB へ同期
+cos chat view <log-id>        # 会話の二分木 view を表示
+cos chat mcp --log <log-id>   # stdio MCP サーバーを起動
+```
 
 | 道具 | 中身 |
 | --- | --- |
 | `memory_view` | その会話の view |
-| `memory_zoom` | 行を子2行へ 葉なら発言の全文 |
+| `memory_zoom` | 行を子 2 行へ展開（葉なら発言の全文） |
 | `memory_search` | 全文検索 |
 | `memory_logs` | 範囲内のセッションの一覧 |
 | `memory_date` | 発言の日時 |
-| `memory_origin` | 知識の出所 |
+| `memory_origin` | 知識の出所（ログと区間） |
 
-## 知識の確認と取り消し
+## 知識の確認と取り消し（`cos knowledge`）
 
-**公開された知識は既定で残す 取り消しは利用者が決めたときだけ**
+**公開された知識は既定で残す 取り消しはオーナーが決めたときだけ**
 
 ```sh
 cos knowledge list                          # 公開中の知識と id
 cos knowledge search <語>                   # 語で検索
-cos knowledge history <id>                  # 版と操作履歴
-cos knowledge revoke <id> --reason "理由"   # 取り消し
-cos knowledge add "文" --project <ID>       # 手動で追加（300文字まで）
+cos knowledge add "文" --project <ID>       # 手動で追加
+cos knowledge revoke <id> --reason "理由"   # 本人指示による理由付き取り消し
 ```
 
-- 取り消した知識は次の起動に含まれず 次の learn で再提案しない
-- <Tag t="例" /> オーナー：エージェントの判断だけでは取り消さない
+- 取り消した知識は次の起動に含まれず、次の `learn` でも再提案しません。
+- エージェントの判断だけでは取り消しません。
 
-## 毎朝の自動学習
-
-**DB の控え → learn を毎朝実行 日次上限で止まり翌日に再開**
+## フック・定期実行・バックアップ
 
 ```sh
-cos schedule install --hour 7 --minute 0 --limit 30   # 毎朝 7:00 に30件まで
-cos schedule status                                   # 登録と前回の結果
-cos schedule uninstall                                # 自分の登録だけを外す
+cos hook install claude                              # 会話入口・MCP 用最小フックの導入
+cos hook status claude                               # フックの状態確認
+cos hook uninstall claude                            # フックの削除
+cos schedule install --hour 7 --minute 0 --limit 30  # 毎朝 7:00 に backup → chat sync → learn
+cos schedule status                                  # 定期実行の状態確認
+cos schedule uninstall                               # 定期実行の解除
+cos backup                                           # ~/.cos/cos.sqlite3 を安全にバックアップ
 ```
 
-- 中身：DB の控え → learn
-- 1日のトークン上限（`daily_token_budget`）で止まり 翌日に続きから再開
-- 手動：`cos learn --limit 5`
-
 <Aside type="caution">
-許可プロジェクトの会話の要約を 確認なしに実行役（サブスクリプション内の Pi・Codex・Claude Code・Apple FM）へ送る
+自動学習（`cos learn` / `cos schedule`）は許可プロジェクトの会話の要約を、確認なしにサブスクリプション内の実行役（Pi・Codex・Claude Code・Apple FM）へ送ります。日次上限（既定 200,000 トークン）に達すると停止し翌日に再開します。
 </Aside>
-
-### 知識を起動時に渡す
-
-- <Tag t="今" /> `cos hook install claude`（Claude Code の SessionStart で知識を渡す）
-- <Tag t="予定" /> Codex・普段のセッションにも hook で記憶を渡す（AIDD-114・118）

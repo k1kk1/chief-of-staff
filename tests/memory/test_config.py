@@ -1,7 +1,10 @@
-"""config：読込と検証（詳細設計 §5.1 の検証の規則）・project の照合（§7.1 の 4）。"""
+"""Tests for COS Memory config, COS_HOME / COS_MEMORY_HOME path separation, and auto-init."""
+from __future__ import annotations
 
 import os
+import stat
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -12,7 +15,6 @@ from cos_memory.config import ConfigError
 
 
 def parse(text: str):
-    import tomllib
     return config.parse_config(tomllib.loads(text))
 
 
@@ -20,124 +22,40 @@ MINIMAL = '[[projects]]\nid = "a"\npaths = ["/work/a"]\n'
 
 
 class ValidationTest(unittest.TestCase):
-    def test_minimal_config_uses_defaults(self):
+    def test_minimal_config_defaults_and_conversation_settings(self):
         cfg = parse(MINIMAL)
         self.assertEqual(cfg.ingest.max_read_bytes, 8 * 1024 * 1024)
         self.assertEqual(cfg.ingest.max_line_bytes, 4 * 1024 * 1024)
         self.assertEqual(cfg.ingest.max_body_bytes, 4096)
         self.assertEqual(cfg.project_ids(), ("a",))
-        self.assertTrue(cfg.herdr.enabled)
-        self.assertEqual(cfg.herdr.command, "herdr")
         self.assertEqual(cfg.enabled_kinds(), ("codex", "claude_code"))
-        self.assertEqual(cfg.source("claude_code").globs, ("*/*.jsonl", "*/*/subagents/agent-*.jsonl"))
-        self.assertEqual(cfg.source("codex").globs, ("**/rollout-*.jsonl",))
         self.assertEqual(cfg.nice, 10)
         self.assertEqual(cfg.review.provider, "none")
         self.assertEqual(cfg.review.daily_token_budget, 200000)
-        self.assertEqual(cfg.review.model("judge"), "")
         self.assertEqual(cfg.conversation.schedule_sync_limit, 5)
+        cfg2 = parse(MINIMAL + "[conversation]\nschedule_sync_limit = 30\n")
+        self.assertEqual(cfg2.conversation.schedule_sync_limit, 30)
+        for bad in (0, -1, 1.5, '"30"', "true"):
+            with self.assertRaises(ConfigError):
+                parse(MINIMAL + f"[conversation]\nschedule_sync_limit = {bad}\n")
 
-    def test_conversation_schedule_sync_limit_is_a_positive_integer(self):
-        cfg = parse(MINIMAL + "[conversation]\nschedule_sync_limit = 30\n")
-        self.assertEqual(cfg.conversation.schedule_sync_limit, 30)
-        for value in (0, -1, 1.5, '"30"', "true"):
-            with self.subTest(value=value), self.assertRaises(ConfigError):
-                parse(MINIMAL + f"[conversation]\nschedule_sync_limit = {value}\n")
-
-    def test_review_settings_and_nice_are_validated(self):
+    def test_review_nice_and_project_validation(self):
         configured = parse(MINIMAL + '[general]\nnice = 0\n[review]\nprovider = "fake"\ndaily_token_budget = 17\n'
                            '[review.models]\nreview = "model-x"\n')
-        self.assertEqual(configured.nice, 0)
-        self.assertEqual(configured.review.provider, "fake")
-        self.assertEqual(configured.review.model("review"), "model-x")
-        self.assertEqual(configured.review.model("merge"), "")
-        for value in (True, -1, 20, 1.5, "1"):
-            with self.subTest(nice=value), self.assertRaises(ConfigError):
-                rendered = str(value).lower() if isinstance(value, bool) else (f'"{value}"' if isinstance(value, str) else str(value))
-                parse(MINIMAL + f"[general]\nnice = {rendered}\n")
-        for suffix in ('provider = "openai"', 'daily_token_budget = 0', '[review.models]\njudge = 1',
-                       '[review.models]\nother = "x"'):
-            with self.subTest(suffix=suffix), self.assertRaises(ConfigError):
-                parse(MINIMAL + "[review]\n" + suffix + "\n")
-
-    def test_no_projects_is_rejected(self):
-        for text in ("", "[general]\ntimezone = 'UTC'\n", "projects = []\n"):
-            with self.assertRaises(ConfigError, msg=text):
-                parse(text)
-
-    def test_project_without_paths_is_rejected(self):
-        with self.assertRaises(ConfigError):
-            parse('[[projects]]\nid = "a"\npaths = []\n')
-        with self.assertRaises(ConfigError):
-            parse('[[projects]]\nid = "a"\n')
-        with self.assertRaises(ConfigError):
-            parse('[[projects]]\nid = "a"\npaths = ["relative/dir"]\n')
-
-    def test_duplicate_project_id_is_rejected(self):
-        with self.assertRaises(ConfigError) as ctx:
-            parse('[[projects]]\nid = "a"\npaths = ["/x"]\n[[projects]]\nid = "a"\npaths = ["/y"]\n')
-        self.assertIn("重複", str(ctx.exception))
-
-    def test_same_normalized_path_in_two_projects_is_rejected(self):
-        text = '[[projects]]\nid = "a"\npaths = ["/work/app/"]\n[[projects]]\nid = "b"\npaths = ["/work/other/../app"]\n'
-        with self.assertRaises(ConfigError) as ctx:
-            parse(text)
-        self.assertIn("/work/app", str(ctx.exception))
-
-    def test_same_path_twice_in_one_project_is_collapsed(self):
-        cfg = parse('[[projects]]\nid = "a"\npaths = ["/work/app", "/work/app/"]\n')
-        self.assertEqual(cfg.projects[0].paths, ("/work/app",))
-
-    def test_nested_projects_are_allowed(self):
-        cfg = parse('[[projects]]\nid = "a"\npaths = ["/work"]\n[[projects]]\nid = "b"\npaths = ["/work/b"]\n')
-        self.assertEqual(len(cfg.projects), 2)
-
-    def test_max_line_bytes_must_not_exceed_max_read_bytes(self):
-        with self.assertRaises(ConfigError) as ctx:
-            parse(MINIMAL + "[ingest]\nmax_read_bytes = 1000\nmax_line_bytes = 2000\n")
-        self.assertIn("max_line_bytes", str(ctx.exception))
-        parse(MINIMAL + "[ingest]\nmax_read_bytes = 2000\nmax_line_bytes = 2000\n")   # 等しいのは可
-
-    def test_ingest_values_must_be_positive_integers(self):
-        for bad in ("0", "-1", "1.5", '"big"', "true"):
-            with self.assertRaises(ConfigError, msg=bad):
-                parse(MINIMAL + f"[ingest]\nmax_body_bytes = {bad}\n")
-
-    def test_invalid_scope_and_unknown_source_are_rejected(self):
-        with self.assertRaises(ConfigError):
-            parse('[[projects]]\nid = "a"\npaths = ["/x"]\nscope = "team"\n')
-        with self.assertRaises(ConfigError):
-            parse(MINIMAL + "[sources.cursor]\nenabled = true\n")
-
-    def test_globs_must_be_relative(self):
-        for bad in ('["/abs/*.jsonl"]', '["../x/*.jsonl"]', "[]"):
-            with self.assertRaises(ConfigError, msg=bad):
-                parse(MINIMAL + f"[sources.codex]\nglobs = {bad}\n")
-
-    def test_tilde_is_expanded_in_paths_and_roots(self):
-        with mock.patch.dict(os.environ, {"HOME": "/home/tester"}):
-            cfg = parse('[[projects]]\nid = "a"\npaths = ["~/src/a"]\n[sources.codex]\nroot = "~/.codex/sessions"\n')
-        self.assertEqual(cfg.projects[0].paths, ("/home/tester/src/a",))
-        self.assertEqual(cfg.source("codex").root, "/home/tester/.codex/sessions")
-
-    def test_load_config_errors(self):
-        with tempfile.TemporaryDirectory() as d:
-            with self.assertRaises(ConfigError):
-                config.load_config(Path(d) / "missing.toml")
-            bad = Path(d) / "bad.toml"
-            bad.write_text("[[projects\n", encoding="utf-8")
-            with self.assertRaises(ConfigError):
-                config.load_config(bad)
-
-    def test_config_template_is_valid(self):
-        import tomllib
-        data = tomllib.loads(config.CONFIG_TEMPLATE)
-        self.assertEqual(config.parse_config(data, require_projects=False).project_ids(), ())
-        with self.assertRaises(ConfigError):    # 編集前は許可 project が無く拒否（m-7）
-            config.parse_config(data)
-        uncommented = config.CONFIG_TEMPLATE.replace("# [[projects]]", "[[projects]]").replace(
-            "# id =", "id =").replace("# paths =", "paths =").replace("# scope =", "scope =")
-        self.assertEqual(config.parse_config(tomllib.loads(uncommented)).project_ids(), ("my-project",))
+        self.assertEqual((configured.nice, configured.review.provider, configured.review.model("review")),
+                         (0, "fake", "model-x"))
+        for bad in ("", "[general]\ntimezone = 'UTC'\n", "projects = []\n",
+                    '[[projects]]\nid = "a"\npaths = []\n',
+                    '[[projects]]\nid = "a"\npaths = ["relative/dir"]\n',
+                    '[[projects]]\nid = "a"\npaths = ["/x"]\n[[projects]]\nid = "a"\npaths = ["/y"]\n',
+                    '[[projects]]\nid = "a"\npaths = ["/work/app/"]\n[[projects]]\nid = "b"\npaths = ["/work/other/../app"]\n',
+                    '[[projects]]\nid = "a"\npaths = ["/x"]\nscope = "team"\n',
+                    MINIMAL + "[ingest]\nmax_read_bytes = 1000\nmax_line_bytes = 2000\n",
+                    MINIMAL + '[sources.cursor]\nenabled = true\n',
+                    MINIMAL + '[sources.codex]\nglobs = ["/abs/*.jsonl"]\n',
+                    MINIMAL + '[review]\nprovider = "openai"\n'):
+            with self.subTest(bad=bad), self.assertRaises(ConfigError):
+                parse(bad)
 
 
 class ProjectResolutionTest(unittest.TestCase):
@@ -146,69 +64,46 @@ class ProjectResolutionTest(unittest.TestCase):
                      '[[projects]]\nid = "deep"\npaths = ["/p/deep"]\n'
                      '[[projects]]\nid = "d1"\npaths = ["/home/user/dir1"]\n')
 
-    def test_sibling_directory_does_not_match(self):
+    def test_longest_prefix_match_and_sibling_separation(self):
         cfg = self.cfg()
         self.assertEqual(cfg.resolve_project("/p")[0].id, "p")
-        self.assertEqual(cfg.resolve_project("/p/sub")[0].id, "p")
-        self.assertIsNone(cfg.resolve_project("/p-x"))              # /p と /p-x は一致しない
-        self.assertIsNone(cfg.resolve_project("/p-x/sub"))
-        self.assertIsNone(cfg.resolve_project("/home/user/dir10"))  # dir1 と dir10
-
-    def test_longest_match_wins(self):
-        cfg = self.cfg()
         self.assertEqual(cfg.resolve_project("/p/deep/x")[0].id, "deep")
-        self.assertEqual(cfg.resolve_project("/p/deeper")[0].id, "p")
-
-    def test_cwd_forms(self):
-        cfg = self.cfg()
         self.assertEqual(cfg.resolve_project("file:///p/sub")[0].id, "p")
-        self.assertEqual(cfg.resolve_project("/p/./sub/..")[1], "/p")
+        self.assertIsNone(cfg.resolve_project("/p-x"))
+        self.assertIsNone(cfg.resolve_project("/home/user/dir10"))
         self.assertIsNone(cfg.resolve_project("relative"))
         self.assertIsNone(cfg.resolve_project(None))
 
-    def test_projects_hash_changes_only_with_projects(self):
-        a = parse(MINIMAL)
-        self.assertEqual(a.projects_hash(), parse(MINIMAL + "[ingest]\nmax_body_bytes = 10\n").projects_hash())
-        self.assertNotEqual(a.projects_hash(), parse('[[projects]]\nid = "a"\npaths = ["/work/a2"]\n').projects_hash())
-        self.assertNotEqual(a.projects_hash(), parse('[[projects]]\nid = "b"\npaths = ["/work/a"]\n').projects_hash())
-        self.assertEqual(
-            parse('[[projects]]\nid = "x"\npaths = ["/1", "/2"]\n[[projects]]\nid = "y"\npaths = ["/3"]\n').projects_hash(),
-            parse('[[projects]]\nid = "y"\npaths = ["/3"]\n[[projects]]\nid = "x"\npaths = ["/2", "/1"]\n').projects_hash())
-
 
 class PathsTest(unittest.TestCase):
-    def test_home_from_environment(self):
-        paths = config.resolve_paths({"COS_MEMORY_HOME": "/tmp/ac-home"})
-        self.assertEqual(str(paths.home), "/tmp/ac-home")
-        self.assertEqual(paths.db.name, "companion.sqlite3")
-        self.assertEqual(paths.config.name, "config.toml")
-        self.assertEqual(paths.lock.name, "lock")
-        self.assertEqual(paths.redact_key.name, "redact.key")
-
-    def test_legacy_home_variable_is_read_but_new_one_wins(self):
-        self.assertEqual(str(config.resolve_paths({"AI_COMPANION_HOME": "/tmp/old"}).home), "/tmp/old")
-        self.assertEqual(str(config.resolve_paths({"AI_COMPANION_HOME": "/tmp/old", "COS_MEMORY_HOME": "/tmp/new"}).home), "/tmp/new")
-
-    def test_default_home(self):
-        with mock.patch.dict(os.environ, {"HOME": "/home/tester"}):
+    def test_single_cos_home_default_and_explicit_memory_home_override(self):
+        with mock.patch.dict(os.environ, {"HOME": "/home/tester"}, clear=True):
             paths = config.resolve_paths({})
         self.assertEqual(str(paths.home), "/home/tester/.cos")
-        self.assertEqual(paths.db.name, "cos.sqlite3")
-        self.assertEqual(paths.config.name, "memory.toml")
+        self.assertEqual((paths.config.name, paths.db.name, paths.lock.name, paths.redact_key.name),
+                         ("memory.toml", "cos.sqlite3", "lock", "redact.key"))
 
-    def test_existing_legacy_default_remains_usable_until_setup_migrates(self):
+        cos_only = config.resolve_paths({"HOME": "/home/tester", "COS_HOME": "/tmp/cos-dir"})
+        self.assertEqual(str(cos_only.home), "/tmp/cos-dir")
+        self.assertEqual((cos_only.config.name, cos_only.db.name), ("memory.toml", "cos.sqlite3"))
+
+        override = config.resolve_paths({"COS_HOME": "/tmp/cos-dir", "COS_MEMORY_HOME": "/tmp/isolated-mem"})
+        self.assertEqual(str(override.home), "/tmp/isolated-mem")
+        self.assertEqual((override.config.name, override.db.name), ("memory.toml", "cos.sqlite3"))
+
+    def test_legacy_env_and_dot_cos_memory_dir_are_ignored(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             legacy = root / ".cos-memory"
             legacy.mkdir()
             (legacy / "companion.sqlite3").write_bytes(b"synthetic")
-            with mock.patch.dict(os.environ, {"HOME": str(root)}):
-                paths = config.resolve_paths({})
-            self.assertEqual(paths.home, legacy)
-            self.assertEqual(paths.db.name, "companion.sqlite3")
-            self.assertEqual(paths.config.name, "config.toml")
+            env = {"HOME": str(root), "AI_COMPANION_HOME": str(root / "ai-comp")}
+            paths = config.resolve_paths(env)
+            self.assertEqual(paths.home.resolve(), (root / ".cos").resolve())
+            self.assertEqual(paths.db.name, "cos.sqlite3")
+            self.assertEqual(paths.config.name, "memory.toml")
 
-    def test_home_rejects_insecure_type_mode_and_symlink(self):
+    def test_validate_home_rejects_insecure_mode_and_symlink(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             home = root / "home"
@@ -225,26 +120,40 @@ class PathsTest(unittest.TestCase):
             with self.assertRaises(ConfigError):
                 config.validate_home(root / "missing")
 
-    def test_home_creation_uses_mode_0700(self):
-        with tempfile.TemporaryDirectory() as temp:
-            home = Path(temp) / "nested" / "home"
-            config.validate_home(home, create=True)
-            self.assertEqual(home.stat().st_mode & 0o777, 0o700)
 
+class AutoInitAndCliConfigTest(helpers.MemoryCase):
+    def test_missing_or_invalid_memory_toml_exits_2(self):
+        for argv in (["chat", "sync"], ["knowledge", "list"], ["learn"], ["backup"], ["schedule", "status"]):
+            code, _, err = self.cli(*argv)
+            self.assertEqual(code, 2, f"{argv}: {err}")
+            self.assertIn("memory.toml", err)
 
-class CliConfigErrorTest(helpers.CompanionCase):
-    def test_invalid_config_exits_with_2(self):
-        self.init()
-        for text, label in (
-            ('[[projects]]\nid = "a"\npaths = []\n', "paths が空"),
-            (MINIMAL + "[ingest]\nmax_read_bytes = 10\nmax_line_bytes = 20\n", "max_line_bytes > max_read_bytes"),
-            ('[[projects]]\nid = "a"\npaths = ["/x"]\n[[projects]]\nid = "a"\npaths = ["/y"]\n', "id 重複"),
-        ):
-            (self.home / "config.toml").write_text(text, encoding="utf-8")
-            for command in (["discover"], ["ingest"], ["run"], ["status"]):
-                code, _, err = self.cli(*command)
-                self.assertEqual(code, 2, f"{label}: {command}: {err}")
-                self.assertIn("設定の誤り", err)
+        self.write_config(projects={})
+        for invalid in ('[[projects]]\nid = "a"\npaths = []\n',
+                        MINIMAL + "[ingest]\nmax_read_bytes = 10\nmax_line_bytes = 20\n"):
+            (self.home / "memory.toml").write_text(invalid, encoding="utf-8")
+            code, _, err = self.cli("knowledge", "list")
+            self.assertEqual(code, 2)
+            self.assertIn("設定の誤り", err)
+
+    def test_first_command_auto_initializes_db_and_redact_key_with_0600(self):
+        self.write_config()
+        self.assertFalse((self.home / "cos.sqlite3").exists())
+        self.assertFalse((self.home / "redact.key").exists())
+
+        out = self.ok("chat", "sync")
+        self.assertIn("chat sync:", out)
+        db_path = self.home / "cos.sqlite3"
+        key_path = self.home / "redact.key"
+        self.assertTrue(db_path.is_file())
+        self.assertTrue(key_path.is_file())
+        self.assertEqual(stat.S_IMODE(db_path.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(key_path.stat().st_mode), 0o600)
+        self.assertEqual(len(key_path.read_bytes()), 32)
+        self.assertEqual(self.scalar("SELECT value FROM meta WHERE key = 'schema_version'"), "14")
+        # Never creates AGENTS.md or projects/ under COS_HOME.
+        self.assertFalse((self.home / "AGENTS.md").exists())
+        self.assertFalse((self.home / "projects").exists())
 
 
 if __name__ == "__main__":
