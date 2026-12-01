@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import hashlib
 import os
 from pathlib import Path
 from datetime import date
@@ -173,6 +174,40 @@ def read_marker(root: Path) -> str | None:
     return slug if isinstance(slug, str) and SLUG.fullmatch(slug) else None
 
 
+def project_context_state(project: Project, env: Mapping[str, str] | None = None) -> str:
+    """Check references without reading skills or trusting TOML for Memory access."""
+    try:
+        data = tomllib.loads((project.root / MARKER).read_text(encoding="utf-8"))
+        memory, skills = data.get("memory"), data.get("skills", [])
+        if (data.get("slug") != project.slug or data.get("root") != str(project.root)
+                or not isinstance(data.get("description"), str) or not isinstance(memory, dict)
+                or not isinstance(skills, list)):
+            raise ValueError("invalid schema")
+        allowed = memory_projects(env)
+        expected = in_memory(project, allowed) if allowed is not None else None
+        memory_ok = bool(expected) and memory.get("project_id") == expected
+        root = project.root.resolve(strict=True)
+        skills_ok = True
+        for skill in skills:
+            if (not isinstance(skill, dict) or not isinstance(skill.get("path"), str)
+                    or not skill["path"] or not isinstance(skill.get("usage"), str)):
+                skills_ok = False
+                break
+            try:
+                path = (root / skill["path"]).resolve(strict=True)
+                if not path.is_relative_to(root) or not path.is_file():
+                    skills_ok = False
+                    break
+            except (OSError, ValueError, RuntimeError):
+                skills_ok = False
+                break
+        return (f"Memory ID: {'登録と一致' if memory_ok else '確認不能'}、"
+                f"skills: {'範囲内の通常ファイル' if skills_ok else '確認不能'}、"
+                "ファイル入口: 確認不能（MCP の利用可否を確認）")
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError, ValueError, RuntimeError):
+        return "確認不能（欠落・破損・不足または登録と不一致）"
+
+
 def _exclude_line(root: Path) -> str:
     """.cos/ when the repository does not track it, else only the marker (e.g. chief-of-staff's own .cos/)."""
     try:
@@ -183,7 +218,8 @@ def _exclude_line(root: Path) -> str:
     return MARKER.as_posix() if tracked else ".cos/"
 
 
-def mark(root: Path, slug: str, *, today: str | None = None) -> list[str]:
+def mark(root: Path, slug: str, *, today: str | None = None, memory_id: str = "",
+         entry: str = "") -> list[str]:
     """Write <root>/.cos/project.toml and keep it out of Git through .git/info/exclude (never .gitignore).
 
     Other files in an existing .cos/ are not touched. Returns what was written.
@@ -191,9 +227,20 @@ def mark(root: Path, slug: str, *, today: str | None = None) -> list[str]:
     root = Path(root)
     written = []
     marker = root / MARKER
-    if read_marker(root) != slug:
-        marker.parent.mkdir(exist_ok=True)
-        marker.write_text(f'slug = "{slug}"\nregistered = "{today or date.today().isoformat()}"\n', encoding="utf-8")
+    marker.parent.mkdir(exist_ok=True)
+    content = (f"slug = {json.dumps(slug, ensure_ascii=False)}\n"
+               f"registered = {json.dumps(today or date.today().isoformat())}\n"
+               f"root = {json.dumps(str(root), ensure_ascii=False)}\n"
+               'description = ""\n\n[memory]\n'
+               f"project_id = {json.dumps(memory_id, ensure_ascii=False)}\n"
+               f"entry = {json.dumps(entry, ensure_ascii=False)}\n\n"
+               '# [[skills]]\n# path = "relative/or/absolute/SKILL.md"\n# usage = ""\n')
+    try:
+        with marker.open("x", encoding="utf-8") as output:
+            output.write(content)
+    except FileExistsError:
+        pass
+    else:
         written.append(str(marker))
     git = _git_dir(root)
     if git:
@@ -211,27 +258,8 @@ def mark(root: Path, slug: str, *, today: str | None = None) -> list[str]:
 
 
 def unmark(root: Path, slug: str) -> list[str]:
-    """Remove the marker (only when it names this slug), an emptied .cos/ and the exclude line it added."""
-    root = Path(root)
-    removed = []
-    if read_marker(root) == slug:
-        line = _exclude_line(root)
-        (root / MARKER).unlink()
-        removed.append(str(root / MARKER))
-        try:
-            (root / ".cos").rmdir()  # only when empty: files the project keeps there stay
-        except OSError:
-            pass
-        git = _git_dir(root)
-        exclude = git / "info" / "exclude" if git else None
-        try:
-            lines = exclude.read_text(encoding="utf-8").splitlines(keepends=True) if exclude else []
-        except OSError:
-            lines = []
-        if any(l.rstrip("\n") == line for l in lines):
-            exclude.write_text("".join(l for l in lines if l.rstrip("\n") != line), encoding="utf-8")
-            removed.append(f"{exclude} の {line}")
-    return removed
+    """Keep project configuration and Git exclusion: they may contain user data."""
+    return []
 
 
 def free_slug(home: Path, slug: str) -> str:
@@ -295,7 +323,7 @@ def memory_projects(env: Mapping[str, str] | None = None) -> list[tuple[str, tup
     paths = resolve_paths(None if env is None else dict(env))
     try:
         cfg = load_config(paths.config, require_projects=False)
-    except (ConfigError, OSError):
+    except (ConfigError, OSError, UnicodeDecodeError):
         return None
     return [(p.id, p.paths) for p in cfg.projects]
 
@@ -304,9 +332,14 @@ def in_memory(project: Project, allowed: list[tuple[str, tuple[str, ...]]]) -> s
     """The Memory project ID whose paths cover the project root, if any."""
     from cos_memory.util import normalize_path, path_within
     roots = {normalize_path(str(project.root)), os.path.realpath(project.root)}  # a symlinked path still counts
-    return next((pid for pid, paths in allowed if any(path_within(root, candidate) for path in paths
-                                                      for candidate in (path, os.path.realpath(path))
-                                                      for root in roots)), None)
+    matches = [(len(candidate), pid) for pid, paths in allowed for path in paths
+               for candidate in (os.path.realpath(path),) for root in roots
+               if path_within(os.path.realpath(root), candidate)]
+    if not matches:
+        return None
+    longest = max(length for length, _ in matches)
+    winners = {pid for length, pid in matches if length == longest}
+    return next(iter(winners)) if len(winners) == 1 else None
 
 
 def sync_memory(project: Project, env: Mapping[str, str] | None = None) -> str:
@@ -320,6 +353,9 @@ def sync_memory(project: Project, env: Mapping[str, str] | None = None) -> str:
     found = in_memory(project, allowed)
     if found:
         return f"COS Memory の [[projects]] {found} に登録済み"
+    # Never add a third ID to a root already covered by ambiguous registrations.
+    if any(in_memory(project, [(pid, paths)]) for pid, paths in allowed):
+        return "COS Memory の [[projects]] が曖昧なため未変更（最長一致の登録を確認）"
     if any(pid == project.slug for pid, _ in allowed):
         return f"COS Memory の [[projects]] に別のパスの {project.slug} があるため未登録（cos project add <ID> {project.root}）"
     try:
@@ -327,6 +363,11 @@ def sync_memory(project: Project, env: Mapping[str, str] | None = None) -> str:
     except (ConfigError, OSError) as exc:
         return f"COS Memory の [[projects]] に登録できない（{exc}）"
     return f"COS Memory の [[projects]] に {project.slug} を登録（{paths.config}）"
+
+
+def removal_marker(home: Path, root: Path) -> Path:
+    digest = hashlib.sha256(os.fsencode(str(root.resolve()))).hexdigest()
+    return registry(home) / ".removed" / f"{digest}.disabled"
 
 
 def adopt(home: Path, cwd: Path, slug: str | None = None, *, note: str = "",
@@ -337,20 +378,28 @@ def adopt(home: Path, cwd: Path, slug: str | None = None, *, note: str = "",
     slug = slug or free_slug(home, read_marker(root) or suggest_slug(root))
     project = register(home, root, slug, note=note)
     notes = [f"{root} を {slug} として登録（{project.registration}）"]
+    memory_note = sync_memory(project, env)
+    allowed = memory_projects(env)
+    memory_id = in_memory(project, allowed) if allowed is not None else None
     try:
-        mark(root, slug)
+        written = mark(root, slug, memory_id=memory_id or "")
+        if str(root / MARKER) not in written:
+            notes.append(f"既存の {root / MARKER} は変更しない。不足項目は利用者が確認・追加する")
     except OSError as exc:
         notes.append(f"目印 {root / MARKER} を書けない（{exc}）。登録は有効")
-    notes.append(sync_memory(project, env))
+    notes.append(memory_note)
+    removal_marker(home, root).unlink(missing_ok=True)  # explicit re-registration clears the routing guard
     return project, notes
 
 
-def ensure_marked(project: Project) -> str | None:
+def ensure_marked(project: Project, env: Mapping[str, str] | None = None) -> str | None:
     """Add the marker to a registration made before markers existed; a marker naming another slug is kept."""
     if read_marker(project.root) is not None or (project.root / MARKER).exists() or not project.root.is_dir():
         return None
     try:
-        mark(project.root, project.slug)
+        allowed = memory_projects(env)
+        memory_id = in_memory(project, allowed) if allowed is not None else None
+        mark(project.root, project.slug, memory_id=memory_id or "")
     except OSError as exc:
         return f"目印 {project.root / MARKER} を書けない（{exc}）"
     return f"登録済みの {project.slug} に目印 {project.root / MARKER} を付けた"
@@ -367,15 +416,29 @@ def marker_state(project: Project) -> str | None:
 
 
 def unregister(home: Path, slug: str, env: Mapping[str, str] | None = None) -> list[str]:
-    """Undo a registration: the marker, ~/.cos/projects/<slug>.md and the matching [[projects]] entry.
+    """Undo a registration, preserving the project file and backing up the registration.
 
     Learned knowledge and imported conversations stay in COS Memory; the generated workspace
     ~/.cos/projects/<slug>/ is kept too.
     """
     project = load(home, slug)
-    notes = [f"{item} を消した" for item in unmark(project.root, slug)]
+    disabled = removal_marker(home, project.root)
+    disabled.parent.mkdir(parents=True, exist_ok=True)
+    # Save bytes first (also when the registration is a symlink), without replacing an earlier backup.
+    contents = project.registration.read_bytes()
+    for n in range(10000):
+        backup = disabled.parent / f"{slug}-{n}.md"
+        try:
+            with backup.open("xb") as output:
+                output.write(contents)
+            break
+        except FileExistsError:
+            continue
+    else:
+        raise ValueError("no free registration backup name")
+    disabled.touch(exist_ok=True)
     project.registration.unlink()
-    notes.append(f"登録 {project.registration} を消した")
+    notes = [f"登録を解除し {backup} に退避（{project.root / MARKER} は保持）"]
     notes.append(remove_memory(project, env))
     notes.append("学習済みの知識と取り込んだ会話の記録は残す（消すなら cos knowledge revoke）")
     return notes
@@ -503,7 +566,7 @@ def extension_rules(home: Path, project_root: Path | None = None) -> str:
     return "推奨・利用者拡張（あれば順に読み、後を優先）：" + " → ".join(f"`{path}`" for path in paths)
 
 
-def prepare_workspace(home: Path, project: Project) -> Path:
+def prepare_workspace(home: Path, project: Project, env: Mapping[str, str] | None = None) -> Path:
     """Create ~/.cos/projects/<slug>/ whose rule files point at the shared rules and the registration."""
     home = home.absolute()
     directory = workspace_dir(home, project.slug)
@@ -514,6 +577,9 @@ def prepare_workspace(home: Path, project: Project) -> Path:
         f"- プロジェクト用ルール：`{home / 'AGENTS.project.md'}`\n"
         f"- {extension_rules(home, project.root)}\n"
         f"- プロジェクトの登録：`{project.registration}`\n"
+        f"- プロジェクト前提：`{project.root / MARKER}`（{project_context_state(project, env)}）を読み、説明・Memory入口とID・skillsを確認する。"
+        "欠落・破損・不足は確認不能。Memoryの権限は既存の [[projects]] が正本。\n"
+        "- skills は実体がルート内の通常ファイルと確認できたものだけ必要に応じて読む。範囲外・欠落・不明なパスは明示的な確認なしに読まない。共有skillsへ登録・コピーしない。\n"
         f"- 担当範囲：ルート `{project.root}`・その worktree・このプロジェクトの Task Workspace\n"
         "- このディレクトリは対象プロジェクトのルートではない。対象の開発ルールは委任先が対象側で読む\n"
     )
@@ -552,6 +618,9 @@ def scope_prompt(home: Path, project: Project, env: Mapping[str, str] | None = N
         f"このセッションは {project.name}（{project.slug}）用の COS Orchestrator。",
         f"最初に共通ルール {home / 'AGENTS.md'}、プロジェクト用ルール {home / 'AGENTS.project.md'} と登録 {project.registration} を読む。"
         f"{extension_rules(home, project.root)}。競合時は共通ルールの優先順に従う。",
+        f"プロジェクト前提 {project.root / MARKER}（{project_context_state(project, env)}）を読み、説明・Memory入口とID・skillsを確認する。"
+        "欠落・破損・不足は確認不能。Memoryの権限は既存の [[projects]] が正本。"
+        "skills は実体がルート内の通常ファイルと確認できたものだけ必要に応じて読む。範囲外・欠落・不明なパスは明示的な確認なしに読まない。共有skillsへ登録・コピーしない。",
         "",
         "担当範囲:",
         f"- ルート: {project.root}",

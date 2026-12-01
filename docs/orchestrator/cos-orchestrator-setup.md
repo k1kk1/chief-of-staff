@@ -38,7 +38,7 @@
 5. 今のフォルダを `~/.cos/projects/<slug>.md` と `~/.cos-memory/config.toml` の `[[projects]]` に登録
 6. `cos status` の「足りないもの」が「なし」なら完了
 
-- 製品原本は `src/cos_orchestrator/home/`、`template/` は原本への Git 管理相対リンク。`cos setup` はパッケージ内の原本から COS home の不足分だけを配置し、既存のルールや利用者データを上書きしない
+- 製品原本は `src/cos_orchestrator/home/`、`template/` は原本と同期テストで照合する実ファイルの配布コピー。`cos setup` はパッケージ内の原本から COS home の不足分だけを配置し、既存のルールや利用者データを上書きしない
 - プロジェクトの登録の連動：`cos setup` は `~/.cos/projects/` の登録をすべて COS Memory の `[[projects]]` にも登録する  ルートを含む `[[projects]]` があれば足さない  同じ ID で別のパスがあれば足さずに表示する  既存の記述は変えない
 - `cos` の自動登録・`cos start --register` で登録した場合も COS Memory に登録する  `~/.cos-memory/` が無い場合は案内だけを出し 次の `cos setup` で登録する
 - 非対話：`cos setup --yes`（Orca の既定のエージェント・モデルは指定なし）  別のエージェント：`cos setup --agent <ID> --model <モデルID> --effort high`
@@ -89,15 +89,33 @@
 
 - 同じタブ名のセッションが開いている場合：新しく起動せず そのセッション ID を表示
 - 自動登録のルート：Git の中ならリポジトリのトップ（worktree なら本体リポジトリ） Git の外なら打ったフォルダ  slug は既定でフォルダ名（使用中なら `-2` などを付ける）  非対話でも登録する
-- 目印：ルートに `.cos/project.toml`（slug・登録日）を作る  既存の `.cos/` のファイルには触れない  Git には `.git/info/exclude` に `.cos/`（`.cos/` が追跡下なら `.cos/project.toml`）を足して出さない  利用者の `.gitignore` は変えない
+- プロジェクト前提：ルートに `.cos/project.toml` を新規作成する  既存ファイルは旧形式・破損・未知項目を含め一切変更せず、不足は利用者に案内する  Git には `.git/info/exclude` に `.cos/`（`.cos/` が追跡下なら `.cos/project.toml`）を足して出さない  利用者の `.gitignore` は変えない
 - 登録した結果：`~/.cos/projects/<slug>.md` と COS Memory の `[[projects]]`  登録したら1行で知らせ 取り消し方を併記する  2回目からは登録しない
 - 目印の無い既存の登録：そのまま開き 目印を足す  目印と登録の食い違いは `cos status` に「食い違い」として出る
-- 間違えて登録した：`cos project list` で確認し `cos project remove <slug>`  目印・登録ファイル・`[[projects]]` の行を消す  学習済みの知識と取り込んだ会話の記録・作業場所 `~/.cos/projects/<slug>/` は残す
+- 間違えて登録した：`cos project list` で確認し `cos project remove <slug>`  登録を `~/.cos/projects/.removed/` に退避し、該当する `[[projects]]` の行を外す  `.cos/project.toml`、学習済みの知識・会話、作業場所は残す  解除後は自動再登録せず、明示的な `cos start --register` で再登録する
 - `cos project add`・`merge`・`access` は COS Memory の `[[projects]]` の管理（従来どおり）  `cos project remove <ID>` は登録が無い ID なら `[[projects]]` の行だけを消す
 - `--print`：未登録のフォルダでは登録せず終了コード 2
 - 除外の場所でも登録する：`cos start --register`（slug を変えるなら `--project <slug>`）  既存の登録は上書きしない
 - 全体用：`cos start --global`  `--project <slug>` は従来どおりそのプロジェクト用
 - 対象：`cos`・`cos start`・`cos restart`
+
+### プロジェクト前提の形式
+
+新規ファイルは `slug`・絶対パスの `root`・空の `description`、`[memory]` の `project_id` と空の `entry`、任意の `[[skills]]` を持つ。ID は実際の Memory 登録と照合し、未登録・不明なら空にする。ファイル入口は project との一致を証明できないため設定しない。利用可能なら project scope の MCP（memory_logs・memory_view など）を使い、未設定なら確認不能とする。
+
+```toml
+slug = "example"
+root = "/absolute/path/to/example"
+description = ""
+[memory]
+project_id = "example"
+entry = ""
+[[skills]]
+path = "skills/example/SKILL.md"
+usage = "必要なときに読む"
+```
+
+`skills` は表の配列で、各 `path` はルートからの相対パスまたは絶対パス、`usage` は文字列。リンク解決後にルート内の通常ファイルと確認できたものだけ必要に応じて読む。外部・欠落・破損リンクは確認不能とし、明示的な確認なしに読まない。共有 skills にコピー・登録しない。TOML のコマンドは自動実行しない。欠落・破損・不足や登録との不一致は確認不能とし、既存ファイルは利用者が確認して補う。Memory の権限は既存の `memory.toml` の `[[projects]]` が正本で、TOML の参照では拡大しない。会話・知識の本文は DB に残す。
 
 ## 全体像：cos status
 
@@ -159,7 +177,7 @@
 - 作業場所のルール：`AGENTS.md` を起動のたびに生成（同じ COS home の共通・推奨・個人ルールと登録ファイルへのパス・担当範囲）  `CLAUDE.md` は `@AGENTS.md`  `.hermes.md` は `AGENTS.md` へのリンク  編集は各元ファイルで行う
 - Orca への登録：作業場所が Orca の作業場所に無ければ `orca repo add --kind folder` で一度だけ登録  `--worktree` を指定した場合は登録しない
 - 最初の指示：担当範囲（ルート・`git worktree list` の worktree・そのプロジェクトの Task Workspace）・範囲外の確認ルール・そのプロジェクトの会話木の入口
-- 会話木の入口：既定 `$COS_MEMORY_HOME/conversation/projects/<slug>/index.md`  登録ファイルの `- 会話木: <パス>` で上書き  無ければ「確認不能」
+- Memory 入口：登録済み ID と project scope の MCP が利用可能なら使う  ファイル入口は project との一致を証明できないため「確認不能」  ID が未登録・曖昧でも既存の COS Memory 設定がなければ Memory を使わず起動する  既存 MCP/hook の scope を確認できない・一致しない場合は起動と `--print` を止め、利用者が `memory.toml` の `[[projects]]` と作業フォルダの設定を確認する  既存設定は自動で書き換えない
 - エージェントの決定順：`--agent` → `[projects.<slug>]` → 設定の既定
 - 範囲外の確認：範囲外への書き込み・委任・コマンド実行の前に確認のメッセージを出す  読むだけは確認しない  オーナーが「進めて」と返したら実行し 範囲外で作業したことを報告に1行残す
 - 同じタブ名のセッションが開いている場合：全体用と同じく新しく起動しない

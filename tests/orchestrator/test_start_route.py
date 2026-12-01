@@ -39,6 +39,8 @@ class StartRouteTest(unittest.TestCase):
         self.git("commit", "-q", "--allow-empty", "-m", "init")
         (self.cos / "projects" / "alpha.md").write_text(f"# Alpha\n- ルート: {self.repo}\n", encoding="utf-8")
         fake_orca.finish_setup(self.cos, self.tmp / "memory")
+        (self.tmp / 'memory/config.toml').write_text(
+            f'[[projects]]\nid = "alpha"\npaths = ["{self.repo}"]\nscope = "project"\n')
 
     def git(self, *args):
         subprocess.run(["git", "-C", str(self.repo), *args], check=True, env=self.env, capture_output=True)
@@ -95,6 +97,8 @@ class StartRouteTest(unittest.TestCase):
         beta = self.tmp / "src" / "beta"
         beta.mkdir()
         (self.cos / "projects" / "beta.md").write_text(f"# Beta\n- ルート: {beta}\n", encoding="utf-8")
+        with (self.tmp / 'memory/config.toml').open('a') as output:
+            output.write(f'[[projects]]\nid = "beta"\npaths = ["{beta}"]\nscope = "project"\n')
         done = self.cos_start(self.repo, "--project", "beta")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(self.titles()[-1], "COS Orchestrator | beta")

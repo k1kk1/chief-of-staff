@@ -13,6 +13,8 @@ import os
 from pathlib import Path
 import re
 import selectors
+import shlex
+import tomllib
 import shutil
 import subprocess
 import sys
@@ -187,9 +189,8 @@ def memory_project_id(project: projects.Project | None, env: Mapping[str, str] |
     if project is None:
         return None
     allowed = projects.memory_projects(env)
-    if allowed is None:
-        return project.slug
-    return projects.in_memory(project, allowed) or project.slug
+    found = projects.in_memory(project, allowed) if allowed is not None else None
+    return found if found and projects.SLUG.fullmatch(found) else None
 
 
 @dataclass(frozen=True)
@@ -311,14 +312,82 @@ def _codex_probe(workdir: Path, expected_command: str, *, timeout: float = 5.0) 
 
 def codex_trust_guidance(*, print_mode: bool = False) -> str:
     if print_mode:
-        return ("Codex trust status was not checked by --print; the legacy index entry is retained. "
+        return ("Codex trust status was not checked by --print; the project file entry is unconfirmed. "
                 "Only a normal `cos start` performs the read-only app-server check. If needed, trust this COS "
                 "workfolder, review/approve its hooks with `/hooks` and approve the `cos-memory` MCP server, "
                 "then run `cos start` again.")
-    return ("Codex Memory hook trust is not confirmed; the legacy index entry is retained. "
+    return ("Codex Memory hook trust is not confirmed; the project file entry is unconfirmed. "
             "In Codex, trust this COS workfolder, review/approve the project hooks with `/hooks`, "
             "and approve the `cos-memory` MCP server if prompted, then run `cos start` again. "
             "The check does not execute hooks.")
+
+
+class MemoryScopeError(ValueError):
+    """A project scope cannot be proved without changing user settings."""
+
+
+def verify_project_memory(workdir: Path, agent: str, memory_id: str | None,
+                          env: Mapping[str, str] | None = None) -> None:
+    """Read existing project settings before any writes; reject uncertain or stale Memory scope."""
+    guidance = "Memory の [[projects]] と作業フォルダの MCP/hook を利用者が確認し、対象 ID に一致させてから再起動してください"
+    known_id = memory_id if memory_id and projects.SLUG.fullmatch(memory_id) else None
+    paths = {"pi": (".pi/mcp.json", ".pi/settings.json"),
+             "claude": (".mcp.json", ".claude/settings.json"),
+             "claude_code": (".mcp.json", ".claude/settings.json"),
+             "codex": (".codex/config.toml", ".codex/hooks.json")}.get(agent, ())
+    memory_home = str(memory_paths(None if env is None else dict(env)).home)
+    cos_home = str(config.cos_home(env))
+    expected_args = ["-m", "cos_memory.chat.scope_mcp", "--scope", "project", "--project", known_id]
+
+    def inspect(value):
+        if isinstance(value, dict):
+            args = value.get("args")
+            if isinstance(args, list) and "cos_memory.chat.scope_mcp" in args:
+                settings_env = value.get("env")
+                if (args != expected_args or not isinstance(settings_env, dict)
+                        or settings_env.get("COS_MEMORY_HOME") != memory_home
+                        or settings_env.get("COS_HOME") != cos_home):
+                    raise ValueError(f"既存 MCP の scope が一致しない。{guidance}")
+            for key, child in value.items():
+                if key == "cos-memory":
+                    if (not isinstance(child, dict) or child.get("args") != expected_args
+                            or child.get("command") != sys.executable
+                            or not isinstance(child.get("env"), dict)
+                            or child["env"].get("COS_MEMORY_HOME") != memory_home
+                            or child["env"].get("COS_HOME") != cos_home):
+                        raise ValueError(f"既存 MCP の scope が一致しない。{guidance}")
+                inspect(child)
+        elif isinstance(value, list):
+            for item in value:
+                inspect(item)
+        elif isinstance(value, str) and agent == "pi" and value.endswith("/cos_memory/chat/cos-memory.ts"):
+            if not known_id:
+                raise ValueError(f"既存 Memory extension の scope が確認不能。{guidance}")
+        elif isinstance(value, str) and ("cos_memory.chat.entry" in value or "cos-memory-managed-hook-v1" in value):
+            try:
+                tokens = shlex.split(value)
+                valid = (tokens.count("--memory-scope") == 1 and tokens.count("--memory-project") == 1
+                         and tokens[tokens.index("--memory-scope") + 1] == "project"
+                         and tokens[tokens.index("--memory-project") + 1] == known_id
+                         and f"COS_MEMORY_HOME={memory_home}" in tokens
+                         and f"COS_HOME={cos_home}" in tokens)
+            except (ValueError, IndexError):
+                valid = False
+            if not valid:
+                raise ValueError(f"既存 Memory hook の scope が一致しない。{guidance}")
+
+    for name in paths:
+        path = workdir / name
+        if not path.exists() and not path.is_symlink():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+            data = tomllib.loads(text) if path.suffix == ".toml" else json.loads(text)
+            if not isinstance(data, dict):
+                raise ValueError("settings are not a table")
+            inspect(data)
+        except (OSError, UnicodeDecodeError, ValueError, RuntimeError) as exc:
+            raise MemoryScopeError(f"既存設定 {path} を確認できない（{exc}）。{guidance}") from exc
 
 
 def managed_memory_config(workdir: Path, agent: str, *, project: str | None,
@@ -326,7 +395,12 @@ def managed_memory_config(workdir: Path, agent: str, *, project: str | None,
                           env: Mapping[str, str] | None = None, probe_trust: bool = False,
                           trust_probe: Callable[[Path, str], bool] | None = None) -> MemoryEntryStatus:
     """Install or inspect only this COS workfolder's project-level agent settings."""
-    if agent not in ("pi", "claude", "claude_code", "codex"):
+    if project:
+        verify_project_memory(workdir, agent, memory_project, env)
+    if (agent not in ("pi", "claude", "claude_code", "codex")
+            or (project and not projects.SLUG.fullmatch(memory_project or ""))):
+        return MemoryEntryStatus()
+    if not install and not workdir.exists():
         return MemoryEntryStatus()
     scope = "project" if project else "full"
     memory_home = memory_paths(None if env is None else dict(env)).home
@@ -391,8 +465,9 @@ def target(home: Path, project: projects.Project | None, open_sessions: dict[str
     """Tab title, working directory and entry prompt for global or project orchestrator."""
     home = home.absolute()
     if project:
-        entry = (managed_entry_prompt(agent, "project", project.slug) if managed_entry
-                 else entry_prompt(projects.tree_index(project, env)))
+        memory_id = memory_project_id(project, env)
+        entry = (managed_entry_prompt(agent, "project", memory_id) if managed_entry and memory_id
+                 else "COS Memory のファイル入口・MCPの利用可否は確認不能。登録済み project ID と project scope を確認する。")
         prompt = projects.scope_prompt(home, project, env) + "\n\n" + entry
         if trust_pending and agent == "codex":
             prompt += "\n\n" + codex_trust_guidance(print_mode=print_mode)
@@ -467,12 +542,15 @@ def route(home: Path, cwd: Path, *, register: bool = False, slug: str | None = N
         print(f"{prog}: {cwd} は登録済みプロジェクト {project.slug} の中 → {project_title(project.slug)} を開く",
               file=sys.stderr)
         if (not dry_run and not projects.not_registrable(home, project.root, env)
-                and (note := projects.ensure_marked(project))):
+                and (note := projects.ensure_marked(project, env))):
             print(f"{prog}: {note}", file=sys.stderr)
         return project.slug
     if kind == "global":
         return None
     root = projects.registration_root(cwd)
+    if projects.removal_marker(home, root).exists() and not register:
+        print(f"{prog}: {root} は登録解除済み。自動登録しない（再登録は cos start --register）", file=sys.stderr)
+        return None
     reason = projects.not_registrable(home, cwd, env) or projects.not_registrable(home, root, env)
     if reason and not register:
         print(f"{prog}: {cwd} は{reason}のため登録しない → {GLOBAL_TITLE} を開く", file=sys.stderr)
@@ -521,13 +599,25 @@ def main(argv: list[str] | None = None, *, prog: str = "cos_orchestrator start",
     slug = project.slug if project else None
     title = project_title(slug) if slug else GLOBAL_TITLE
     workdir = projects.workspace_dir(home, slug) if slug else home
+    if project:
+        try:
+            verify_project_memory(workdir, choice["agent"], memory_project_id(project))
+        except ValueError as exc:
+            print(f"{prog}: {exc}; nothing was started", file=sys.stderr)
+            return 1
     adapter = OrcaAdapter()
     if args.print:
         try:
             memory_status = managed_memory_config(workdir, choice["agent"], project=slug,
                                                   memory_project=memory_project_id(project), install=False,
                                                   probe_trust=False, trust_probe=trust_probe)
-        except (InstallError, OSError, ValueError):
+        except MemoryScopeError as exc:
+            print(f"{prog}: {exc}; nothing was started", file=sys.stderr)
+            return 1
+        except (InstallError, OSError, ValueError) as exc:
+            if project:
+                print(f"{prog}: Memory 設定を確認できない ({exc}); nothing was started", file=sys.stderr)
+                return 1
             memory_status = MemoryEntryStatus()
         if memory_status.trust_pending:
             print(f"{prog}: {codex_trust_guidance(print_mode=True)}", file=sys.stderr)
@@ -535,7 +625,7 @@ def main(argv: list[str] | None = None, *, prog: str = "cos_orchestrator start",
                                         managed_entry=memory_status.enabled,
                                         trust_pending=memory_status.trust_pending, print_mode=True,
                                         agent=choice["agent"])
-        if choice["agent"] in ("codex", "hermes") and not memory_status.enabled:
+        if choice["agent"] in ("codex", "hermes") and not memory_status.enabled and (not project or memory_project_id(project)):
             prompt += "\n\n" + memory_startup_fallback(
                 "project" if project else "full", memory_project_id(project), print_mode=True)
         request = LaunchRequest(agent=choice["agent"], prompt=prompt, options=tuple(config.launch_options(choice)[2:]),
@@ -557,9 +647,15 @@ def main(argv: list[str] | None = None, *, prog: str = "cos_orchestrator start",
         memory_status = managed_memory_config(workdir, choice["agent"], project=slug,
                                               memory_project=memory_project_id(project), install=True,
                                               probe_trust=True, trust_probe=trust_probe)
+    except MemoryScopeError as exc:
+        print(f"{prog}: {exc}; nothing was started", file=sys.stderr)
+        return 1
     except (InstallError, OSError, ValueError) as exc:
+        if project:
+            print(f"{prog}: Memory 設定を確認できない ({exc}); nothing was started", file=sys.stderr)
+            return 1
         memory_status = MemoryEntryStatus()
-        print(f"start: project memory settings were not installed ({type(exc).__name__}); using legacy index entry",
+        print(f"start: project memory settings were not installed ({type(exc).__name__}); entry is unconfirmed",
               file=sys.stderr)
     if memory_status.trust_pending:
         print(f"start: {codex_trust_guidance()}", file=sys.stderr)
@@ -567,7 +663,7 @@ def main(argv: list[str] | None = None, *, prog: str = "cos_orchestrator start",
                                     managed_entry=memory_status.enabled,
                                     trust_pending=memory_status.trust_pending,
                                     agent=choice["agent"])
-    if choice["agent"] in ("codex", "hermes") and not memory_status.enabled:
+    if choice["agent"] in ("codex", "hermes") and not memory_status.enabled and (not project or memory_project_id(project)):
         prompt += "\n\n" + memory_startup_fallback(
             "project" if project else "full", memory_project_id(project), env=os.environ)
     request = LaunchRequest(agent=choice["agent"], prompt=prompt, options=tuple(config.launch_options(choice)[2:]),

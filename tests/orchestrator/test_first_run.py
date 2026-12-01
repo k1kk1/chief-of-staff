@@ -92,6 +92,8 @@ class FirstRunTest(unittest.TestCase):
         (self.cos / "config.toml").write_text('[default]\nagent = "pi"\n', encoding="utf-8")
         fake_orca.finish_setup(self.cos, self.memory)
         projects.register(self.cos, self.folder, "alpha")
+        (self.memory / 'config.toml').write_text(
+            f'[[projects]]\nid = "alpha"\npaths = ["{self.folder}"]\nscope = "project"\n')
 
     def test_set_up_cos_and_cos_start_start_without_asking(self):
         self.set_up()

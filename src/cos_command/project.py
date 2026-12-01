@@ -79,7 +79,7 @@ def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None)
         "add, merge and access manage COS Memory's [[projects]] (cos project add --help)"))
     actions = parser.add_subparsers(dest="action")
     actions.add_parser("list", help="registrations, their markers and COS Memory's [[projects]]")
-    removing = actions.add_parser("remove", help="remove the marker, the registration and its [[projects]] entry; "
+    removing = actions.add_parser("remove", help="unregister and back up registration; project.toml, "
                                                  "knowledge and conversation records stay")
     removing.add_argument("slug")
     args = parser.parse_args(argv)

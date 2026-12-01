@@ -64,6 +64,8 @@ class ProjectStartTest(unittest.TestCase):
                     "GIT_AUTHOR_NAME": "Synthetic", "GIT_AUTHOR_EMAIL": "synthetic@example.invalid",
                     "GIT_COMMITTER_NAME": "Synthetic", "GIT_COMMITTER_EMAIL": "synthetic@example.invalid"}
         self.repo = self.register("alpha", "Alpha App")
+        (self.memory / "config.toml").write_text(
+            f'[[projects]]\nid = "alpha"\npaths = ["{self.repo}"]\nscope = "project"\n', encoding="utf-8")
 
     def register(self, slug, name, *, ledger=None):
         repo = self.tmp / "src" / slug
@@ -158,9 +160,9 @@ class ProjectStartTest(unittest.TestCase):
         result = self.run_cli("--project", "alpha")
         self.assertEqual(result.returncode, 0, result.stderr)
         prompt, _ = self.prompt()
-        self.assertIn("- 会話木の状態: 会話 alpha-main", prompt)
-        self.assertIn("本文", prompt)
-        self.assertIn("legacy index entry is retained", result.stderr)
+        self.assertIn("ファイル入口・MCPの利用可否は確認不能", prompt)
+        self.assertNotIn("本文", prompt)
+        self.assertIn("project file entry is unconfirmed", result.stderr)
         self.assertIn("/hooks", result.stderr)
         workdir = self.cos / "projects" / "alpha"
         codex_hooks = json.loads((workdir / ".codex" / "hooks.json").read_text())
@@ -192,7 +194,7 @@ class ProjectStartTest(unittest.TestCase):
         result = self.run_cli("--project", "alpha", "--new")
         self.assertEqual(result.returncode, 0, result.stderr)
         prompt = self.calls("agent", "launch")[-1]
-        self.assertIn("index.md", prompt[prompt.index("--prompt") + 1])
+        self.assertIn("ファイル入口・MCPの利用可否は確認不能", prompt[prompt.index("--prompt") + 1])
 
         self.env["COS_FAKE_CODEX_DISABLED"] = "false"
         self.env["COS_FAKE_CODEX_ERRORS"] = "true"
@@ -200,7 +202,7 @@ class ProjectStartTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         launches = self.calls("agent", "launch")
         argv = launches[-1]
-        self.assertIn("index.md", argv[argv.index("--prompt") + 1])
+        self.assertIn("ファイル入口・MCPの利用可否は確認不能", argv[argv.index("--prompt") + 1])
         self.assertIn("/hooks", result.stderr)
 
     def test_codex_modified_hook_hash_keeps_legacy_entry(self):
@@ -210,7 +212,7 @@ class ProjectStartTest(unittest.TestCase):
         result = self.run_cli("--project", "alpha")
         self.assertEqual(result.returncode, 0, result.stderr)
         prompt, _ = self.prompt()
-        self.assertIn("index.md", prompt)
+        self.assertIn("ファイル入口・MCPの利用可否は確認不能", prompt)
         self.assertIn("/hooks", result.stderr)
 
     def test_codex_mcp_collision_keeps_legacy_entry_without_partial_hook_install(self):
@@ -224,10 +226,11 @@ class ProjectStartTest(unittest.TestCase):
         index.parent.mkdir(parents=True)
         index.write_text("- 会話: fallback\n", encoding="utf-8")
         result = self.run_cli("--project", "alpha")
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("scope が一致しない", result.stderr)
         self.assertEqual(config_path.read_text(encoding="utf-8"), original)
         self.assertFalse((workdir / ".codex" / "hooks.json").exists())
-        self.assertIn("index.md", self.prompt()[0])
+        self.assertEqual(self.calls("agent", "launch"), [])
 
     def test_codex_print_does_not_run_trust_probe_or_install_settings(self):
         (self.cos / "config.toml").write_text('[default]\nagent = "codex"\n', encoding="utf-8")
@@ -237,7 +240,7 @@ class ProjectStartTest(unittest.TestCase):
         self.assertFalse((self.tmp / "codex-calls.txt").exists())
         prompt = json.loads(result.stdout)["argv"]
         prompt = prompt[prompt.index("--prompt") + 1]
-        self.assertIn("index.md", prompt)
+        self.assertIn("ファイル入口・MCPの利用可否は確認不能", prompt)
 
     def test_open_session_with_the_same_title_is_reused_not_relaunched(self):
         self.env["ORCA_AGENTS"] = json.dumps([{"orcaSessionId": "s-open", "title": "COS Orchestrator | alpha",
