@@ -28,6 +28,9 @@ class AutoRegisterTest(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.tmp = Path(temp.name).resolve()
+        home_patch = patch.dict(os.environ, {"HOME": str(self.tmp)})
+        home_patch.start()
+        self.addCleanup(home_patch.stop)
         self.home = self.tmp / "cos"
         self.home.mkdir()
         (self.home / "config.toml").write_text('[default]\nagent = "pi"\n', encoding="utf-8")
@@ -90,6 +93,40 @@ class AutoRegisterTest(unittest.TestCase):
         self.assertNotIn("登録（", err)
         self.assertEqual((sorted(p.name for p in (self.home / "projects").glob("*.md")), self.memory_text(),
                           self.exclude(self.repo)), before)
+
+    def test_portable_registration_and_context_across_homes(self):
+        self.assertEqual(self.run_cos(self.repo)[0], 0)
+        registration = self.home / 'projects/alpha.md'
+        self.assertIn('- ルート: ~/src/alpha\n', registration.read_text())
+        marker = self.repo / '.cos/project.toml'
+        original = marker.read_text()
+        self.assertIn('# path = "relative/to/project/SKILL.md"', original)
+        self.assertIn('Memory ID: 登録と一致', projects.project_context_state(projects.load(self.home, 'alpha'), self.env))
+        old = original.replace('root = "."', f'root = "{self.repo}"')
+        marker.write_text(old)
+        self.assertIn('Memory ID: 登録と一致', projects.project_context_state(projects.load(self.home, 'alpha'), self.env))
+        marker.write_text(original.replace('root = "."', 'root = "../other"'))
+        self.assertIn('確認不能', projects.project_context_state(projects.load(self.home, 'alpha'), self.env))
+        marker.write_text(original)
+        other_home = self.tmp / 'other-home'
+        other_repo = other_home / 'src/alpha'
+        other_repo.mkdir(parents=True)
+        (other_repo / '.cos').mkdir()
+        (other_repo / '.cos/project.toml').write_text(original)
+        with patch.dict(os.environ, {'HOME': str(other_home)}):
+            project = projects.load(self.home, 'alpha')
+            self.assertEqual(project.root, other_repo)
+            self.assertEqual(projects.find_for_path(self.home, other_repo)[0], 'project')
+            self.assertNotIn('欠落・破損', projects.project_context_state(project, self.env))
+        registration.write_text(f'# Alpha\n- ルート: {self.repo}\n# keep\n')
+        self.assertEqual(projects.load(self.home, 'alpha').root, self.repo)
+        self.assertIn('# keep', registration.read_text())
+
+    def test_home_external_registration_remains_absolute(self):
+        with tempfile.TemporaryDirectory() as outside:
+            project = projects.register(self.home, Path(outside).resolve(), 'external')
+            self.assertIn(f'- ルート: {project.root}\n', project.registration.read_text())
+            self.assertEqual(projects.load(self.home, 'external').root, project.root)
 
     def test_worktree_registers_the_main_repository(self):
         tree = self.tmp / "trees" / "alpha-feature"
@@ -197,7 +234,7 @@ class AutoRegisterTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         marker = self.repo / '.cos' / 'project.toml'
         data = tomllib.loads(marker.read_text())
-        self.assertEqual((data['slug'], data['root'], data['description']), ('alpha', str(self.repo), ''))
+        self.assertEqual((data['slug'], data['root'], data['description']), ('alpha', '.', ''))
         self.assertEqual(data['memory']['project_id'], 'alpha')
         self.assertEqual(data['memory']['entry'], '')
         custom = marker.read_text() + '\n# keep\n[[skills]]\npath = "../outside/SKILL.md"\nusage = "read"\nunknown = "keep"\n'

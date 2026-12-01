@@ -73,9 +73,11 @@ def _parse(slug: str, path: Path, text: str) -> Project:
     title = re.search(r"^# (.+)$", text, re.M)
     root = re.search(r"^- ルート: (.+)$", text, re.M)
     tree = re.search(r"^- 会話木: (.+)$", text, re.M)
-    if not root or not Path(root.group(1).strip()).is_absolute():
-        raise ValueError(f"{path}: needs a line '- ルート: <absolute path>'")
-    return Project(slug=slug, name=title.group(1).strip() if title else slug, root=Path(root.group(1).strip()),
+    raw_root = root.group(1).strip() if root else ""
+    expanded = Path(raw_root).expanduser().resolve() if raw_root == "~" or raw_root.startswith("~/") else Path(raw_root)
+    if not raw_root or not expanded.is_absolute():
+        raise ValueError(f"{path}: needs a line '- ルート: <absolute path or ~/...>'")
+    return Project(slug=slug, name=title.group(1).strip() if title else slug, root=expanded,
                    registration=path, tree=tree.group(1).strip() if tree else None)
 
 
@@ -179,7 +181,9 @@ def project_context_state(project: Project, env: Mapping[str, str] | None = None
     try:
         data = tomllib.loads((project.root / MARKER).read_text(encoding="utf-8"))
         memory, skills = data.get("memory"), data.get("skills", [])
-        if (data.get("slug") != project.slug or data.get("root") != str(project.root)
+        marker_root = data.get("root")
+        if (data.get("slug") != project.slug or not isinstance(marker_root, str) or not marker_root
+                or (project.root / marker_root).resolve() != project.root.resolve()
                 or not isinstance(data.get("description"), str) or not isinstance(memory, dict)
                 or not isinstance(skills, list)):
             raise ValueError("invalid schema")
@@ -230,11 +234,11 @@ def mark(root: Path, slug: str, *, today: str | None = None, memory_id: str = ""
     marker.parent.mkdir(exist_ok=True)
     content = (f"slug = {json.dumps(slug, ensure_ascii=False)}\n"
                f"registered = {json.dumps(today or date.today().isoformat())}\n"
-               f"root = {json.dumps(str(root), ensure_ascii=False)}\n"
+               'root = "."\n'
                'description = ""\n\n[memory]\n'
                f"project_id = {json.dumps(memory_id, ensure_ascii=False)}\n"
                f"entry = {json.dumps(entry, ensure_ascii=False)}\n\n"
-               '# [[skills]]\n# path = "relative/or/absolute/SKILL.md"\n# usage = ""\n')
+               '# [[skills]]\n# path = "relative/to/project/SKILL.md"\n# usage = ""\n')
     try:
         with marker.open("x", encoding="utf-8") as output:
             output.write(content)
@@ -287,7 +291,14 @@ def register(home: Path, root: Path, slug: str | None = None, *, note: str = "")
     if path.exists():
         raise ValueError(f"project {slug!r} is already registered ({path}); pass another slug")
     path.parent.mkdir(parents=True, exist_ok=True)
-    lines = [f"# {Path(root).name}", f"- ルート: {root}"] + ([f"- 登録: {note}"] if note else [])
+    root = Path(root)
+    user_home = Path.home().resolve()
+    try:
+        relative = root.resolve().relative_to(user_home)
+        stored_root = "~" if not relative.parts else f"~/{relative.as_posix()}"
+    except ValueError:
+        stored_root = str(root)
+    lines = [f"# {root.name}", f"- ルート: {stored_root}"] + ([f"- 登録: {note}"] if note else [])
     with open(path, "x", encoding="utf-8") as fh:
         fh.write("\n".join(lines) + "\n")
     return load(home, slug)

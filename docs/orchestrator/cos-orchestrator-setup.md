@@ -101,11 +101,11 @@
 
 ### プロジェクト前提の形式
 
-新規ファイルは `slug`・絶対パスの `root`・空の `description`、`[memory]` の `project_id` と空の `entry`、任意の `[[skills]]` を持つ。ID は実際の Memory 登録と照合し、未登録・不明なら空にする。ファイル入口は project との一致を証明できないため設定しない。利用可能なら project scope の MCP（memory_logs・memory_view など）を使い、未設定なら確認不能とする。
+新規ファイルは `slug`・登録ルート基準の `root = "."`・空の `description`、`[memory]` の `project_id` と空の `entry`、任意の `[[skills]]` を持つ。ID は実際の Memory 登録と照合し、未登録・不明なら空にする。ファイル入口は project との一致を証明できないため設定しない。利用可能なら project scope の MCP（memory_logs・memory_view など）を使い、未設定なら確認不能とする。
 
 ```toml
 slug = "example"
-root = "/absolute/path/to/example"
+root = "."
 description = ""
 [memory]
 project_id = "example"
@@ -115,7 +115,7 @@ path = "skills/example/SKILL.md"
 usage = "必要なときに読む"
 ```
 
-`skills` は表の配列で、各 `path` はルートからの相対パスまたは絶対パス、`usage` は文字列。リンク解決後にルート内の通常ファイルと確認できたものだけ必要に応じて読む。外部・欠落・破損リンクは確認不能とし、明示的な確認なしに読まない。共有 skills にコピー・登録しない。TOML のコマンドは自動実行しない。欠落・破損・不足や登録との不一致は確認不能とし、既存ファイルは利用者が確認して補う。Memory の権限は既存の `memory.toml` の `[[projects]]` が正本で、TOML の参照では拡大しない。会話・知識の本文は DB に残す。
+`root` と `skills.path` の相対パスは登録ルートを基準に解決する。既存の絶対 `root` も使用できる。`skills` は表の配列で、各 `path` は登録ルートからの相対パスを推奨し、絶対パスも使用できる。`usage` は文字列。リンク解決後にルート内の通常ファイルと確認できたものだけ必要に応じて読む。外部・欠落・破損リンクは確認不能とし、明示的な確認なしに読まない。共有 skills にコピー・登録しない。TOML のコマンドは自動実行しない。欠落・破損・不足や登録との不一致は確認不能とし、既存ファイルは利用者が確認して補う。Memory の権限は既存の `memory.toml` の `[[projects]]` が正本で、TOML の参照では拡大しない。会話・知識の本文は DB に残す。
 
 ## 全体像：cos status
 
@@ -169,7 +169,7 @@ usage = "必要なときに読む"
 
 ## プロジェクト用：start --project
 
-1. `~/.cos/projects/<slug>.md` の登録を確認（`- ルート: <絶対パス>` が必要）
+1. `~/.cos/projects/<slug>.md` の登録を確認（`- ルート: ~/...` または絶対パスが必要。新規登録はホーム内なら `~/...`、ホーム外なら絶対パスを保存）
 2. 任意の場所で `cos start --project <slug>` を実行（登録済みのルートの中なら `cos` だけでよい）
 3. 作業場所 `~/.cos/projects/<slug>/` が作られ タブ名が `COS Orchestrator | <slug>` になる
 

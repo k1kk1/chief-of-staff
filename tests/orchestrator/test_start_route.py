@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from cos_command import start
 from cos_orchestrator import projects
@@ -83,7 +84,8 @@ class StartRouteTest(unittest.TestCase):
         done = self.cos_start(other)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("cos project remove elsewhere", done.stderr)
-        self.assertEqual(projects.load(self.cos, "elsewhere").root, other)
+        with patch.dict(os.environ, {"HOME": str(self.tmp)}):
+            self.assertEqual(projects.load(self.cos, "elsewhere").root, other)
         self.assertEqual(self.titles(), ["COS Orchestrator | elsewhere"])
 
     def test_global_flag_opens_global_even_inside_a_project(self):
@@ -108,7 +110,8 @@ class StartRouteTest(unittest.TestCase):
         other.mkdir()
         done = self.cos_start(other, "--register", "--project", "gamma")
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(projects.load(self.cos, "gamma").root, other)
+        with patch.dict(os.environ, {"HOME": str(self.tmp)}):
+            self.assertEqual(projects.load(self.cos, "gamma").root, other)
         self.assertEqual(self.titles(), ["COS Orchestrator | gamma"])
 
 
