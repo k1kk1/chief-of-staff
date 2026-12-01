@@ -104,6 +104,11 @@ def place_rules(directory: str | os.PathLike[str], scope: Literal["global", "pro
                                        and extra.is_file() and extra.read_bytes() == data):
                     return PlacementResult("unchanged")
             return PlacementResult("conflict", detail=f"marker already exists: {marker}")
+        # Never start a new placement over either existing scope instruction,
+        # even if the selected operation would not itself write that file.
+        for scope_file in (root / "AGENTS.global.md", root / "AGENTS.project.md"):
+            if _exists(scope_file):
+                return PlacementResult("conflict", detail=f"scope file already exists: {scope_file}")
         if not _exists(target):
             _create(target, data)
             try:
@@ -118,7 +123,7 @@ def place_rules(directory: str | os.PathLike[str], scope: Literal["global", "pro
                     if b"RECOMMENDED.md" in original or b"AGENTS.local.md" in original else ())
         if choice is None:
             return PlacementResult("choice_required", warnings)
-        for path in (backup, marker, *((extra,) if choice == "append" else ())):
+        for path in (backup, marker):
             if _exists(path):
                 return PlacementResult("conflict", warnings, f"output already exists: {path}")
         mode = stat.S_IMODE(source_stat.st_mode)

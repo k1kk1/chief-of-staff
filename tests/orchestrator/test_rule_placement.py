@@ -48,6 +48,37 @@ class PlacementTests(unittest.TestCase):
                     self.assertEqual(target.read_text(), 'scope\n')
                 self.assertEqual(place_rules(root, 'global', 'scope\n', '', choice=choice).status, 'unchanged')
 
+    def test_scope_file_conflicts_never_modify_anything(self):
+        for scope in ('global', 'project'):
+            for existing_scope in ('global', 'project'):
+                for choice in ('replace', 'append'):
+                    for kind in ('empty', 'regular', 'link', 'broken-link'):
+                        for target_exists in (False, True):
+                            with self.subTest(scope=scope, existing_scope=existing_scope,
+                                              choice=choice, kind=kind, target_exists=target_exists), tempfile.TemporaryDirectory() as tmp:
+                                root = Path(tmp)
+                                target = root / 'AGENTS.md'
+                                if target_exists:
+                                    target.write_bytes(b'owner\xff')
+                                scope_file = root / f'AGENTS.{existing_scope}.md'
+                                if kind == 'empty':
+                                    scope_file.write_bytes(b'')
+                                elif kind == 'regular':
+                                    scope_file.write_bytes(b'owner scope')
+                                elif kind == 'link':
+                                    (root / 'linked-owner').write_bytes(b'linked owner')
+                                    scope_file.symlink_to('linked-owner')
+                                else:
+                                    scope_file.symlink_to('missing')
+                                def snapshot():
+                                    return {p.name: ('link', os.readlink(p)) if p.is_symlink()
+                                            else ('file', p.read_bytes(), stat.S_IMODE(p.stat().st_mode))
+                                            for p in root.iterdir()}
+                                before = snapshot()
+                                result = place_rules(root, scope, 'scope', '', choice=choice)
+                                self.assertEqual(result.status, 'conflict')
+                                self.assertEqual(snapshot(), before)
+
     def test_empty_and_warnings(self):
         self.target.write_bytes(b'')
         self.assertEqual(self.place(choice='append').status, 'appended')
