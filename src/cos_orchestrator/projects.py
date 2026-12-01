@@ -123,11 +123,11 @@ def find_for_path(home: Path, workspace: Path, cwd: Path) -> tuple[str, Project 
     return "global", None
 
 
-def _ensure_common_personal_rules(workspace: Path) -> bool:
-    """Create the common AGENTS.cos.md template in COS_WORKSPACE once if missing; never overwrite."""
-    workspace = Path(workspace)
-    workspace.mkdir(parents=True, exist_ok=True)
-    personal = workspace / "AGENTS.cos.md"
+def _ensure_personal_rules(directory: Path) -> bool:
+    """Create the AGENTS.cos.md template in directory once if missing; never overwrite."""
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    personal = directory / "AGENTS.cos.md"
     if os.path.lexists(personal):
         return False
     try:
@@ -151,7 +151,7 @@ def place_scope_rules(directory: Path, scope: str) -> list[str]:
     if existing != content:
         target.write_bytes(content)
         placed.append("AGENTS.md")
-    if scope == "global" and _ensure_common_personal_rules(directory):
+    if _ensure_personal_rules(directory):
         placed.append("AGENTS.cos.md")
     return placed
 
@@ -163,7 +163,7 @@ def place_rules(workspace: Path) -> list[str]:
 def prepare_workspace(workspace: Path, project: Project) -> Path:
     directory = workspace_dir(workspace, project.slug)
     place_scope_rules(directory, "project")
-    _ensure_common_personal_rules(workspace)
+    _ensure_personal_rules(workspace)
     return directory
 
 

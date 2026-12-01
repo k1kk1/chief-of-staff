@@ -42,6 +42,24 @@ class TemplateCopyTests(unittest.TestCase):
             "memory_date",
             "memory_origin",
         )
+        expected_refs = {
+            "global": (
+                "./AGENTS.cos.md",
+                "./projects/<slug>/project.md",
+                "./projects/<slug>/AGENTS.cos.md",
+                "<project_root>/AGENTS.cos.md",
+                "./tasks/",
+                "./local/",
+            ),
+            "project": (
+                "./project.md",
+                "../../AGENTS.cos.md",
+                "./AGENTS.cos.md",
+                "<project_root>/AGENTS.cos.md",
+                "../../tasks/",
+                "../../local/",
+            ),
+        }
         for scope in ("global", "project"):
             text = (SOURCE / f"AGENTS.{scope}.md").read_text(encoding="utf-8")
             lines = text.splitlines()
@@ -53,11 +71,13 @@ class TemplateCopyTests(unittest.TestCase):
                 self.assertIn("cos --help", text)
                 self.assertIn("仕様書", text)
                 self.assertIn("memory_*", text)
-                self.assertIn("<COS_WORKSPACE>/local/", text)
+                self.assertIn("必ず読む", text)
                 self.assertIn("AGENTS.md", text)
                 self.assertIn("CLAUDE.md", text)
                 self.assertIn("断定しない", text)
                 self.assertIn("オーナー指示", text)
+                for ref in expected_refs[scope]:
+                    self.assertIn(ref, text)
                 for forbidden in forbidden_subcommands:
                     self.assertNotIn(forbidden, text)
 
@@ -65,6 +85,7 @@ class TemplateCopyTests(unittest.TestCase):
         cos_lines = cos_text.splitlines()
         self.assertLessEqual(len(cos_lines), 10)
         self.assertIn("AGENTS.md", cos_text)
+        self.assertIn("同じルート", cos_text)
         for forbidden in forbidden_subcommands:
             self.assertNotIn(forbidden, cos_text)
 
