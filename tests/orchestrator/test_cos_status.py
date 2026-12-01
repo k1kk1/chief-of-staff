@@ -3,12 +3,14 @@ from __future__ import annotations
 
 import contextlib
 import io
+from datetime import datetime, timezone
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from cos_command import dispatcher
+from cos_command import dispatcher, state
 from cos_memory.function_select import Selection
 from cos_orchestrator import projects, status
 
@@ -54,8 +56,6 @@ class StatusTest(unittest.TestCase):
 
     def probes(self, **kw):
         base = dict(
-            sessions=lambda: {"COS Orchestrator | alpha": {"state": "idle", "orcaSessionId": "s-1"}},
-            installed=lambda: ["claude", "pi"],
             memory=lambda path, env: self.memory,
             schedule=lambda env: self.schedule,
             which=lambda cmd: f"/bin/{cmd}",
@@ -96,12 +96,16 @@ class StatusTest(unittest.TestCase):
         self.assertIn("COS Memory の設定", text)
         self.assertNotIn("cos setup", text)
 
-    def test_layout_projects_sessions_schedule_and_missing_memory_project(self):
+    def test_layout_projects_last_launch_schedule_and_missing_memory_project(self):
+        record = state.begin(self.home, agent="pi", command=["pi"], scope="project", project="alpha",
+                             now=datetime(2026, 11, 28, 12, 0, tzinfo=timezone.utc))
+        state.finish(record, result=state.STARTED)
         self.allowed = [("alpha", (str(self.repo),))]
         text = self.show(port_open=lambda host, port: True)
         self.assertIn(f"COS_HOME={self.home} / COS_WORKSPACE={self.workspace}", text)
-        self.assertIn("全体  未起動", text)
-        self.assertIn(f"alpha  {self.repo}  起動中（idle orca_session_id:s-1）  ← 今のフォルダ", text)
+        self.assertIn("全体  前回起動 起動記録なし", text)
+        self.assertRegex(text, rf"alpha  {self.repo}  前回起動 2026-11-2\d \d\d:\d\d（.*時間前） pi 結果 started  ← 今のフォルダ")
+        self.assertIn("beta  " + str(self.tmp / "beta") + "  前回起動 起動記録なし", text)
         self.assertIn("schedule: launchd=登録あり", text)
         self.assertIn("beta が", text)
         self.assertIn("memory.toml の [[projects]] に無い", text)
@@ -112,7 +116,6 @@ class StatusTest(unittest.TestCase):
     def test_missing_binaries_fm_and_role_memory_entry_displayed(self):
         (self.home / "config.toml").write_text(
             '[default]\nagent = "codex"\n'
-            '[orca]\nstale_tab = "旧 | {title} {until}まで"\n'
             '[memory_entry.worker]\nview = true\nmap = true\ndelta = false\nmap_limit = 5\n',
             encoding="utf-8",
         )
@@ -120,12 +123,24 @@ class StatusTest(unittest.TestCase):
         self.memory["learn"] = Selection("learn", "pi", "fm/system", None, "functions")
         text = self.show(exists=lambda path: False, which=lambda cmd: None)
         self.assertIn("作業エージェント: view=on map=on delta=off map_limit=5", text)
-        self.assertIn('[orca] stale_tab = "旧 | {title} {until}まで"', text)
+        self.assertNotIn("stale_tab", text)
         self.assertIn("未登録（任意: cos schedule install で毎朝の自動学習）", text)
         self.assertIn("/usr/bin/fm が無い", text)
         self.assertIn("fm serve が起動していない", text)
         self.assertIn("学習（learn）の pi が PATH に無い", text)
-        self.assertIn("オーケストレーターの codex が orca agent installed に無い", text)
+        self.assertIn("オーケストレーターの codex が PATH に無い", text)
+
+    def test_status_never_asks_orca_and_reports_removed_keys(self):
+        def no_orca(command, *args, **kwargs):
+            self.assertNotEqual(command[0], "orca")
+            return subprocess.CompletedProcess(command, 1, "", "")
+        (self.home / "config.toml").write_text(
+            '[default]\nagent = "pi"\nhost = "here"\n[orca]\nstale_tab = "x"\n', encoding="utf-8")
+        with patch("subprocess.run", side_effect=no_orca):
+            text = self.show(port_open=lambda host, port: True)
+        self.assertIn("[orca] was removed", text)
+        self.assertIn("delete the [orca] table", text)
+        self.assertNotIn("orca_session_id", text)
 
     def test_dispatcher_status_routes_and_rejects_legacy_ingest_flag(self):
         with patch("cos_orchestrator.status.main", return_value=0) as overview:
@@ -135,21 +150,17 @@ class StatusTest(unittest.TestCase):
             dispatcher.main(["status", "--ingest"])
         self.assertEqual(caught.exception.code, 2)
 
-    def test_antigravity_in_functions_default_resolves_orchestrator_and_keeps_memory_choices(self):
+    def test_antigravity_orchestrator_is_reported_as_delegate_only_and_keeps_memory_choices(self):
         (self.home / "config.toml").write_text('[functions.default]\nagent = "antigravity"\n', encoding="utf-8")
         (self.home / "memory.toml").write_text(
             f'[[projects]]\nid = "alpha"\npaths = ["{self.repo}"]\nscope = "project"\n'
             f'[[projects]]\nid = "beta"\npaths = ["{self.tmp / "beta"}"]\nscope = "project"\n',
             encoding="utf-8",
         )
-        text = self.show(
-            installed=lambda: ["claude", "pi", "antigravity"],
-            memory=None,
-            port_open=lambda host, port: True,
-        )
+        text = self.show(memory=None, port_open=lambda host, port: True)
         self.assertIn("antigravity モデル既定 ← [functions.default]", text)
         self.assertNotIn("確認不能", text)
-        self.assertIn("足りないもの\n  なし", text)
+        self.assertIn("オーケストレーターの antigravity は cos start 非対応（委任先専用）", text)
 
 
 if __name__ == "__main__":

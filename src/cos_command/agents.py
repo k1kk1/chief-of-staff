@@ -1,16 +1,18 @@
-"""Agent CLI registry: native arguments per agent for interactive (`here`) launch."""
+"""Agent CLI registry: native arguments per agent for the interactive launch in the current terminal."""
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Callable
 
-from .hosts import UnsupportedHost
+
+class UnsupportedAgent(ValueError):
+    """The agent cannot be started by `cos start`; nothing was started."""
 
 
 @dataclass(frozen=True)
 class AgentSpec:
     id: str
-    interactive: Callable[[str | None, str | None, str], list[str]] | None  # foreground terminal (here)
+    interactive: Callable[[str | None, str | None, str], list[str]] | None  # foreground terminal
 
 
 def _codex_native(model, effort) -> list[str]:
@@ -33,7 +35,7 @@ def _hermes_native(model, effort) -> list[str]:
 def _positional(prompt: str) -> list[str]:
     # claude/codex help documents no `--` terminator, so a leading dash would be read as an option.
     if prompt.startswith("-"):
-        raise UnsupportedHost("prompt starting with '-' cannot be passed safely to this agent CLI")
+        raise UnsupportedAgent("prompt starting with '-' cannot be passed safely to this agent CLI")
     return [prompt]
 
 
@@ -53,15 +55,21 @@ REGISTRY: dict[str, AgentSpec] = {
 }
 
 
+# Delegate-only agents run as Orca workers, never as the orchestrator in this terminal.
+DELEGATE_ONLY = frozenset({"antigravity"})
+
+
 def spec(agent: str) -> AgentSpec:
+    if agent in DELEGATE_ONLY:
+        raise UnsupportedAgent(f"{agent} は cos start 非対応（委任先専用）")
     try:
         return REGISTRY[agent]
     except KeyError:
-        raise UnsupportedHost(f"agent {agent!r} is not in the agent registry") from None
+        raise UnsupportedAgent(f"{agent} は cos start 非対応（対応: {', '.join(REGISTRY)}）") from None
 
 
 def interactive_argv(agent: str, model, effort, prompt: str) -> list[str]:
     found = spec(agent)
     if found.interactive is None:
-        raise UnsupportedHost(f"agent {agent!r} has no confirmed interactive launch")
+        raise UnsupportedAgent(f"agent {agent!r} has no confirmed interactive launch")
     return found.interactive(model, effort, prompt)

@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from cos_command import config as host_config, functions as fn
+from cos_command import functions as fn
 from cos_memory import config as mem_config, function_select
 from cos_orchestrator import config
 
@@ -26,56 +27,44 @@ class WorkspaceAndHomePathTests(unittest.TestCase):
             self.assertEqual(config.config_path(custom), Path(tmp) / "custom-cos" / "config.toml")
 
 
-class HostConfigTests(unittest.TestCase):
-    def test_host_precedence_and_here_orca_only(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "config.toml"
-            path.write_text(
-                '[default]\nhost = "here"\nagent = "pi"\n'
-                '[projects.alpha]\nagent = "codex"\n',
-                encoding="utf-8",
-            )
-            loaded = host_config.load(path)
-            self.assertEqual(loaded["default"], "here")
-            self.assertEqual(host_config.resolve(loaded, use="start"), "here")
-            self.assertEqual(host_config.resolve(loaded, use="start", host="orca"), "orca")
-
-    def test_missing_file_defaults_to_orca_and_retired_hosts_or_uses_fail(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            loaded = host_config.load(Path(tmp) / "missing.toml")
-            self.assertEqual(host_config.resolve(loaded, use="start"), "orca")
-            for bad_host in ("herdr", "background", "mystery", ""):
-                with self.subTest(bad_host=bad_host), self.assertRaises(ValueError):
-                    host_config.resolve(loaded, use="start", host=bad_host)
-            for bad_use in ("delegate", "restart"):
-                with self.subTest(bad_use=bad_use), self.assertRaises(ValueError):
-                    host_config.resolve(loaded, use=bad_use)
-
-    def test_repo_example_config_loads_for_both_loaders(self):
+class ConfigSchemaTests(unittest.TestCase):
+    def test_repo_example_config_loads(self):
         example = ROOT / "src" / "cos_orchestrator" / "home" / "config.example.toml"
         with tempfile.TemporaryDirectory() as tmp:
             concrete = Path(tmp) / "config.toml"
             concrete.write_text(example.read_text(encoding="utf-8").replace('"<agent ID>"', '"pi"'), encoding="utf-8")
-            self.assertEqual(host_config.load(concrete)["default"], "orca")
             loaded = config.load(concrete)
             self.assertEqual(loaded["default"]["agent"], "pi")
+            self.assertNotIn("orca", loaded)
+
+    def test_removed_host_and_orca_keys_name_what_to_delete(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.toml"
+            for bad, expected in (
+                ('[default]\nagent = "pi"\nhost = "here"\n', "[default] host was removed"),
+                ('[projects.alpha]\nagent = "pi"\nhost = "orca"\n', "[projects.alpha] host was removed"),
+                ('[orca]\nstale_tab = "old {title}"\n', "delete the [orca] table"),
+                ('[start]\nhost = "here"\n', "unknown table [start]"),
+            ):
+                with self.subTest(bad=bad):
+                    path.write_text(bad, encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, re.escape(expected)):
+                        config.load(path)
 
     def test_invalid_schema_and_agents_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "config.toml"
             for bad in (
-                '[default]\nhost = "herdr"\n',
-                '[start]\nhost = "here"\n',
-                '[delegate]\nhost = "orca"\n',
-                '[projects.alpha]\nhost = "here"\n',
-                '[unexpected]\nhost = "orca"\n',
+                '[delegate]\nagent = "pi"\n',
+                '[unexpected]\nagent = "pi"\n',
+                '[default]\nmodel = "m"\n',
                 '[agents]\npi = "m"\n',
                 '[agents.pi]\nhost = "orca"\n',
             ):
                 with self.subTest(bad=bad):
                     path.write_text(bad, encoding="utf-8")
                     with self.assertRaises(ValueError):
-                        host_config.load(path)
+                        config.load(path)
 
 
 class OrchestratorConfigAndFunctionsTests(unittest.TestCase):
@@ -131,8 +120,6 @@ class OrchestratorConfigAndFunctionsTests(unittest.TestCase):
                 self.write(bad)
                 with self.assertRaises(ValueError):
                     config.load(self.path)
-                with self.assertRaises(ValueError):
-                    host_config.load(self.path)
                 with self.assertRaises(mem_config.ConfigError):
                     mem_cfg = mem_config.parse_config({"projects": [{"id": "a", "paths": ["/tmp/a"]}]})
                     function_select.select_function("learn", mem_cfg, cos_config_path=self.path)
@@ -144,7 +131,6 @@ class OrchestratorConfigAndFunctionsTests(unittest.TestCase):
                       '[functions.orchestrator]\nagent = "antigravity"\n'):
             with self.subTest(table=table):
                 cfg = config.load(self.write(table))
-                host_config.load(self.path)
                 self.assertEqual(config.resolve_function(cfg, "orchestrator").agent, "antigravity")
                 self.assertEqual(function_select.select_function("learn", mem_none, cos_config_path=self.path).provider, "none")
                 self.assertEqual(function_select.select_function("learn", mem_codex, cos_config_path=self.path).provider, "codex")
@@ -162,15 +148,6 @@ class OrchestratorConfigAndFunctionsTests(unittest.TestCase):
         self.assertEqual(config.memory_entry_policy(cfg, "worker"),
                          {"view": False, "map": True, "delta": True, "map_limit": 5})
         for bad in ('[memory_entry.worker]\nview = "false"\n', '[memory_entry.project]\nmap_limit = 21\n'):
-            with self.assertRaises(ValueError):
-                config.load(self.write(bad))
-
-    def test_stale_tab_pattern_validation(self):
-        pattern = "旧 | {title} {until}まで"
-        loaded = config.load(self.write(f'[orca]\nstale_tab = "{pattern}"\n'))
-        self.assertEqual(config.stale_tab(loaded), pattern)
-        for bad in ('[orca]\nstale_tab = "{name}"\n', '[orca]\nstale_tab = ""\n',
-                    '[orca]\nstale_tab = 1\n', '[orca]\nother = "x"\n'):
             with self.assertRaises(ValueError):
                 config.load(self.write(bad))
 

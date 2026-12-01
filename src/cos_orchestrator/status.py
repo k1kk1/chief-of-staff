@@ -1,4 +1,4 @@
-"""`cos status`: one screen of what each COS function runs on, projects and sessions, the morning run and gaps.
+"""`cos status`: one screen of what each COS function runs on, projects and last launches, the morning run and gaps.
 
 Read only: no config or DB is written, no model is called and no agent is started.
 Missing facts read 確認不能, never a guess.
@@ -11,34 +11,22 @@ import os
 from pathlib import Path
 import shutil
 import socket
-import subprocess
 import sys
 from typing import Callable, Mapping
 from urllib.parse import urlparse
 
-from cos_command import functions as function_choice
+from cos_command import agents as launch_agents, functions as function_choice, state
 
 from . import config, projects
-from .start import GLOBAL_TITLE, UNKNOWN, project_title, sessions
+from .start import UNKNOWN
 
 LABELS = {"orchestrator": "オーケストレーター", "learn": "学習（learn）", "ct_summary": "会話木の要約"}
 ORDER = ("orchestrator", "learn", "ct_summary")
 MEMORY_FUNCTIONS = ("learn", "ct_summary")
 FM_PATH = "/usr/bin/fm"
 FM_DEFAULT_URL = "http://127.0.0.1:1976/v1"
-CLI_COMMANDS = {"pi": "pi", "codex": "codex", "claude": "claude"}
+CLI_COMMANDS = {"pi": "pi", "codex": "codex", "claude": "claude", "hermes": "hermes"}
 SETUP_DOC = "docs/orchestrator/cos-orchestrator-setup.md"
-
-
-def installed_agents(orca: str = "orca") -> list[str] | None:
-    """Return agent IDs from `orca agent installed` (Orca's default first), or None when Orca cannot tell."""
-    try:
-        proc = subprocess.run([orca, "agent", "installed", "--json"], text=True, capture_output=True)
-        agents = json.loads(proc.stdout)["result"]["agents"]
-        agents = sorted(agents, key=lambda agent: agent.get("default") is not True)
-        return [agent["id"] for agent in agents if isinstance(agent.get("id"), str)]
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return None
 
 
 @dataclass(frozen=True)
@@ -54,8 +42,6 @@ class Row:
 
 @dataclass
 class Probes:
-    sessions: Callable[[], dict | None] = sessions
-    installed: Callable[[], list[str] | None] = installed_agents
     memory: Callable[[Path, Mapping[str, str]], dict] | None = None
     schedule: Callable[[Mapping[str, str]], list[str] | None] | None = None
     which: Callable[[str], str | None] = shutil.which
@@ -157,7 +143,7 @@ def collect(home: Path, workspace: Path, env: Mapping[str, str], probes: Probes 
     try:
         cfg = config.load(path)
     except ValueError as exc:
-        cfg = {"default": {}, "agents": {}, "projects": {}, "functions": {}, "orca": {}, "source": None}
+        cfg = {"default": {}, "agents": {}, "projects": {}, "functions": {}, "source": None}
         missing.append((f"{path} を読めない（{exc}）", f"{SETUP_DOC} を参照して修正"))
     else:
         if cfg["source"] is None:
@@ -181,25 +167,22 @@ def collect(home: Path, workspace: Path, env: Mapping[str, str], probes: Probes 
     rows = [orchestrator_row(cfg, "orchestrator", path)]
     rows += [memory_row(name, memory.get(name, UNKNOWN), memory.get("_memory_config"), path) for name in MEMORY_FUNCTIONS]
 
-    open_sessions = probes.sessions()
     here = probes.cwd
     current = projects.find_for_path(home, workspace, here) if here else (None, None)
     listed = []
     all_projects = projects.registered(workspace)
     for project in all_projects:
-        listed.append((project, _session(open_sessions, project_title(project.slug)),
+        listed.append((project, _last_launch(home, "project", project.slug),
                        current[0] == "project" and current[1].slug == project.slug))
     schedule = (probes.schedule or _schedule_lines)(env)
 
-    installed = probes.installed()
     orch_row = rows[0]
     if orch_row.agent is not None:
-        if installed is None:
-            missing.append((f"{LABELS[orch_row.function]}の {orch_row.agent}: orca agent installed が{UNKNOWN}", "Orca を起動"))
-        elif orch_row.agent not in installed:
-            missing.append((f"{LABELS[orch_row.function]}の {orch_row.agent} が orca agent installed に無い",
-                            f"Orca にエージェントを入れるか {path} の設定を変更"))
-    for row in rows[1:]:
+        try:
+            launch_agents.spec(orch_row.agent)
+        except launch_agents.UnsupportedAgent as exc:
+            missing.append((f"{LABELS[orch_row.function]}の {exc}", f"{path} の [default] agent を変更"))
+    for row in rows:
         command = CLI_COMMANDS.get(row.agent or "")
         if command and not probes.which(command):
             missing.append((f"{LABELS[row.function]}の {command} が PATH に無い", f"{command} を入れる"))
@@ -228,20 +211,17 @@ def collect(home: Path, workspace: Path, env: Mapping[str, str], probes: Probes 
                     for role in config.MEMORY_ENTRY_DEFAULTS}
     return {"rows": rows, "config": str(path), "memory_config": str(mem_paths.config),
             "cos_home": str(home), "cos_workspace": str(workspace),
-            "stale_tab": config.stale_tab(cfg), "memory_entry": entry_policy,
-            "global": _session(open_sessions, GLOBAL_TITLE),
+            "memory_entry": entry_policy,
+            "global": _last_launch(home, "global", None),
             "global_here": current[0] == "global", "projects": listed,
             "registry": str(projects.registry(workspace)),
             "schedule": schedule, "missing": missing}
 
 
-def _session(open_sessions: dict | None, title: str) -> str:
-    if open_sessions is None:
-        return f"{UNKNOWN}（orca agent list を読めない）"
-    if title in open_sessions:
-        found = open_sessions[title]
-        return f"起動中（{found.get('state') or '状態不明'} orca_session_id:{found.get('orcaSessionId')}）"
-    return "未起動"
+def _last_launch(home: Path, scope: str, project: str | None) -> str:
+    """The newest `cos start` record for this scope; Orca or other terminals are never asked."""
+    record = state.last(home, scope=scope, project=project)
+    return state.describe(record).removeprefix("前回起動: ") if record else "起動記録なし"
 
 
 def _pad(text: str, width: int) -> str:
@@ -268,20 +248,18 @@ def render(data: dict) -> str:
             lines.append(f"  {label} {row.source}")
         if row.fix and (row.unset or row.agent is None):
             lines.append(f"  {' ' * width} 直し方: {row.fix}")
-    lines += ["", f"配置と端末設定（COS_HOME={data['cos_home']} / COS_WORKSPACE={data['cos_workspace']}）",
-              f"  {_pad('古いタブの付け替え', width)} "
-              + (f"[orca] stale_tab = {json.dumps(data['stale_tab'], ensure_ascii=False)}" if data["stale_tab"] else "未設定（付け替えなし）")]
+    lines += ["", f"配置（COS_HOME={data['cos_home']} / COS_WORKSPACE={data['cos_workspace']}）"]
     lines += ["", "通常セッションの記憶入口（設定 memory_entry）"]
     for role, label in (("global", "全体"), ("project", "project"), ("worker", "作業エージェント")):
         policy = data["memory_entry"][role]
         enabled = lambda key: "on" if policy[key] else "off"
         lines.append(f"  {label}: view={enabled('view')} map={enabled('map')} delta={enabled('delta')} map_limit={policy['map_limit']}")
     lines += ["", f"プロジェクトとオーケストレーター（登録 {data['registry']}）",
-              f"  全体  {data['global']}" + ("  ← 今のフォルダ" if data["global_here"] else "")]
+              f"  全体  前回起動 {data['global']}" + ("  ← 今のフォルダ" if data["global_here"] else "")]
     if not data["projects"]:
         lines.append(f"  登録済みプロジェクト: なし（{data['registry']}/<slug>/project.md を作成して登録）")
     for project, session, here in data["projects"]:
-        lines.append(f"  {project.slug}  {project.root}  {session}" + ("  ← 今のフォルダ" if here else ""))
+        lines.append(f"  {project.slug}  {project.root}  前回起動 {session}" + ("  ← 今のフォルダ" if here else ""))
     lines += ["", "毎朝の定期実行（launchd）"]
     lines += [f"  {line}" for line in data["schedule"]] if data["schedule"] is not None else [f"  {UNKNOWN}"]
     if data["schedule"] and any("plist=なし" in line or "launchd=登録なし" in line for line in data["schedule"]):
@@ -295,7 +273,7 @@ def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
          probes: Probes | None = None) -> int:
     import argparse
     parser = argparse.ArgumentParser(prog="cos status", description=(
-        "Show config, registered projects, orchestrator sessions, schedule and missing prerequisites. Read only."))
+        "Show config, registered projects, last orchestrator launches, schedule and missing prerequisites. Read only."))
     parser.parse_args(argv)
     environ = os.environ if env is None else env
     probes = probes or Probes()

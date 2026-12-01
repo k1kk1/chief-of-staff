@@ -39,8 +39,8 @@ class DispatcherTests(unittest.TestCase):
 
     def test_start_and_bare_cos_forward_to_start_main(self):
         with patch("cos_command.start.main", return_value=9) as run:
-            self.assertEqual(dispatcher.main(["start", "--print", "--host", "orca"]), 9)
-        run.assert_called_once_with(["--print", "--host", "orca"])
+            self.assertEqual(dispatcher.main(["start", "--print", "--global"]), 9)
+        run.assert_called_once_with(["--print", "--global"])
 
         with patch("cos_command.start.main", return_value=0) as run:
             self.assertEqual(dispatcher.main([]), 0)
