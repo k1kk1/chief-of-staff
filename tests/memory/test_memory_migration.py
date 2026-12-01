@@ -242,18 +242,19 @@ class MigrationStagingTest(unittest.TestCase):
             prepare_migration(legacy_home=self.old, destination=self.dest)
 
     def test_repository_cos_relative_links_migrate_with_common_rules_readable(self):
-        repository = Path(__file__).resolve().parents[2]
         source = self.root / "repository" / "template"
-        source.parent.mkdir()
-        shutil.copytree(repository / "template", source, symlinks=True)
+        source.mkdir(parents=True)
         home_source = source.parent / "src" / "cos_orchestrator" / "home"
-        home_source.parent.mkdir(parents=True)
-        shutil.copytree(repository / "src" / "cos_orchestrator" / "home", home_source)
-        (source / "hermes.md").rename(source / ".hermes.md")
-        relative_links = [
-            ".hermes.md", "AGENTS.md", "CLAUDE.md", "config.example.toml",
-            "skills/cos-setup/SKILL.md",
-        ]
+        external_links = ("AGENTS.md", "CLAUDE.md", "config.example.toml", "skills/cos-setup/SKILL.md")
+        for name in external_links:
+            target = home_source / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(f"legacy template content: {name}\n")
+            link = source / name
+            link.parent.mkdir(parents=True, exist_ok=True)
+            link.symlink_to(os.path.relpath(target, link.parent))
+        (source / ".hermes.md").symlink_to("AGENTS.md")
+        relative_links = [".hermes.md", *external_links]
         originals = {name: os.readlink(source / name) for name in relative_links}
         # Avoid a deliberate same-name conflict with the fixture's legacy skills tree.
         (self.old / "skills" / "sample.md").unlink()
