@@ -122,6 +122,36 @@ class AutoRegisterTest(unittest.TestCase):
         self.assertEqual(projects.load(self.home, 'alpha').root, self.repo)
         self.assertIn('# keep', registration.read_text())
 
+    def test_moved_home_memory_path_requires_explicit_migration_before_removal(self):
+        self.assertEqual(self.run_cos(self.repo)[0], 0)
+        old_config = self.memory_text()
+        old_marker = (self.repo / '.cos/project.toml').read_text()
+        new_home = self.tmp / 'moved-home'
+        new_repo = new_home / 'src/alpha'
+        new_repo.mkdir(parents=True)
+        (new_repo / '.cos').mkdir()
+        (new_repo / '.cos/project.toml').write_text(old_marker)
+        new_cos = new_home / 'custom-cos'
+        (new_cos / 'projects').mkdir(parents=True)
+        (new_cos / 'projects/alpha.md').write_text((self.home / 'projects/alpha.md').read_text())
+        env = {**self.env, 'HOME': str(new_home), 'COS_HOME': str(new_cos)}
+        with patch.dict(os.environ, env, clear=True):
+            project = projects.load(new_cos, 'alpha')
+            self.assertEqual(project.root, new_repo)
+            self.assertIsNone(orchestrator_start.memory_project_id(project, env))
+            self.assertIn('Memory ID: 確認不能', projects.project_context_state(project, env))
+            self.assertIn('は無い', projects.remove_memory(project, env))
+            self.assertEqual(self.memory_text(), old_config)
+            migrated = old_config.replace(str(self.repo), '~/src/alpha')
+            self.assertNotEqual(migrated, old_config)
+            (self.memory / 'config.toml').write_text(migrated)
+            self.assertEqual(orchestrator_start.memory_project_id(project, env), 'alpha')
+            self.assertIn('Memory ID: 登録と一致', projects.project_context_state(project, env))
+            notes = projects.unregister(new_cos, 'alpha', env)
+            self.assertTrue(any('[[projects]] から alpha を消した' in note for note in notes))
+            self.assertNotIn('id = "alpha"', self.memory_text())
+            self.assertEqual((new_repo / '.cos/project.toml').read_text(), old_marker)
+
     def test_home_external_registration_remains_absolute(self):
         with tempfile.TemporaryDirectory() as outside:
             project = projects.register(self.home, Path(outside).resolve(), 'external')
