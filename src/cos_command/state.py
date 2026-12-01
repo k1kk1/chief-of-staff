@@ -1,6 +1,6 @@
 """Launch history under COS_HOME/state: one JSON record per launch, replaced atomically.
 
-A record is written as "starting" before the host is called, so a crash between the launch and the final
+A record is written as "starting" before the agent CLI is run, so a crash between the launch and the final
 write leaves a visible unknown outcome instead of no trace. Retention and cross-process locking are not
 decided (design §12): every record has its own file, so concurrent runs never share a file and none is rotated.
 """
@@ -37,7 +37,7 @@ def _write(path: Path, record: dict) -> None:
     os.replace(staged, path)
 
 
-def begin(home: Path, *, agent: str, host: str, command: list[str], now: datetime | None = None,
+def begin(home: Path, *, agent: str, command: list[str], now: datetime | None = None,
           scope: str | None = None, project: str | None = None) -> Path:
     """Create the record before launching; raises OSError when it cannot be saved."""
     now = now or datetime.now(timezone.utc)
@@ -48,7 +48,6 @@ def begin(home: Path, *, agent: str, host: str, command: list[str], now: datetim
         "schema_version": 1,
         "started_at": now.isoformat(),
         "agent": agent,
-        "host": host,
         "command": command,
         "result": STARTING,
     }
@@ -61,7 +60,7 @@ def begin(home: Path, *, agent: str, host: str, command: list[str], now: datetim
 
 
 def finish(path: Path, **fields) -> dict:
-    """Merge the outcome (result, session, handle, output, sync, note) into the record."""
+    """Merge the outcome (result, note) into the record."""
     record = json.loads(Path(path).read_text(encoding="utf-8"))
     record.update({key: value for key, value in fields.items() if value is not None})
     _write(Path(path), record)
@@ -89,7 +88,7 @@ def last(home: Path, *, scope: str | None = None, project: str | None = None) ->
 
 
 def describe(record: dict, now: datetime | None = None) -> str:
-    """One line for the previous launch; an uncertain result tells the reader to check the host."""
+    """One line for the previous launch; an uncertain result tells the reader to check that session."""
     now = now or datetime.now(timezone.utc)
     try:
         started = datetime.fromisoformat(record["started_at"])
@@ -97,11 +96,8 @@ def describe(record: dict, now: datetime | None = None) -> str:
     except (KeyError, ValueError, TypeError):
         when = "時刻不明"
     result = record.get("result")
-    parts = [f"{record.get('host', '?')}/{record.get('agent', '?')}", f"結果 {result or '不明'}"]
-    for key, label in (("session", "session"), ("handle", "handle"), ("output", "出力")):
-        if record.get(key):
-            parts.append(f"{label} {record[key]}")
+    parts = [record.get("agent", "?"), f"結果 {result or '不明'}"]
     line = f"前回起動: {when} " + " ".join(parts)
     if result in UNCERTAIN or result is None:
-        line += "（結果不明: host でセッションを照合する。自動では再起動しない）"
+        line += "（結果不明: 前回のセッションを確認する。自動では再起動しない）"
     return line

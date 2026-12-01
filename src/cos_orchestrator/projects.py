@@ -6,7 +6,6 @@ development rules are not mixed into the orchestrator's. Missing facts read 確�
 from __future__ import annotations
 
 from dataclasses import dataclass
-import json
 import os
 from pathlib import Path
 import re
@@ -205,26 +204,6 @@ def worktrees(root: Path) -> list[str] | None:
     return [line.removeprefix("worktree ") for line in out.splitlines() if line.startswith("worktree ")]
 
 
-def latest_run(root: Path, runs: list[dict] | None) -> str:
-    if runs is None:
-        return UNKNOWN + "（orca automations runs を読めない）"
-    for run in runs:  # newest first
-        if str(root) in json.dumps(run, ensure_ascii=False):
-            keys = ("name", "automationName", "status", "state", "startedAt", "finishedAt", "createdAt")
-            return " ".join(f"{key}={run[key]}" for key in keys if run.get(key) not in (None, "")) or "記録あり"
-    return "記録なし（Orca の自動実行に該当なし）"
-
-
-def automation_runs(orca: str = "orca") -> list[dict] | None:
-    try:
-        reply = json.loads(subprocess.run([orca, "automations", "runs", "--limit", "100", "--json"],
-                                          text=True, capture_output=True, check=True).stdout)
-    except (OSError, ValueError, subprocess.CalledProcessError):
-        return None
-    runs = (reply.get("result") or {}).get("runs") if isinstance(reply, dict) else None
-    return runs if isinstance(runs, list) else None
-
-
 def _listing(label: str, values: list[str] | None, empty: str) -> list[str]:
     if values is None:
         return [f"- {label}: {UNKNOWN}"]
@@ -259,24 +238,13 @@ def scope_prompt(home: Path, workspace: Path, project: Project) -> str:
     return "\n".join(lines)
 
 
-def overview(home: Path, workspace: Path, sessions: dict[str, dict] | None, title_for, *,
-             orca: str = "orca") -> str:
-    """The global orchestrator's view of every registered project; each unknown reads 確認不能."""
-    del home
+def overview(workspace: Path) -> str:
+    """The global orchestrator's list of every registered project."""
     projects = registered(workspace)
     if not projects:
         return f"登録済みプロジェクト: なし（{registry(workspace)}/<slug>/project.md を作成して登録）"
-    runs = automation_runs(orca)
-    lines = [f"登録済みプロジェクト（{len(projects)} 件。状況は起動時点の取得結果）:"]
+    lines = [f"登録済みプロジェクト（{len(projects)} 件）:"]
     for project in projects:
-        title = title_for(project.slug)
-        if sessions is None:
-            session = UNKNOWN
-        elif title in sessions:
-            session = f"{title} 起動中（{sessions[title].get('state') or '状態不明'}）"
-        else:
-            session = "未起動"
         lines += [f"## {project.name}（{project.slug}）", f"- ルート: {project.root}",
-                  f"- 登録: {project.registration}", f"- プロジェクト用セッション: {session}",
-                  f"- 最新の定期実行: {latest_run(project.root, runs)}"]
+                  f"- 登録: {project.registration}"]
     return "\n".join(lines)

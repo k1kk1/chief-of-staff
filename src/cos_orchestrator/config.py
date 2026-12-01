@@ -1,10 +1,9 @@
-"""Per-host orchestrator settings: the default agent, per-agent model, per-project choice."""
+"""Orchestrator settings in config.toml: the default agent, per-agent model, per-project choice."""
 from __future__ import annotations
 
 import os
 from pathlib import Path
 import re
-import string
 from typing import Mapping
 import tomllib
 
@@ -12,7 +11,10 @@ from cos_command import functions as function_choice
 from cos_memory import entry_policy as _memory_entry_policy
 
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
-STALE_FIELDS = frozenset({"title", "until"})
+TABLES = ("default", "agents", "projects", "functions", "memory_entry")
+# Removed keys are reported by name so the owner knows what to delete; they are never read.
+REMOVED = {"host": "cos start always runs the agent in the current terminal",
+           "orca": "cos start no longer controls Orca"}
 MEMORY_ENTRY_DEFAULTS = _memory_entry_policy.DEFAULTS
 NO_AGENT = ("no default agent: set [default] agent in ~/.cos/config.toml "
             "(see docs/orchestrator/cos-orchestrator-setup.md) or pass --agent")
@@ -46,27 +48,31 @@ def load(path: Path | None = None) -> dict:
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return {"default": {}, "agents": {}, "projects": {}, "functions": {}, "orca": {},
+        return {"default": {}, "agents": {}, "projects": {}, "functions": {},
                 "memory_entry": _memory_entry_policy.normalize({}), "source": None}
     except (OSError, tomllib.TOMLDecodeError) as exc:
         raise ValueError(f"could not read {path}: {exc}") from None
+    for table in raw:
+        if table in REMOVED:
+            raise ValueError(f"{path}: [{table}] was removed ({REMOVED[table]}); delete the [{table}] table")
+        if table not in TABLES:
+            raise ValueError(f"{path}: unknown table [{table}]; expected only {', '.join(TABLES)}")
     default = raw.get("default", {})
     agents = raw.get("agents", {})
     projects = raw.get("projects", {})
     functions = raw.get("functions", {})
-    orca = raw.get("orca", {})
-    if not all(isinstance(part, dict) for part in (default, agents, projects, functions, orca)):
-        raise ValueError(f"{path}: default, agents, projects, functions, orca must be tables")
+    if not all(isinstance(part, dict) for part in (default, agents, projects, functions)):
+        raise ValueError(f"{path}: default, agents, projects, functions must be tables")
     memory_entry = _memory_entry_policy.normalize(raw.get("memory_entry", {}), str(path))
-    if set(orca) - {"stale_tab"}:
-        raise ValueError(f"{path} [orca] takes stale_tab only")
-    if "stale_tab" in orca:
-        _stale_tab(orca["stale_tab"], f"{path} [orca] stale_tab")
+    if "host" in default:
+        raise ValueError(f"{path} [default] host was removed ({REMOVED['host']}); delete the host line")
+    if set(default) - {"agent"}:
+        raise ValueError(f"{path} [default] takes agent only")
     try:
         function_choice.validate(functions)
     except ValueError as exc:
         raise ValueError(f"{path}: {exc}") from None
-    if "agent" in default:  # cos_command owns [default] host
+    if "agent" in default:
         _agent_id(default["agent"], f"{path} [default]")
     for agent, settings in agents.items():
         _agent_id(agent, f"{path} [agents]")
@@ -75,34 +81,19 @@ def load(path: Path | None = None) -> dict:
                 for key, value in settings.items()):
             raise ValueError(f"{path} [agents.{agent}] takes nonempty model and effort strings only")
     for project, settings in projects.items():
+        if isinstance(settings, dict) and "host" in settings:
+            raise ValueError(f"{path} [projects.{project}] host was removed ({REMOVED['host']}); delete the host line")
         if not isinstance(settings, dict) or set(settings) - {"agent"}:
             raise ValueError(f"{path} [projects.{project}] takes agent only")
         if "agent" in settings:
             _agent_id(settings["agent"], f"{path} [projects.{project}]")
     return {"default": default, "agents": agents, "projects": projects, "functions": functions,
-            "orca": orca, "memory_entry": memory_entry, "source": str(path)}
-
-
-def _stale_tab(value, where: str) -> str:
-    """The rename pattern for a replaced tab: a nonempty string using only {title} and {until}."""
-    try:
-        fields = {name for _, name, _, _ in string.Formatter().parse(value) if name is not None} \
-            if isinstance(value, str) and value.strip() else None
-    except ValueError:
-        fields = None
-    if fields is None or fields - STALE_FIELDS:
-        raise ValueError(f"{where} must be a nonempty string using only {{title}} and {{until}}")
-    return value
+            "memory_entry": memory_entry, "source": str(path)}
 
 
 def memory_entry_policy(config: dict, role: str) -> dict[str, bool | int]:
     """Public compatibility wrapper over COS Memory's shared role-policy interpretation."""
     return _memory_entry_policy.policy_for(config, role)
-
-
-def stale_tab(config: dict) -> str | None:
-    """[orca] stale_tab, or None: without it an old tab keeps its name (no rename)."""
-    return (config.get("orca") or {}).get("stale_tab")
 
 
 def resolve_function(config: dict, function: str, *, agent: str | None = None,
@@ -122,13 +113,3 @@ def resolve_function(config: dict, function: str, *, agent: str | None = None,
         common = config["default"].get("agent")
     return function_choice.resolve(function, functions=config.get("functions"), common_agent=common,
                                    agents=config["agents"], review=review, override=override)
-
-
-def launch_options(choice: dict) -> list[str]:
-    """Orca requires --model whenever --effort is given."""
-    options = ["--agent", choice["agent"]]
-    if choice["model"]:
-        options += ["--model", choice["model"]]
-        if choice["effort"]:
-            options += ["--effort", choice["effort"]]
-    return options

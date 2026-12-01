@@ -1,4 +1,4 @@
-"""Tests for `cos start`: COS_HOME vs COS_WORKSPACE, routing, single-spec rule placement, stale tabs, and state."""
+"""Tests for `cos start`: COS_HOME vs COS_WORKSPACE, routing, single-spec rule placement, terminal launch, and state."""
 from __future__ import annotations
 
 import contextlib
@@ -8,44 +8,32 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
 import unittest
 from unittest import mock
 
-from cos_command import start, state
-from cos_command.hosts import KNOWN, UNKNOWN, HostError, LaunchFailed, Receipt
-from cos_command.hosts.orca import OrcaAdapter
+from cos_command import agents, start, state
 from cos_orchestrator import projects, start as orch_start
-try:
-    from . import fake_orca
-except ImportError:
-    import fake_orca
 
-ROOT = Path(__file__).resolve().parents[2]
-COS = ROOT / "bin" / "cos"
 NOW = datetime(2026, 11, 28, 12, 0, tzinfo=timezone.utc)
 
 
-class FakeAdapter:
-    def __init__(self, receipt=None, error=None, rename_error=None):
-        self.receipt = receipt or Receipt("orca", "pi", KNOWN, "chat", "s1", stdout="out\n")
-        self.error, self.rename_error = error, rename_error
-        self.started, self.renamed = [], []
+class FakeRun:
+    """Stands in for subprocess.run: records the agent CLI argv and cwd instead of starting it."""
 
-    def launch_argv(self, request):
-        return ["fake", request.agent]
+    def __init__(self, returncode=0, error=None):
+        self.returncode, self.error = returncode, error
+        self.started = []
 
-    def start(self, request):
-        self.started.append(request)
+    def __call__(self, command, cwd=None):
+        self.started.append((command, cwd))
         if self.error:
             raise self.error
-        return self.receipt
+        return subprocess.CompletedProcess(command, self.returncode)
 
-    def rename(self, receipt, label):
-        self.renamed.append(label)
-        if self.rename_error:
-            raise self.rename_error
+
+def local_minute(moment: datetime) -> str:
+    return moment.astimezone().strftime("%Y-%m-%d %H:%M")
 
 
 class Base(unittest.TestCase):
@@ -86,16 +74,13 @@ class Base(unittest.TestCase):
         )
         return repo
 
-    def run_cos(self, argv=(), *, adapter=None, clock=lambda: NOW, **kw):
-        adapter = adapter or FakeAdapter()
-        kw.setdefault("sessions", lambda: {})
-        kw.setdefault("orca_folder", lambda path: None)
+    def run_cos(self, argv=(), *, run=None, clock=lambda: NOW, **kw):
+        run = run or FakeRun()
         kw.setdefault("cwd", self.workspace)
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = start.main(list(argv), env=self.env, clock=clock,
-                              adapter_for=lambda host: adapter, **kw)
-        return code, out.getvalue(), err.getvalue(), adapter
+            code = start.main(list(argv), env=self.env, clock=clock, run=run, **kw)
+        return code, out.getvalue(), err.getvalue(), run
 
     def assert_cos_home_pure(self):
         for forbidden in ("AGENTS.md", "AGENTS.cos.md", "projects", "tasks", "local"):
@@ -174,10 +159,10 @@ class SingleSpecRulePlacementTest(Base):
         (repo / "AGENTS.md").write_text("owner repo rules", encoding="utf-8")
         proj_dir = self.workspace / "projects" / "alpha"
         (proj_dir / "AGENTS.md").symlink_to(target)
-        code, _, err, adapter = self.run_cos(["--project", "alpha"])
+        code, _, err, run = self.run_cos(["--project", "alpha"])
         self.assertEqual(code, 1)
         self.assertIn("symlink", err)
-        self.assertEqual(adapter.started, [])
+        self.assertEqual(run.started, [])
         self.assertEqual(target.read_text(encoding="utf-8"), "do not touch")
         self.assertEqual((repo / "AGENTS.md").read_text(encoding="utf-8"), "owner repo rules")
 
@@ -220,36 +205,38 @@ class RoutingAndDirectorySeparationTest(Base):
         ws_repos = self.workspace / "projects" / "alpha" / "repos"
         ws_repos.mkdir()
 
-        for agent in ("pi", "codex", "claude", "hermes", "antigravity"):
+        for agent in ("pi", "codex", "claude", "hermes"):
             for scope in ("global", "project"):
                 with self.subTest(agent=agent, scope=scope), \
                         mock.patch("cos_command.start.managed_memory_config", return_value=start.MemoryEntryStatus()), \
-                        mock.patch("cos_command.start.orch_start.verify_project_memory"):
+                        mock.patch("cos_command.start.orch_start.verify_project_memory"), \
+                        mock.patch("cos_orchestrator.start.memory_startup_fallback", return_value="SNAPSHOT"):
                     args = ["--agent", agent] + (["--global"] if scope == "global" else ["--project", "alpha"])
-                    code, _, err, adapter = self.run_cos(args)
+                    code, _, err, run = self.run_cos(args)
                     self.assertEqual(code, 0, err)
-                    req = adapter.started[0]
+                    command, cwd = run.started[0]
                     workdir = self.workspace if scope == "global" else self.workspace / "projects" / "alpha"
-                    self.assertEqual((req.agent, req.cwd), (agent, workdir))
+                    self.assertEqual((command[0], cwd), (agent, workdir))
+                    prompt = command[-1]
                     self.assertEqual((workdir / "AGENTS.md").read_bytes(),
                                      (projects.HOME_TEMPLATE / f"AGENTS.{scope}.md").read_bytes())
-                    self.assertIn(str(workdir / "AGENTS.md"), req.prompt)
-                    self.assertIn(str(self.workspace / "AGENTS.cos.md"), req.prompt)
+                    self.assertIn(str(workdir / "AGENTS.md"), prompt)
+                    self.assertIn(str(self.workspace / "AGENTS.cos.md"), prompt)
                     if scope == "project":
-                        self.assertIn(str(self.workspace / "projects" / "alpha" / "project.md"), req.prompt)
-                        self.assertIn(str(self.workspace / "projects" / "alpha" / "AGENTS.cos.md"), req.prompt)
-                        self.assertIn(str(repo / "AGENTS.cos.md"), req.prompt)
-                        self.assertIn(str(ws_repos), req.prompt)
-                        self.assertIn(str(self.workspace / "tasks"), req.prompt)
-                    self.assertNotIn("RECOMMENDED.md", req.prompt)
-                    self.assertNotIn("index.md", req.prompt)
-                    self.assertIn("読込と確認を終えたら、未確認の作業を勝手に開始せず、簡潔に準備完了を伝えて利用者の依頼を待つ。", req.prompt)
+                        self.assertIn(str(self.workspace / "projects" / "alpha" / "project.md"), prompt)
+                        self.assertIn(str(self.workspace / "projects" / "alpha" / "AGENTS.cos.md"), prompt)
+                        self.assertIn(str(repo / "AGENTS.cos.md"), prompt)
+                        self.assertIn(str(ws_repos), prompt)
+                        self.assertIn(str(self.workspace / "tasks"), prompt)
+                    self.assertNotIn("RECOMMENDED.md", prompt)
+                    self.assertNotIn("index.md", prompt)
+                    self.assertIn("読込と確認を終えたら、未確認の作業を勝手に開始せず、簡潔に準備完了を伝えて利用者の依頼を待つ。", prompt)
                     if scope == "global":
-                        self.assertTrue(req.prompt.startswith("このセッションは全体用の COS Orchestrator。"))
-                        self.assertIn("欠落や設定外の内容を推測して補わない。対象プロジェクトの AGENTS.md・CLAUDE.md は改変しない。", req.prompt)
+                        self.assertTrue(prompt.startswith("このセッションは全体用の COS Orchestrator。"))
+                        self.assertIn("欠落や設定外の内容を推測して補わない。対象プロジェクトの AGENTS.md・CLAUDE.md は改変しない。", prompt)
                     for tool_name in ("memory_view", "memory_logs", "memory_search",
                                       "memory_zoom", "memory_date", "memory_origin"):
-                        self.assertIn(tool_name, req.prompt)
+                        self.assertIn(tool_name, prompt)
                     self.assert_cos_home_pure()
         self.assertEqual((repo / "AGENTS.md").read_text(encoding="utf-8"), "target repo rules")
 
@@ -261,7 +248,7 @@ class RoutingAndDirectorySeparationTest(Base):
 
         # 1. memory_id is None (unregistered or mismatched memory.toml)
         (self.home / "memory.toml").unlink()
-        _, _, prompt_missing = orch_start.target(self.home, self.workspace, proj, {}, env,
+        _, _, prompt_missing = orch_start.target(self.home, self.workspace, proj, env,
                                                  managed_entry=False, agent="pi")
         self.assertIn(str(custom_memory_home / "memory.toml"), prompt_missing)
         self.assertNotIn("~/.cos/memory.toml", prompt_missing)
@@ -274,21 +261,21 @@ class RoutingAndDirectorySeparationTest(Base):
         )
 
         # 2. Codex trust pending -> does not blame memory.toml, forbids recursive cos start
-        _, _, prompt_codex = orch_start.target(self.home, self.workspace, proj, {}, env,
+        _, _, prompt_codex = orch_start.target(self.home, self.workspace, proj, env,
                                                managed_entry=False, trust_pending=True, agent="codex")
         self.assertIn("Codex の作業フォルダ信頼・hook/MCP 承認が未確認のため project 設定からの記憶入口は未確定", prompt_codex)
         self.assertIn("このセッション内から `cos start` を再実行せず", prompt_codex)
         self.assertNotIn("memory.toml", prompt_codex)
 
-        # 3. Hermes / Antigravity -> startup snapshot guidance, no memory.toml
-        for agent in ("hermes", "antigravity"):
-            _, _, prompt_snap = orch_start.target(self.home, self.workspace, proj, {}, env,
+        # 3. Hermes -> startup snapshot guidance, no memory.toml
+        for agent in ("hermes",):
+            _, _, prompt_snap = orch_start.target(self.home, self.workspace, proj, env,
                                                   managed_entry=False, agent=agent)
             self.assertIn("起動時スナップショット", prompt_snap)
             self.assertNotIn("memory.toml", prompt_snap)
 
         # 4. Other unmanaged (e.g. pi/claude without installed hooks) -> working folder MCP/hook unconfirmed
-        _, _, prompt_other = orch_start.target(self.home, self.workspace, proj, {}, env,
+        _, _, prompt_other = orch_start.target(self.home, self.workspace, proj, env,
                                                managed_entry=False, agent="pi")
         self.assertIn("作業フォルダの COS Memory MCP/hook 設定が未確認", prompt_other)
         self.assertNotIn("memory.toml", prompt_other)
@@ -302,20 +289,69 @@ class RoutingAndDirectorySeparationTest(Base):
 
     def test_missing_or_invalid_config_exits_2_with_doc_guidance(self):
         (self.home / "config.toml").unlink()
-        code, _, err, adapter = self.run_cos()
-        self.assertEqual((code, adapter.started), (2, []))
+        code, _, err, run = self.run_cos()
+        self.assertEqual((code, run.started), (2, []))
         self.assertIn("config.toml", err)
         self.assertIn("docs/orchestrator/cos-orchestrator-setup.md", err)
         self.assertFalse((self.home / "state").exists())
 
         (self.home / "config.toml").write_text('[start]\nhost = "nowhere"\n', encoding="utf-8")
-        code, _, err, adapter = self.run_cos()
-        self.assertEqual((code, adapter.started), (2, []))
+        code, _, err, run = self.run_cos()
+        self.assertEqual((code, run.started), (2, []))
+        self.assertIn("unknown table [start]", err)
         self.assertIn("docs/orchestrator/cos-orchestrator-setup.md", err)
 
+    def test_removed_host_and_orca_keys_stop_before_anything_is_placed(self):
+        self.register("alpha")
+        for text, expected in (('[default]\nagent = "pi"\nhost = "here"\n', "[default] host was removed"),
+                               ('[default]\nagent = "pi"\n[projects.alpha]\nhost = "orca"\n',
+                                "[projects.alpha] host was removed"),
+                               ('[default]\nagent = "pi"\n[orca]\nstale_tab = "old {title}"\n',
+                                "delete the [orca] table")):
+            for argv in (["--global"], ["--project", "alpha"], ["--global", "--print"]):
+                with self.subTest(text=text, argv=argv):
+                    (self.home / "config.toml").write_text(text, encoding="utf-8")
+                    code, out, err, run = self.run_cos(argv)
+                    self.assertEqual((code, out, run.started), (2, "", []))
+                    self.assertIn(expected, err)
+                    self.assertFalse((self.workspace / "AGENTS.md").exists())
+                    self.assertFalse((self.workspace / "projects" / "alpha" / "AGENTS.md").exists())
+                    self.assertFalse((self.home / "state").exists())
+
+    def test_retired_orca_options_are_rejected(self):
+        for option in (["--host", "here"], ["--worktree", "path:/w"], ["--new"]):
+            with self.subTest(option=option), contextlib.redirect_stderr(io.StringIO()), \
+                    self.assertRaises(SystemExit) as caught:
+                start.main(["--global", *option], env=self.env, run=FakeRun())
+            self.assertEqual(caught.exception.code, 2)
+
+    def test_antigravity_is_refused_before_anything_is_placed_or_recorded(self):
+        self.register("alpha")
+        gemini_home = self.root / ".gemini"
+        cases = [(["--agent", "antigravity", "--global"], None),
+                 (["--agent", "antigravity", "--project", "alpha", "--print"], None),
+                 (["--global"], '[default]\nagent = "antigravity"\n'),
+                 (["--project", "alpha"], '[functions.orchestrator]\nagent = "antigravity"\n'),
+                 (["--print"], '[functions.default]\nagent = "antigravity"\n')]
+        for argv, text in cases:
+            with self.subTest(argv=argv, config=text), \
+                    mock.patch("cos_orchestrator.start.memory_startup_fallback") as fallback:
+                if text:
+                    (self.home / "config.toml").write_text(text, encoding="utf-8")
+                code, out, err, run = self.run_cos(argv)
+                self.assertEqual((code, out, run.started), (2, "", []))
+                self.assertIn("antigravity は cos start 非対応（委任先専用）", err)
+                self.assertNotIn("outcome unknown", err)
+                fallback.assert_not_called()
+                self.assertFalse((self.workspace / "AGENTS.md").exists())
+                self.assertFalse((self.workspace / "projects" / "alpha" / "AGENTS.md").exists())
+                self.assertFalse((self.workspace / "projects" / "alpha" / ".agents").exists())
+                self.assertFalse((self.home / "state").exists())
+                self.assertFalse(gemini_home.exists())
+
     def test_invalid_or_missing_project_exits_2(self):
-        code, _, _, adapter = self.run_cos(["--project", "nowhere"])
-        self.assertEqual((code, adapter.started), (2, []))
+        code, _, _, run = self.run_cos(["--project", "nowhere"])
+        self.assertEqual((code, run.started), (2, []))
         bad_dir = self.workspace / "projects" / "bad"
         bad_dir.mkdir(parents=True)
         (bad_dir / "project.md").write_text("# Bad\n- ルート: relative/path\n", encoding="utf-8")
@@ -326,137 +362,101 @@ class RoutingAndDirectorySeparationTest(Base):
         self.assertEqual(projects.registered(self.workspace), [])
 
 
+class AgentArgvTest(unittest.TestCase):
+    def test_native_argv_for_supported_agents_and_prompt_dash_guard(self):
+        self.assertEqual(agents.interactive_argv("codex", "m", "high", "hi"),
+                         ["codex", "-m", "m", "-c", 'model_reasoning_effort="high"', "hi"])
+        self.assertEqual(agents.interactive_argv("claude", "m", "low", "hi"),
+                         ["claude", "--model", "m", "--effort", "low", "hi"])
+        self.assertEqual(agents.interactive_argv("pi", "m", "high", "-x"),
+                         ["pi", "--model", "m", "--thinking", "high", "--", "-x"])
+        self.assertEqual(agents.interactive_argv("hermes", "m", "low", "hi"),
+                         ["hermes", "chat", "-m", "m", "--reasoning", "low", "-q", "hi"])
+        with self.assertRaises(agents.UnsupportedAgent):
+            agents.interactive_argv("codex", None, None, "-leading-dash")
+        with self.assertRaisesRegex(agents.UnsupportedAgent, "委任先専用"):
+            agents.interactive_argv("antigravity", None, None, "hi")
+        with self.assertRaisesRegex(agents.UnsupportedAgent, "対応: codex, claude, pi, hermes"):
+            agents.interactive_argv("unknown", None, None, "hi")
+
+
 class StateAndLaunchLifecycleTest(Base):
     def test_print_has_no_side_effect_and_no_cos_home_artifacts(self):
         self.register("alpha")
-        code, out, err, adapter = self.run_cos(["--project", "alpha", "--print"])
+        code, out, err, run = self.run_cos(["--project", "alpha", "--print"])
         self.assertEqual(code, 0, err)
-        self.assertEqual(adapter.started, [])
+        self.assertEqual(run.started, [])
         self.assertFalse((self.home / "state").exists())
         self.assertFalse((self.workspace / "projects" / "alpha" / "AGENTS.md").exists())
         self.assert_cos_home_pure()
         payload = json.loads(out)
         self.assertEqual(payload["title"], "COS Orchestrator | alpha")
         self.assertEqual(payload["workdir"], str(self.workspace / "projects" / "alpha"))
+        self.assertEqual(payload["argv"][:-1], ["pi", "--"])
+        self.assertEqual(payload["argv"][-1], payload["prompt"])
+        self.assertNotIn("host", payload)
 
-    def test_state_roundtrip_and_launch_errors(self):
-        path = state.begin(self.home, agent="pi", host="orca", command=["orca", "pi"], now=NOW)
+    def test_state_roundtrip_and_launch_outcomes(self):
+        path = state.begin(self.home, agent="pi", command=["pi"], now=NOW)
         self.assertEqual(state.last(self.home)["result"], state.STARTING)
-        state.finish(path, result=state.STARTED, session="s1")
+        self.assertNotIn("host", state.last(self.home))
+        state.finish(path, result=state.STARTED)
         line = state.describe(state.last(self.home), NOW + timedelta(hours=2))
-        self.assertIn("session s1", line)
+        self.assertIn("pi 結果 started", line)
         self.assertIn("2.0 時間前", line)
 
-        code, out, _, _ = self.run_cos(adapter=FakeAdapter(receipt=Receipt("orca", "pi", UNKNOWN)),
-                                       clock=lambda: NOW + timedelta(seconds=1))
-        self.assertEqual(code, 1)
-        self.assertEqual(state.last(self.home)["result"], state.UNKNOWN)
+        # The agent ran in this terminal and exited non-zero: the outcome is unknown, never retried.
+        run = FakeRun(returncode=3)
+        code, _, err, _ = self.run_cos(["--global"], run=run, clock=lambda: NOW + timedelta(seconds=1))
+        self.assertEqual((code, len(run.started)), (1, 1))
+        self.assertIn("pi exited 3", err)
+        record = state.last(self.home, scope="global")
+        self.assertEqual(record["result"], state.UNKNOWN)
+        self.assertEqual(record["command"], ["pi", "--"])  # the prompt is not recorded
 
-        code, _, _, _ = self.run_cos(adapter=FakeAdapter(error=LaunchFailed("bad", 3, "", "boom")),
+        code, _, _, _ = self.run_cos(["--global"], run=FakeRun(error=FileNotFoundError("pi")),
                                      clock=lambda: NOW + timedelta(seconds=2))
-        self.assertEqual(code, 3)
-        self.assertEqual(state.last(self.home)["result"], state.FAILED)
+        self.assertEqual(code, 2)
+        self.assertEqual(state.last(self.home, scope="global")["result"], state.FAILED)
 
-        code, out, _, _ = self.run_cos(clock=lambda: NOW + timedelta(hours=1))
+        code, out, err, run = self.run_cos(["--global"], clock=lambda: NOW + timedelta(hours=1))
         self.assertEqual(code, 0)
         self.assertIn("前回起動:", out)
+        self.assertIn("started COS Orchestrator | 全体", err)
+        self.assertEqual(state.last(self.home, scope="global")["result"], state.STARTED)
 
-        code, _, err, _ = self.run_cos(adapter=FakeAdapter(rename_error=HostError("no tab")),
-                                       clock=lambda: NOW + timedelta(hours=2))
-        self.assertEqual(code, 1)
-        self.assertIn("not named", err)
-
-    def test_state_last_is_scoped_and_ignores_legacy_records_when_scope_given(self):
+    def test_state_last_is_scoped_per_global_and_project(self):
         self.register("alpha")
         self.register("beta")
-        # Legacy record without scope/project
-        legacy_path = state.begin(self.home, agent="pi", host="orca", command=["orca", "pi"], now=NOW)
-        state.finish(legacy_path, result=state.STARTED, session="legacy-s")
+        times = {name: NOW + timedelta(minutes=minutes) for name, minutes in
+                 (("global", 1), ("alpha", 2), ("beta", 3), ("alpha2", 4), ("global2", 5))}
 
-        self.assertEqual(state.last(self.home)["session"], "legacy-s")
-        self.assertIsNone(state.last(self.home, scope="global", project=None))
-        self.assertIsNone(state.last(self.home, scope="project", project="alpha"))
-
-        # Global launch does not see legacy record
-        code, out, _, adapter_g1 = self.run_cos(
-            ["--global"], adapter=FakeAdapter(Receipt("orca", "pi", KNOWN, "chat", "s-global")),
-            clock=lambda: NOW + timedelta(minutes=1),
-        )
+        code, out, _, run_g1 = self.run_cos(["--global"], clock=lambda: times["global"])
         self.assertEqual(code, 0)
         self.assertNotIn("前回起動:", out)
-        self.assertNotIn("前回起動:", adapter_g1.started[0].prompt)
+        self.assertNotIn("前回起動:", run_g1.started[0][0][-1])
 
-        # Project alpha launch does not see global launch
-        code, out, _, adapter_a1 = self.run_cos(
-            ["--project", "alpha"], adapter=FakeAdapter(Receipt("orca", "pi", KNOWN, "chat", "s-alpha")),
-            clock=lambda: NOW + timedelta(minutes=2),
-        )
+        code, out, _, _ = self.run_cos(["--project", "alpha"], clock=lambda: times["alpha"])
         self.assertEqual(code, 0)
         self.assertNotIn("前回起動:", out)
-        self.assertNotIn("s-global", adapter_a1.started[0].prompt)
-
-        # Project beta launch does not see alpha or global
-        code, out, _, adapter_b1 = self.run_cos(
-            ["--project", "beta"], adapter=FakeAdapter(Receipt("orca", "pi", KNOWN, "chat", "s-beta")),
-            clock=lambda: NOW + timedelta(minutes=3),
-        )
+        code, out, _, _ = self.run_cos(["--project", "beta"], clock=lambda: times["beta"])
         self.assertEqual(code, 0)
         self.assertNotIn("前回起動:", out)
 
-        # Second alpha launch sees s-alpha only; second global sees s-global only
-        code, out_a2, _, adapter_a2 = self.run_cos(
-            ["--project", "alpha"], clock=lambda: NOW + timedelta(minutes=4),
-        )
+        code, out_a2, _, run_a2 = self.run_cos(["--project", "alpha"], clock=lambda: times["alpha2"])
         self.assertEqual(code, 0)
-        self.assertIn("s-alpha", out_a2)
-        self.assertIn("s-alpha", adapter_a2.started[0].prompt)
-        self.assertNotIn("s-global", adapter_a2.started[0].prompt)
-        self.assertNotIn("s-beta", adapter_a2.started[0].prompt)
+        prompt = run_a2.started[0][0][-1]
+        self.assertIn(local_minute(times["alpha"]), out_a2)
+        self.assertIn(local_minute(times["alpha"]), prompt)
+        self.assertNotIn(local_minute(times["global"]), prompt)
+        self.assertNotIn(local_minute(times["beta"]), prompt)
 
-        code, out_g2, _, adapter_g2 = self.run_cos(
-            ["--global"], clock=lambda: NOW + timedelta(minutes=5),
-        )
+        code, out_g2, _, run_g2 = self.run_cos(["--global"], clock=lambda: times["global2"])
         self.assertEqual(code, 0)
-        self.assertIn("s-global", out_g2)
-        self.assertIn("s-global", adapter_g2.started[0].prompt)
-        self.assertNotIn("s-alpha", adapter_g2.started[0].prompt)
-
-        self.assertEqual(state.last(self.home, scope="project", project="beta")["session"], "s-beta")
-
-    def test_open_tab_reused_unlisted_stops_and_stale_tab_renamed_on_new(self):
-        self.register("alpha")
-        code, _, err, adapter = self.run_cos(
-            ["--project", "alpha"],
-            sessions=lambda: {"COS Orchestrator | alpha": {"orcaSessionId": "s-1", "state": "idle"}},
-        )
-        self.assertEqual((code, adapter.started), (0, []))
-        self.assertIn("already open", err)
-
-        code, _, _, adapter = self.run_cos(["--project", "alpha"], sessions=lambda: None)
-        self.assertEqual((code, adapter.started), (1, []))
-        code, _, _, adapter = self.run_cos(["--project", "alpha", "--new"], sessions=lambda: None)
-        self.assertEqual((code, len(adapter.started)), (0, 1))
-
-        # Real fake orca stale_tab rename verification.
-        orca = fake_orca.install(self.root / "bin")
-        old_ms = 1795399613340
-        pattern = "旧 | {title} {until}まで"
-        (self.home / "config.toml").write_text(f'[default]\nagent = "pi"\n[orca]\nstale_tab = "{pattern}"\n',
-                                               encoding="utf-8")
-        env = {**self.env, "PATH": f"{self.root / 'bin'}:{self.env['PATH']}",
-               "ORCA_AGENTS": json.dumps([{"orcaSessionId": "s-old", "title": "COS Orchestrator | 全体",
-                                           "state": "done", "updatedAt": old_ms}])}
-        with mock.patch.dict(os.environ, env):
-            proc = subprocess.run([sys.executable, str(COS), "start", "--global", "--new"],
-                                  cwd=self.workspace, env=env, text=True, capture_output=True)
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        renames = [c["argv"] for c in fake_orca.calls(orca) if c["argv"][:2] == ["chat", "rename"]]
-        expected_until = datetime.fromtimestamp(old_ms / 1000, timezone.utc).astimezone().strftime("%m/%d %H:%M")
-        self.assertEqual(renames, [
-            ["chat", "rename", "--session", "s-old", "--name", f"旧 | COS Orchestrator | 全体 {expected_until}まで", "--json"],
-            ["chat", "rename", "--session", "synthetic-pi", "--name", "COS Orchestrator | 全体", "--json"],
-        ])
-
+        self.assertIn(local_minute(times["global"]), out_g2)
+        self.assertNotIn(local_minute(times["alpha2"]), run_g2.started[0][0][-1])
+        self.assertEqual(state.last(self.home, scope="project", project="beta")["started_at"],
+                         times["beta"].isoformat())
 
 if __name__ == "__main__":
     unittest.main()

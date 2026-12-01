@@ -12,14 +12,14 @@ import { Aside, Steps } from '@astrojs/starlight/components';
 **依頼 → 委任 → 返却 → 照合して報告 会話は翌朝に同期・学習される**
 
 <Steps>
-1. `cos`（登録済みプロジェクトのフォルダ内ならそのプロジェクト用、全体用は `cos start --global`）を実行
-2. チャットに依頼を書く オーケストレーターが 4 要素の依頼文で作業エージェントへ委任
+1. ターミナル（Orca・herdr などではタブ・ペインを開いた中）で `cos`（登録済みプロジェクトのフォルダ内ならそのプロジェクト用、全体用は `cos start --global`）を実行
+2. 起動したエージェントに依頼を書く オーケストレーターが 4 要素の依頼文で作業エージェントへ委任
 3. 作業エージェントの返却を オーケストレーターが Done when と照合して報告
 4. 毎朝 `cos schedule` が DB バックアップ → `cos chat sync` → `cos learn` を実行し、次の起動で知識と会話木を利用できる
 </Steps>
 
 <Aside>
-同じタブ名の Orca セッションが開いていれば、新しく起動せずそのセッション ID を案内します。
+`cos start` はいまのターミナルでエージェントを起動するだけで、Orca・herdr は制御しません。タブ名の付与や同じオーケストレーターを二重に開かない注意は、個別ルール（`~/COS/AGENTS.cos.md`）とスクリプトで行います。
 </Aside>
 
 ### `cos start` の主なオプション
@@ -27,10 +27,8 @@ import { Aside, Steps } from '@astrojs/starlight/components';
 | オプション | 働き |
 | --- | --- |
 | `--global` / `--project <slug>` | 全体用（`~/COS/`）または指定プロジェクト用を起動（併用不可、省略時は現在のフォルダから自動選択） |
-| `--host here` | Orca ではなく現在のターミナルで対話起動（`claude`・`codex`・`pi`・`hermes` に対応。`antigravity` は非対応） |
-| `--agent <id>` | 起動するエージェント ID を一時指定（設定ファイルより優先） |
+| `--agent <id>` | 起動するエージェント ID を一時指定（設定ファイルより優先。`claude`・`codex`・`pi`・`hermes`。`antigravity` は委任先専用で終了コード 2） |
 | `--model <id>` / `--effort <level>` | 使用モデルと推論強度を指定（`--effort` を使うにはモデル指定が必要） |
-| `--new` | 同名の Orca タブが開いていても新規タブで起動（`[orca] stale_tab` 設定時は旧タブを改名） |
 | `--print` | 起動やファイル配置を行わず、コマンドとプロンプトを JSON で表示 |
 
 ## cos status
@@ -44,9 +42,9 @@ cos status
 | 項目 | 表示 |
 | --- | --- |
 | 機能ごとの LLM | オーケストレーター・学習・要約の agent / model / effort と設定元 |
-| 配置と端末設定 | `COS_HOME`・`COS_WORKSPACE` のパスと `[orca] stale_tab` の設定状態 |
+| 配置 | `COS_HOME`・`COS_WORKSPACE` のパス |
 | 通常セッションの記憶入口 | `memory_entry` の役割別（全体・`project`・作業エージェント）の `view` / `map` / `delta` / `map_limit` |
-| プロジェクトとオーケストレーター | 全体用と `~/COS/projects/<slug>/project.md` の状態・セッションの有無 |
+| プロジェクトとオーケストレーター | 全体用と `~/COS/projects/<slug>/project.md` の状態・前回の `cos start` の記録（Orca には問い合わせない） |
 | 毎朝の定期実行 | launchd 登録・前回の実行状況 |
 | 足りないもの | 「なし」なら設定完了 |
 

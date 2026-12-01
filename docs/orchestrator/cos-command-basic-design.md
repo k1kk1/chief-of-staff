@@ -15,7 +15,7 @@
 | `src/cos_orchestrator/` | スコープ解決・単一仕様のルール配置・起動文脈・状態の組み立て |
 | 製品ルール・個別ルール・スキル | 依頼の整理（4要素）・作業担当への受け渡し・返却の照合 |
 | COS Memory (`src/cos_memory/`) | 会話の取込・秘匿化・二分木と view・MCP・学習と知識管理・hook/schedule/backup |
-| 起動先 | Orca・端末（`here`）でのエージェント起動 |
+| 起動先 | `cos start` を実行したターミナル（エージェント CLI を前面で実行） |
 
 - コードの役割：設定読込・スコープ解決・単一仕様のルール配置・起動・DB 管理などの決定的処理
 - ルールの役割：エージェントによる判断と行動の指示（ルールの記述自体はコードによる強制ではない）
@@ -48,7 +48,7 @@
 
 ## 設定ファイル原本主義とプロジェクト登録
 
-- **`~/.cos/config.toml`**：端末ごとの起動エージェント・モデル・effort・機能別 LLM・Orca タブ付け替え（`[orca] stale_tab`）・Memory 入口設定。
+- **`~/.cos/config.toml`**：端末ごとの起動エージェント・モデル・effort・機能別 LLM・Memory 入口設定。削除済みの `host`（`[default]`・`[projects.<slug>]`）と `[orca]` テーブルは設定誤り（終了コード 2）で、消すべきキーを示す。
 - **`~/.cos/memory.toml`**：タイムゾーン・取込ソース・許可プロジェクト（`[[projects]]`）・学習の日次上限（`daily_token_budget = 200000`）。
 - **`~/COS/projects/<slug>/project.md`**：オーケストレーターが認識するプロジェクト登録・対象ルート（`- ルート: ~/...` または絶対パス）・概要。
 - これらは利用者が原本例を参考に直接編集する（`cos setup`・`cos init`・`cos project` による生成や自動書き換えは行わない）。
@@ -58,10 +58,12 @@
 
 1. **`cos` / `cos start`**：
    - `--global`・`--project <slug>`・カレントディレクトリ（登録済み `project.md` のルート/worktree または `~/COS/projects/<slug>/` に一致すればそのプロジェクト、それ以外は全体用）でスコープを決定する。未登録フォルダの自動登録や未設定時の対話 setup は行わない。
-   - Orca または `--host here`（端末）で起動する。Orca で同名タブが開いている場合は既存セッションを案内する（`--new` 指定時は `[orca] stale_tab` に従って古いタブをリネームして新規起動）。
+   - ルールと記憶入口（hook・MCP）を配置し、最初の指示を作り、いまのターミナルでエージェント CLI（pi・codex・claude・hermes）を前面で起動する。起動先の選択・Orca の制御（タブ名付け・二重起動判定・古いタブの付け替え）は持たない。Orca・herdr などではタブ・ペインを開いてその中で `cos start` を実行し、タブ名や二重起動の注意は個別ルール（`AGENTS.cos.md`）とスクリプトで扱う。
+   - Antigravity は委任先専用。`--agent`・設定のどちらで指定しても、何も配置・起動・記録せず「antigravity は cos start 非対応（委任先専用）」と表示して終了コード 2 で止める（`--print` も同じ）。
+   - 起動の記録は `~/.cos/state/launches/` に残す（起動前に starting、終了コード 0 で started、0 以外は結果不明として再起動しない）。
    - `--print` は起動や配置を行わず起動指示の内容のみ表示する。
 2. **`cos status`**：
-   - `~/.cos/config.toml`、`~/.cos/memory.toml`、`~/COS/projects/<slug>/project.md`、Orca セッション状態、launchd スケジュール、不足項目を読み取り専用で表示する。
+   - `~/.cos/config.toml`、`~/.cos/memory.toml`、`~/COS/projects/<slug>/project.md`、全体用・プロジェクト用それぞれの前回の `cos start` の記録、launchd スケジュール、不足項目を読み取り専用で表示する。Orca には問い合わせない（Orca が無い環境でも同じく動く）。
 3. **`cos chat sync | view | mcp`**：
    - `memory.toml` の許可プロジェクトに属するセッションログを同期し、二分木と秘匿化本文を `~/.cos/cos.sqlite3` に保存する。`view` で予算内表示、`mcp` で stdio MCP サーバー（`memory_view`・`memory_zoom`・`memory_date`・`memory_logs`・`memory_search`・`memory_origin`）を提供する。
 4. **`cos learn`**：
@@ -77,5 +79,5 @@
 
 ## 削除済み旧経路と未検証事項
 
-- 本書および関連仕様書の単一仕様（8 コア機能・`~/.cos` と `~/COS` の分離・設定ファイル原本主義）に基づき、旧経路（`cos setup`・`cos init`・`cos restart`・`cos project`・`rule_placement` 二択分岐・`herdr`/`background` ホスト・旧 Task Workspace / `.aidd` 読取・`cos ct`・旧 v1 経路）は削除・統合済み。
+- 本書および関連仕様書の単一仕様（8 コア機能・`~/.cos` と `~/COS` の分離・設定ファイル原本主義）に基づき、旧経路（`cos setup`・`cos init`・`cos restart`・`cos project`・`rule_placement` 二択分岐・起動先の選択（`--host`）と Orca 起動・`herdr`/`background` ホスト・旧 Task Workspace / `.aidd` 読取・`cos ct`・旧 v1 経路）は削除・統合済み。
 - 現行配置での実エージェント（Claude Code・Codex・Pi・Hermes）のルール読込順、実ログ取込、実環境での MCP/hook/launchd 動作は実機検証が必要であり、未検証事項を実装確認済みとして扱わない。

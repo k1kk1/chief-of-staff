@@ -1,13 +1,7 @@
-"""Start the global orchestrator in COS_WORKSPACE, or one per registered project, with its entry prompt.
-
-A tab with the same title that is already open is reused, never doubled; when a new one is started
-anyway (--new), [orca] stale_tab renames the old tab so only the new one keeps the title.
-"""
+"""Start the global orchestrator in COS_WORKSPACE, or one per registered project, with its entry prompt."""
 from __future__ import annotations
 
-import argparse
 from dataclasses import dataclass
-from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -20,11 +14,10 @@ import time
 import tomllib
 from typing import Callable, Mapping
 
-from cos_command.hosts import KNOWN, HostError, Receipt
 from cos_memory.chat.entry import _mcp_call, _render_map
 from cos_memory.config import resolve_paths as memory_paths
 from cos_memory.hook_install import (CODEX_CONTEXT_LIMIT, CODEX_SESSION_MATCHERS,
-                                    InstallError, codex_hook_settings, install as install_memory_hook,
+                                    codex_hook_settings, install as install_memory_hook,
                                     install_codex_mcp, install_mcp, status as memory_hook_status,
                                     status_codex_mcp, status_mcp, validate_codex_hooks,
                                     validate_codex_mcp)
@@ -36,34 +29,6 @@ PROJECT_TITLE = "COS Orchestrator | {project}"
 UNKNOWN = "確認不能"
 MEMORY_TOOLS = "memory_view / memory_logs / memory_search / memory_zoom / memory_date / memory_origin"
 WAIT_INSTRUCTION = "読込と確認を終えたら、未確認の作業を勝手に開始せず、簡潔に準備完了を伝えて利用者の依頼を待つ。"
-
-
-def sessions(orca: str = "orca") -> dict[str, dict] | None:
-    """Open Orca agents by tab title; None when Orca cannot be asked."""
-    try:
-        reply = json.loads(subprocess.run([orca, "agent", "list", "--json"], text=True, capture_output=True,
-                                          check=True).stdout)
-    except (OSError, ValueError, subprocess.CalledProcessError):
-        return None
-    agents = (reply.get("result") or {}).get("agents") if isinstance(reply, dict) else None
-    if not isinstance(agents, list):
-        return None
-    return {agent["title"]: agent for agent in agents if isinstance(agent, dict) and agent.get("title")}
-
-
-def ensure_orca_folder(directory: Path, orca: str = "orca") -> None:
-    """Register the workspace as an Orca folder workspace once, so the agent starts there."""
-    target = directory.resolve()
-    try:
-        reply = json.loads(subprocess.run([orca, "worktree", "list", "--json"], text=True, capture_output=True,
-                                          check=True).stdout)
-        listed = (reply.get("result") or {}).get("worktrees") or []
-        if any(Path(item.get("path", "")).resolve() == target for item in listed if isinstance(item, dict)):
-            return
-        subprocess.run([orca, "repo", "add", "--path", str(target), "--kind", "folder", "--json"],
-                       text=True, capture_output=True, check=True)
-    except (OSError, ValueError, AttributeError, subprocess.CalledProcessError) as exc:
-        raise ValueError(f"could not register {target} as an Orca folder workspace: {exc}") from None
 
 
 def project_title(slug: str) -> str:
@@ -430,9 +395,8 @@ def _unmanaged_entry_prompt(agent: str, scope: str, memory_id: str | None, *,
         return (f"Codex の作業フォルダ信頼・hook/MCP 承認が未確認のため project 設定からの記憶入口は未確定"
                 f"（設定上の可視範囲: {scope_label}）。"
                 f"起動時スナップショットと利用可能な {MEMORY_TOOLS} を確認する。")
-    if agent in ("hermes", "antigravity"):
-        label = "Hermes" if agent == "hermes" else "Antigravity"
-        return (f"{label} は自動 MCP/hook 導入の対象外のため、起動時スナップショットを記憶入口として使う"
+    if agent == "hermes":
+        return (f"Hermes は自動 MCP/hook 導入の対象外のため、起動時スナップショットを記憶入口として使う"
                 f"（設定上の可視範囲: {scope_label}）。"
                 f"利用可能な {MEMORY_TOOLS} を確認する。")
     return (f"作業フォルダの COS Memory MCP/hook 設定が未確認のため、記憶入口は未確定"
@@ -440,11 +404,11 @@ def _unmanaged_entry_prompt(agent: str, scope: str, memory_id: str | None, *,
             f"作業フォルダの MCP/hook 状態と利用可能な {MEMORY_TOOLS} を確認する。")
 
 
-def target(home: Path, workspace: Path, project: projects.Project | None, open_sessions: dict[str, dict] | None,
+def target(home: Path, workspace: Path, project: projects.Project | None,
            env: Mapping[str, str] | None = None, *, managed_entry: bool = False,
            trust_pending: bool = False, print_mode: bool = False,
            agent: str = "pi") -> tuple[str, Path, str]:
-    """Tab title, working directory and entry prompt for global or project orchestrator."""
+    """Title, working directory and entry prompt for global or project orchestrator."""
     home = Path(os.path.abspath(home))
     workspace = Path(os.path.abspath(workspace))
     if project:
@@ -471,54 +435,8 @@ def target(home: Path, workspace: Path, project: projects.Project | None, open_s
         "登録 project root の AGENTS.cos.md があれば順に読む。",
         "欠落や設定外の内容を推測して補わない。対象プロジェクトの AGENTS.md・CLAUDE.md は改変しない。",
     ])
-    prompt = rules + "\n\n" + entry + "\n\n" + projects.overview(home, workspace, open_sessions, project_title) + "\n\n" + WAIT_INSTRUCTION
+    prompt = rules + "\n\n" + entry + "\n\n" + projects.overview(workspace) + "\n\n" + WAIT_INSTRUCTION
     return GLOBAL_TITLE, workspace, prompt
-
-
-def already_open(title: str, open_sessions: dict[str, dict] | None, prog: str = "start") -> int | None:
-    """Exit code when the launch must not happen (open tab, or Orca cannot tell); None to go on."""
-    if open_sessions is None:
-        print(f"{prog}: could not list Orca agents, so an open {title!r} cannot be ruled out; nothing was "
-              "started. Check Orca, then retry or pass --new", file=sys.stderr)
-        return 1
-    if title in open_sessions:
-        found = open_sessions[title]
-        print(f"{prog}: {title!r} is already open (orca_session_id:{found.get('orcaSessionId')}, "
-              f"{found.get('workspace') or found.get('worktreeId')}, {found.get('state')}); "
-              "use that tab. Nothing was started", file=sys.stderr)
-        return 0
-    return None
-
-
-def stale_name(pattern: str, title: str, found: dict, now: datetime | None = None) -> str:
-    """The old tab's new name: {title} is its title, {until} its last update (else now) in local time."""
-    try:
-        until = datetime.fromtimestamp(float(found["updatedAt"]) / 1000, timezone.utc)
-    except (KeyError, TypeError, ValueError, OverflowError, OSError):
-        until = now or datetime.now(timezone.utc)
-    return pattern.format(title=title, until=until.astimezone().strftime("%m/%d %H:%M"))
-
-
-def retire_stale(title: str, open_sessions: dict[str, dict] | None, pattern: str | None, adapter, *,
-                 now: datetime | None = None, prog: str = "start") -> str | None:
-    """Rename the open tab named `title` before the new tab takes that name; it is never closed."""
-    if not pattern or not open_sessions or title not in open_sessions:
-        return None
-    found = open_sessions[title]
-    session = str(found.get("orcaSessionId") or "").removeprefix("orca_session_id:")
-    name = stale_name(pattern, title, found, now)
-    if not session:
-        warning = f"the previous {title!r} has no orcaSessionId, so it was not renamed to {name!r}"
-    else:
-        try:
-            adapter.rename(Receipt(host="orca", agent="", status=KNOWN, kind="chat", session=session), name)
-        except HostError as exc:
-            warning = f"the previous {title!r} (orca_session_id:{session}) was not renamed to {name!r}: {exc}"
-        else:
-            print(f"{prog}: renamed the previous {title!r} (orca_session_id:{session}) to {name!r}", file=sys.stderr)
-            return None
-    print(f"{prog}: {warning}; two tabs now share the title, rename the old one by hand", file=sys.stderr)
-    return warning
 
 
 def route(home: Path, workspace: Path, cwd: Path, *, prog: str = "start") -> str | None:

@@ -8,7 +8,7 @@
 
 ## 8つのコア機能
 
-1. **`cos` / `cos start`**：全体用（`~/COS/`）またはプロジェクト用（`~/COS/projects/<slug>/`）のオーケストレーターを Orca または端末（`here`）で起動し、単一仕様の製品ルールを配置する
+1. **`cos` / `cos start`**：全体用（`~/COS/`）またはプロジェクト用（`~/COS/projects/<slug>/`）のオーケストレーターを、ルールと記憶入口（hook・MCP）を配置したうえで、いまのターミナルで起動する
 2. **`cos status`**：設定・登録済みプロジェクト・セッション・定期実行・不足項目を読み取り専用で一覧表示する
 3. **`cos chat sync | view | mcp`**：許可プロジェクトの会話ログを取り込み、二分木で秘匿化保存し、view 表示と stdio MCP サーバーを提供する
 4. **`cos learn`**：会話木から事実・判断・手順を学習し、プロジェクト知識を自動公開する（日次 200,000 トークン上限）
@@ -72,8 +72,9 @@
 ## 対象範囲と現状
 
 - 対応エージェント：Claude Code・Codex・Pi・Hermes（Hermes は入力元または起動先であり学習実行役には使わない）
-- 対応起動先：Orca・ターミナル（`here`）
-- 対象外として整理した旧機能：`cos setup`・`cos init`・`cos restart`・`cos project`・ルール配置の二択/退避/回復・`herdr` / `background` ホスト・旧 `delegate`/`collect`/`verify`/`launch`/`hint`・Task Workspace・`.aidd` 読取・`cos ct`・旧 v1 経路（`discover`/`ingest`/`run`/`triage`/`replay`/`skills setup`/`start codex`/`migration_v2`/`~/.cos-memory` フォールバック）・`judge-reject`・`knowledge rollback/history`・`hook context`
+- 起動先：`cos start` を実行したターミナルのみ（Orca・herdr などはタブ・ペインを開いてその中で `cos start` を実行する。`cos` は Orca・herdr を制御しない）
+- Antigravity は委任先（Orca の Worker）専用で、`cos start` では起動しない
+- 対象外として整理した旧機能：`cos setup`・`cos init`・`cos restart`・`cos project`・ルール配置の二択/退避/回復・起動先の選択（`--host`・設定の `host`）・Orca 起動（タブ名付け・二重起動判定・`[orca] stale_tab`）・`herdr` / `background` ホスト・旧 `delegate`/`collect`/`verify`/`launch`/`hint`・Task Workspace・`.aidd` 読取・`cos ct`・旧 v1 経路（`discover`/`ingest`/`run`/`triage`/`replay`/`skills setup`/`start codex`/`migration_v2`/`~/.cos-memory` フォールバック）・`judge-reject`・`knowledge rollback/history`・`hook context`
 - 未検証事項：現行配置での実エージェントによるルール読込・実ログ取込・実環境 MCP/hook/launchd 動作は実機検証が必要
 
 ## 詳細の正本

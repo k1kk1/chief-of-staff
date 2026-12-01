@@ -12,7 +12,7 @@
 - macOS（毎朝の自動実行は launchd を使用）
 - Python 3.11 以上（標準ライブラリだけで動作）
 - 使う AI エージェントのいずれか1つ以上：Claude Code・Codex・Pi・Hermes
-- セッションを開く道具のいずれか1つ：Orca・ターミナル（`cos start --host here`）
+- ターミナル（`cos start` はいまのターミナルでエージェントを起動する。Orca・herdr などではタブ・ペインを開いてその中で実行する）
 
 ## 導入
 
@@ -72,7 +72,7 @@ daily_token_budget = 200000
 
 | コマンド | 役割 |
 | --- | --- |
-| `cos` / `cos start` | 全体用（`~/COS/`）またはプロジェクト用（`~/COS/projects/<slug>/`）オーケストレーターを Orca / `here` で起動 |
+| `cos` / `cos start` | 全体用（`~/COS/`）またはプロジェクト用（`~/COS/projects/<slug>/`）オーケストレーターを、ルールと記憶入口を配置していまのターミナルで起動 |
 | `cos status` | 設定・プロジェクト・セッション・定期実行・不足項目を読み取り専用で表示 |
 | `cos chat sync \| view \| mcp` | 会話ログの取り込み・二分木 view 表示・stdio MCP サーバー |
 | `cos learn` | 会話木から学習しプロジェクト知識を公開（日次 200,000 トークン上限） |

@@ -16,7 +16,7 @@ import { Aside, Steps } from '@astrojs/starlight/components';
 - macOS（毎朝の定期実行は launchd を使用）
 - Python 3.11 以上（標準ライブラリだけで動作）
 - `uv`（ない場合は `brew install uv`）
-- Orca またはターミナル、および対応エージェント（Claude Code・Codex・Pi・Hermes、または Orca 経由の Antigravity）のいずれか1つ以上
+- ターミナル（Orca・herdr などのタブ・ペインでもよい）と、対応エージェント（Claude Code・Codex・Pi・Hermes）のいずれか1つ以上（Antigravity は Orca の委任先専用）
 
 ## 1. 導入
 
@@ -43,7 +43,7 @@ cos --help
 ```toml
 # 端末ごとの設定（原本例: src/cos_orchestrator/home/config.example.toml）
 [default]
-agent = "claude"  # orca agent installed の id（claude / codex / pi / hermes / antigravity。antigravity は Orca のみ）
+agent = "claude"  # cos start が起動するエージェント（claude / codex / pi / hermes。antigravity は委任先専用）
 
 # エージェントごとのモデルと effort（任意。effort には model の指定が必要）
 # [agents.claude]
@@ -53,10 +53,6 @@ agent = "claude"  # orca agent installed の id（claude / codex / pi / hermes /
 # プロジェクトごとのエージェント指定（任意）
 # [projects.my-project]
 # agent = "codex"
-
-# cos start --new で開き直すときの古いタブ付け替え書式（任意）
-# [orca]
-# stale_tab = "旧 | {title} {until}まで"
 
 # 機能ごとの実行役（任意。未指定時は [functions.default] → [default] / memory.toml [review] を参照）
 # [functions.default]

@@ -3,17 +3,12 @@
 # model 未指定はエージェント自身の既定
 
 [default]
-agent = "<agent ID>"  # orca agent installed の id（例: "claude" / "codex" / "pi"）
+agent = "<agent ID>"  # cos start が起動するエージェント（"pi" / "codex" / "claude" / "hermes"。antigravity は委任先専用）
 
 # エージェントごとのモデルと effort（effort には model が必要）
 # [agents.<agent ID>]
 # model = "<provider model id>"
 # effort = "<effort>"
-
-# cos start --new で開き直すとき 同じ名前の古いタブを付け替える書式（{title} 元の名前 {until} 最後に使った時刻）
-# 未設定なら付け替えない 古いタブは閉じない
-# [orca]
-# stale_tab = "旧 | {title} {until}まで"
 
 # プロジェクトごとのエージェント指定（<slug> は ~/COS/projects/<slug>/ と一致）
 # [projects.<slug>]

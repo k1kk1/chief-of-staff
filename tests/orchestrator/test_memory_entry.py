@@ -203,19 +203,17 @@ class OrchestratorMemoryWiringTest(unittest.TestCase):
     def test_codex_trust_pending_falls_back_to_prompt_snapshot_until_trusted(self):
         (self.cos_home / "config.toml").write_text('[default]\nagent = "codex"\n', encoding="utf-8")
         workdir = self.cos_ws / "projects" / "alpha"
-        fake_adapter = Mock()
-        fake_adapter.start.return_value = Mock(status="known", session="s1", handle=None, kind="chat", stdout="", stderr="")
+        run = Mock(return_value=subprocess.CompletedProcess([], 0))
         out, err = io.StringIO(), io.StringIO()
+        probe = Mock(return_value=False)
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
                 patch("cos_orchestrator.start.memory_startup_fallback", return_value="FALLBACK-SNAPSHOT") as fallback:
-            code = cos_start.main(
-                ["--project", "alpha"], env=self.env, adapter_for=lambda _h: fake_adapter,
-                sessions=lambda: {}, orca_folder=lambda _p: None,
-                trust_probe=lambda _w, _cmd: False,
-            )
+            code = cos_start.main(["--project", "alpha"], env=self.env, run=run, trust_probe=probe)
         self.assertEqual(code, 0, err.getvalue())
+        probe.assert_called_once()
+        self.assertEqual(probe.call_args.args[0], workdir)
         fallback.assert_called_once()
-        prompt_pending = fake_adapter.start.call_args.args[0].prompt
+        prompt_pending = run.call_args.args[0][-1]
         self.assertIn("FALLBACK-SNAPSHOT", prompt_pending)
         self.assertIn("Codex の作業フォルダ信頼・hook/MCP 承認が未確認のため project 設定からの記憶入口は未確定", prompt_pending)
         self.assertIn("このセッション内から `cos start` を再実行せず", prompt_pending)
@@ -225,86 +223,31 @@ class OrchestratorMemoryWiringTest(unittest.TestCase):
         self.assertTrue((workdir / ".codex" / "hooks.json").is_file())
         self.assertTrue((workdir / ".codex" / "config.toml").is_file())
 
-        fake_adapter.reset_mock()
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), \
+        # Trusted: managed entry only, no snapshot and no approval guidance.
+        run.reset_mock()
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err), \
                 patch("cos_orchestrator.start.memory_startup_fallback") as fallback:
-            code = cos_start.main(
-                ["--project", "alpha", "--new"], env=self.env, adapter_for=lambda _h: fake_adapter,
-                sessions=lambda: {}, orca_folder=lambda _p: None,
-                trust_probe=lambda _w, _cmd: True,
-            )
-        self.assertEqual(code, 0)
+            code = cos_start.main(["--project", "alpha"], env=self.env, run=run,
+                                  trust_probe=lambda _w, _cmd: True)
+        self.assertEqual(code, 0, err.getvalue())
         fallback.assert_not_called()
-        prompt_trusted = fake_adapter.start.call_args.args[0].prompt
+        prompt_trusted = run.call_args.args[0][-1]
         self.assertIn("Codex の project hook", prompt_trusted)
         self.assertIn("MCP が未接続の場合は利用者に作業フォルダの信頼と `cos-memory` MCP 承認を案内する", prompt_trusted)
-        self.assertNotIn("承認してください", prompt_trusted)
+        self.assertNotIn("未確認のため", prompt_trusted)
+        self.assertNotIn("/hooks", err.getvalue())
         for tool_name in ("memory_view", "memory_logs", "memory_search", "memory_zoom", "memory_date", "memory_origin"):
             self.assertIn(tool_name, prompt_trusted)
 
-    def test_antigravity_uses_memory_startup_fallback_without_touching_gemini_home(self):
-        workdir = self.cos_ws / "projects" / "alpha"
-        gemini_home = self.root / ".gemini"
-        fake_adapter = Mock()
-        fake_adapter.launch_argv.return_value = ["orca", "agent", "launch", "--agent", "antigravity"]
-        fake_adapter.start.return_value = Mock(status="known", session="s1", handle=None, kind="chat", stdout="", stderr="")
-
-        # 1. --print runs read-only with print_mode=True snapshot before any launches.
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            code = cos_start.main(
-                ["--project", "alpha", "--agent", "antigravity", "--print"], env=self.env,
-                adapter_for=lambda _h: fake_adapter, sessions=lambda: {}, orca_folder=lambda _p: None,
-            )
-        self.assertEqual(code, 0)
-        payload = json.loads(out.getvalue())
-        self.assertIn("COS Memory hook/prompt fallback", payload["prompt"])
-        self.assertFalse(gemini_home.exists())
-
-        # 2. [functions.default] = "antigravity" + project scope
-        (self.cos_home / "config.toml").write_text('[functions.default]\nagent = "antigravity"\n', encoding="utf-8")
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), \
-                patch("cos_orchestrator.start.memory_startup_fallback", return_value="AGY-PROJECT-SNAPSHOT") as fallback:
-            code = cos_start.main(
-                ["--project", "alpha"], env=self.env, adapter_for=lambda _h: fake_adapter,
-                sessions=lambda: {}, orca_folder=lambda _p: None,
-            )
-        self.assertEqual(code, 0)
-        fallback.assert_called_once()
-        self.assertEqual(fallback.call_args.args, ("project", "memory-alpha"))
-        self.assertEqual(fallback.call_args.kwargs.get("print_mode"), False)
-        req = fake_adapter.start.call_args.args[0]
-        self.assertEqual(req.agent, "antigravity")
-        self.assertIn("AGY-PROJECT-SNAPSHOT", req.prompt)
-        self.assertFalse(gemini_home.exists())
-        self.assertFalse((workdir / ".agents").exists())
-
-        # 3. [functions.orchestrator] = "antigravity" + global scope
-        fake_adapter.reset_mock()
-        (self.cos_home / "config.toml").write_text('[functions.orchestrator]\nagent = "antigravity"\n', encoding="utf-8")
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), \
-                patch("cos_orchestrator.start.memory_startup_fallback", return_value="AGY-FULL-SNAPSHOT") as fallback:
-            code = cos_start.main(
-                ["--global"], env=self.env, adapter_for=lambda _h: fake_adapter,
-                sessions=lambda: {}, orca_folder=lambda _p: None,
-            )
-        self.assertEqual(code, 0)
-        fallback.assert_called_once()
-        self.assertEqual(fallback.call_args.args, ("full", None))
-        self.assertIn("AGY-FULL-SNAPSHOT", fake_adapter.start.call_args.args[0].prompt)
-        self.assertFalse(gemini_home.exists())
-
-        # 4. Unmapped project in memory.toml must NOT inject full fallback.
-        fake_adapter.reset_mock()
-        (self.cos_home / "memory.toml").write_text('[[projects]]\nid = "other"\npaths = ["/tmp/other"]\nscope = "project"\n', encoding="utf-8")
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), \
-                patch("cos_orchestrator.start.memory_startup_fallback") as fallback:
-            code = cos_start.main(
-                ["--project", "alpha", "--agent", "antigravity", "--new"], env=self.env,
-                adapter_for=lambda _h: fake_adapter, sessions=lambda: {}, orca_folder=lambda _p: None,
-            )
-        self.assertEqual(code, 0)
-        fallback.assert_not_called()
+        # --print never probes; trust stays unconfirmed.
+        probe = Mock(side_effect=AssertionError("--print must not probe"))
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cos_start.main(["--project", "alpha", "--print"], env=self.env, run=run, trust_probe=probe)
+        self.assertEqual(code, 0, err.getvalue())
+        self.assertIn("--print では Codex の信頼状態を確認していない", json.loads(out.getvalue())["prompt"])
+        self.assertIn("--print では Codex の信頼状態を確認していない", err.getvalue())
 
 
 @unittest.skipUnless(shutil.which("node"), "Node.js is required for the Pi extension contract test")

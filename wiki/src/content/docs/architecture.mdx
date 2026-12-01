@@ -32,7 +32,7 @@ import { Card, CardGrid } from '@astrojs/starlight/components';
 
 | コマンド | 役割 |
 | --- | --- |
-| `cos` / `cos start` | 全体用（`~/COS/`）またはプロジェクト用（`~/COS/projects/<slug>/`）オーケストレーターを Orca / `here` で起動 |
+| `cos` / `cos start` | 全体用（`~/COS/`）またはプロジェクト用（`~/COS/projects/<slug>/`）オーケストレーターを、ルールと記憶入口を配置していまのターミナルで起動 |
 | `cos status` | 設定・登録プロジェクト・セッション・スケジュール・不足項目を読み取り専用で表示 |
 | `cos chat sync \| view \| mcp` | 会話ログの取り込み・二分木 view 表示・stdio MCP サーバー |
 | `cos learn` | 会話木から学習してプロジェクト知識を公開（日次 200,000 トークン上限） |
@@ -41,5 +41,5 @@ import { Card, CardGrid } from '@astrojs/starlight/components';
 | `cos schedule` | macOS launchd による毎日の `backup` + `chat sync` + `learn` |
 | `cos backup` | `~/.cos/cos.sqlite3` の安全なバックアップを `~/.cos/backups/` へ作成 |
 
-- `cos setup`・`cos init`・`cos restart`・`cos project`・`herdr`/`background`・`cos ct`・旧 `delegate`/`collect`/`verify`/`launch`/`hint`・旧 v1 経路は削除・対象外です。
+- `cos setup`・`cos init`・`cos restart`・`cos project`・起動先の選択（`--host`）と Orca 起動・`herdr`/`background`・`cos ct`・旧 `delegate`/`collect`/`verify`/`launch`/`hint`・旧 v1 経路は削除・対象外です。
 - 各コマンドの構文・オプション・環境変数・終了コードは [コマンドリファレンス](commands.mdx) にまとめています。

@@ -40,8 +40,8 @@ import { Aside, Card, CardGrid, Steps } from '@astrojs/starlight/components';
 
 | 区分 | 内容 |
 | --- | --- |
-| 対応エージェント | Claude Code・Codex・Pi・Hermes（Hermes は会話入力元・起動先で学習実行役は非対応。Antigravity は Orca 経由の起動・`memory_startup_fallback`・`cos chat sync` に対応：[詳細](integrations.mdx#antigravity-の現状)） |
-| 対応起動先 | Orca・ターミナル（`cos start --host here`） |
+| 対応エージェント | Claude Code・Codex・Pi・Hermes（Hermes は会話入力元・起動先で学習実行役は非対応。Antigravity は Orca の委任先専用で `cos chat sync` の取込に対応：[詳細](integrations.mdx#antigravity-の現状)） |
+| 起動先 | `cos start` を実行したターミナル（Orca・herdr ではタブ・ペインを開いてその中で実行。`cos` は Orca・herdr を制御しない） |
 | コア機能 | `cos`/`start`・`status`・`chat sync\|view\|mcp`・`learn`・`knowledge list\|search\|add\|revoke`・`hook`・`schedule`・`backup` |
 
 - 機能ごとの詳細：[連携](integrations.mdx)

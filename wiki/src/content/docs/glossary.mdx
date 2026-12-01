@@ -39,8 +39,9 @@ description: 用語とよくある疑問
 <details>
 <summary>Antigravity で使えるか</summary>
 
-- **対応済み**：Orca 経由の起動（`[default]`・`[projects.<slug>]`・`[functions.orchestrator]`・`[functions.default]`・`--agent`）、`cos start` での起動時記憶スナップショット（`memory_startup_fallback`）、`cos chat sync` での `transcript.jsonl` 取込（[連携](integrations.mdx#antigravity-の現状)）
-- **非対応のまま**：`cos start --host here`、`cos learn` / `ct_summary` の実行役、`cos hook`、`.agents/` への自動 MCP/hook 配置
+- **使い方**：Orca の委任先（Worker）専用。`cos start` で指定すると何も配置・起動せず終了コード 2（[連携](integrations.mdx#antigravity-の現状)）
+- **対応済み**：`cos chat sync` での `transcript.jsonl` 取込
+- **非対応**：`cos start`、`cos learn` / `ct_summary` の実行役、`cos hook`、`.agents/` への自動 MCP/hook 配置
 
 </details>
 

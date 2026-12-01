@@ -81,12 +81,12 @@ flowchart TB
 <CardGrid>
 	<Card title="全体用">
 		- 作業場所：`~/COS/`
-		- タブ名：`COS Orchestrator | 全体`
+		- 名前：`COS Orchestrator | 全体`（タブ名は個別ルール側で付ける）
 		- 範囲：登録済みプロジェクト横断
 	</Card>
 	<Card title="プロジェクト用">
 		- 作業場所：`~/COS/projects/<slug>/`
-		- タブ名：`COS Orchestrator | <slug>`
+		- 名前：`COS Orchestrator | <slug>`（タブ名は個別ルール側で付ける）
 		- 範囲：登録ルート・その worktree・`~/COS/tasks/`・任意の `repos/`
 	</Card>
 </CardGrid>
@@ -103,10 +103,10 @@ flowchart TB
 | --- | --- |
 | 役割と作業場所 | 全体用は冒頭で全体用オーケストレーターである旨を宣言（`COS_HOME` / `COS_WORKSPACE`）、プロジェクト用は `<slug>`・`~/COS/projects/<slug>/`・`project.root` を明示 |
 | 読込順 | 製品 `AGENTS.md` →（プロジェクト用は `project.md`）→ `~/COS/AGENTS.cos.md` → プロジェクト固有 `AGENTS.cos.md`（推測補完・対象側ルール改変の禁止を含む） |
-| 担当範囲 | 全体用は登録済みプロジェクト一覧（ルート・`project.md`・セッション状態・Orca 定期実行の最新状況）、プロジェクト用はルート・`worktree` 一覧・`~/COS/tasks`・`repos/`（存在時） |
-| Memory 入口 | 原因別に案内（`claude` / `pi` / `codex` 有効時は作業場所 MCP/hook、`codex` 未信頼時は未確定理由とスナップショット、`hermes` / `antigravity` は自動導入対象外のため `memory_startup_fallback`、project ID 未登録・未確認時は原因ごとの確認箇所） |
+| 担当範囲 | 全体用は登録済みプロジェクト一覧（名前・ルート・`project.md`）、プロジェクト用はルート・`worktree` 一覧・`~/COS/tasks`・`repos/`（存在時） |
+| Memory 入口 | 原因別に案内（`claude` / `pi` / `codex` 有効時は作業場所 MCP/hook、`codex` 未信頼時は未確定理由とスナップショット、`hermes` は自動導入対象外のため `memory_startup_fallback`、project ID 未登録・未確認時は原因ごとの確認箇所） |
 | 待機指示 | 末尾に「読込と確認を終えたら、未確認の作業を勝手に開始せず、簡潔に準備完了を伝えて利用者の依頼を待つ」を付加（プロンプト全体は日本語常体で統一） |
-| 前回起動 | `~/.cos/state/launches/` から**同じスコープ（`global` / `project`）・同じプロジェクト**の直近記録だけを選び、前回の日時・起動先/エージェント・結果・session/handle を末尾へ付加 |
+| 前回起動 | `~/.cos/state/launches/` から**同じスコープ（`global` / `project`）・同じプロジェクト**の直近記録だけを選び、前回の日時・エージェント・結果を末尾へ付加 |
 
 - **人間向け案内とエージェント向け指示の分離**：Codex で信頼状態が未確認のとき、`/hooks`・`cos-memory` MCP 承認と `cos start` 再実行の案内はコマンドの標準エラー出力（人間向け）へ出し、プロンプト内（エージェント向け）には「セッション内から `cos start` を再実行せず、必要なら利用者に確認と承認を案内する」指示を渡します。
 
@@ -115,7 +115,7 @@ cos start --print
 ```
 
 <Aside title="--print の安全な動作">
-`--print` はルールや MCP/hook の配置、Orca フォルダ登録、Codex 信頼確認（`app-server` 呼び出し）、実 DB からの `memory_startup_fallback` 取得、エージェント起動、起動履歴の記録を行わず、`host`・`title`・`workdir`・`argv`・`prompt` を JSON で出力します。
+`--print` はルールや MCP/hook の配置、Codex 信頼確認（`app-server` 呼び出し）、実 DB からの `memory_startup_fallback` 取得、エージェント起動、起動履歴の記録を行わず、`title`・`workdir`・`argv`・`prompt` を JSON で出力します。
 </Aside>
 
 ## 委任の約束
