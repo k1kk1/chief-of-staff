@@ -2,7 +2,7 @@
 
 - このファイルは **`aidd-setup` がこのプロジェクトへ導入した AIDD 開発ルール**。下の `aidd:defaults` 区間は導入キット由来で、「プロジェクト固有」と「恒久ルールの追加」はこのリポジトリで決めた内容。キットの原本やスキルのリポジトリの `AGENTS.md` ではなく、導入済みのこのファイルを開発時の正本として参照する。
 - COS Memory の実装と `.aidd/tickets/` の運用では、親 Manager・作業担当ともにこのファイルと `.aidd/docs/WORKFLOW.md` を読む。COS オーケストレーターの実装には AIDD のチケット・バッチ・4役・Memory 固有の安全境界や検証範囲を適用しない。開発の入口は `.aidd/tickets/COS-001.md`。
-- COS オーケストレーターを **利用する** 場合は `~/.cos/AGENTS.md`（製品原本 `src/cos_orchestrator/home/AGENTS.md`、参照リンク `template/AGENTS.md`）を読む。初期セットアップは `docs/orchestrator/cos-orchestrator-setup.md` を参照する。このファイルを導入先プロジェクトへコピーしない。導入先の開発規則はそのプロジェクト自身の `AGENTS.md` に従い、AIDD を導入する場合だけ `aidd-setup` のキットを対象側へ差分統合する。
+- COS オーケストレーターを **利用する** 場合は `~/.cos/AGENTS.md`（製品原本 `src/cos_orchestrator/home/AGENTS.md`、配布用コピー `template/AGENTS.md`）を読む。初期セットアップは `docs/orchestrator/cos-orchestrator-setup.md` を参照する。このファイルを導入先プロジェクトへコピーしない。導入先の開発規則はそのプロジェクト自身の `AGENTS.md` に従い、AIDD を導入する場合だけ `aidd-setup` のキットを対象側へ差分統合する。
 - このリポジトリの開発セッション（COS Memory の親 Manager・作業セッションと COS オーケストレーターの開発担当）は **Orca で開き、管理する**。Orca はセッションの入口であり、Claude Code・Codex・Pi・Hermes のいずれを選ぶかを固定しない。COS オーケストレーターの一般利用や導入先プロジェクトの開発ルールには持ち込まない。
 - 共通の配慮は既存変更の保護、同一ファイルの同時編集回避、不可逆操作の事前承認。役割・台帳・評価の例外は各対象にだけ適用する。COS オーケストレーターの開発記録は `.aidd/README.md` の「COS オーケストレーター」節と `.aidd/tickets/COS-*.md` で扱い、AIDD のキューに入れない。Hermes は開発の道具であり、製品の実行時依存にしない。
 
