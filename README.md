@@ -43,7 +43,7 @@ cos --help
    - 今のフォルダを `~/.cos/projects/<slug>.md` と `~/.cos-memory/config.toml` の `[[projects]]` に登録
 2. `cos status`：設定と状態を確認 「足りないもの」が「なし」なら完了
 
-- 2回目からの `cos`・`cos start`：設定済みの既定で質問せずに開く
+- 2回目からの `cos`・`cos start`：設定済みの既定で開く  未管理の配置先 `AGENTS.md` があれば方式の選択が必要で、非対話で未選択なら起動を止める
 - 既定を変える：`cos setup` をもう一度（変えた項目だけを書き換え ほかの設定は残す）
 - 質問なしで設定する：`cos setup --register`（端末でない場所では `cos` と `cos start` は案内を出して止まる）
 - 別のプロジェクトを足す：そのフォルダで `cos`（未登録なら質問せずに登録し ルートに目印 `.cos/project.toml` を作る ホーム直下・一時フォルダは登録しない）

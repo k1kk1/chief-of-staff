@@ -24,7 +24,7 @@
 
 | コマンド | setup が済んでいない | setup が済んでいる |
 | --- | --- | --- |
-| `cos`（引数なし）・`cos start`・`cos restart` | 端末なら `cos setup`（対話）→ 続けて起動 端末でない・`--print` は案内して終了コード 2（何も書かず 何も起動しない） | 質問せずに起動（未登録のフォルダは自動で登録して開く） |
+| `cos`（引数なし）・`cos start`・`cos restart` | 端末なら `cos setup`（対話）→ 続けて起動 端末でない・`--print` は案内して終了コード 2（何も書かず 何も起動しない） | 未登録のフォルダは自動登録  未管理の配置先 `AGENTS.md` があれば対話で方式を選ぶ  非対話で未選択なら配置せず起動を止める |
 | `cos setup` | 作成する | 再実行で既定を変更できる（変えた表だけを書く） |
 
 - 「setup が済んでいる」の判定：`cos status` の「足りないもの」のうち `~/.cos/config.toml` とオーケストレーターのエージェント（`[default] agent` か `[functions.orchestrator]`）・共通ルール・COS Memory の設定の4つが無いこと
@@ -42,7 +42,9 @@
 - 製品原本と配布コピーの同期方針は [配布用テンプレートの同期](template-sync.md) を参照  新設計の配置は統合前
 - プロジェクトの登録の連動：`cos setup` は `~/.cos/projects/` の登録をすべて COS Memory の `[[projects]]` にも登録する  ルートを含む `[[projects]]` があれば足さない  同じ ID で別のパスがあれば足さずに表示する  既存の記述は変えない
 - `cos` の自動登録・`cos start --register` で登録した場合も COS Memory に登録する  `~/.cos-memory/` が無い場合は案内だけを出し 次の `cos setup` で登録する
-- 非対話：`cos setup --yes`（Orca の既定のエージェント・モデルは指定なし）  別のエージェント：`cos setup --agent <ID> --model <モデルID> --effort high`
+- 非対話：`cos setup --yes`（Orca の既定のエージェント・モデルは指定なし）  別のエージェント：`cos setup --agent <ID> --model <モデルID> --effort high`  未管理の全体用 `AGENTS.md` がある場合は方式を明示しなければ停止する
+- 全体用の配置だけに同意する例：`cos setup --yes --rules-choice replace` または `cos setup --yes --rules-choice append`  それぞれ置換・内容保持と参照追記を選ぶ
+- 登録済みプロジェクト用の配置だけに同意する例：setup 完了後に `cos start --project <slug> --rules-choice replace` または `cos start --project <slug> --rules-choice append`  指定はそのプロジェクトの作業場所にだけ適用され、全体用の配置の同意にはならない  全体用は別途 `cos setup` で選ぶ
 - 既存の設定ファイルは上書きしない  作り直す場合は `~/.cos/config.toml` を消してから `cos setup`
 - `cos setup` の対話（端末から実行し `--yes` なしの場合）：`cos status` と同じ順に 機能ごとの LLM（オーケストレーター・委任・学習・会話木の要約 Enter で変更なし）→ プロジェクト登録（今のフォルダが未登録なら slug を入力して登録）
 - 既存の設定への機能ごとの変更：`cos setup --<機能>-agent <ID>`（`--orchestrator-`・`--delegate-`・`--learn-`・`--ct-summary-` と `-model`・`-effort`）  その `[functions.<機能>]` だけを書き換え 他の行は残す  agent を変えると旧 agent の model・effort は外れる  不正な値では書き換えない
@@ -79,10 +81,11 @@
 
 ### 既存の配置先がある場合
 
-- 配置先の `AGENTS.md` がある場合は選択前に内容を確認する  旧 `RECOMMENDED.md` や `AGENTS.local.md` を読む指示が残ると、内容保持方式では引き続き実行され得ると警告する
+- 配置先の `AGENTS.md` がある場合は選択前に内容を確認する  選択前に元の `AGENTS.md` を移動・変更せず、控えも作らない  旧 `RECOMMENDED.md` や `AGENTS.local.md` を読む指示が残ると、内容保持方式では引き続き実行され得ると警告する
 - 方式1：既存内容を `AGENTS.bak.md` に控え、スコープ原本で `AGENTS.md` を置換する
 - 方式2：既存内容を `AGENTS.bak.md` に控え、`AGENTS.md` を保持する  原本を同じ作業場所の `AGENTS.global.md` または `AGENTS.project.md` に保存し、既存 `AGENTS.md` の末尾に自然言語の参照を追記する
-- 既存の控え・スコープ名のファイル、壊れたリンク、部分失敗は勝手に上書きせず案内する  非対話では方式を推測しない
+- 既存の控え・スコープ名のファイル、壊れたリンク、部分失敗は勝手に上書きせず案内する  非対話では方式を推測せず、未選択なら配置を止める
+- 配置と回復の間は利用者が作業場所への排他アクセスを確保する  同じファイルを他のセッションで同時編集せず、開いたままの旧ファイル記述子からも書き込まない  最終確認と置換の間の競合を自動では防げないため、控えの保護にもこの前提が必要
 - 配置中断後は未管理ファイルと部分作成を区別できない場合がある  元の `AGENTS.md`・`AGENTS.bak.md`・回復領域を手動確認する  自動的な完全復旧や全ファイル無変更は保証しない
 - `cos delegate` はコマンドごと廃止（`--style` を含む）  既存の `local/styles/` は保持されるが自動適用は保証されない
 
@@ -95,7 +98,7 @@
 | 登録済みプロジェクトのルートの中・そのリポジトリの worktree | そのプロジェクト用（`COS Orchestrator | <slug>`） |
 | `~/.cos/projects/<slug>/` | そのプロジェクト用 |
 | `~/.cos` の中（それ以外） | 全体用 |
-| 未登録のフォルダ | 質問せずに登録して そのプロジェクト用を開く（COS-019） |
+| 未登録のフォルダ | 登録の質問なしで登録し そのプロジェクト用を開く（ルール配置の選択が必要な場合を除く COS-019） |
 | ホームフォルダの直下・一時フォルダ（`/tmp`・`/private/var/folders` など）・`/` | 登録せず全体用 |
 
 - 同じタブ名のセッションが開いている場合：新しく起動せず そのセッション ID を表示
