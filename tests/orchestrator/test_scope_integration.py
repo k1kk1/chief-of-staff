@@ -35,6 +35,22 @@ class ScopeIntegrationTests(unittest.TestCase):
         self.assertIn('AGENTS.project.md', (self.root / 'AGENTS.md').read_text())
         self.assertEqual(projects.install_scope(self.root, 'project'), 'unchanged')
 
+    def test_both_choices_preserve_original_and_scope(self):
+        for choice in ('replace', 'append'):
+            with self.subTest(choice=choice), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / 'AGENTS.md').write_bytes(b'owner without newline')
+                with contextlib.redirect_stderr(io.StringIO()):
+                    projects.install_scope(root, 'global', choice=choice)
+                self.assertEqual((root / 'AGENTS.bak.md').read_bytes(), b'owner without newline')
+                scope = (projects.HOME_TEMPLATE / 'AGENTS.global.md').read_bytes()
+                if choice == 'replace':
+                    self.assertEqual((root / 'AGENTS.md').read_bytes(), scope)
+                else:
+                    self.assertEqual((root / 'AGENTS.global.md').read_bytes(), scope)
+                    self.assertIn(b'owner without newline\n', (root / 'AGENTS.md').read_bytes())
+                self.assertEqual(projects.install_scope(root, 'global'), 'unchanged')
+
     def test_marker_failure_and_restart_do_not_infer_choice(self):
         original = rule_placement._create
         def fail_marker(path, *args, **kwargs):

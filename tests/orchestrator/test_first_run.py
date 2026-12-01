@@ -167,7 +167,7 @@ class RerunKeepsSettingsTest(unittest.TestCase):
         self.cos.mkdir()
         (self.cos / "config.toml").write_text(self.CONFIG, encoding="utf-8")
         (self.cos / "AGENTS.local.md").write_text("my rules\n", encoding="utf-8")
-        (self.cos / "AGENTS.md").write_text("my AGENTS\n", encoding="utf-8")
+        projects.place_rules(self.cos)
         (self.cos / "local").mkdir()
         (self.cos / "local" / "style.md").write_text("my style\n", encoding="utf-8")
         self.kept = {path: path.read_bytes() for path in
@@ -184,6 +184,15 @@ class RerunKeepsSettingsTest(unittest.TestCase):
 
     def assert_kept(self):
         self.assertEqual(self.kept, {path: path.read_bytes() for path in self.kept})
+
+    def test_unmanaged_rules_stop_noninteractive_without_changes(self):
+        (self.cos / '.cos-rule-placement-global').unlink()
+        (self.cos / 'AGENTS.md').write_text('my AGENTS\n')
+        before = (self.cos / 'AGENTS.md').read_bytes()
+        code, _ = self.setup('--yes')
+        self.assertNotEqual(code, 0)
+        self.assertEqual((self.cos / 'AGENTS.md').read_bytes(), before)
+        self.assertFalse((self.cos / 'AGENTS.bak.md').exists())
 
     def test_rerun_changes_only_the_answered_function(self):
         code, out = self.setup("--yes")

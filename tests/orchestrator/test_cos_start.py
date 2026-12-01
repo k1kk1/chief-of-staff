@@ -75,6 +75,40 @@ class Base(unittest.TestCase):
             (task / "launch-pending.json").write_text("{}", encoding="utf-8")
 
 
+class ScopeMatrixTest(Base):
+    def test_all_agents_start_and_restart_with_scope_paths(self):
+        from cos_orchestrator import projects
+        root = self.root / 'project'
+        root.mkdir()
+        (root / 'AGENTS.md').write_text('project owner')
+        projects.register(self.home, root, 'alpha')
+        (self.root / 'mem' / 'config.toml').write_text(
+            f'[[projects]]\nid = "alpha"\npaths = ["{root}"]\nscope = "project"\n')
+        with mock.patch('cos_orchestrator.start.managed_memory_config', return_value=start.MemoryEntryStatus()), \
+                mock.patch('cos_orchestrator.start.verify_project_memory'), \
+                mock.patch('cos_orchestrator.projects.worktrees', return_value=[]), \
+                mock.patch('cos_orchestrator.projects.automation_runs', return_value=[]):
+            for agent in ('codex', 'claude', 'pi', 'hermes'):
+                for scope in ('global', 'project'):
+                    for restart in (False, True):
+                        with self.subTest(agent=agent, scope=scope, restart=restart):
+                            args = ['--agent', agent] + (['--global'] if scope == 'global' else ['--project', 'alpha'])
+                            code, _, err, adapter = self.run_cos(args, restart=restart, sync=lambda: 0)
+                            self.assertEqual(code, 0, err)
+                            request = adapter.started[0]
+                            workdir = self.home if scope == 'global' else self.home / 'projects/alpha'
+                            self.assertEqual(request.agent, agent)
+                            self.assertEqual(request.cwd, workdir)
+                            self.assertIn(str(workdir / 'AGENTS.md'), request.prompt)
+                            self.assertIn(str(self.home / 'AGENTS.cos.md'), request.prompt)
+                            if scope == 'project':
+                                self.assertIn(str(root / 'AGENTS.cos.md'), request.prompt)
+                                self.assertIn(str(root / '.cos/project.toml'), request.prompt)
+                            self.assertEqual((workdir / 'AGENTS.md').read_bytes(),
+                                             (projects.HOME_TEMPLATE / f'AGENTS.{scope}.md').read_bytes())
+        self.assertEqual((root / 'AGENTS.md').read_text(), 'project owner')
+
+
 class StateTest(Base):
     def test_record_roundtrip_and_describe(self):
         path = state.begin(self.home, agent="pi", host="orca", command=["orca", "pi"], now=NOW)
@@ -229,7 +263,10 @@ class ProjectStartTest(Base):
         self.assertEqual((request.worktree, request.cwd, folders), (f"path:{workdir.resolve()}", workdir, [workdir]))
         self.assertIn("担当範囲:", request.prompt)
         self.assertIn("AGENTS.cos.md", request.prompt)
-        self.assertIn("AGENTS.project.md", request.prompt)
+        self.assertIn(str(workdir / "AGENTS.md"), request.prompt)
+        from cos_orchestrator import projects
+        self.assertEqual((workdir / "AGENTS.md").read_bytes(),
+                         (projects.HOME_TEMPLATE / "AGENTS.project.md").read_bytes())
         self.assertIn("Pi project extension", request.prompt)
         self.assertNotIn("index.md", request.prompt)
         self.assertTrue((self.home / "projects" / "alpha" / ".pi" / "settings.json").is_file())

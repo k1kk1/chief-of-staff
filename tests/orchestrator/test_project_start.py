@@ -100,8 +100,8 @@ class ProjectStartTest(unittest.TestCase):
                                         cwd=ROOT, env=self.env, text=True, capture_output=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(str(self.cos / "AGENTS.cos.md"), result.stdout)
-                scope_file = "AGENTS.project.md" if "--project" in args else "AGENTS.global.md"
-                self.assertIn(str(self.cos / scope_file), result.stdout)
+                workdir = self.cos / "projects" / "alpha" if "--project" in args else self.cos
+                self.assertIn(str(workdir / "AGENTS.md"), result.stdout)
 
     # start --project
     def test_project_prompt_has_scope_rule_and_unknown_entry_and_tab_is_named(self):
@@ -118,11 +118,12 @@ class ProjectStartTest(unittest.TestCase):
         self.assertIn(f"- ルート: {self.repo}", prompt)
         self.assertIn(f"  - {self.repo.resolve()}", prompt)  # git worktree list of the root
         self.assertIn(str(self.cos / "AGENTS.cos.md"), prompt)
-        self.assertIn(str(self.cos / "AGENTS.project.md"), prompt)
+        self.assertIn(str(workdir / "AGENTS.md"), prompt)
         self.assertIn(str(self.repo / "AGENTS.cos.md"), prompt)
-        extension_paths = [self.cos / "RECOMMENDED.md", self.cos / "AGENTS.local.md",
-                           self.cos / "AGENTS.cos.md", self.repo / "AGENTS.cos.md"]
+        extension_paths = [self.cos / "AGENTS.cos.md", self.repo / "AGENTS.cos.md"]
         self.assertEqual(sorted(map(str, extension_paths), key=prompt.index), list(map(str, extension_paths)))
+        self.assertNotIn("RECOMMENDED.md", prompt)
+        self.assertNotIn("AGENTS.local.md", prompt)
         self.assertFalse((self.repo / "AGENTS.cos.md").exists())
         self.assertNotIn("⚠ 担当範囲の外の作業です", prompt)
         self.assertIn("Pi project extension", prompt)
@@ -139,14 +140,10 @@ class ProjectStartTest(unittest.TestCase):
         self.assertEqual(self.renames(), [["chat", "rename", "--session", "synthetic-pi",
                                            "--name", "COS Orchestrator | alpha", "--json"]])
         rules = (workdir / "AGENTS.md").read_text(encoding="utf-8")
-        self.assertIn(str(self.cos / "AGENTS.md"), rules)
-        self.assertIn(str(self.cos / "AGENTS.cos.md"), rules)
-        self.assertIn(str(self.cos / "AGENTS.project.md"), rules)
-        self.assertIn(str(self.repo / "AGENTS.cos.md"), rules)
-        self.assertEqual(sorted(map(str, extension_paths), key=rules.index), list(map(str, extension_paths)))
-        self.assertIn(str(self.cos / "projects" / "alpha.md"), rules)
-        self.assertEqual((workdir / "CLAUDE.md").read_text(encoding="utf-8"), "@AGENTS.md\n")
-        self.assertEqual(os.readlink(workdir / ".hermes.md"), "AGENTS.md")
+        self.assertEqual(rules, (projects.HOME_TEMPLATE / "AGENTS.project.md").read_text())
+        self.assertIn(str(self.cos / "projects" / "alpha.md"), prompt)
+        self.assertFalse((workdir / "CLAUDE.md").exists())
+        self.assertFalse((workdir / ".hermes.md").is_symlink())
         self.assertEqual(self.calls("repo", "add"), [["repo", "add", "--path", str(workdir.resolve()),
                                                       "--kind", "folder", "--json"]])
 
@@ -276,9 +273,9 @@ class ProjectStartTest(unittest.TestCase):
         self.assertEqual(argv[argv.index("--worktree") + 1], f"path:{self.cos.resolve()}")
         self.assertIn("登録済みプロジェクト（2 件", prompt)
         self.assertIn(str(self.cos / "AGENTS.cos.md"), prompt)
-        self.assertIn(str(self.cos / "AGENTS.global.md"), prompt)
-        self.assertLess(prompt.index(str(self.cos / "RECOMMENDED.md")), prompt.index(str(self.cos / "AGENTS.local.md")))
-        self.assertLess(prompt.index(str(self.cos / "AGENTS.local.md")), prompt.index(str(self.cos / "AGENTS.cos.md")))
+        self.assertLess(prompt.index(str(self.cos / "AGENTS.md")), prompt.index(str(self.cos / "AGENTS.cos.md")))
+        self.assertNotIn("RECOMMENDED.md", prompt)
+        self.assertNotIn("AGENTS.local.md", prompt)
         self.assertIn("Pi project extension", prompt)
         self.assertNotIn("index.md", prompt)
         self.assertEqual(json.loads((self.cos / ".pi" / "mcp.json").read_text())
