@@ -77,7 +77,7 @@ env -i HOME="$SANDBOX" PATH="$PATH" "$COS_BIN" status
 
 - 登録先：`~/.cos/projects/<slug>.md` と Memory の設定
 - 登録の目印：プロジェクトルートの `.cos/project.toml`　Git の `.git/info/exclude` も変更し `.gitignore` は変更しない
-- 間違えた場合：`cos project list` で確認し `cos project remove <slug>`　目印・学習済みの知識・会話・作業場所は残る　再登録は `cos start --register`
+- 間違えた場合：`cos project list` で確認し `cos project remove <slug>`　現行版は slug が一致する目印を削除するため 内容を記入した場合は解除前に別の場所へ退避する　学習済みの知識・会話・作業場所は残る　再登録は `cos start --register`
 - プロジェクト前提の拡張と記入方法：[プロジェクト前提](orchestrator.mdx#プロジェクト前提)（開発中）
 - ホーム直下・一時フォルダ・`/` は自動登録せず全体用を開く
 - 質問なしの登録：対象フォルダで `cos setup --register`
