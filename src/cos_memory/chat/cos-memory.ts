@@ -140,7 +140,6 @@ export default function (pi: ExtensionAPI) {
     try {
       const parsed = JSON.parse(result.stdout) as { context?: unknown };
       const view = typeof parsed.context === "string" ? parsed.context : "";
-      if (view) registerMcp(ctx);
       return view;
     } catch { return ""; }
   };
@@ -155,6 +154,7 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.on("before_agent_start", async (_event, ctx) => {
+    registerMcp(ctx);
     if (!lifecycle) return { systemPrompt: `${_event.systemPrompt}\n\n${MEMORY_RULES}` };
     const phase = lifecycle;
     lifecycle = undefined;

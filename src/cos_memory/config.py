@@ -66,12 +66,6 @@ class IngestDef:
 
 
 @dataclass(frozen=True)
-class HerdrDef:
-    enabled: bool
-    command: str
-
-
-@dataclass(frozen=True)
 class ReviewDef:
     provider: str
     max_concurrent: int
@@ -106,7 +100,6 @@ class Config:
     access: str
     sources: tuple[SourceDef, ...]
     ingest: IngestDef
-    herdr: HerdrDef
     review: ReviewDef
     conversation: ConversationDef = ConversationDef()
 
@@ -174,7 +167,6 @@ class Paths:
     lock: Path
     redact_key: Path
     logs: Path
-    projection: Path
     backups: Path
 
 
@@ -199,7 +191,6 @@ def resolve_paths(env: dict | None = None) -> Paths:
         lock=home / "lock",
         redact_key=home / "redact.key",
         logs=home / "logs",
-        projection=home / "projection",
         backups=home / "backups",
     )
 
@@ -296,15 +287,10 @@ def parse_config(data: dict, *, require_projects: bool = True) -> Config:
     sources = _parse_sources(data)
     ingest = _parse_ingest(data)
 
-    herdr_table = _table(data, "herdr")
-    herdr = HerdrDef(
-        enabled=_bool(herdr_table, "enabled", True, "herdr."),
-        command=_str(herdr_table, "command", "herdr", "herdr."),
-    )
     review = _parse_review(data)
     conversation = _parse_conversation(data)
     return Config(timezone=timezone, nice=nice, projects=projects, access=access, sources=sources, ingest=ingest,
-                  herdr=herdr, review=review, conversation=conversation)
+                  review=review, conversation=conversation)
 
 
 def _parse_conversation(data: dict) -> ConversationDef:
@@ -462,66 +448,3 @@ def load_config(path: Path, *, require_projects: bool = True) -> Config:
     except OSError as exc:
         raise ConfigError(f"{Path(path).name} を読めない: {exc.strerror}") from None
     return parse_config(data, require_projects=require_projects)
-
-
-CONFIG_TEMPLATE = """\
-# cos-memory の設定（init が作成した雛形）。詳細は docs/memory/detailed-design-v1.0.md §5.1
-[general]
-timezone = "Asia/Tokyo"
-nice = 10                       # learning/review 開始時に一度適用する唯一の優先度設定（0..19）
-
-# 取り込む project。この配下の cwd を持つログだけを取り込む（`~` 展開・正規化・パス要素単位の前方一致）
-# 既定では何も許可しない。下の例のコメントを外して id と paths を自分の project に編集する（編集するまで discover 等は拒否される）
-# [[projects]]
-# id = "my-project"
-# paths = ["~/src/my-project"]
-# scope = "project"             # project / global の共有可否は承認時に判定
-
-[sources.codex]
-enabled = true
-root = "~/.codex/sessions"
-globs = ["**/rollout-*.jsonl"]
-
-[sources.claude_code]
-enabled = true
-root = "~/.claude/projects"
-globs = ["*/*.jsonl", "*/*/subagents/agent-*.jsonl"]   # セッションとサブエージェント
-
-[ingest]
-max_read_bytes = 8388608        # 1 回の取込で読む上限（8 MiB）`ingest --max-bytes` で上書き
-max_line_bytes = 4194304        # 1 行の上限 超える行は quarantine（oversize）
-max_body_bytes = 4096           # P1：本文を切り詰める上限
-
-[herdr]
-enabled = true
-command = "herdr"
-
-[review]
-provider = "pi"                 # none / pi / codex / claude / apple-fm（learn が呼ぶ実行役 init だけでは何も送らない learn --provider --model --effort で1回だけ上書き）
-# effort = "low"                # 未設定は実行役の既定（pi は medium・codex は low claude は指定なし apple-fm は off）
-max_concurrent = 1
-daily_token_budget = 200000     # 未検証 placeholder。料金・支出上限の根拠にしない
-judge_max_input_tokens = 1500
-review_max_input_tokens = 4000
-merge_max_input_tokens = 12000
-
-[review.models]
-judge = ""
-review = "openai/gpt-6-luna"   # 実行役の既定モデルを使うときは空にする
-merge = ""
-
-[mask]
-max_lines = 40
-max_bytes = 4096
-
-[curator]
-stale_days = 90
-
-# 会話木（COS Memory）。入力元は明示指定したものだけを取り込む
-# [conversation]
-# hermes_db = "<管理役の DB のパス>"
-# claude_jsonl = "<管理役の Claude Code JSONL のパス>"
-# hermes_sources = ["local"]    # 取り込む sessions.source
-# line_max_bytes = 512          # 葉・連結の1行の上限
-# schedule_sync_limit = 5       # schedule run の ct sync 上限（1 以上）
-"""

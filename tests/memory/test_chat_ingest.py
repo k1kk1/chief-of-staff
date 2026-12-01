@@ -567,5 +567,43 @@ class ChatIngestTests(unittest.TestCase):
         self.assertEqual(self.db.execute('SELECT COUNT(*) FROM message_bodies').fetchone()[0],1)
         self.assertEqual(self.db.execute('SELECT COUNT(*) FROM messages').fetchone()[0],2)
 
+    def test_same_source_id_and_uid_across_two_logs_updates_only_matching_log(self):
+        import hashlib
+        from cos_memory.chat.ingest import sync
+        from cos_memory.chat.links import from_leaf
+        from cos_memory.chat.store import ensure_schema, put_body
+        path = Path(self.tmp.name) / 'shared-source.jsonl'
+        source_id = 'claude_code:' + hashlib.sha256(str(path.resolve()).encode()).hexdigest()[:24]
+        ensure_schema(self.db)
+        self.db.execute("INSERT INTO logs(log_id,agent,project,title,created_at,updated_at,total) VALUES('session:claude_code:log-b','claude_code','p','b','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z',10)")
+        bid_b = put_body(self.db, 'keep-log-b')
+        self.db.execute("INSERT INTO messages VALUES('session:claude_code:log-b',0,'tool','2026-01-01T00:00:00Z',?,'1','tool:shared-call',?,?)",
+                        (source_id, bid_b, len('keep-log-b')))
+        self.db.execute("INSERT INTO messages VALUES('session:claude_code:log-b',9,'talk','2026-01-01T00:00:01Z',?,'2','shared-ref-uid',?,?)",
+                        (source_id, bid_b, len('keep-log-b')))
+        records = [
+            {'type': 'user', 'uuid': 'u1', 'sessionId': 'log-a', 'message': {'content': 'hi'}},
+            {'type': 'assistant', 'uuid': 'a1', 'sessionId': 'log-a',
+             'message': {'content': [{'type': 'tool_use', 'id': 'shared-call', 'name': 'Read', 'input': {'path': 'a'}}]}},
+            {'type': 'assistant', 'uuid': 'shared-ref-uid', 'sessionId': 'log-a',
+             'message': {'content': 'delegate'}, 'cos_memory_ref': {'type': 'delegate', 'target_log': 'session:claude_code:worker'}},
+        ]
+        path.write_text(''.join(json.dumps(r) + '\n' for r in records), encoding='utf-8')
+        sync(self.db, [('claude_code', path)], self.redactor, time_budget_seconds=None)
+        result = {'type': 'user', 'uuid': 'r1', 'sessionId': 'log-a',
+                  'message': {'content': [{'type': 'tool_result', 'tool_use_id': 'shared-call', 'content': 'ok-log-a'}]}}
+        with path.open('a', encoding='utf-8') as stream:
+            stream.write(json.dumps(result) + '\n')
+        sync(self.db, [('claude_code', path)], self.redactor, time_budget_seconds=None)
+        body_a = self.db.execute(
+            "SELECT b.body FROM messages m JOIN message_bodies b USING(body_id) WHERE m.log_id='session:claude_code:log-a' AND m.source_uid='tool:shared-call'"
+        ).fetchone()[0]
+        body_b = self.db.execute(
+            "SELECT b.body FROM messages m JOIN message_bodies b USING(body_id) WHERE m.log_id='session:claude_code:log-b' AND m.source_uid='tool:shared-call'"
+        ).fetchone()[0]
+        self.assertIn('ok-log-a', body_a)
+        self.assertEqual(body_b, 'keep-log-b')
+        self.assertEqual(from_leaf(self.db, 'session:claude_code:log-a', 2)[0]['source_seq'], 2)
+
 
 if __name__=='__main__': unittest.main()

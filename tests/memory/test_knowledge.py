@@ -1,16 +1,15 @@
 """Tests for knowledge lifecycle (add, list, search, revoke, global quarantine, project isolation)."""
 from __future__ import annotations
 
-import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 import helpers
 from cos_memory.normalize.redact import Redactor
-from cos_memory.project_projection import generate, publish
 from cos_memory.store import db, migrate
-from cos_memory.store.knowledge import add_manual, delete, exclude, publish_proposal, revoke, rollback
+from cos_memory.store.knowledge import add_manual, publish_chat_candidate, revoke, validate_skill
 
 REDACTOR = Redactor(b"test-key-for-knowledge-redaction")
 
@@ -22,62 +21,62 @@ class KnowledgeStoreTest(unittest.TestCase):
         self.conn = db.connect(Path(self.tmp.name) / "db")
         self.addCleanup(self.conn.close)
         migrate.ensure_schema(self.conn)
-        c = self.conn
-        c.execute("INSERT INTO projects VALUES('p','[]','project','now')")
-        c.execute("INSERT INTO projects VALUES('other','[]','project','now')")
-        c.execute("INSERT INTO sessions(session_id,agent_kind,native_session_id,project_id,first_seen_at,last_seen_at) VALUES('s','codex','n','p','now','now')")
-        c.execute("INSERT INTO digests VALUES('d','s','p','e1','e2',1,'[]','{}','v','now')")
-        c.execute("INSERT INTO review_jobs(idempotency_key,digest_id,tier,priority,state,created_at,updated_at) VALUES('j','d','review',1,'completed','now','now')")
-        c.execute("INSERT INTO knowledge_proposals VALUES('pr',1,'memory',NULL,NULL,'p','summary','fact','{\"digest_id\":\"d\",\"evidence_refs\":[\"d\"]}','[]','draft','now')")
+        self.conn.execute("INSERT INTO projects VALUES('p','[]','project','now')")
+        self.conn.execute("INSERT INTO projects VALUES('other','[]','project','now')")
 
-    def test_publish_rollback_and_exclusion_lifecycle(self):
-        self.assertEqual(publish_proposal(self.conn, "pr", redactor=REDACTOR), "approved")
-        self.assertEqual(self.conn.execute("SELECT statement FROM memory_entries WHERE status='published'").fetchone()[0], "fact")
-        exclude(self.conn, "pr", actor="owner", reason="obsolete")
-        self.assertEqual(self.conn.execute("SELECT status FROM memory_entries WHERE memory_id='pr'").fetchone()[0], "revoked")
-        with self.assertRaisesRegex(ValueError, "excluded from republishing"):
-            rollback(self.conn, "pr", 1, actor="owner", reason="restore")
-        self.conn.execute("INSERT INTO knowledge_proposals VALUES('pr2',1,'memory','pr',1,'p','s','new','{\"digest_id\":\"d\",\"evidence_refs\":[\"d\"]}','[]','draft','now')")
-        self.assertEqual(publish_proposal(self.conn, "pr2", redactor=REDACTOR), "rejected")
+    def _proposal(self, *, kind="memory", scope="p", text="fact", summary="summary", target_id=None):
+        return SimpleNamespace(type=kind, target_id=target_id, scope=scope, summary=summary, candidate_text=text)
 
-    def test_global_requires_checker_and_never_projects_to_projects(self):
-        self.conn.execute("UPDATE knowledge_proposals SET scope='global' WHERE proposal_id='pr'")
-        self.assertEqual(publish_proposal(self.conn, "pr", redactor=REDACTOR), "quarantined")
-        self.assertEqual(self.conn.execute("SELECT count(*) FROM memory_entries").fetchone()[0], 0)
-        for checker in (lambda **_: False, lambda **_: (_ for _ in ()).throw(RuntimeError("boom"))):
-            self.assertEqual(publish_proposal(self.conn, "pr", redactor=REDACTOR, shared_eligibility=checker), "quarantined")
-        self.assertEqual(self.conn.execute("SELECT count(*) FROM memory_entries").fetchone()[0], 0)
+    def test_chat_candidate_publication_and_skill_lifecycle(self):
+        with db.write_transaction(self.conn):
+            status, kid, ver = publish_chat_candidate(
+                self.conn, proposal=self._proposal(text="Project P rule"),
+                project_id="p", log_id="log-1", start_seq=0, end_seq=1, redactor=REDACTOR)
+            self.assertEqual((status, ver), ("approved", 1))
+            dup = publish_chat_candidate(
+                self.conn, proposal=self._proposal(text="Project P rule"),
+                project_id="p", log_id="log-1", start_seq=2, end_seq=3, redactor=REDACTOR)
+            self.assertEqual(dup, ("duplicate", kid, 1))
 
-        # Even if global knowledge exists in DB, project projections isolate strictly to the project.
-        self.conn.execute("INSERT INTO memory_entries VALUES('g1',1,'global','Global note','published','now')")
-        add_manual(self.conn, "p", "Project P fact.", redactor=REDACTOR, author="owner")
-        add_manual(self.conn, "other", "Project Other fact.", redactor=REDACTOR, author="owner")
-        ctx_p = generate(self.conn, "p")["CONTEXT.md"].decode("utf-8")
-        self.assertIn("Project P fact.", ctx_p)
-        self.assertNotIn("Project Other fact.", ctx_p)
-        self.assertNotIn("Global note", ctx_p)
+            skill_v1 = "---\nname: check-db\ndescription: Verify schema.\n---\n\n1. Run check.\n"
+            s_status, skid, sver = publish_chat_candidate(
+                self.conn, proposal=self._proposal(kind="skill_new", text=skill_v1, summary="check-db"),
+                project_id="p", log_id="log-1", start_seq=4, end_seq=5, redactor=REDACTOR)
+            self.assertEqual((s_status, sver), ("approved", 1))
 
-    def test_protected_skill_patch_quarantined_and_secret_rejected(self):
-        self.conn.execute("INSERT INTO skills(skill_id,name,scope,protected) VALUES('locked','Locked','global',1)")
-        self.conn.execute("UPDATE knowledge_proposals SET type='skill_patch',target_id='locked',base_version=1,scope='global' WHERE proposal_id='pr'")
-        self.assertEqual(publish_proposal(self.conn, "pr", redactor=REDACTOR, shared_eligibility=lambda **_: True), "quarantined")
-        self.assertEqual(self.conn.execute("SELECT count(*) FROM skill_versions").fetchone()[0], 0)
+            skill_v2 = "---\nname: check-db\ndescription: Verify schema safely.\n---\n\n1. Run check.\n2. Verify.\n"
+            p_status, _, pver = publish_chat_candidate(
+                self.conn, proposal=self._proposal(kind="skill_patch", target_id=skid, text=skill_v2, summary="check-db"),
+                project_id="p", log_id="log-1", start_seq=6, end_seq=7, redactor=REDACTOR, expected_base_version=1)
+            self.assertEqual((p_status, pver), ("approved", 2))
+            self.assertFalse((Path(self.tmp.name) / "projection").exists())
 
-        self.conn.execute("INSERT INTO knowledge_proposals VALUES('pr-sec',1,'memory',NULL,NULL,'p','s','token=secretValue123','{\"digest_id\":\"d\",\"evidence_refs\":[\"d\"]}','[]','draft','now')")
-        self.assertEqual(publish_proposal(self.conn, "pr-sec", redactor=REDACTOR), "rejected")
-        delete(self.conn, "pr", actor="owner", reason="clean") if False else None
+    def test_global_quarantined_protected_skill_and_secret_rejected(self):
+        with db.write_transaction(self.conn):
+            self.assertEqual(publish_chat_candidate(
+                self.conn, proposal=self._proposal(scope="global", text="Cross-project note"),
+                project_id="p", log_id="log-1", start_seq=0, end_seq=1, redactor=REDACTOR), ("quarantined", None, None))
+            self.conn.execute("INSERT INTO skills(skill_id,name,scope,protected) VALUES('locked','Locked','p',1)")
+            self.conn.execute("INSERT INTO skill_versions VALUES('locked',1,'---\nname: locked\ndescription: x\n---\n\nbody\n','h','published','now')")
+            self.assertEqual(publish_chat_candidate(
+                self.conn, proposal=self._proposal(kind="skill_patch", target_id="locked",
+                                                   text="---\nname: locked\ndescription: y\n---\n\nnew\n"),
+                project_id="p", log_id="log-1", start_seq=0, end_seq=1, redactor=REDACTOR), ("quarantined", None, None))
+            self.assertEqual(publish_chat_candidate(
+                self.conn, proposal=self._proposal(text="token=ghp_" + "Z" * 36),
+                project_id="p", log_id="log-1", start_seq=0, end_seq=1, redactor=REDACTOR), ("rejected", None, None))
 
-    def test_add_manual_rejects_global_and_secrets_and_revoke_blocks_projection(self):
+    def test_add_manual_rejects_global_and_secrets_and_revoke_blocks_readd(self):
         with self.assertRaises(ValueError):
             add_manual(self.conn, "global", "Global manual", redactor=REDACTOR, author="owner")
         with self.assertRaises(ValueError):
             add_manual(self.conn, "p", "api_key=TopSecretValue99", redactor=REDACTOR, author="owner")
         kid, _ = add_manual(self.conn, "p", "Scoped rule", redactor=REDACTOR, author="owner")
         revoke(self.conn, kid, actor="owner", reason="no longer needed")
-        out_root = (Path(self.tmp.name) / "proj").resolve() if False else Path(self.tmp.name).resolve() / "proj"
-        out_root.mkdir()
-        current = publish(self.conn, "p", out_root)
-        self.assertNotIn("Scoped rule", (current / "CONTEXT.md").read_text(encoding="utf-8"))
+        self.assertEqual(self.conn.execute("SELECT status FROM memory_entries WHERE memory_id=?", (kid,)).fetchone()[0], "revoked")
+        validate_skill("---\nname: ok-skill\ndescription: d\n---\n\nstep\n")
+        with self.assertRaises(ValueError):
+            validate_skill("missing frontmatter")
 
 
 class KnowledgeCliTest(helpers.MemoryCase):

@@ -105,21 +105,6 @@ def stale_tab(config: dict) -> str | None:
     return (config.get("orca") or {}).get("stale_tab")
 
 
-def resolve(config: dict, *, agent: str | None = None, project_ids: list[str] = (),
-            model: str | None = None, effort: str | None = None) -> dict:
-    """Pick the agent: explicit flag, then the first registered project, then the default."""
-    if agent is None:
-        agent = next((config["projects"][project]["agent"] for project in project_ids
-                      if "agent" in config["projects"].get(project, {})), config["default"].get("agent"))
-    if agent is None:
-        raise ValueError(NO_AGENT)
-    agent = _agent_id(agent, "--agent")
-    settings = config["agents"].get(agent, {})
-    model = model or settings.get("model")
-    effort = effort or settings.get("effort")
-    return {"agent": agent, "model": model, "effort": effort if model else None}
-
-
 def resolve_function(config: dict, function: str, *, agent: str | None = None,
                      project_ids: list[str] = (), review: dict | None = None) -> function_choice.Choice:
     """Resolve one COS function (learn, ct_summary, orchestrator).

@@ -11,7 +11,7 @@ from cos_memory.chat.store import put_body
 from cos_memory.chat.view import ensure_schema as ensure_view_schema
 from cos_memory.learn import run_chat_learn
 from cos_memory.normalize.redact import Redactor
-from cos_memory.review.provider import FakeProvider
+from cos_memory.review.provider import FakeProvider, ProviderError
 from cos_memory.store.db import connect as _raw_connect
 from cos_memory.store.migrate import ensure_schema
 
@@ -217,4 +217,21 @@ class ChatLearnTests(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertIn('stopped=idle', out.getvalue())
             self.assertIn('published=0', out.getvalue())
+
+    def test_provider_failure_records_tokens_and_elapsed_on_report(self):
+        class _FailingProvider:
+            name = "fake"
+            model = "m"
+            effort = None
+            def complete(self, prompt: str) -> str:
+                err = ProviderError("boom")
+                err.usage = (77, 19)
+                raise err
+
+        with connect(self.path) as db:
+            db.execute("INSERT INTO chat_nodes VALUES ('log',4,0,'cached fold','summary','now')")
+        result = run_chat_learn(self.path, self.cfg, _FailingProvider(), self.redactor, log_id='log', start_seq=0, end_seq=15)
+        self.assertEqual((result.failed, result.stopped), (1, 'provider_error'))
+        self.assertEqual((result.input_tokens, result.output_tokens), (77, 19))
+        self.assertGreaterEqual(result.elapsed_ms, 0)
 

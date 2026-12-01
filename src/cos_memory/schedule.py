@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .function_select import select_function
-from .config import DEFAULT_HOME, ENV_HOME, Config, ConfigError, Paths, home_override
+from .config import COS_HOME_ENV, DEFAULT_HOME, ENV_HOME, Config, ConfigError, Paths, home_override
 from .util import installed_script
 
 LABEL = "dev.chief-of-staff.learn"
@@ -28,7 +28,8 @@ LOG_MAX_BYTES = 1_000_000
 LOG_KEEP_BYTES = 200_000
 LAUNCHCTL_TIMEOUT = 20
 AUTO_BACKUP_RE = re.compile(r"^auto-\d{8}T\d{6}Z\.sqlite3$")
-PROVIDER_COMMANDS = {"pi": "pi", "apple-fm": "pi", "codex": "codex", "claude": "claude"}
+FM_PATH = "/usr/bin/fm"
+PROVIDER_COMMANDS = {"pi": "pi", "apple-fm": FM_PATH, "codex": "codex", "claude": "claude"}
 DEFAULT_HOUR, DEFAULT_MINUTE, DEFAULT_LIMIT = 7, 0, 10
 
 
@@ -140,6 +141,10 @@ def check_ready(cfg: Config, path_dirs: list[str], provider: str | None = None) 
     provider = provider or select_function("learn", cfg).provider
     if provider in ("none", "fake") or provider not in PROVIDER_COMMANDS:
         raise ConfigError("learn の実行役（~/.cos/config.toml の [functions.learn] か memory.toml の [review]）が none / fake のままでは自動の learn は動かない（pi / codex / claude / apple-fm を設定する）")
+    if provider == "apple-fm":
+        if not os.path.exists(FM_PATH):
+            raise ConfigError(f"Apple FM の {FM_PATH} が無い")
+        return provider
     command = PROVIDER_COMMANDS[provider]
     if not shutil.which(command, path=os.pathsep.join(path_dirs)):
         raise ConfigError(f"実行役のコマンド {command} が PATH に無い")
@@ -148,11 +153,12 @@ def check_ready(cfg: Config, path_dirs: list[str], provider: str | None = None) 
 
 def build_plist(paths: Paths, path_dirs: list[str], hour: int, minute: int, limit: int) -> dict:
     script = installed_script()
-    env = {"PATH": os.pathsep.join(path_dirs), "HOME": str(Path.home())}
+    cos_home = os.path.abspath(os.path.expanduser(os.environ.get(COS_HOME_ENV) or DEFAULT_HOME))
+    env = {"PATH": os.pathsep.join(path_dirs), "HOME": str(Path.home()), COS_HOME_ENV: cos_home}
     if script is None:  # 開発時（src から動く）は PYTHONPATH と python3 -m で起動する
         env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
     program = [script] if script else [sys.executable, "-m", "cos_memory"]
-    if home_override(os.environ):
+    if os.environ.get(ENV_HOME):
         env[ENV_HOME] = str(paths.home)
     log = str(log_path(paths))
     return {

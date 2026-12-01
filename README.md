@@ -128,8 +128,6 @@ Memory の仕様書の参照順（上ほど優先。概要は Memory 要件定�
 3. [詳細設計書](docs/memory/detailed-design-v1.0.md)（本文 v1.6・履歴参照）
 4. [Design Rationale](docs/memory/design-rationale-v1.3.md)（本文 v1.5 要件定義書の付録Aの正本・設計根拠）
 
-> 注記：本ブランチ（Stage 1）では仕様書・ルール・wiki を 8 コア目標仕様へ統一しています。残存する旧コード（`cos setup`・`cos init`・`cos ct` 等）の整理は Stage 2/3 で実施します。
-
 引き継ぎ時の注意
 
 - Hermes Agent は実行時に依存しない コードやプロンプトのコピー・機械的な移植は禁止

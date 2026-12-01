@@ -6,14 +6,11 @@ DB への書き込みはこのモジュールの write_transaction 経由だけ�
 from __future__ import annotations
 
 import fcntl
-import json
 import os
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
-
-from ..util import now_iso
 
 PRAGMAS = (
     "PRAGMA journal_mode=WAL",
@@ -97,18 +94,3 @@ class WriterLock:
             finally:
                 os.close(self._fd)
                 self._fd = None
-
-
-def append_hint(db_path: Path | str, origin: str, name: str, detail: dict | None = None) -> int:
-    """hints へ追記するだけの専用経路（ロックを取らない 短いトランザクション busy_timeout 内で待つ 他の表は更新しない）。"""
-    conn = connect(db_path, create=False)
-    try:
-        detail_json = None if detail is None else json.dumps(detail, ensure_ascii=False, sort_keys=True)
-        with write_transaction(conn):
-            cur = conn.execute(
-                "INSERT INTO hints (origin, name, detail, received_at) VALUES (?, ?, ?, ?)",
-                (origin, name, detail_json, now_iso()),
-            )
-            return int(cur.lastrowid)
-    finally:
-        conn.close()

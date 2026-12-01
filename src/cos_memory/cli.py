@@ -195,7 +195,6 @@ def cmd_chat_sync(args: argparse.Namespace) -> int:
     cfg = _require_config(paths, require_projects=False)
     try:
         from .chat.ingest import discover_sources, sync
-        from .chat.links import default_workspace_root, reconcile_task_workspaces
         from .chat.store import ensure_schema as ensure_chat_schema
         sources = discover_sources(Path.home(), cfg)
         with WriterLock(paths.lock):
@@ -205,7 +204,6 @@ def cmd_chat_sync(args: argparse.Namespace) -> int:
                 redactor = _redactor(paths)
                 results = sync(conn, sources, redactor, projects=cfg.projects, time_budget_seconds=2.0,
                                hermes_sources=cfg.conversation.hermes_sources)
-                reconcile_task_workspaces(conn, default_workspace_root(), redactor)
                 conn.commit()
             except BaseException:
                 conn.rollback()
@@ -223,19 +221,25 @@ def cmd_chat_mcp(args: argparse.Namespace) -> int:
     paths = resolve_paths()
     cfg = _require_config(paths, require_projects=False)
     try:
+        from .chat.mcp import MemoryMCP, serve
+        from .chat.scope_mcp import _LockedServer
         with WriterLock(paths.lock):
             conn = _open_db(paths)
             try:
                 row = conn.execute("SELECT project FROM logs WHERE log_id=?", (args.log,)).fetchone()
                 if row is None:
                     raise ValueError("unknown session log")
-                from .chat.mcp import MemoryMCP, serve
                 project = row["project"] if hasattr(row, "keys") else row[0]
-                access = "full" if cfg.access == "full" else "project"
-                serve(MemoryMCP(conn, own_log=args.log, scope=access, project=project))
-            finally:
+            except BaseException:
                 conn.close()
-    except (ValueError, OSError, sqlite3.Error, ConfigError) as exc:
+                raise
+        access = "full" if cfg.access == "full" else "project"
+        server = _LockedServer(MemoryMCP(conn, own_log=args.log, scope=access, project=project), paths.lock)
+        try:
+            serve(server)  # type: ignore[arg-type]
+        finally:
+            conn.close()
+    except (ValueError, OSError, sqlite3.Error) as exc:
         print(f"chat mcp: failed: {type(exc).__name__}", file=sys.stderr)
         return EXIT_ERROR
     return EXIT_OK
@@ -343,35 +347,6 @@ def cmd_chat_view(args: argparse.Namespace) -> int:
 
 
 # --- learn -----------------------------------------------------------------------------------------
-
-def _publish_planned_projections(paths: Paths) -> int:
-    from .project_projection import publish
-    conn = _open_db(paths)
-    failed = 0
-    try:
-        scopes = [row[0] for row in conn.execute(
-            "SELECT DISTINCT project_id FROM projections WHERE state='planned' AND agent_kind='all' AND project_id<>'global'")]
-        for project_id in scopes:
-            try:
-                if paths.projection.is_symlink():
-                    raise ValueError("projection root must not be a symlink")
-                if not paths.projection.exists():
-                    paths.projection.mkdir(mode=0o700)
-                managed_root = paths.home.resolve() / paths.projection.name
-                publish(conn, project_id, managed_root)
-            except (OSError, ValueError, sqlite3.Error) as exc:
-                print(f"projection: failed ({type(exc).__name__})")
-                failed += 1
-                with write_transaction(conn):
-                    conn.execute("UPDATE projections SET state='failed' WHERE project_id=? AND agent_kind='all' AND state='planned'",
-                                 (project_id,))
-                continue
-            with write_transaction(conn):
-                conn.execute("UPDATE projections SET state='installed',applied_at=? WHERE project_id=? AND agent_kind='all' AND state='planned'",
-                             (now_iso(), project_id))
-    finally:
-        conn.close()
-    return failed
 
 
 def _run_chat_learn_cli(paths: Paths, cfg: Config, provider, redactor: Redactor, limit: int):
@@ -637,13 +612,11 @@ def cmd_learn(args: argparse.Namespace) -> int:
             print("learn: review.provider = none のため実行役は起動しない")
             fields: dict = {"provider": "none"}
         else:
-            projection_errors = _publish_planned_projections(paths)
             fields = {"published": report.published, "no_learn": report.no_learn, "failed": report.failed,
                       "duplicate": report.duplicate, "processed": report.processed,
                       "tokens": report.input_tokens + report.output_tokens,
                       "elapsed_ms": report.elapsed_ms, "stopped": report.stopped,
-                      "provider": provider.name, "model": provider.model, "effort": provider.effort or "-",
-                      "projections_failed": projection_errors}
+                      "provider": provider.name, "model": provider.model, "effort": provider.effort or "-"}
             if report.failures:
                 print("learn: 失敗の種別 " + " ".join(f"{k}={v}" for k, v in sorted(report.failures.items())))
             if report.stopped in ("budget", "provider_unavailable"):
@@ -821,9 +794,8 @@ def cmd_knowledge_revoke(args: argparse.Namespace) -> int:
             revoke(conn, args.knowledge_id, actor="owner", reason=reason)
         finally:
             conn.close()
-        refreshed = _publish_planned_projections(paths)
-    print(f"knowledge revoke: id={args.knowledge_id} projections_failed={refreshed}")
-    return EXIT_ERROR if refreshed else EXIT_OK
+    print(f"knowledge revoke: id={args.knowledge_id}")
+    return EXIT_OK
 
 
 # --- hook (install | status | uninstall) -----------------------------------------------------------

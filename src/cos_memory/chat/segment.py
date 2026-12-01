@@ -8,8 +8,6 @@ from pathlib import Path
 import re
 import sqlite3
 
-from ..util import normalize_cwd
-
 MAX_SEGMENT_CHARS = 4000
 _CORRECTION = re.compile(r"違う|そうではなく|間違|\bno,|\bactually\b|\binstead\b", re.IGNORECASE)
 _FATAL = re.compile(r"fatal|panic|traceback", re.IGNORECASE)
@@ -252,63 +250,6 @@ def _segment_events(events: list[dict], agent_kind: str, *, session_project_id: 
     return decisions
 
 
-def _legacy_session_decisions(conn: sqlite3.Connection, projects, session_id: str, project_id: str | None, agent_kind: str):
-    """Read legacy `events` rows for a session when present in pre-existing DBs."""
-    def resolve(cwd):
-        if cwd is None:
-            return None
-        normalized = normalize_cwd(cwd)
-        if normalized is None:
-            return None
-        normalized = normalized.rstrip("/") or "/"
-        matches = [(len(path), project.id) for project in projects for path in project.paths
-                   if normalized == path or normalized.startswith(path.rstrip("/") + "/")]
-        return max(matches)[1] if matches else None
-
-    db_events = conn.execute(
-        """SELECT e.event_id,e.kind,e.safe_payload,e.byte_start,e.byte_end,
-                  e.source_id,e.generation,e.occurred_at
-           FROM events e WHERE e.session_id=? ORDER BY e.byte_start,e.event_id""",
-        (session_id,),
-    ).fetchall()
-    events = [
-        {"event_id": r["event_id"], "kind": r["kind"], "payload": json.loads(r["safe_payload"]),
-         "byte_start": r["byte_start"], "byte_end": r["byte_end"],
-         "source_id": r["source_id"], "generation": r["generation"], "occurred_at": r["occurred_at"],
-         "stream": (r["source_id"], r["generation"])}
-        for r in db_events
-    ]
-    latest = max((e["occurred_at"] for e in events if e["occurred_at"]), default=None)
-    timed_out = False
-    if latest:
-        try:
-            stamp = datetime.fromisoformat(latest.replace("Z", "+00:00"))
-            timed_out = stamp <= datetime.now(timezone.utc) - timedelta(minutes=30)
-        except ValueError:
-            pass
-    streams: dict[tuple[str, int], list[dict]] = {}
-    for event in events:
-        streams.setdefault(event["stream"], []).append(event)
-    for stream in streams.values():
-        yield from _segment_events(stream, agent_kind, session_project_id=project_id,
-                                   resolve_project=resolve, close_unfinished=timed_out)
-
-
-def _has_legacy_events(conn: sqlite3.Connection, log_id: str, agent: str, project: str | None) -> bool:
-    if agent not in ("codex", "claude_code"):
-        return False
-    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('sessions','events')")}
-    if len(tables) != 2:
-        return False
-    native_prefix = f"session:{agent}:"
-    native_id = log_id[len(native_prefix):] if log_id.startswith(native_prefix) else log_id
-    session = conn.execute("SELECT session_id,project_id FROM sessions WHERE agent_kind=? AND native_session_id=?",
-                           (agent, native_id)).fetchone()
-    if session is None or session["project_id"] != project:
-        return False
-    return conn.execute("SELECT 1 FROM events WHERE session_id=? LIMIT 1", (session["session_id"],)).fetchone() is not None
-
-
 def _chat_tree_intervals(conn: sqlite3.Connection, log_id: str, agent: str, project: str | None,
                          *, pending_sources=()) -> tuple[list[tuple[int, int]], list[str]]:
     pending = {key for key in pending_sources if key.startswith(agent + ":")}
@@ -394,204 +335,17 @@ def _chat_tree_intervals(conn: sqlite3.Connection, log_id: str, agent: str, proj
 
 def triage_intervals(conn: sqlite3.Connection, log_id: str, projects, *, pending_sources=()) -> tuple[list[tuple[int, int]], list[str]]:
     """Map triage segments to exact chat sequence ranges without constructing digests."""
+    del projects
     ensure_schema(conn)
     log = conn.execute("SELECT agent,title,project FROM logs WHERE log_id=?", (log_id,)).fetchone()
     if log is None:
         return [], ["chat_log_missing"]
-    if not _has_legacy_events(conn, log_id, log["agent"], log["project"]):
-        return _chat_tree_intervals(conn, log_id, log["agent"], log["project"], pending_sources=pending_sources)
-
-    native_prefix = f"session:{log['agent']}:"
-    native_id = log_id[len(native_prefix):] if log_id.startswith(native_prefix) else log_id
-    session = conn.execute("SELECT session_id,project_id FROM sessions WHERE agent_kind=? AND native_session_id=?",
-                           (log["agent"], native_id)).fetchone()
-    errors: list[str] = []
-    if log["agent"] == "codex":
-        boundary_rows = conn.execute(
-            "SELECT kind,occurred_at,source_id,generation,byte_start FROM events WHERE session_id=? "
-            "ORDER BY source_id,generation,byte_start,event_id",
-            (session["session_id"],),
-        ).fetchall()
-        has_start = any(row["kind"] == "turn_start" for row in boundary_rows)
-        has_end = any(row["kind"] == "turn_end" for row in boundary_rows)
-        latest = max((row["occurred_at"] for row in boundary_rows if row["occurred_at"]), default=None)
-        timed_out = False
-        if latest:
-            try:
-                stamp = datetime.fromisoformat(latest.replace("Z", "+00:00"))
-                timed_out = stamp <= datetime.now(timezone.utc) - timedelta(minutes=30)
-            except ValueError:
-                pass
-        if not has_start or not has_end:
-            return [], ["codex_turn_boundaries_missing"]
-        open_by_stream: dict[tuple[str, int], int] = {}
-        for event in boundary_rows:
-            key = (event["source_id"], event["generation"])
-            opened = open_by_stream.get(key, 0)
-            if event["kind"] == "turn_start":
-                opened += 1
-            elif event["kind"] == "turn_end" and opened:
-                opened -= 1
-            open_by_stream[key] = opened
-        if not timed_out and any(open_by_stream.values()):
-            errors.append("codex_turn_boundary_unclosed")
-
-    intervals: list[tuple[int, int]] = []
-    sources = conn.execute("SELECT source_id,path FROM log_sources WHERE session_id=?", (session["session_id"],)).fetchall()
-    canonical = lambda value: str(Path(value).expanduser().resolve())
-    source_paths = {row["source_id"]: canonical(row["path"]) for row in sources}
-    chat_sources = {canonical(row["source_path"]): row["source_id"] for row in conn.execute(
-        "SELECT source_path,source_id FROM chat_sources WHERE log_id=?", (log_id,))}
-    for decision in _legacy_session_decisions(conn, projects, session["session_id"], session["project_id"], log["agent"]):
-        if not decision["candidate"]:
-            continue
-        segment = decision["events"]
-        first, last = segment[0], segment[-1]
-        paths = {source_paths.get(event["source_id"]) for event in segment}
-        if len(paths) != 1 or None in paths:
-            errors.append("triage_stream_unmappable")
-            continue
-        path = next(iter(paths))
-        if f"{log['agent']}:{path}" in pending_sources:
-            errors.append("triage_chat_sync_pending")
-            continue
-        chat_source_id = chat_sources.get(path)
-        if chat_source_id is None:
-            errors.append("triage_source_missing_from_chat_log")
-            continue
-        rows = conn.execute("""SELECT m.seq,o.byte_start,o.byte_end,m.source_id FROM messages m
-            LEFT JOIN chat_message_offsets o ON o.log_id=m.log_id AND o.source_id=m.source_id AND o.source_uid=m.source_uid
-            WHERE m.log_id=? AND m.source_id=? ORDER BY o.byte_start,m.seq""",
-            (log_id, chat_source_id)).fetchall()
-        if any(row["byte_start"] is None or row["byte_end"] is None for row in rows):
-            errors.append("chat_source_offsets_missing")
-            continue
-        covered = [row for row in rows if row["byte_end"] > first["byte_start"] and row["byte_start"] < last["byte_end"]]
-        if not covered:
-            errors.append("triage_segment_has_no_chat_messages")
-            continue
-        start, end = min(row["seq"] for row in covered), max(row["seq"] for row in covered)
-        if conn.execute("SELECT 1 FROM messages WHERE log_id=? AND seq BETWEEN ? AND ? AND source_id<>? LIMIT 1",
-                        (log_id, start, end, chat_source_id)).fetchone():
-            errors.append("triage_segments_interleave_chat_sources")
-            continue
-        intervals.append((int(start), int(end)))
-    intervals.sort()
-    for previous, current in zip(intervals, intervals[1:]):
-        if current[0] <= previous[1]:
-            errors.append("triage_intervals_overlap")
-            intervals = []
-            break
-    return intervals, errors
-
-
-def _extract_native_triage_candidates(conn: sqlite3.Connection, log_id: str, projects, *, pending_sources=()) -> tuple[list[dict], list[str]]:
-    log = conn.execute("SELECT agent,project FROM logs WHERE log_id=?", (log_id,)).fetchone()
-    agent = log["agent"]
-    native_id = log_id[len(f"session:{agent}:"):] if log_id.startswith(f"session:{agent}:") else log_id
-    session = conn.execute("SELECT session_id,project_id FROM sessions WHERE agent_kind=? AND native_session_id=?",
-                           (agent, native_id)).fetchone()
-    if session is None or session["project_id"] != log["project"]:
-        return [], ["triage_session_unavailable"]
-    canonical = lambda value: str(Path(value).expanduser().resolve())
-    native_rows = conn.execute("SELECT source_id,path FROM log_sources WHERE session_id=?", (session["session_id"],)).fetchall()
-    chat_rows = conn.execute("SELECT source_path,source_id FROM chat_sources WHERE log_id=?", (log_id,)).fetchall()
-    native_paths = {row["source_id"]: canonical(row["path"]) for row in native_rows}
-    path_to_chat = {canonical(row["source_path"]): row["source_id"] for row in chat_rows}
-    if len(set(native_paths.values())) != len(native_rows) or len(path_to_chat) != len(chat_rows):
-        return [], ["candidate_source_lineage_ambiguous"]
-    candidates, errors = [], []
-    for decision in _legacy_session_decisions(conn, projects, session["session_id"], session["project_id"], agent):
-        if not decision["candidate"]:
-            continue
-        events = decision["events"]
-        stream_keys = {(event["source_id"], int(event["generation"])) for event in events}
-        if len(stream_keys) != 1:
-            errors.append("candidate_stream_ambiguous")
-            continue
-        native_source, generation = next(iter(stream_keys))
-        path = native_paths.get(native_source)
-        if path and f"{agent}:{path}" in pending_sources:
-            continue
-        source_id = path_to_chat.get(path) if path else None
-        if source_id is None:
-            errors.append("candidate_source_lineage_missing")
-            continue
-        first, last = events[0], events[-1]
-        proof = conn.execute("""SELECT p.generation,p.committed_offset FROM chat_source_generation_proofs p
-            JOIN chat_sources cs ON cs.source_id=p.source_id AND cs.fingerprint=p.fingerprint
-            WHERE cs.log_id=? AND p.source_id=? AND p.native_source_id=?""",
-            (log_id, source_id, native_source)).fetchone()
-        if proof is None or int(proof["generation"]) != generation or int(proof["committed_offset"]) < last["byte_end"]:
-            errors.append("candidate_generation_unverified")
-            continue
-        rows = conn.execute("""SELECT m.seq,m.source_id,m.source_uid,o.byte_start,o.byte_end
-            FROM messages m JOIN chat_message_generations g
-            ON g.log_id=m.log_id AND g.source_id=m.source_id AND g.source_uid=m.source_uid AND g.generation=?
-            LEFT JOIN chat_message_offsets o
-            ON o.log_id=m.log_id AND o.source_id=m.source_id AND o.source_uid=m.source_uid
-            WHERE m.log_id=? AND m.source_id=? ORDER BY m.seq""", (generation, log_id, source_id)).fetchall()
-        decision_start, decision_end = first["byte_start"], last["byte_end"]
-        known = [row for row in rows if row["byte_start"] is not None and row["byte_end"] is not None]
-        monotonic = all(a["byte_start"] <= b["byte_start"] and a["byte_end"] <= b["byte_end"]
-                        for a, b in zip(known, known[1:]))
-        has_missing_offsets = any(row["source_uid"] is None or row["byte_start"] is None or row["byte_end"] is None
-                                  for row in rows)
-        if not monotonic and has_missing_offsets:
-            errors.append("chat_source_offsets_nonmonotonic")
-            continue
-        unresolved = False
-        for row in rows:
-            if row["source_uid"] is None:
-                if row["byte_start"] is None or row["byte_end"] is None or (
-                        row["byte_end"] > decision_start and row["byte_start"] < decision_end):
-                    unresolved = True
-            elif row["byte_start"] is None or row["byte_end"] is None:
-                prev = next((item for item in reversed(rows) if item["seq"] < row["seq"]
-                             and item["byte_start"] is not None and item["byte_end"] is not None), None)
-                following = next((item for item in rows if item["seq"] > row["seq"]
-                                  and item["byte_start"] is not None and item["byte_end"] is not None), None)
-                proven_before = monotonic and following is not None and following["byte_end"] <= decision_start
-                proven_after = monotonic and prev is not None and prev["byte_start"] >= decision_end
-                if not (proven_before or proven_after):
-                    unresolved = True
-        if unresolved:
-            errors.append("chat_source_offsets_missing")
-            continue
-        covered = [row for row in known if row["byte_end"] > decision_start and row["byte_start"] < decision_end]
-        if not covered:
-            continue
-        ids = [str(row["source_uid"]) for row in covered]
-        if len(set(ids)) != len(ids):
-            errors.append("candidate_message_identity_ambiguous")
-            continue
-        encoded = json.dumps(ids, ensure_ascii=False, separators=(",", ":"))
-        digest = hashlib.sha256(encoded.encode()).hexdigest()
-        start, end = int(covered[0]["seq"]), int(covered[-1]["seq"])
-        candidate_id = "chat-candidate:" + hashlib.sha256(
-            f"{log_id}|{source_id}|{generation}|{digest}".encode()).hexdigest()[:24]
-        conn.execute("""INSERT INTO chat_triage_candidates VALUES (?,?,?,?,?,?,?,?,?)
-            ON CONFLICT(candidate_id) DO UPDATE SET start_seq=excluded.start_seq,end_seq=excluded.end_seq,
-            message_ids_json=excluded.message_ids_json,message_ids_hash=excluded.message_ids_hash""",
-            (candidate_id, log_id, agent, source_id, generation, start, end, encoded, digest))
-        candidates.append({"candidate_id": candidate_id, "log_id": log_id, "agent": agent, "source_id": source_id,
-                           "generation": generation, "start_seq": start, "end_seq": end,
-                           "message_ids": ids, "message_ids_hash": digest})
-    keep = [candidate["candidate_id"] for candidate in candidates]
-    if keep:
-        marks = ",".join("?" for _ in keep)
-        conn.execute(f"DELETE FROM chat_triage_candidates WHERE log_id=? AND candidate_id NOT IN ({marks})", (log_id, *keep))
-    else:
-        conn.execute("DELETE FROM chat_triage_candidates WHERE log_id=?", (log_id,))
-    return candidates, errors
+    return _chat_tree_intervals(conn, log_id, log["agent"], log["project"], pending_sources=pending_sources)
 
 
 def extract_triage_candidates(conn: sqlite3.Connection, log_id: str, projects, *, pending_sources=()) -> tuple[list[dict], list[str]]:
     """Persist and return candidates with exact ordered message identities and source lineage."""
     ensure_schema(conn)
-    log_row = conn.execute("SELECT agent,project FROM logs WHERE log_id=?", (log_id,)).fetchone()
-    if log_row is not None and _has_legacy_events(conn, log_id, log_row["agent"], log_row["project"]):
-        return _extract_native_triage_candidates(conn, log_id, projects, pending_sources=pending_sources)
     intervals, errors = triage_intervals(conn, log_id, projects, pending_sources=pending_sources)
     if errors:
         conn.execute("DELETE FROM chat_triage_candidates WHERE log_id=?", (log_id,))

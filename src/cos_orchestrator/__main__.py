@@ -12,8 +12,8 @@ def main(argv: list[str] | None = None, *, public: bool = False) -> int:
         return 2
     command, rest = argv[0], argv[1:]
     if command == "start":
-        from .start import main as run
-        return run(rest, prog="cos start" if public else "cos_orchestrator start")
+        from cos_command.start import main as run
+        return run(rest)
     from .status import main as run
     return run(rest)
 

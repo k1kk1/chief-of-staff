@@ -159,6 +159,16 @@ class RoutingAndDirectorySeparationTest(Base):
                 kind, proj = projects.find_for_path(self.home, self.workspace, path)
                 self.assertEqual((kind, proj), ("global", None))
 
+        ws_link = self.root / "ws-link"
+        ws_link.symlink_to(self.workspace)
+        cwd_link = self.root / "alpha-cwd-link"
+        cwd_link.symlink_to(ws_repo)
+        for ws_arg, cwd_arg in ((ws_link, ws_repo), (self.workspace, cwd_link), (ws_link, cwd_link)):
+            with self.subTest(ws=str(ws_arg), cwd=str(cwd_arg)):
+                kind, proj = projects.find_for_path(self.home, ws_arg, cwd_arg)
+                self.assertEqual(kind, "project")
+                self.assertEqual(proj.slug, "alpha")
+
     def test_global_and_project_prompts_and_cos_home_purity(self):
         repo = self.register("alpha", "Alpha App")
         (repo / "AGENTS.md").write_text("target repo rules", encoding="utf-8")

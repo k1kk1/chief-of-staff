@@ -113,8 +113,17 @@ class InstallTest(ScheduleBase):
         self.assertEqual(data["Label"], schedule.LABEL)
         self.assertEqual(data["ProgramArguments"][1:], ["-m", "cos_memory", "schedule", "run", "--limit", "4"])
         self.assertEqual(data["StartCalendarInterval"], {"Hour": 6, "Minute": 30})
-        self.assertEqual(set(data["EnvironmentVariables"]), {"PYTHONPATH", "PATH", "HOME", "COS_MEMORY_HOME"})
+        self.assertEqual(set(data["EnvironmentVariables"]), {"PYTHONPATH", "PATH", "HOME", "COS_HOME", "COS_MEMORY_HOME"})
+        self.assertEqual(data["EnvironmentVariables"]["COS_HOME"], str(self.home))
         self.assertEqual(stat.S_IMODE(self.plist.stat().st_mode), 0o644)
+
+        with mock.patch.dict(os.environ, {"COS_HOME": str(self.home)}, clear=False):
+            env_without_mem = {k: v for k, v in os.environ.items() if k != "COS_MEMORY_HOME"}
+            with mock.patch.dict(os.environ, env_without_mem, clear=True):
+                from cos_memory.config import resolve_paths
+                plist_only_home = schedule.build_plist(resolve_paths(), ["/bin"], 7, 0, 10)
+        self.assertEqual(plist_only_home["EnvironmentVariables"]["COS_HOME"], str(self.home))
+        self.assertNotIn("COS_MEMORY_HOME", plist_only_home["EnvironmentVariables"])
 
         self.ok("schedule", "install")
         self.assertEqual(len([c for c in self.lc_calls() if c[0] == "bootstrap"]), 2)
@@ -135,6 +144,13 @@ class InstallTest(ScheduleBase):
         self.configure_provider("pi")
         with mock.patch.dict(os.environ, {"PATH": "/usr/bin:/bin"}):
             self.assertEqual(self.cli("schedule", "install")[0], 2)
+
+        self.configure_provider("apple-fm")
+        with mock.patch.dict(os.environ, {"PATH": "/usr/bin:/bin"}), \
+                mock.patch("cos_memory.schedule.os.path.exists", side_effect=lambda p: p == schedule.FM_PATH):
+            self.assertEqual(self.cli("schedule", "install")[0], 0)
+        self.ok("schedule", "uninstall")
+        self.configure_provider("pi")
 
         with mock.patch.dict(os.environ, {"FAKE_LC_MODE": "bootstrap_fail"}):
             self.assertEqual(self.cli("schedule", "install")[0], 2)

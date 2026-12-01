@@ -20,8 +20,7 @@ import time
 import tomllib
 from typing import Callable, Mapping
 
-from cos_command.hosts import KNOWN, HostError, LaunchFailed, LaunchRequest, Receipt
-from cos_command.hosts.orca import OrcaAdapter, launch_outcome, session_id
+from cos_command.hosts import KNOWN, HostError, Receipt
 from cos_memory.chat.entry import _mcp_call, _render_map
 from cos_memory.config import resolve_paths as memory_paths
 from cos_memory.hook_install import (CODEX_CONTEXT_LIMIT, CODEX_SESSION_MATCHERS,
@@ -31,22 +30,10 @@ from cos_memory.hook_install import (CODEX_CONTEXT_LIMIT, CODEX_SESSION_MATCHERS
                                     validate_codex_mcp)
 
 from . import config, projects
-from .function_launch import launch_choice
 
 GLOBAL_TITLE = "COS Orchestrator | 全体"
 PROJECT_TITLE = "COS Orchestrator | {project}"
 UNKNOWN = "確認不能"
-
-
-def rename_tab(reply, title: str, orca: str = "orca") -> None:
-    """Rename exactly the launched tab; never start a replacement launch."""
-    outcome = launch_outcome(reply)
-    receipt = Receipt(host="orca", agent="", status=KNOWN, kind=outcome.get("kind"),
-                      session=session_id(reply), handle=outcome.get("handle") or outcome.get("terminalHandle"))
-    try:
-        OrcaAdapter(orca).rename(receipt, title)
-    except HostError as exc:
-        raise ValueError(str(exc)) from exc
 
 
 def sessions(orca: str = "orca") -> dict[str, dict] | None:
@@ -288,8 +275,8 @@ def verify_project_memory(workdir: Path, agent: str, memory_id: str | None,
     guidance = "Memory の [[projects]] と作業フォルダの MCP/hook を利用者が確認し、対象 ID に一致させてから再起動してください"
     known_id = memory_id if memory_id and projects.SLUG.fullmatch(memory_id) else None
     paths = {"pi": (".pi/mcp.json", ".pi/settings.json"),
-             "claude": (".mcp.json", ".claude/settings.json"),
-             "claude_code": (".mcp.json", ".claude/settings.json"),
+             "claude": (".mcp.json", ".claude/settings.local.json", ".claude/settings.json"),
+             "claude_code": (".mcp.json", ".claude/settings.local.json", ".claude/settings.json"),
              "codex": (".codex/config.toml", ".codex/hooks.json")}.get(agent, ())
     memory_home = str(memory_paths(None if env is None else dict(env)).home)
     cos_home = str(config.cos_home(env))
@@ -329,7 +316,9 @@ def verify_project_memory(workdir: Path, agent: str, memory_id: str | None,
                          and tokens[tokens.index("--memory-scope") + 1] == "project"
                          and tokens[tokens.index("--memory-project") + 1] == known_id
                          and f"COS_MEMORY_HOME={memory_home}" in tokens
-                         and f"COS_HOME={cos_home}" in tokens)
+                         and f"COS_HOME={cos_home}" in tokens
+                         and (not any(tok.startswith("COS_WORKSPACE=") for tok in tokens)
+                              or f"COS_WORKSPACE={cos_workspace}" in tokens))
             except (ValueError, IndexError):
                 valid = False
             if not valid:
@@ -501,129 +490,3 @@ def route(home: Path, workspace: Path, cwd: Path, *, prog: str = "start") -> str
               file=sys.stderr)
         return project.slug
     return None
-
-
-def main(argv: list[str] | None = None, *, prog: str = "cos_orchestrator start",
-         trust_probe: Callable[[Path, str], bool] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog=prog,
-                                     description="Start the global orchestrator in ~/COS, or a project one in "
-                                                 "~/COS/projects/<slug>/ with --project")
-    parser.add_argument("--project", help="registered project slug (~/COS/projects/<slug>/project.md)")
-    parser.add_argument("--agent", help="agent ID (default: config [default])")
-    parser.add_argument("--model", help="override the configured model")
-    parser.add_argument("--effort", help="override the configured effort")
-    parser.add_argument("--worktree", help="Orca workspace selector (default: path:<working directory>)")
-    parser.add_argument("--new", action="store_true",
-                        help="start even if a session with the same tab title is open or cannot be checked")
-    parser.add_argument("--print", action="store_true", help="print the launch command; do not start")
-    args = parser.parse_args(argv)
-
-    home = config.cos_home()
-    workspace = config.cos_workspace()
-    project = None
-    try:
-        if args.project:
-            project = projects.load(workspace, args.project)
-        cfg = config.load()
-        choice = launch_choice(cfg, "orchestrator", agent=args.agent, model=args.model,
-                               effort=args.effort, project_ids=[args.project] if args.project else [])
-    except ValueError as exc:
-        parser.error(str(exc))
-    open_sessions = sessions()
-    slug = project.slug if project else None
-    title = project_title(slug) if slug else GLOBAL_TITLE
-    workdir = projects.workspace_dir(workspace, slug) if slug else workspace
-    if project:
-        try:
-            verify_project_memory(workdir, choice["agent"], memory_project_id(project))
-        except ValueError as exc:
-            print(f"{prog}: {exc}; nothing was started", file=sys.stderr)
-            return 1
-    adapter = OrcaAdapter()
-    if args.print:
-        try:
-            memory_status = managed_memory_config(workdir, choice["agent"], project=slug,
-                                                  memory_project=memory_project_id(project), install=False,
-                                                  probe_trust=False, trust_probe=trust_probe)
-        except MemoryScopeError as exc:
-            print(f"{prog}: {exc}; nothing was started", file=sys.stderr)
-            return 1
-        except (InstallError, OSError, ValueError) as exc:
-            if project:
-                print(f"{prog}: Memory 設定を確認できない ({exc}); nothing was started", file=sys.stderr)
-                return 1
-            memory_status = MemoryEntryStatus()
-        if memory_status.trust_pending:
-            print(f"{prog}: {codex_trust_guidance(print_mode=True)}", file=sys.stderr)
-        title, workdir, prompt = target(home, workspace, project, open_sessions,
-                                        managed_entry=memory_status.enabled,
-                                        trust_pending=memory_status.trust_pending, print_mode=True,
-                                        agent=choice["agent"])
-        if choice["agent"] in ("codex", "hermes") and not memory_status.enabled and (not project or memory_project_id(project)):
-            prompt += "\n\n" + memory_startup_fallback(
-                "project" if project else "full", memory_project_id(project), print_mode=True)
-        request = LaunchRequest(agent=choice["agent"], prompt=prompt, options=tuple(config.launch_options(choice)[2:]),
-                                worktree=args.worktree or f"path:{workdir.resolve()}", cwd=None)
-        print(json.dumps({"title": title, "workdir": str(workdir), "argv": adapter.launch_argv(request)},
-                         ensure_ascii=False, indent=2))
-        return 0
-    if not args.new and (code := already_open(title, open_sessions)) is not None:
-        return code
-    try:
-        if project:
-            projects.prepare_workspace(workspace, project)
-            if not args.worktree:
-                ensure_orca_folder(workdir)
-        else:
-            projects.place_rules(workspace)
-    except (OSError, ValueError) as exc:
-        print(f"start: {exc}; nothing was started", file=sys.stderr)
-        return 1
-    try:
-        memory_status = managed_memory_config(workdir, choice["agent"], project=slug,
-                                              memory_project=memory_project_id(project), install=True,
-                                              probe_trust=True, trust_probe=trust_probe)
-    except MemoryScopeError as exc:
-        print(f"{prog}: {exc}; nothing was started", file=sys.stderr)
-        return 1
-    except (InstallError, OSError, ValueError) as exc:
-        if project:
-            print(f"{prog}: Memory 設定を確認できない ({exc}); nothing was started", file=sys.stderr)
-            return 1
-        memory_status = MemoryEntryStatus()
-        print(f"start: project memory settings were not installed ({type(exc).__name__}); entry is unconfirmed",
-              file=sys.stderr)
-    if memory_status.trust_pending:
-        print(f"start: {codex_trust_guidance()}", file=sys.stderr)
-    title, workdir, prompt = target(home, workspace, project, open_sessions,
-                                    managed_entry=memory_status.enabled,
-                                    trust_pending=memory_status.trust_pending,
-                                    agent=choice["agent"])
-    if choice["agent"] in ("codex", "hermes") and not memory_status.enabled and (not project or memory_project_id(project)):
-        prompt += "\n\n" + memory_startup_fallback(
-            "project" if project else "full", memory_project_id(project), env=os.environ)
-    request = LaunchRequest(agent=choice["agent"], prompt=prompt, options=tuple(config.launch_options(choice)[2:]),
-                            worktree=args.worktree or f"path:{workdir.resolve()}", cwd=workdir if workdir.is_dir() else None)
-    try:
-        receipt = adapter.start(request)
-    except LaunchFailed as exc:
-        sys.stdout.write(exc.stdout)
-        sys.stderr.write(exc.stderr)
-        if not exc.stdout and not exc.stderr:
-            print(f"start: {exc}", file=sys.stderr)
-        return exc.returncode
-    sys.stdout.write(receipt.stdout)
-    sys.stderr.write(receipt.stderr)
-    retire_stale(title, open_sessions, config.stale_tab(cfg), adapter)
-    try:
-        adapter.rename(receipt, title)
-    except HostError as exc:
-        print(f"start: launch succeeded, but the tab was not named {title!r}; "
-              f"rename it before talking, or the conversation tree will not record it: {exc}", file=sys.stderr)
-        return 1
-    print(f"started {title}", file=sys.stderr)
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())

@@ -96,19 +96,21 @@ def _within(path: Path, root: Path) -> bool:
 def find_for_path(home: Path, workspace: Path, cwd: Path) -> tuple[str, Project | None]:
     """Which orchestrator a directory belongs to: ("project", p) or ("global", None)."""
     cwd_abs = Path(cwd).absolute()
-    for base in dict.fromkeys((Path(workspace).absolute(), Path(workspace).resolve())):
-        if _within(cwd_abs, base):
-            inner = cwd_abs.relative_to(base).parts
-            if len(inner) >= 2 and inner[0] == "projects" and SLUG.fullmatch(inner[1]):
-                try:
-                    return "project", load(workspace, inner[1])
-                except ValueError:
-                    pass
-            return "global", None
-    for base in dict.fromkeys((Path(home).absolute(), Path(home).resolve())):
-        if _within(cwd_abs, base):
-            return "global", None
     here = cwd_abs.resolve()
+    for base in dict.fromkeys((Path(workspace).absolute(), Path(workspace).resolve())):
+        for candidate in (cwd_abs, here):
+            if _within(candidate, base):
+                inner = candidate.relative_to(base).parts
+                if len(inner) >= 2 and inner[0] == "projects" and SLUG.fullmatch(inner[1]):
+                    try:
+                        return "project", load(workspace, inner[1])
+                    except ValueError:
+                        pass
+                return "global", None
+    for base in dict.fromkeys((Path(home).absolute(), Path(home).resolve())):
+        for candidate in (cwd_abs, here):
+            if _within(candidate, base):
+                return "global", None
     found = registered(workspace)
     for project in found:
         if _within(here, project.root.resolve()):

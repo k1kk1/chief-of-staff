@@ -74,7 +74,7 @@ cos knowledge revoke <id> --reason "理由"   # 本人指示による理由付�
 
 ```sh
 cos hook install claude                              # 会話入口・MCP 用最小フックの導入
-cos hook status                                      # フックの状態確認
+cos hook status claude                               # フックの状態確認
 cos hook uninstall claude                            # フックの削除
 cos schedule install --hour 7 --minute 0 --limit 30  # 毎朝 7:00 に backup → chat sync → learn
 cos schedule status                                  # 定期実行の状態確認

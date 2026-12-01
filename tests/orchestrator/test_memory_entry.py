@@ -184,6 +184,22 @@ class OrchestratorMemoryWiringTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             orch_start.verify_project_memory(workdir, "pi", "memory-alpha", self.env)
 
+        # Claude .claude/settings.local.json is also verified (including COS_WORKSPACE hook token).
+        claude_work = self.cos_ws / "projects" / "alpha-claude"
+        local_settings = claude_work / ".claude" / "settings.local.json"
+        local_settings.parent.mkdir(parents=True, exist_ok=True)
+        local_settings.write_text(json.dumps({
+            "mcpServers": {"cos-memory": {"command": "python3", "args": ["-m", "cos_memory.chat.scope_mcp", "--scope", "full"], "env": {}}}
+        }), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            orch_start.verify_project_memory(claude_work, "claude", "memory-alpha", self.env)
+        local_settings.unlink()
+        (claude_work / ".claude" / "settings.json").write_text(json.dumps({
+            "hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": f"COS_HOME={self.cos_home} COS_MEMORY_HOME={self.cos_home} COS_WORKSPACE=/wrong/ws python3 -m cos_memory.chat.entry --memory-scope project --memory-project memory-alpha"}]}]}
+        }), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            orch_start.verify_project_memory(claude_work, "claude", "memory-alpha", self.env)
+
     def test_codex_trust_pending_falls_back_to_prompt_snapshot_until_trusted(self):
         (self.cos_home / "config.toml").write_text('[default]\nagent = "codex"\n', encoding="utf-8")
         workdir = self.cos_ws / "projects" / "alpha"
@@ -254,6 +270,25 @@ if (events[0].entry_role !== "project" || events[0].memory_scope !== "project" |
   throw new Error("COS_WORKSPACE project scope detection failed: " + JSON.stringify(events[0]));
 }}
 if (!mcpArgsList[0].includes("memory-alpha")) throw new Error("MCP scope mismatch");
+
+// Even when readEntry returns an empty initial view, before_agent_start must still register MCP.
+const handlersEmpty = new Map();
+const mcpEmpty = [];
+const piEmpty = {{
+  on: (name, handler) => handlersEmpty.set(name, handler),
+  exec: async (_command, args) => {{
+    if (args.includes("--policy")) return {{ code: 0, stdout: JSON.stringify({{view:true,map:true,delta:true,map_limit:20}}) }};
+    if (args.includes("--event")) return {{ code: 0, stdout: JSON.stringify({{context: ""}}) }};
+    return {{ code: 0, stdout: "", stderr: "" }};
+  }},
+  registerMcpServer: (_name, server) => mcpEmpty.push(server.args),
+}};
+extension(piEmpty);
+await handlersEmpty.get("session_start")({{ reason: "startup" }}, ctx);
+await handlersEmpty.get("before_agent_start")({{ systemPrompt: "base" }}, ctx);
+if (mcpEmpty.length !== 1 || !mcpEmpty[0].includes("memory-alpha")) {{
+  throw new Error("MCP must register even when initial context is empty: " + JSON.stringify(mcpEmpty));
+}}
 '''
         with TemporaryDirectory() as directory:
             root = Path(directory).resolve()

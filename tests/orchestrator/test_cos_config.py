@@ -31,16 +31,14 @@ class HostConfigTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "config.toml"
             path.write_text(
-                '[default]\nhost = "orca"\nagent = "pi"\n'
-                '[start]\nhost = "here"\n'
-                '[projects.alpha]\nhost = "orca"\nagent = "codex"\n',
+                '[default]\nhost = "here"\nagent = "pi"\n'
+                '[projects.alpha]\nagent = "codex"\n',
                 encoding="utf-8",
             )
             loaded = host_config.load(path)
-            self.assertEqual(loaded["default"], "orca")
-            self.assertEqual(host_config.resolve(loaded, use="start", project_ids=["alpha"]), "orca")
+            self.assertEqual(loaded["default"], "here")
             self.assertEqual(host_config.resolve(loaded, use="start"), "here")
-            self.assertEqual(host_config.resolve(loaded, use="start", host="here"), "here")
+            self.assertEqual(host_config.resolve(loaded, use="start", host="orca"), "orca")
 
     def test_missing_file_defaults_to_orca_and_retired_hosts_or_uses_fail(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -67,7 +65,9 @@ class HostConfigTests(unittest.TestCase):
             path = Path(tmp) / "config.toml"
             for bad in (
                 '[default]\nhost = "herdr"\n',
+                '[start]\nhost = "here"\n',
                 '[delegate]\nhost = "orca"\n',
+                '[projects.alpha]\nhost = "here"\n',
                 '[unexpected]\nhost = "orca"\n',
                 '[agents]\npi = "m"\n',
                 '[agents.pi]\nhost = "orca"\n',
@@ -91,8 +91,6 @@ class OrchestratorConfigAndFunctionsTests(unittest.TestCase):
     def test_missing_config_returns_empty_and_resolve_points_to_setup_doc(self):
         cfg = config.load(self.path.with_name("missing.toml"))
         self.assertIsNone(cfg["source"])
-        with self.assertRaisesRegex(ValueError, "docs/orchestrator/cos-orchestrator-setup.md"):
-            config.resolve(cfg)
         with self.assertRaisesRegex(ValueError, "docs/orchestrator/cos-orchestrator-setup.md"):
             config.resolve_function(cfg, "orchestrator")
 

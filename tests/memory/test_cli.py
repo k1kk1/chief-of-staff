@@ -56,17 +56,39 @@ class CoreCliContractTest(helpers.MemoryCase):
             {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}},
             {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "memory_view", "arguments": {}}},
         ]
-        source = io.StringIO("".join(json.dumps(req) + "\n" for req in requests))
+
+        class _LockCheckingStdin(io.StringIO):
+            def __init__(self, text: str, lock_path):
+                super().__init__(text)
+                self.lock_path = lock_path
+                self.reads = 0
+
+            def readline(self, size: int = -1) -> str:
+                self.reads += 1
+                if self.reads >= 2:
+                    with db.WriterLock(self.lock_path):
+                        pass
+                return super().readline(size)
+
+        source = _LockCheckingStdin("".join(json.dumps(req) + "\n" for req in requests), self.home / "lock")
         output = io.StringIO()
         with mock.patch("sys.stdin", source), mock.patch("sys.stdout", output):
             self.assertEqual(cli.main(["chat", "mcp", "--log", "session:pi:test"], prog="cos"), 0)
+        self.assertGreaterEqual(source.reads, 2)
         replies = [json.loads(line) for line in output.getvalue().splitlines()]
         self.assertEqual(replies[0]["result"]["serverInfo"]["name"], "cos-memory")
         self.assertIn("synthetic chat view", json.loads(replies[1]["result"]["content"][0]["text"])["text"])
 
+        with mock.patch("cos_memory.chat.links.reconcile_task_workspaces", return_value=0) as rec:
+            self.assertEqual(self.cli("chat", "sync")[0], 0)
+        self.assertEqual(rec.call_count, 1)
+
         ver = self.cli("--version")
         self.assertEqual(ver[0], 0)
         self.assertIn(__version__, ver[1] + ver[2])
+
+        (self.home / "memory.toml").unlink()
+        self.assertEqual(self.cli("chat", "mcp", "--log", "session:pi:test")[0], 2)
 
     def test_chat_view_reserves_before_provider_and_tracks_daily_usage_in_cos_sqlite3(self):
         from cos_memory.chat.store import ensure_schema, put_body

@@ -651,7 +651,7 @@ def ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=Non
             existing=conn.execute('SELECT seq,body_id,byte_len,kind,occurred_at FROM messages WHERE log_id=? AND source_id=? AND source_uid=?',(log_id,source_id,uid)).fetchone()
             if existing and (existing['body_id']!=body_id or existing['byte_len']!=len(safe.encode()) or existing['kind']!=kind or existing['occurred_at']!=stamp):
                 seq=int(existing['seq'])
-                conn.execute('UPDATE messages SET body_id=?,byte_len=?,kind=?,occurred_at=?,source_position=? WHERE source_id=? AND source_uid=?',(body_id,len(safe.encode()),kind,stamp,str(pos),source_id,uid))
+                conn.execute('UPDATE messages SET body_id=?,byte_len=?,kind=?,occurred_at=?,source_position=? WHERE log_id=? AND source_id=? AND source_uid=?',(body_id,len(safe.encode()),kind,stamp,str(pos),log_id,source_id,uid))
                 modified_sequences.setdefault(log_id,set()).add((source_id,uid))
                 cur=type('Updated',(),{'rowcount':0})()
             else:
@@ -674,7 +674,7 @@ def ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=Non
             conn.execute('INSERT INTO chat_source_resume(source_key,fingerprint,row_index,prefix_hash) VALUES (?,?,?,?) ON CONFLICT(source_key) DO UPDATE SET fingerprint=excluded.fingerprint,row_index=excluded.row_index,prefix_hash=excluded.prefix_hash',(resume_key,fingerprint,index+1,_prefix_digest(prefix_state,index+1)))
             if cur.rowcount and isinstance(reference,dict):
                 from .links import attach
-                seq=conn.execute('SELECT seq FROM messages WHERE source_id=? AND source_uid=?',(source_id,uid)).fetchone()[0]
+                seq=conn.execute('SELECT seq FROM messages WHERE log_id=? AND source_id=? AND source_uid=?',(log_id,source_id,uid)).fetchone()[0]
                 target=reference.get('target_log')
                 if isinstance(target,str):
                     exists=conn.execute('SELECT 1 FROM logs WHERE log_id=?',(target,)).fetchone()

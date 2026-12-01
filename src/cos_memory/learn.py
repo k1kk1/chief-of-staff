@@ -1,8 +1,4 @@
-"""learn：triage 済みの judge job を Provider へ渡し 検証した memory 候補を保存・公開する（AIDD-042）。
-
-v0 は judge と review を分けず 1 回の呼出で review の契約（learn_none を含む）を返させる。
-公開は review.pipeline.process_next_review → finish_review_job の自動公開に任せる。
-"""
+"""learn：chat tree interval / candidate を Provider へ渡し 検証した memory 候補を保存・公開する。"""
 
 from __future__ import annotations
 
@@ -47,10 +43,7 @@ def estimate_tokens(text: str) -> int:
 
 DUPLICATE_RESPONSE = '{"action":"learn_none","proposals":[],"needs_evidence":[]}'
 PUBLISHED_MAX_ITEMS = 20
-EXTRA_DUPLICATE_JOBS = 50       # モデルを呼ばない重複 job を 1 回の learn で処理する上限（limit に加える）
-MAX_PROVIDER_ERRORS = 3         # 実行役の失敗がこの回数続いたら障害とみなして停止する
 _FENCE = re.compile(r"\A```(?:json)?[ \t]*\r?\n(?P<body>.*)\n[ \t]*```\Z", re.S)
-_CONTENT_KEYS = ("utterances", "final_report", "attempts")
 
 
 class _Measured:
@@ -91,20 +84,6 @@ class _Measured:
         usage = getattr(self.inner, "last_usage", None)
         self.input_tokens, self.output_tokens = usage if usage else (self.input_tokens, estimate_tokens(raw))
         return raw
-
-
-_MODEL_KEYS = ("utterances", "final_report", "attempts", "outcome", "failed_count")
-
-
-def build_input(digest_id: str, project_id: str, safe_digest: str) -> str:
-    try:
-        data = json.loads(safe_digest)
-    except (TypeError, ValueError):
-        data = None
-    if isinstance(data, dict):
-        view = {k: data[k] for k in _MODEL_KEYS if k in data}
-        safe_digest = json.dumps(view, ensure_ascii=False, separators=(",", ":"))
-    return f"project_id: {project_id}\ndigest_id: {digest_id}\ndigest:\n{safe_digest}\n"
 
 
 def run_chat_learn(db_path: Path | str, cfg: Config, provider: Provider, redactor, *,
@@ -247,6 +226,7 @@ def run_chat_learn(db_path: Path | str, cfg: Config, provider: Provider, redacto
         if not usage_limit:
             report.failures[type(exc).__name__] = 1
         report.stopped = "usage_limit" if usage_limit else ("provider_error" if isinstance(exc, ProviderError) else "validation_error")
+        report.input_tokens, report.output_tokens, report.elapsed_ms = measured.input_tokens, measured.output_tokens, measured.elapsed_ms
         with closing(connect(db_path, create=False)) as conn, write_transaction(conn):
             if retry_request_id is None:
                 conn.execute("UPDATE chat_learn_jobs SET state=?,result=? WHERE log_id=? AND start_seq=? AND end_seq=?",
@@ -474,32 +454,10 @@ def published_section(conn, project_id: str, base: str, max_input_tokens: int) -
     return text
 
 
-def content_key(safe_digest: str) -> str | None:
-    """発話・最終報告・操作から作る内容キー。3項目が空・旧形式・JSON でない要約は None（除外の対象外）。"""
-    try:
-        data = json.loads(safe_digest)
-    except (TypeError, ValueError):
-        return None
-    if not isinstance(data, dict) or not any(k in data for k in ("utterances", "final_report")):
-        return None
-    view = {k: data.get(k) for k in _CONTENT_KEYS}
-    if not any(view.values()):
-        return None
-    return sha256_hex(json.dumps(view, ensure_ascii=False, sort_keys=True, separators=(",", ":")))
-
-
 def strip_code_fence(raw: str) -> str:
     """全体を囲むコードフェンスだけを外す（中身の検証は validate_response のまま）。"""
     match = _FENCE.match(raw.strip())
     return match.group("body") if match else raw
-
-
-def has_completed_duplicate(conn, project_id: str, digest_id: str, key: str) -> bool:
-    """同じ project の別 digest で 同じ内容キーの job がすでに completed か。"""
-    rows = conn.execute(
-        """SELECT DISTINCT d.safe_digest FROM digests d JOIN review_jobs j ON j.digest_id=d.digest_id
-           WHERE d.project_id=? AND d.digest_id<>? AND j.state='completed'""", (project_id, digest_id)).fetchall()
-    return any(content_key(r["safe_digest"]) == key for r in rows)
 
 
 def _validate_skill_candidate(text: str) -> None:
@@ -521,20 +479,3 @@ def tokens_used_today(conn, timezone_name: str) -> int:
         """SELECT COALESCE(SUM(COALESCE(input_tokens,0)+COALESCE(output_tokens,0)),0) FROM audit_metrics
            WHERE job_kind IN ('learn','ct_summary') AND recorded_at >= ?""", (local_day_start_utc(timezone_name, now_iso()),)).fetchone()
     return int(row[0])
-
-
-def _record(db_path, kind: str, ref: str, inp: int, out: int, retries: int, elapsed_ms: int) -> None:
-    with closing(connect(db_path, create=False)) as conn, write_transaction(conn):
-        conn.execute(
-            """INSERT INTO audit_metrics(job_kind,job_ref,input_tokens,output_tokens,retries,elapsed_ms,cpu_ms,recorded_at)
-               VALUES (?,?,?,?,?,?,NULL,?)""", (kind, ref, inp, out, retries, elapsed_ms, now_iso()))
-
-
-def run_learn(db_path: Path | str, cfg: Config, provider: Provider, redactor, *, limit: int = 5,
-              chat_interval: tuple[str, int, int] | None = None, retry_request_id: int | None = None) -> LearnReport:
-    """Learn from a chat tree interval (legacy digest fallback removed)."""
-    del limit
-    if chat_interval is None or len(chat_interval) != 3:
-        raise ValueError("chat_interval must be (log_id,start_seq,end_seq)")
-    return run_chat_learn(db_path, cfg, provider, redactor, log_id=chat_interval[0],
-                          start_seq=chat_interval[1], end_seq=chat_interval[2], retry_request_id=retry_request_id)

@@ -90,7 +90,7 @@ class MemoryMCP:
                     ref["state"] = "out_of_scope"
                     ref["target_log_id"] = None
                 candidate = row["candidate"]
-                # Candidates may contain Task Workspace paths; only expose opaque IDs.
+                # Candidates may contain local filesystem paths; only expose opaque IDs.
                 if candidate and "/" not in candidate and "\\" not in candidate:
                     ref["candidate"] = candidate
                 refs.append(ref)
