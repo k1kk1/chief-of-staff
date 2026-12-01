@@ -9,7 +9,7 @@
 
 **COS Memory 0.20.0b1：配布物を作成。再学習27件を要求し初回は公開0・失敗7・waiting_fold。残りは日次上限を守って継続し、未検証と既知の制約は `docs/releases/0.20.0b1.md` を参照**
 
-2026-11-27 本番会話木を再作成し351件を取込 修正済み build は5件成功・失敗0件 未要約141件 朝7時・limit 30 の定期実行を再登録。事前のDB全体控えは `/Users/kikki/.cos-memory/backups/companion-pre-ct-rebuild-20261126T152315Z.sqlite3`。詳細は `AIDD-072.md`。
+2026-11-27 本番会話木を再作成し351件を取込 修正済み build は5件成功・失敗0件 未要約141件 朝7時・limit 30 の定期実行を再登録。事前のDB全体控えは `~/.cos-memory/backups/companion-pre-ct-rebuild-20261126T152315Z.sqlite3`。詳細は `AIDD-072.md`。
 
 次回の朝7時 `learn` と hook は実運用で確認する。AIDD-074 の本番 ct sync は build で終了コード1、修正後に build・view・index を個別実行して復旧。
 

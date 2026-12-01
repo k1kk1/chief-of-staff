@@ -31,7 +31,7 @@
 
 ## 作業・検証の結果
 
-本番DB変更前の控え：`/Users/kikki/.cos-memory/backups/companion-20261126T122014Z.sqlite3`（20,791,296 bytes）
+本番DB変更前の控え：`~/.cos-memory/backups/companion-20261126T122014Z.sqlite3`（20,791,296 bytes）
 
 - `learn --limit 10`：exit 0・処理10・公開4・学習なし6・失敗0・重複0・32,982 tokens
 - `ct sync`：取込1,632・新規351・重複0・同一プロセス内の `ct build` は calls=5・built=5・failures=0・budget=false・usage_limit=false viewとindexまで到達

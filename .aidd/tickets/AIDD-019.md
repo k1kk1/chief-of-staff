@@ -23,7 +23,7 @@
 ## 作業・検証の結果
 
 - Pi v1.6.0（`@earendil-works/pi-coding-agent`）を導入。
-- `~/.pi/agent/trust.json` に `/Users/kikki/orca/workspaces/ai-companion` と `/Users/kikki/src/ai-companion` を信頼済みとして登録（worker の起動時に trust の確認で止まらないため）。
+- `~/.pi/agent/trust.json` に `~/orca/workspaces/ai-companion` と `~/src/ai-companion` を信頼済みとして登録（worker の起動時に trust の確認で止まらないため）。
 - `.pi/skills/aidd-dev-pi/`（Manager の手順・役割表・spec の雛形）・`.pi/settings.json`・`.aidd/scripts/pi-manager.sh` を作成。
 
 - ログイン後に Pi 上のプロバイダー名が `openai` と判明 `.pi/settings.json`・`roles.md`・`.aidd/scripts/pi-manager.sh` を `openai/` に修正。

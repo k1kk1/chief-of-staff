@@ -11,7 +11,7 @@
   1. schema 1行・timeout・JSON形拒否と該当1件だけの fallback を Mock で確認
   2. 機能別設定・日次上限との接続と対象テストが成功
   3. 独立レビュー・全件確認と本番 ct build 数件の実行役・時間・合否を記録
-- 初段：`fm respond` の単発呼出 adapter と Mock 対象10件成功（担当報告）。実 FM は未検証。build・件別 fallback・予算集計に接続。対象42件成功（担当報告）。独立レビュー重大指摘0件、全940件成功。本番 `ct build --limit 3` は3件成功・失敗0件・計11秒、全3件 apple-fm/fm/system。事前 backup `/Users/kikki/.cos-memory/backups/companion-20261128T115006Z.sqlite3`。各件 audit elapsed_ms は0で計測されず、後続へ記録
+- 初段：`fm respond` の単発呼出 adapter と Mock 対象10件成功（担当報告）。実 FM は未検証。build・件別 fallback・予算集計に接続。対象42件成功（担当報告）。独立レビュー重大指摘0件、全940件成功。本番 `ct build --limit 3` は3件成功・失敗0件・計11秒、全3件 apple-fm/fm/system。事前 backup `~/.cos-memory/backups/companion-20261128T115006Z.sqlite3`。各件 audit elapsed_ms は0で計測されず、後続へ記録
 
 ## 段階
 
