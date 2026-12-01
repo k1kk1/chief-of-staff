@@ -8,11 +8,11 @@ import { Aside, Card, CardGrid, Steps } from '@astrojs/starlight/components';
 **オーケストレーターは引き渡しと照合 台帳と委任はマネージャー 作業はワーカーが1チケット1子ワークスペースで行う**
 
 <Aside title="例">
-本ページはオーナーの開発スタイルの例 cos 自体の開発（このリポジトリ）で使用中
+本ページは AIDD 併用時の開発スタイル例（本リポジトリでは `.aidd/` による台帳・チケット運用を廃止済み）
 </Aside>
 
-- このリポジトリの `.aidd/` は開発ルール・台帳として Git 管理する　COS の利用者へは配置しない
-- このリポジトリの開発入口は `AGENTS.md` と `.aidd/tickets/COS-001.md`　ルートの旧 `.hermes.md` は廃止
+- AIDD を導入する対象リポジトリでは `.aidd/` を開発ルール・台帳として使う（COS の利用者共通領域へは配置しない）
+- このリポジトリの開発入口は `AGENTS.md`・`docs/requirements.md`・`docs/orchestrator/cos-command-basic-design.md`　ルートの旧 `.hermes.md` は廃止
 - COS は旧 `~/.cos/.hermes.md` を新規生成・自動参照しない（既存ファイルは保持）　利用先の開発ルールはそのプロジェクト自身のものを使う
 
 ## 役割分担

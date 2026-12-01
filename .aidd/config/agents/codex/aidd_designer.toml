@@ -1,6 +1,0 @@
-name = "aidd_designer"
-description = "専門的なUI・UX・ビジュアル設計だけ"
-model = "gpt-6-astra"
-model_reasoning_effort = "high"
-role_source = "../../../../.codex/agents/aidd_designer.toml"
-role_body = "../../../../AGENTS.md (AIDD rules)"
