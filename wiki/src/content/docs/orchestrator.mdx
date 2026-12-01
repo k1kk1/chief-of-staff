@@ -54,7 +54,7 @@ flowchart TB
 
 ```toml
 slug = "example"
-root = "/absolute/path/to/example"
+root = "."
 description = "プロジェクトの説明"
 
 [memory]
@@ -68,10 +68,18 @@ usage = "必要なときに読む"
 
 - 新規ファイルには slug・登録日・root・空の description と Memory 参照を置く　ID は Memory 登録と照合し不明なら空　ファイル入口は一致を証明できなければ設定しない
 - 会話と知識の本文は Memory の DB に残り TOML は参照と説明だけ　Memory の権限は `memory.toml` の `[[projects]]` が正本
-- スキルの path はルートからの相対パスまたは絶対パス　リンク解決後にルート内の通常ファイルと確認できるものだけ必要時に読む　外部・欠落・破損リンクは明示確認なしに読まず 共有 Codex skills に登録・コピーしない
+- `root` とスキルの `path` の相対パスは登録ルート基準　新規 `root` は `.`、スキルは相対パスを推奨し既存の絶対パスも使える　リンク解決後にルート内の通常ファイルと確認できるものだけ必要時に読む　外部・欠落・破損リンクは明示確認なしに読まず 共有 Codex skills に登録・コピーしない
 - 利用可能なら project scope の MCP を使う　不足・破損・登録との不一致は確認不能として案内する　旧形式や未知項目を含む既存 TOML は自動で書き換えず 利用者が確認して補う　TOML 内のコマンドは自動実行しない
 - 登録時の Git 除外は従来どおり `.git/info/exclude` を使う　Git 管理できることは保証しない
 - 登録ルートの `AGENTS.cos.md` は自動作成しない　共通の読み順と旧ルールの互換は上記のとおり
+
+### 別のホームへ移すとき
+
+`~/...` の登録を移しても、Memory の `[[projects]].paths` に旧ホームの絶対パスが残ると移行先のルートと照合できない。ID は推測で断定せず、パス不一致や登録の曖昧さを理由として Memory 設定の確認先を案内する。
+
+1. 移行先のルートが存在し旧登録と同じプロジェクトか確認する。登録・`.cos/project.toml`・Memory 設定の控えを取り、ID と他の paths を確認する。
+2. 利用中の Memory 設定（通常 `~/.cos/memory.toml`、`COS_MEMORY_HOME` 指定や旧形式ではその home の `config.toml`）の該当 `[[projects]].paths` を、利用者が `~/src/example` など移行先のパスに明示的に修正する。ホーム外は絶対パスを使う。既存設定は自動変更しない。
+3. 新しい環境でルートと Memory ID の一致を確認する。`cos project remove <slug>` は同じ slug の Memory 登録がルートを包含する場合だけそれを外すため、旧パスのままでは外れず、異なる ID も自動削除しない。
 
 ## 範囲
 

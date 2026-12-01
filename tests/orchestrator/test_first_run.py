@@ -82,7 +82,8 @@ class FirstRunTest(unittest.TestCase):
         self.assertIn("setup: done", done.stdout)
         self.assertEqual(config.load(self.cos / "config.toml")["default"]["agent"], "pi")
         self.assertTrue((self.cos / "AGENTS.md").is_file() and (self.memory / "config.toml").is_file())
-        self.assertEqual(projects.load(self.cos, "alpha").root, self.folder)
+        with patch.dict(os.environ, {"HOME": str(self.tmp)}):
+            self.assertEqual(projects.load(self.cos, "alpha").root, self.folder)
         self.assertEqual(len(self.calls("agent", "launch")), 1)
         self.assertIn("pi", self.calls("agent", "launch")[0])
         self.assertEqual(self.titles(), ["COS Orchestrator | alpha"])

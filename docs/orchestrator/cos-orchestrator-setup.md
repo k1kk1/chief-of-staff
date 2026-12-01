@@ -101,11 +101,11 @@
 
 ### プロジェクト前提の形式
 
-新規ファイルは `slug`・絶対パスの `root`・空の `description`、`[memory]` の `project_id` と空の `entry`、任意の `[[skills]]` を持つ。ID は実際の Memory 登録と照合し、未登録・不明なら空にする。ファイル入口は project との一致を証明できないため設定しない。利用可能なら project scope の MCP（memory_logs・memory_view など）を使い、未設定なら確認不能とする。
+新規ファイルは `slug`・登録ルート基準の `root = "."`・空の `description`、`[memory]` の `project_id` と空の `entry`、任意の `[[skills]]` を持つ。ID は実際の Memory 登録と照合し、未登録・不明なら空にする。ファイル入口は project との一致を証明できないため設定しない。利用可能なら project scope の MCP（memory_logs・memory_view など）を使い、未設定なら確認不能とする。
 
 ```toml
 slug = "example"
-root = "/absolute/path/to/example"
+root = "."
 description = ""
 [memory]
 project_id = "example"
@@ -115,7 +115,15 @@ path = "skills/example/SKILL.md"
 usage = "必要なときに読む"
 ```
 
-`skills` は表の配列で、各 `path` はルートからの相対パスまたは絶対パス、`usage` は文字列。リンク解決後にルート内の通常ファイルと確認できたものだけ必要に応じて読む。外部・欠落・破損リンクは確認不能とし、明示的な確認なしに読まない。共有 skills にコピー・登録しない。TOML のコマンドは自動実行しない。欠落・破損・不足や登録との不一致は確認不能とし、既存ファイルは利用者が確認して補う。Memory の権限は既存の `memory.toml` の `[[projects]]` が正本で、TOML の参照では拡大しない。会話・知識の本文は DB に残す。
+`root` と `skills.path` の相対パスは登録ルートを基準に解決する。既存の絶対 `root` も使用できる。`skills` は表の配列で、各 `path` は登録ルートからの相対パスを推奨し、絶対パスも使用できる。`usage` は文字列。リンク解決後にルート内の通常ファイルと確認できたものだけ必要に応じて読む。外部・欠落・破損リンクは確認不能とし、明示的な確認なしに読まない。共有 skills にコピー・登録しない。TOML のコマンドは自動実行しない。欠落・破損・不足や登録との不一致は確認不能とし、既存ファイルは利用者が確認して補う。Memory の権限は既存の `memory.toml` の `[[projects]]` が正本で、TOML の参照では拡大しない。会話・知識の本文は DB に残す。
+
+### 別のホームへの移行と Memory の照合
+
+登録の `~/...` と新規 `root = "."` は移行先で解決できるが、Memory の `[[projects]].paths` に旧ホームの絶対パスが残っていると、新しいルートと一致しない。ID は推測で断定しない。照合不能の理由としてパス不一致や登録の曖昧さを伝え、利用者に Memory 設定の確認先を案内する。
+
+1. 移行先の登録ルートが存在し、旧登録と同じプロジェクトか確認する。登録、`.cos/project.toml` と Memory 設定の控えを取り、設定内の ID・他の paths を確認する。
+2. 利用中の Memory 設定（通常 `~/.cos/memory.toml`、`COS_MEMORY_HOME` 指定や旧形式ではその home の `config.toml`）の該当する `[[projects]].paths` を、利用者が移行先を指す `~/src/example` などに明示的に修正する。ホーム外なら移行先の絶対パスを使う。既存設定を自動変更しない。
+3. 新しい環境で登録と Memory の ID・パスの一致を確認し、照合不能なら設定と対象ルートを再確認する。`cos project remove <slug>` は同じ slug の Memory 登録がルートを包含するときだけその登録を外すため、移行前のパスのままでは外れない。異なる ID の登録は自動削除しない。
 
 ## 全体像：cos status
 
@@ -169,7 +177,7 @@ usage = "必要なときに読む"
 
 ## プロジェクト用：start --project
 
-1. `~/.cos/projects/<slug>.md` の登録を確認（`- ルート: <絶対パス>` が必要）
+1. `~/.cos/projects/<slug>.md` の登録を確認（`- ルート: ~/...` または絶対パスが必要。新規登録はホーム内なら `~/...`、ホーム外なら絶対パスを保存）
 2. 任意の場所で `cos start --project <slug>` を実行（登録済みのルートの中なら `cos` だけでよい）
 3. 作業場所 `~/.cos/projects/<slug>/` が作られ タブ名が `COS Orchestrator | <slug>` になる
 
