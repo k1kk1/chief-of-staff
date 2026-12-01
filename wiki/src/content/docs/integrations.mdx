@@ -76,7 +76,7 @@ import Tag from '../../components/Tag.astro';
 | --- | --- |
 | 起動 | <Tag t="今" /> → <Tag t="予定" />（S-2 で同梱パック） |
 | タブ名 | <Tag t="今" /> → <Tag t="予定" />（S-2） |
-| 作業場所 | <Tag t="今" />（`cos delegate`）→ <Tag t="予定" />（S-3） |
+| 作業場所 | 現行の Orca の手順に従う　`cos delegate` は廃止 |
 | 返却 | <Tag t="今" />（`orchestration send`）→ <Tag t="予定" />（S-3 `returns/`） |
 
 </TabItem>
@@ -119,7 +119,7 @@ flowchart TB
 ### 子ワークスペース
 
 - ワーカーは1チケットにつき1つの子ワークスペース（worktree）で作業
-- <Tag t="今" /> `cos delegate`：Task Workspace と Orca の worktree を作り `orca agent launch` で起動
+- 現行の Orca の委任手順を使う　`cos delegate` は廃止
 
 <Aside type="caution">
 登録元の未コミットの変更は含まれない 必要な変更は委任前にコミット

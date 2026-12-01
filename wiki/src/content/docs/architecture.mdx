@@ -22,7 +22,7 @@ import Tag from '../../components/Tag.astro';
 
 <CardGrid>
 	<Card title="カスタム（追跡外）" icon="pencil">
-		- `AGENTS.local.md`
+		- `AGENTS.cos.md`
 		- `local/` の styles・skills
 		- `config.toml` の値
 	</Card>
@@ -41,22 +41,21 @@ import Tag from '../../components/Tag.astro';
 カスタムはパックの上に パックは機能の上に載る
 
 - <Tag t="今" /> 機能とパックの区別はなく Orca・herdr の処理はコアのコードに直書き
-- <Tag t="今" /> カスタムの置き場所（`~/.cos/AGENTS.local.md`・`~/.cos/local/`・`~/.cos/config.toml`）は使用中
+- <Tag t="今" /> 利用者の進め方は `~/.cos/AGENTS.cos.md` と登録ルートの `AGENTS.cos.md` に置く　旧 `AGENTS.local.md` も互換のため読む
 - <Tag t="予定" /> パックを `~/.cos/hosts/<名前>/` に分離（COS-015）
-- <Tag t="予定" /> 読む順：共通ルール → パックの起動ルール → `AGENTS.local.md`
+- 現在の読み順と優先順位：[共通ルール](orchestrator.mdx#共通ルール)
 - <Tag t="予定" /> Orca・herdr は本体が保守する同梱パック 範囲外のツール・エージェントは同じ形の拡張（ベストエフォート COS-017）
 - サポート範囲：[連携](integrations.mdx#サポート範囲) 詳細：[連携](integrations.mdx)
 
 ## コマンド一覧
 
-**今は委任・記憶・入口のコマンドがそろう 予定では決まった処理をするものだけを残す**
+**起動・記憶・入口のコマンドを使い 委任は現行の Orca の手順で行う**
 
 <Tag t="今" />
 
 | 区分 | コマンド |
 | --- | --- |
 | 起動・設定・状態 | `cos`・`cos start`・`cos restart`・`cos setup`・`cos status` |
-| 委任 | `cos delegate`・`cos collect`・`cos verify` |
 | 記憶 | `cos ingest`・`cos run`・`cos learn`・`cos knowledge`・`cos backup`・`cos replay`・`cos init` |
 | 記憶 v2（実装済み 実運用前） | `cos chat sync`・`cos chat view`・`cos chat mcp` |
 | 会話木 v0.x | `cos ct` |
@@ -68,6 +67,7 @@ import Tag from '../../components/Tag.astro';
 | 項目 | 内容 |
 | --- | --- |
 | 残す基準 | エージェントの外で決まった処理をするものだけ |
-| 廃止 | `delegate`・`collect`・`verify`・`launch`・`hint` |
+| 廃止済み | `delegate`・`collect`・`verify` |
+| 整理予定 | `launch`・`hint` |
 | `cos start` | Orca パックの近道として残す |
 | `cos ct`・`cos triage` | 会話木 v0.x と digest の廃止に合わせて整理 |

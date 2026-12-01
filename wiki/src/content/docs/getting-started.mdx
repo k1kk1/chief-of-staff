@@ -1,15 +1,15 @@
 ---
 title: はじめに
-description: 0.20.0b1 の導入と隔離環境での初期設定
+description: 0.20.0b4 の導入と隔離環境での初期設定
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-**0.20.0b1 は未公開の試験版　配布物がある場合に隔離環境で初期設定を試せる**
+**0.20.0b4 は試験運用向けのリリース準備版　配布物がある場合に隔離環境で初期設定を試せる**
 
 - 公開ダウンロード URL：なし
 - 実環境の既存 DB の移行・復旧：本版では未検証
-- 詳細：利用者のローカルリポジトリに存在する場合は `docs/releases/0.20.0b1.md` を参照　サイト上の公開ページではない
+- 詳細：利用者のローカルリポジトリに存在する場合は `docs/releases/0.20.0b4.md` を参照　サイト上の公開ページではない
 
 ## 必要なもの
 
@@ -23,7 +23,7 @@ import { Aside } from '@astrojs/starlight/components';
 **この Mac に wheel がある場合はファイルを指定して導入する**
 
 ```sh
-uv tool install "$HOME/src/chief-of-staff/dist/chief_of_staff-0.20.0b1-py3-none-any.whl"
+uv tool install "$HOME/src/chief-of-staff/dist/chief_of_staff-0.20.0b4-py3-none-any.whl"
 cos --help
 ```
 
@@ -78,7 +78,7 @@ env -i HOME="$SANDBOX" PATH="$PATH" "$COS_BIN" status
 - 登録先：`~/.cos/projects/<slug>.md` と Memory の設定
 - 登録の目印：プロジェクトルートの `.cos/project.toml`　Git の `.git/info/exclude` も変更し `.gitignore` は変更しない
 - 間違えた場合：`cos project list` で確認し `cos project remove <slug>`　学習済みの知識・会話・作業場所は残る　再登録は `cos start --register`
-- 目印の扱い：0.20.0b1 の後に main へ統合された実装では解除後も `.cos/project.toml` と Git 除外を保持する　旧版は一致する目印を削除するため 記入内容を解除前に退避する
+- 目印の扱い：0.20.0b4 では解除後も `.cos/project.toml` と Git 除外を保持する　旧版は一致する目印を削除するため 記入内容を解除前に退避する
 - プロジェクト前提の形式と記入方法：[プロジェクト前提](orchestrator.mdx#プロジェクト前提)
 - ホーム直下・一時フォルダ・`/` は自動登録せず全体用を開く
 - 質問なしの登録：対象フォルダで `cos setup --register`
@@ -107,10 +107,10 @@ cos knowledge list
 ## 本版の制約
 
 - 確認済み：一時 HOME での合成会話の同期と Mock learn
-- 未検証：実 fallback の監査・実 MCP クライアント・実 sidechain
-- 未解決：hook 子プロセスの timeout　同期は期限の確認前にファイル全体を読み解析するため進捗を失う場合あり
-- 未解決：複数の MCP 呼び出し全体に共通の期限なし
-- 既知：移行後の定期実行登録が旧形式に戻る問題
+- 未検証：実 HOME・既存 DB の移行と復旧、実 MCP クライアント・hook・定期実行・モデル、実 fallback の監査・実 sidechain
+- 解消未確認：hook 子プロセスの timeout　同期は期限の確認前にファイル全体を読み解析するため進捗を失う場合あり
+- 旧版の既知事項：複数の MCP 呼び出し全体に共通の期限なし　本版での解消は未確認
+- 未確認：移行後の定期実行登録の問題と停止・復旧の利用者向け手順
 - 実行結果の `waiting_fold` は学習や公開の完了を意味しない
 
 ## 次の操作
