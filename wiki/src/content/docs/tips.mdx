@@ -97,7 +97,7 @@ Done when: ページの条件が install.sh と一致し リンク切れが 0
 | 端末でない場所で止まる | `cos setup --register` で質問なしに設定 |
 | 既定のエージェントが無い | `cos setup` か `--agent <ID>` |
 | 取り込まれない | 許可プロジェクトの登録（そのフォルダで `cos`）と `cos status --ingest` |
-| 間違えて登録した | `cos project list` → `cos project remove <slug>`（知識と会話は残るが 一致する目印は削除される　内容を記入した場合は事前に退避） |
+| 間違えて登録した | `cos project list` → `cos project remove <slug>`（知識と会話は残る　目印は新版では残るが 0.20.0b1 など旧版では削除されるため事前に退避） |
 | 誤った知識が出る | `cos knowledge revoke <id> --reason "理由"` |
 | 学習が止まった | 日次上限 翌日に再開 `cos schedule status` |
 | Orca の一覧が取れない | 起動しない 重複を承知なら `cos start --new` |
