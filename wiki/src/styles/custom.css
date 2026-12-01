@@ -59,6 +59,10 @@ pre.mermaid .labelBkg {
 }
 
 /* 表は本文の幅いっぱいに 1列目は狭くしすぎない */
+/* 横スクロールは包む枠（.table-scroll は astro.config.mjs の rehypeTables が付ける）で行う */
+.sl-markdown-content .table-scroll {
+	overflow-x: auto;
+}
 .sl-markdown-content table {
 	display: table;
 	width: 100%;
@@ -69,7 +73,28 @@ pre.mermaid .labelBkg {
 .sl-markdown-content td code {
 	overflow-wrap: anywhere;
 }
-.sl-markdown-content td:first-child code {
+.sl-markdown-content td:first-child code,
+.sl-markdown-content :is(td, th) code.opt {
 	white-space: nowrap;
 	overflow-wrap: normal;
+}
+/* 狭い画面では列を潰さず 枠の中で横スクロールさせる */
+@media (max-width: 50rem) {
+	.sl-markdown-content :is(td, th):not(:first-child) {
+		min-width: 10em;
+	}
+}
+
+/* タッチ端末ではコピーボタンが常に出るので ターミナル枠の見出し帯に収めて 1行目に重ねない */
+@media (hover: none) {
+	.expressive-code .frame.is-terminal .copy {
+		inset-block-start: var(--ec-brdWd);
+	}
+	.expressive-code .frame.is-terminal .copy button {
+		width: 1.75rem;
+		height: 1.75rem;
+	}
+	.expressive-code .frame.is-terminal .copy button::after {
+		margin: 0.35rem;
+	}
 }
