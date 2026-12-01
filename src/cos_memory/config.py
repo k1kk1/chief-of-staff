@@ -20,7 +20,7 @@ DEFAULT_HOME = "~/.cos"
 SCOPES = ("project", "global")
 
 # ソース名 → agent_kind（アダプタのある種類だけ）
-SOURCE_KINDS = {"codex": "codex", "claude_code": "claude_code"}
+SOURCE_KINDS = {"codex": "codex", "claude_code": "claude_code", "antigravity": "antigravity"}
 
 DEFAULT_SOURCES = {
     "codex": {"enabled": True, "root": "~/.codex/sessions", "globs": ["**/rollout-*.jsonl"]},
@@ -28,6 +28,11 @@ DEFAULT_SOURCES = {
         "enabled": True,
         "root": "~/.claude/projects",
         "globs": ["*/*.jsonl", "*/*/subagents/agent-*.jsonl"],
+    },
+    "antigravity": {
+        "enabled": True,
+        "root": "~/.gemini/antigravity-cli/brain",
+        "globs": ["*/.system_generated/logs/transcript.jsonl"],
     },
 }
 
@@ -415,7 +420,7 @@ def _parse_sources(data: dict) -> tuple[SourceDef, ...]:
         sources.append(SourceDef(
             name=name,
             agent_kind=kind,
-            enabled=_bool(section, "enabled", True, where),
+            enabled=_bool(section, "enabled", defaults["enabled"], where),
             root=root,
             globs=tuple(globs),
         ))

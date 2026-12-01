@@ -28,13 +28,27 @@ class ValidationTest(unittest.TestCase):
         self.assertEqual(cfg.ingest.max_line_bytes, 4 * 1024 * 1024)
         self.assertEqual(cfg.ingest.max_body_bytes, 4096)
         self.assertEqual(cfg.project_ids(), ("a",))
-        self.assertEqual(cfg.enabled_kinds(), ("codex", "claude_code"))
+        self.assertEqual(cfg.enabled_kinds(), ("codex", "claude_code", "antigravity"))
+        ag = cfg.source("antigravity")
+        self.assertIsNotNone(ag)
+        self.assertTrue(ag.enabled)
+        self.assertTrue(ag.root.endswith(".gemini/antigravity-cli/brain"))
+        self.assertEqual(ag.globs, ("*/.system_generated/logs/transcript.jsonl",))
         self.assertEqual(cfg.nice, 10)
         self.assertEqual(cfg.review.provider, "none")
         self.assertEqual(cfg.review.daily_token_budget, 200000)
         self.assertEqual(cfg.conversation.schedule_sync_limit, 5)
         cfg2 = parse(MINIMAL + "[conversation]\nschedule_sync_limit = 30\n")
         self.assertEqual(cfg2.conversation.schedule_sync_limit, 30)
+        cfg_ag = parse(
+            MINIMAL
+            + '[sources.antigravity]\nenabled = false\nroot = "/tmp/ag-brain"\nglobs = ["custom/*.jsonl"]\n'
+        )
+        self.assertEqual(cfg_ag.enabled_kinds(), ("codex", "claude_code"))
+        ag_off = cfg_ag.source("antigravity")
+        self.assertFalse(ag_off.enabled)
+        self.assertEqual(ag_off.root, "/tmp/ag-brain")
+        self.assertEqual(ag_off.globs, ("custom/*.jsonl",))
         for bad in (0, -1, 1.5, '"30"', "true"):
             with self.assertRaises(ConfigError):
                 parse(MINIMAL + f"[conversation]\nschedule_sync_limit = {bad}\n")

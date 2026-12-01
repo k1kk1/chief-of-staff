@@ -1,7 +1,8 @@
-"""Idempotent session import from the four supported log formats."""
+"""Idempotent session import from the five supported log formats."""
 from __future__ import annotations
 import hashlib, json, os, sqlite3, time
 from pathlib import Path
+from urllib.parse import unquote, urlparse
 from . import store
 from ..util import to_utc_iso
 
@@ -40,7 +41,203 @@ def _claude_message_content(value):
     return '\n'.join(texts),delegated
 
 
-def _rows(agent: str, path: Path, hermes_sources=('local',)):
+def _antigravity_location(path: Path) -> tuple[str, Path | None]:
+    """Return deterministic (conversation_id, summary_db_path_or_None) for an Antigravity log."""
+    resolved = Path(path).expanduser().resolve()
+    if (
+        len(resolved.parents) >= 5
+        and resolved.parent.name == 'logs'
+        and resolved.parents[1].name == '.system_generated'
+        and resolved.parents[2].name
+    ):
+        session = resolved.parents[2].name
+        summary_db = resolved.parents[3].parent / 'conversation_summaries.db'
+        return session, summary_db
+    digest = hashlib.sha256(str(resolved).encode('utf-8')).hexdigest()[:16]
+    parent_name = resolved.parent.name
+    session = f'{parent_name}-{digest}' if parent_name else digest
+    return session, None
+
+
+def _antigravity_cwd(summary_db: Path | None, conversation_id: str, projects=()) -> str | None:
+    """Resolve cwd read-only from conversation_summaries.db with fail-closed multi-project checks."""
+    if summary_db is None or not conversation_id or not summary_db.is_file():
+        return None
+    conn = None
+    try:
+        conn = sqlite3.connect(f'{summary_db.resolve().as_uri()}?mode=ro', uri=True, timeout=0.5)
+        row = conn.execute(
+            'SELECT workspace_uris FROM conversation_summaries WHERE conversation_id = ?',
+            (conversation_id,),
+        ).fetchone()
+    except (sqlite3.Error, OSError, ValueError):
+        return None
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except sqlite3.Error:
+                pass
+    if row is None or not isinstance(row[0], str) or not row[0].strip():
+        return None
+    try:
+        uris = json.loads(row[0])
+    except ValueError:
+        return None
+    if not isinstance(uris, list):
+        return None
+
+    candidates: list[str] = []
+    for uri in uris:
+        if not isinstance(uri, str):
+            continue
+        parsed = urlparse(uri)
+        if parsed.scheme != 'file' or parsed.netloc not in ('', 'localhost'):
+            continue
+        local_path = unquote(parsed.path)
+        if local_path and os.path.isabs(local_path):
+            candidates.append(local_path)
+    if not candidates:
+        return None
+
+    matched: list[tuple[str, str]] = []
+    for candidate in candidates:
+        pid = _project_for_cwd(candidate, projects)
+        if pid is not None:
+            matched.append((candidate, pid))
+    matched_pids = {pid for _, pid in matched}
+    if len(matched_pids) > 1:
+        return None
+    if len(matched_pids) == 1:
+        for candidate, _ in matched:
+            if Path(candidate).exists():
+                return candidate
+        return matched[0][0]
+    for candidate in candidates:
+        if Path(candidate).exists():
+            return candidate
+    return candidates[0]
+
+
+def _antigravity_tool_result(rec: dict) -> str:
+    """Format a GENERIC tool result within 4096 UTF-8 bytes, appending error metadata when present."""
+    content = rec.get('content')
+    content_str = content if isinstance(content, str) else ('' if content is None else str(content))
+    error = rec.get('error')
+    if error is None or error == '':
+        return _utf8_limit(content_str)
+    err_str = error if isinstance(error, str) else json.dumps(error, ensure_ascii=False, separators=(',', ':'))
+    err_tag = f'[error] {err_str}'
+    if not content_str:
+        return _utf8_limit(err_tag)
+    err_suffix = f'\n{err_tag}'
+    combined = f'{content_str}{err_suffix}'
+    if len(combined.encode('utf-8')) <= 4096:
+        return combined
+    suffix_bytes = len(err_suffix.encode('utf-8'))
+    if suffix_bytes < 4096:
+        return _utf8_limit(content_str, 4096 - suffix_bytes) + err_suffix
+    return _utf8_limit(combined)
+
+
+def _antigravity_rows(path: Path, projects=()):
+    """Parse Antigravity transcript.jsonl into normalized chat rows."""
+    session, summary_db = _antigravity_location(path)
+    cwd = _antigravity_cwd(summary_db, session, projects)
+    pending_batch = None
+
+    def flush_batch():
+        nonlocal pending_batch
+        if pending_batch is None:
+            return
+        calls = pending_batch['calls']
+        batch_stamp = pending_batch['stamp']
+        batch_line_no = pending_batch['line_no']
+        pending_batch = None
+        if calls:
+            body = json.dumps({'calls': calls}, ensure_ascii=False, separators=(',', ':'))
+            yield 'tool:' + ','.join(call['id'] for call in calls), 'tool', batch_stamp, body, batch_line_no, session, None, cwd
+
+    for line_no, raw in enumerate(path.read_bytes().splitlines(), 1):
+        try:
+            rec = json.loads(raw)
+        except (ValueError, UnicodeDecodeError):
+            continue
+        if not isinstance(rec, dict):
+            continue
+        if rec.get('status') == 'RUNNING':
+            continue
+        rec_type = rec.get('type')
+        if rec_type in ('SYSTEM_MESSAGE', 'CHECKPOINT'):
+            continue
+        step_index = rec.get('step_index')
+        uid = f'step:{step_index}' if isinstance(step_index, int) and not isinstance(step_index, bool) else f'line:{line_no}'
+        stamp = _iso(rec.get('created_at'))
+        if rec_type == 'USER_INPUT':
+            yield from flush_batch()
+            content = rec.get('content')
+            if isinstance(content, str) and content.strip():
+                yield uid, 'user', stamp, content, line_no, session, None, cwd
+        elif rec_type == 'PLANNER_RESPONSE':
+            yield from flush_batch()
+            tool_calls = rec.get('tool_calls') if isinstance(rec.get('tool_calls'), list) else ()
+            delegate_cmds: list[str] = []
+            queue_items: list[dict] = []
+            for idx, tc in enumerate(tool_calls):
+                if not isinstance(tc, dict):
+                    continue
+                name = str(tc.get('name') or 'tool')
+                args = tc.get('args')
+                command = (
+                    args.get('CommandLine') or args.get('command')
+                    if isinstance(args, dict)
+                    else (args if isinstance(args, str) else None)
+                )
+                if _delegate_command(command):
+                    delegate_cmds.append(command)
+                    queue_items.append({'_delegate': True})
+                    continue
+                raw_input = (
+                    args
+                    if isinstance(args, str)
+                    else json.dumps({} if args is None else args, ensure_ascii=False, separators=(',', ':'))
+                )
+                queue_items.append({
+                    'id': f'{uid}:tc:{idx}',
+                    'name': name,
+                    'input': _utf8_limit(raw_input),
+                    'result': '',
+                })
+            content = rec.get('content')
+            has_text = isinstance(content, str) and bool(content.strip())
+            if delegate_cmds:
+                parts = ([content] if has_text else []) + delegate_cmds
+                yield uid, 'delegate', stamp, '\n'.join(parts), line_no, session, None, cwd
+            elif has_text:
+                yield uid, 'talk', stamp, content, line_no, session, None, cwd
+            if queue_items:
+                pending_batch = {
+                    'stamp': stamp,
+                    'line_no': line_no,
+                    'queue': queue_items,
+                    'cursor': 0,
+                    'calls': [item for item in queue_items if not item.get('_delegate')],
+                }
+        elif rec_type == 'GENERIC':
+            if pending_batch is None or pending_batch['cursor'] >= len(pending_batch['queue']):
+                continue
+            item = pending_batch['queue'][pending_batch['cursor']]
+            pending_batch['cursor'] += 1
+            if not item.get('_delegate'):
+                item['result'] = _antigravity_tool_result(rec)
+            if pending_batch['cursor'] >= len(pending_batch['queue']):
+                yield from flush_batch()
+    yield from flush_batch()
+
+
+def _rows(agent: str, path: Path, hermes_sources=('local',), *, projects=()):
+    if agent=='antigravity':
+        yield from _antigravity_rows(path,projects); return
     if agent=='hermes' and path.suffix in ('.db','.sqlite','.sqlite3'):
         yield from _sqlite_session_rows(path,hermes_sources); return
     if agent=='pi':
@@ -563,7 +760,7 @@ def _sqlite_source_signature(path):
 
 
 def ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=None,clock=time.monotonic,hermes_sources=('local',)):
-    if agent not in {'pi','claude_code','codex','hermes'}: raise ValueError('unsupported agent')
+    if agent not in {'pi','claude_code','codex','hermes','antigravity'}: raise ValueError('unsupported agent')
     file=Path(path).expanduser(); source_id=f'{agent}:'+hashlib.sha256(str(file.resolve()).encode()).hexdigest()[:24]
     file_bytes=file.read_bytes(); fingerprint=hashlib.sha256(file_bytes).hexdigest()
     line_ranges={}; offset=0
@@ -582,7 +779,7 @@ def ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=Non
     resume=conn.execute('SELECT fingerprint,row_index,prefix_hash FROM chat_source_resume WHERE source_key=?',(resume_key,)).fetchone()
     conn.execute('SAVEPOINT chat_ingest')
     sqlite_signature = _sqlite_source_signature(file) if agent=='hermes' and file.suffix in ('.db','.sqlite','.sqlite3') else None
-    try: rows=list(_rows(agent,file,hermes_sources))
+    try: rows=list(_rows(agent,file,hermes_sources,projects=projects))
     except Exception:
         conn.execute('ROLLBACK TO chat_ingest'); conn.execute('RELEASE chat_ingest'); raise
     # Persist all source memberships before applying a bounded prefix. A shared
