@@ -71,6 +71,22 @@ class ValidationTest(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ConfigError):
                 parse(bad)
 
+    def test_obsolete_herdr_section_is_rejected_without_rejecting_other_unparsed_sections(self):
+        with self.assertRaises(ConfigError) as ctx:
+            parse(MINIMAL + '[herdr]\nenabled = true\ncommand = "herdr"\n')
+        self.assertIn("[herdr]", str(ctx.exception))
+
+        with tempfile.TemporaryDirectory() as temp:
+            cfg_path = Path(temp) / "memory.toml"
+            cfg_path.write_text(MINIMAL + '[herdr]\nenabled = false\n', encoding="utf-8")
+            with self.assertRaises(ConfigError) as file_ctx:
+                config.load_config(cfg_path)
+            self.assertIn("[herdr]", str(file_ctx.exception))
+
+            cfg_path.write_text(MINIMAL + "[mask]\nmax_lines = 40\n[curator]\nstale_days = 90\n", encoding="utf-8")
+            cfg = config.load_config(cfg_path)
+            self.assertEqual(cfg.project_ids(), ("a",))
+
 
 class ProjectResolutionTest(unittest.TestCase):
     def cfg(self):
@@ -164,7 +180,7 @@ class AutoInitAndCliConfigTest(helpers.MemoryCase):
         self.assertEqual(stat.S_IMODE(db_path.stat().st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(key_path.stat().st_mode), 0o600)
         self.assertEqual(len(key_path.read_bytes()), 32)
-        self.assertEqual(self.scalar("SELECT value FROM meta WHERE key = 'schema_version'"), "14")
+        self.assertEqual(self.scalar("SELECT value FROM meta WHERE key = 'schema_version'"), "15")
         # Never creates AGENTS.md or projects/ under COS_HOME.
         self.assertFalse((self.home / "AGENTS.md").exists())
         self.assertFalse((self.home / "projects").exists())

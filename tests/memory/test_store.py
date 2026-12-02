@@ -1,4 +1,4 @@
-"""store：PRAGMA・スキーマ・移行・書き込みトランザクション・書き手のロック・hint の追記専用の経路。"""
+"""store：PRAGMA・スキーマ・移行・書き込みトランザクション・書き手のロック。"""
 
 import json
 import sqlite3
@@ -35,11 +35,13 @@ class SchemaTest(unittest.TestCase):
         conn = fresh(self.tmp)
         self.addCleanup(conn.close)
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-        for name in ("meta", "projects", "sessions", "log_sources", "watermarks", "events", "hints", "quarantine",
+        for name in ("meta", "projects", "sessions", "log_sources", "watermarks", "events", "quarantine",
                      "ingest_stats", "log_templates", "digests", "review_jobs", "audit_metrics",
                      "knowledge_proposals", "memory_entries", "skills", "skill_versions", "approvals", "provenance",
                      "projections"):
             self.assertIn(name, tables)
+        self.assertNotIn("hints", tables)
+        self.assertNotIn("herdr_pane_id", {r[1] for r in conn.execute("PRAGMA table_info(sessions)")})
         self.assertNotIn("search_index", tables)   # FTS5 が未確認の環境でも P1 を動かす（P2 の移行で作成）
         self.assertTrue(all("fts5" not in (r[0] or "").lower() for r in conn.execute("SELECT sql FROM sqlite_master")))
 
@@ -47,9 +49,9 @@ class SchemaTest(unittest.TestCase):
         conn = db.connect(self.tmp / "x.sqlite3")
         self.addCleanup(conn.close)
         self.assertIsNone(migrate.current_version(conn))
-        self.assertEqual(migrate.ensure_schema(conn), (14, "created"))
-        self.assertEqual(migrate.ensure_schema(conn), (14, "current"))
-        self.assertEqual(migrate.current_version(conn), 14)
+        self.assertEqual(migrate.ensure_schema(conn), (15, "created"))
+        self.assertEqual(migrate.ensure_schema(conn), (15, "current"))
+        self.assertEqual(migrate.current_version(conn), 15)
         self.assertIn("lease_token", {row[1] for row in conn.execute("PRAGMA table_info(review_jobs)")})
         self.assertIn("triage_decisions", {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")})
 
@@ -60,14 +62,14 @@ class SchemaTest(unittest.TestCase):
         self.assertNotIn("lease_token", {row[1] for row in conn.execute("PRAGMA table_info(review_jobs)")})
         self.assertEqual(migrate.ensure_schema(conn, target=2), (2, "migrated"))
         self.assertIn("lease_token", {row[1] for row in conn.execute("PRAGMA table_info(review_jobs)")})
-        self.assertEqual(migrate.ensure_schema(conn), (14, "migrated"))
+        self.assertEqual(migrate.ensure_schema(conn), (15, "migrated"))
 
     def test_schema_v2_migration_preserves_existing_rows(self):
         conn = db.connect(self.tmp / "v2-preserve.sqlite3")
         self.addCleanup(conn.close)
         migrate.ensure_schema(conn, target=2)
         conn.execute("INSERT INTO projects VALUES ('keep','[]','project','now')")
-        self.assertEqual(migrate.ensure_schema(conn), (14, "migrated"))
+        self.assertEqual(migrate.ensure_schema(conn), (15, "migrated"))
         self.assertEqual(conn.execute("SELECT project_id FROM projects").fetchone()[0], "keep")
         self.assertEqual(conn.execute("SELECT count(*) FROM triage_decisions").fetchone()[0], 0)
 
@@ -76,15 +78,54 @@ class SchemaTest(unittest.TestCase):
         self.addCleanup(conn.close)
         self.assertEqual(migrate.ensure_schema(conn, target=12), (12, "created"))
         self.assertIsNone(conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='chat_nodes'").fetchone())
-        self.assertEqual(migrate.ensure_schema(conn), (14, "migrated"))
+        self.assertEqual(migrate.ensure_schema(conn), (15, "migrated"))
         self.assertIsNotNone(conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='chat_nodes'").fetchone())
         self.assertIsNotNone(conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='chat_summary_usage'").fetchone())
         self.assertIsNotNone(conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='chat_learn_jobs'").fetchone())
 
+    def test_schema_v15_drops_legacy_hints_and_herdr_pane_id_preserving_sessions(self):
+        conn = db.connect(self.tmp / "v14-legacy.sqlite3")
+        self.addCleanup(conn.close)
+        self.assertEqual(migrate.ensure_schema(conn, target=14), (14, "created"))
+        with db.write_transaction(conn):
+            conn.execute("ALTER TABLE sessions ADD COLUMN herdr_pane_id TEXT")
+            conn.execute(
+                "CREATE TABLE hints (hint_id INTEGER PRIMARY KEY, origin TEXT NOT NULL, "
+                "name TEXT NOT NULL, detail TEXT, received_at TEXT NOT NULL, consumed_at TEXT)"
+            )
+            conn.execute(
+                "INSERT INTO hints (origin, name, detail, received_at) "
+                "VALUES ('herdr', 'pane.agent_status_changed', NULL, '2026-01-01T00:00:00Z')"
+            )
+            conn.execute("INSERT INTO projects VALUES ('p1', '[\"/work/p1\"]', 'project', '2026-01-01T00:00:00Z')")
+            conn.execute(
+                "INSERT INTO sessions "
+                "(session_id, agent_kind, native_session_id, project_id, cwd, status, "
+                "herdr_pane_id, first_seen_at, last_seen_at) "
+                "VALUES ('sess:1', 'codex', 'nat-1', 'p1', '/work/p1', 'active', "
+                "'%42', '2026-01-01T00:00:00Z', '2026-01-01T00:00:01Z')"
+            )
+        self.assertIn("hints", {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")})
+        self.assertIn("herdr_pane_id", {r[1] for r in conn.execute("PRAGMA table_info(sessions)")})
+
+        self.assertEqual(migrate.ensure_schema(conn), (15, "migrated"))
+        self.assertNotIn("hints", {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")})
+        self.assertNotIn("herdr_pane_id", {r[1] for r in conn.execute("PRAGMA table_info(sessions)")})
+        row = conn.execute(
+            "SELECT session_id, agent_kind, native_session_id, project_id, cwd, status, first_seen_at, last_seen_at "
+            "FROM sessions WHERE session_id = 'sess:1'"
+        ).fetchone()
+        self.assertEqual(
+            tuple(row),
+            ("sess:1", "codex", "nat-1", "p1", "/work/p1", "active", "2026-01-01T00:00:00Z", "2026-01-01T00:00:01Z"),
+        )
+        self.assertEqual(migrate.ensure_schema(conn), (15, "current"))
+        migrate._drop_herdr_remnants(conn)
+
     def test_newer_database_is_refused(self):
         conn = fresh(self.tmp)
         self.addCleanup(conn.close)
-        conn.execute("UPDATE meta SET value = '15' WHERE key = 'schema_version'")
+        conn.execute("UPDATE meta SET value = '16' WHERE key = 'schema_version'")
         with self.assertRaises(SchemaError):
             migrate.ensure_schema(conn)
 
