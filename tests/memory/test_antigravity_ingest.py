@@ -3,11 +3,14 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import helpers
+import cos_memory.chat.ingest as chat_ingest
 from cos_memory.chat.ingest import discover_sources, get_body, ingest_file, sync
 from cos_memory.chat.mcp import MemoryMCP
 from cos_memory.config import load_config
@@ -340,9 +343,56 @@ class AntigravityIngestUnitTests(helpers.MemoryCase):
         out_enabled = self.ok("chat", "sync")
         self.assertIn(f"session:antigravity:{conv_id}+1", out_enabled)
         self.assertEqual(self.scalar("SELECT project FROM logs WHERE log_id=?", f"session:antigravity:{conv_id}"), "cli-proj")
-        # Second sync is idempotent.
+        # Second sync is idempotent and aggregated as unchanged.
         out_again = self.ok("chat", "sync")
-        self.assertIn(f"session:antigravity:{conv_id}+0", out_again)
+        self.assertIn("unchanged=1", out_again)
+        self.assertNotIn("None+0", out_again)
+        self.assertNotIn("pending=None", out_again)
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM messages WHERE log_id=?", f"session:antigravity:{conv_id}"), 1)
+
+    def test_fast_skip_invalidates_when_summary_db_gains_workspace_uris(self) -> None:
+        proj_dir = self.root / "proj-ag"
+        proj_dir.mkdir()
+        proj_a = SimpleNamespace(id="proj-a", paths=(str(proj_dir),))
+        conv_id = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+        path = self._stage_transcript(
+            conv_id,
+            [{"type": "USER_INPUT", "step_index": 0, "status": "DONE", "content": "antigravity body", "created_at": "2026-12-01T00:00:00Z"}],
+        )
+        conn = self.db()
+        base_ns = time.time_ns()
+        log_id = f"session:antigravity:{conv_id}"
+
+        with mock.patch("cos_memory.chat.ingest.time.time_ns", return_value=base_ns):
+            first = ingest_file(conn, "antigravity", path, self.redactor, projects=(proj_a,))
+        self.assertEqual((first["added"], first["pending"]), (1, 0))
+        self.assertEqual(tuple(conn.execute("SELECT project, cwd FROM logs WHERE log_id=?", (log_id,)).fetchone()), (None, None))
+
+        # Unchanged without summary DB fast-skips _rows.
+        with mock.patch("cos_memory.chat.ingest.time.time_ns", return_value=base_ns + 100), \
+                mock.patch.object(chat_ingest, "_rows", side_effect=AssertionError("_rows should be skipped")):
+            skipped = ingest_file(conn, "antigravity", path, self.redactor, projects=(proj_a,))
+        self.assertTrue(skipped["unchanged"])
+        self.assertEqual((skipped["added"], skipped["total"], skipped["pending"]), (0, 1, 0))
+
+        # Creating conversation_summaries.db with workspace_uris must invalidate fast-skip without touching transcript.jsonl.
+        summary_db = self.ag_base / "conversation_summaries.db"
+        _write_summary_db(summary_db, [(conv_id, [proj_dir.as_uri()])])
+        with mock.patch("cos_memory.chat.ingest.time.time_ns", return_value=base_ns + 200):
+            updated = ingest_file(conn, "antigravity", path, self.redactor, projects=(proj_a,))
+        self.assertEqual((updated["added"], updated["pending"]), (0, 0))
+        self.assertEqual(tuple(conn.execute("SELECT project, cwd FROM logs WHERE log_id=?", (log_id,)).fetchone()), ("proj-a", str(proj_dir)))
+
+        # Adding an unrelated conversation to summary DB keeps fast-skip intact for this transcript.
+        aged_ns = base_ns + chat_ingest.RACY_WINDOW_NS + 5_000_000_000
+        with mock.patch("cos_memory.chat.ingest.time.time_ns", return_value=aged_ns):
+            ingest_file(conn, "antigravity", path, self.redactor, projects=(proj_a,))
+        _write_summary_db(summary_db, [(conv_id, [proj_dir.as_uri()]), ("cccccccc-cccc-cccc-cccc-cccccccccccc", [str(self.root / "other")])])
+        with mock.patch("cos_memory.chat.ingest.time.time_ns", return_value=aged_ns + 100), \
+                mock.patch.object(chat_ingest, "_rows", side_effect=AssertionError("unrelated summary row should still fast-skip")):
+            still_skipped = ingest_file(conn, "antigravity", path, self.redactor, projects=(proj_a,))
+        self.assertTrue(still_skipped["unchanged"])
+        self.assertEqual(still_skipped["total"], 1)
 
 
 if __name__ == "__main__":

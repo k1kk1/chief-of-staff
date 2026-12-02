@@ -1,10 +1,14 @@
 import json
+import os
 import sqlite3
 import tempfile
+import time
 import unittest
 from types import SimpleNamespace
 from pathlib import Path
+from unittest import mock
 
+import cos_memory.chat.ingest as chat_ingest
 from cos_memory.chat.ingest import ingest_file
 from cos_memory.normalize.redact import Redactor
 
@@ -604,6 +608,227 @@ class ChatIngestTests(unittest.TestCase):
         self.assertIn('ok-log-a', body_a)
         self.assertEqual(body_b, 'keep-log-b')
         self.assertEqual(from_leaf(self.db, 'session:claude_code:log-a', 2)[0]['source_seq'], 2)
+
+    def test_fast_skip_unchanged_file_skips_rows_and_preserves_report_shape(self):
+        fixtures = {
+            'claude_code': (
+                json.dumps({'type': 'user', 'uuid': 'u1', 'sessionId': 'fast-cc', 'message': {'content': 'hello cc'}}) + '\n',
+                'session:claude_code:fast-cc',
+            ),
+            'pi': (
+                '{"type":"session","id":"fast-pi"}\n{"type":"message","id":"m1","timestamp":"2026-01-01","message":{"role":"user","content":"hello pi"}}\n',
+                'session:pi:fast-pi',
+            ),
+        }
+        base_ns = time.time_ns()
+        for agent, (payload, expected_log) in fixtures.items():
+            path = self.source(agent, payload)
+            with mock.patch('cos_memory.chat.ingest.time.time_ns', return_value=base_ns):
+                first = ingest_file(self.db, agent, path, self.redactor)
+            self.assertEqual((first['log_id'], first['added'], first['total'], first['pending']), (expected_log, 1, 1, 0))
+
+            # Tier 2 (within racy window): verifies fingerprint without calling _rows.
+            with mock.patch('cos_memory.chat.ingest.time.time_ns', return_value=base_ns + 100), \
+                    mock.patch.object(chat_ingest, '_rows', side_effect=AssertionError('_rows should be skipped')):
+                tier2 = ingest_file(self.db, agent, path, self.redactor)
+            self.assertEqual(tier2, {'log_id': expected_log, 'log_ids': [expected_log], 'added': 0, 'total': 1, 'pending': 0, 'unchanged': True})
+
+            # Promote checked_at_ns past racy window, then verify Tier 1 skips even _read_stable_bytes.
+            aged_ns = base_ns + chat_ingest.RACY_WINDOW_NS + 5_000_000_000
+            with mock.patch('cos_memory.chat.ingest.time.time_ns', return_value=aged_ns):
+                ingest_file(self.db, agent, path, self.redactor)
+            with mock.patch('cos_memory.chat.ingest.time.time_ns', return_value=aged_ns + 100), \
+                    mock.patch.object(chat_ingest, '_rows', side_effect=AssertionError('_rows should be skipped')), \
+                    mock.patch.object(chat_ingest, '_read_stable_bytes', side_effect=AssertionError('Tier 1 should not read file')):
+                tier1 = ingest_file(self.db, agent, path, self.redactor)
+            self.assertEqual(tier1, {'log_id': expected_log, 'log_ids': [expected_log], 'added': 0, 'total': 1, 'pending': 0, 'unchanged': True})
+
+    def test_fast_skip_detects_same_size_fast_content_edit(self):
+        from cos_memory.chat.ingest import get_body
+        path = self.source('claude_code', json.dumps({'type': 'user', 'uuid': 'u1', 'sessionId': 'same-sz', 'message': {'content': 'body-0'}}) + '\n')
+        base_ns = time.time_ns()
+        with mock.patch('cos_memory.chat.ingest.time.time_ns', return_value=base_ns):
+            ingest_file(self.db, 'claude_code', path, self.redactor)
+
+        # Same-size overwrite immediately within racy window must re-ingest.
+        new_text = path.read_text(encoding='utf-8').replace('body-0', 'edit-0', 1)
+        self.assertEqual(len(new_text.encode('utf-8')), path.stat().st_size)
+        path.write_text(new_text, encoding='utf-8')
+        with mock.patch('cos_memory.chat.ingest.time.time_ns', return_value=base_ns + 100):
+            ingest_file(self.db, 'claude_code', path, self.redactor)
+        self.assertEqual(get_body(self.db, 'session:claude_code:same-sz', 0), 'edit-0')
+
+        # Even if aged clean and then overwritten with same size + backdated mtime, ctime/stat change detects it.
+        aged_ns = base_ns + chat_ingest.RACY_WINDOW_NS + 5_000_000_000
+        with mock.patch('cos_memory.chat.ingest.time.time_ns', return_value=aged_ns):
+            ingest_file(self.db, 'claude_code', path, self.redactor)
+        old_stat = path.stat()
+        third_text = path.read_text(encoding='utf-8').replace('edit-0', 'next-0', 1)
+        path.write_text(third_text, encoding='utf-8')
+        os.utime(path, ns=(old_stat.st_atime_ns, old_stat.st_mtime_ns))
+        with mock.patch('cos_memory.chat.ingest.time.time_ns', return_value=aged_ns + 100):
+            ingest_file(self.db, 'claude_code', path, self.redactor)
+        self.assertEqual(get_body(self.db, 'session:claude_code:same-sz', 0), 'next-0')
+
+    def test_fast_skip_invalidates_on_projects_or_project_arg_change(self):
+        proj_dir = Path(self.tmp.name) / 'proj-cfg'
+        proj_dir.mkdir()
+        path = self.source('claude_code', json.dumps({'type': 'user', 'uuid': 'u1', 'sessionId': 'cfg-s', 'cwd': str(proj_dir), 'message': {'content': 'cfg'}}) + '\n')
+        log_id = 'session:claude_code:cfg-s'
+        ingest_file(self.db, 'claude_code', path, self.redactor, projects=())
+        self.assertIsNone(self.db.execute('SELECT project FROM logs WHERE log_id=?', (log_id,)).fetchone()[0])
+
+        proj_a = SimpleNamespace(id='proj-a', paths=(str(proj_dir),))
+        ingest_file(self.db, 'claude_code', path, self.redactor, projects=(proj_a,))
+        self.assertEqual(self.db.execute('SELECT project FROM logs WHERE log_id=?', (log_id,)).fetchone()[0], 'proj-a')
+
+        with mock.patch.object(chat_ingest, '_rows', side_effect=AssertionError('_rows should be skipped')):
+            self.assertTrue(ingest_file(self.db, 'claude_code', path, self.redactor, projects=(proj_a,))['unchanged'])
+
+        ingest_file(self.db, 'claude_code', path, self.redactor, project='explicit-p', projects=(proj_a,))
+        self.assertEqual(self.db.execute('SELECT project FROM logs WHERE log_id=?', (log_id,)).fetchone()[0], 'explicit-p')
+
+    def test_fast_skip_never_skips_with_pending_resume_and_never_caches_partial_or_rollback(self):
+        payload = ''.join(json.dumps({'type': 'user', 'uuid': f'u{i}', 'sessionId': 'res-s', 'message': {'content': f'msg {i}'}}) + '\n' for i in range(3))
+        path = self.source('claude_code', payload)
+        source_key = f'claude_code:{path.resolve()}'
+
+        ticks = iter((0.0, 2.0))
+        partial = ingest_file(self.db, 'claude_code', path, self.redactor, deadline=1.0, clock=lambda: next(ticks, 2.0))
+        self.assertGreater(partial['pending'], 0)
+        self.assertIsNone(self.db.execute('SELECT 1 FROM chat_source_sync_cache WHERE source_key=?', (source_key,)).fetchone())
+        self.assertIsNotNone(self.db.execute('SELECT 1 FROM chat_source_resume WHERE source_key=?', (source_key,)).fetchone())
+
+        done = ingest_file(self.db, 'claude_code', path, self.redactor)
+        self.assertEqual(done['pending'], 0)
+        self.assertIsNotNone(self.db.execute('SELECT 1 FROM chat_source_sync_cache WHERE source_key=?', (source_key,)).fetchone())
+        self.assertIsNone(self.db.execute('SELECT 1 FROM chat_source_resume WHERE source_key=?', (source_key,)).fetchone())
+
+        # Manual/stale chat_source_resume entry must block fast-skip.
+        self.db.execute("INSERT INTO chat_source_resume VALUES (?, 'fp', 1, 'bad')", (source_key,))
+        calls = []
+        orig_rows = chat_ingest._rows
+        def spy_rows(*args, **kwargs):
+            calls.append(args[0])
+            return orig_rows(*args, **kwargs)
+        with mock.patch.object(chat_ingest, '_rows', spy_rows):
+            resumed = ingest_file(self.db, 'claude_code', path, self.redactor)
+        self.assertEqual(calls, ['claude_code'])
+        self.assertNotIn('unchanged', resumed)
+        self.assertIsNone(self.db.execute('SELECT 1 FROM chat_source_resume WHERE source_key=?', (source_key,)).fetchone())
+
+        # Rollback on error leaves no cache entry for failed ingest.
+        bad_pi = self.source('pi', 'not a valid Pi session\n')
+        bad_key = f'pi:{bad_pi.resolve()}'
+        with self.assertRaises(ValueError):
+            ingest_file(self.db, 'pi', bad_pi, self.redactor)
+        self.assertIsNone(self.db.execute('SELECT 1 FROM chat_source_sync_cache WHERE source_key=?', (bad_key,)).fetchone())
+
+    def test_fast_skip_invalidates_on_native_watermark_or_proof_change(self):
+        import hashlib
+        from cos_memory.store.migrate import ensure_schema
+        ensure_schema(self.db)
+        path = self.source('claude_code', json.dumps({'type': 'user', 'uuid': 'u1', 'sessionId': 'wm-s', 'message': {'content': 'wm body'}}) + '\n')
+        raw = path.read_bytes()
+        st = path.stat()
+        source_id = 'claude_code:' + hashlib.sha256(str(path.resolve()).encode()).hexdigest()[:24]
+        self.db.execute("INSERT INTO log_sources(source_id,agent_kind,path) VALUES ('native-wm','claude_code',?)", (str(path),))
+        self.db.execute("INSERT INTO watermarks VALUES ('native-wm',1,?,?,?,?,?,'1','now')",
+                        (str(st.st_ino), str(st.st_dev), len(raw), hashlib.sha256(raw).hexdigest(), len(raw)))
+        ingest_file(self.db, 'claude_code', path, self.redactor)
+        self.assertIsNotNone(self.db.execute('SELECT 1 FROM chat_source_generation_proofs WHERE source_id=?', (source_id,)).fetchone())
+
+        with mock.patch.object(chat_ingest, '_rows', side_effect=AssertionError('_rows should be skipped')):
+            self.assertTrue(ingest_file(self.db, 'claude_code', path, self.redactor)['unchanged'])
+
+        # Deleting generation proof must invalidate fast-skip and restore proof.
+        self.db.execute('DELETE FROM chat_source_generation_proofs WHERE source_id=?', (source_id,))
+        res = ingest_file(self.db, 'claude_code', path, self.redactor)
+        self.assertNotIn('unchanged', res)
+        self.assertIsNotNone(self.db.execute('SELECT 1 FROM chat_source_generation_proofs WHERE source_id=?', (source_id,)).fetchone())
+
+        # Changing watermark committed_offset without touching file must invalidate fast-skip.
+        self.db.execute("UPDATE watermarks SET committed_offset=? WHERE source_id='native-wm' AND generation=1", (len(raw) + 10,))
+        mismatch = ingest_file(self.db, 'claude_code', path, self.redactor)
+        self.assertGreater(mismatch['pending'], 0)
+        self.assertIsNone(self.db.execute('SELECT 1 FROM chat_source_generation_proofs WHERE source_id=?', (source_id,)).fetchone())
+
+    def test_fast_skip_invalidates_when_db_rows_missing(self):
+        path = self.source('claude_code', json.dumps({'type': 'user', 'uuid': 'u1', 'sessionId': 'db-loss', 'message': {'content': 'restore me'}}) + '\n')
+        log_id = 'session:claude_code:db-loss'
+        ingest_file(self.db, 'claude_code', path, self.redactor)
+        with mock.patch.object(chat_ingest, '_rows', side_effect=AssertionError('_rows should be skipped')):
+            self.assertTrue(ingest_file(self.db, 'claude_code', path, self.redactor)['unchanged'])
+
+        self.db.execute('DELETE FROM chat_nodes WHERE log_id=?', (log_id,))
+        ingest_file(self.db, 'claude_code', path, self.redactor)
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM chat_nodes WHERE log_id=? AND level=0', (log_id,)).fetchone()[0], 1)
+
+        self.db.execute('DELETE FROM chat_sources WHERE log_id=?', (log_id,))
+        ingest_file(self.db, 'claude_code', path, self.redactor)
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM chat_sources WHERE log_id=?', (log_id,)).fetchone()[0], 1)
+
+        self.db.execute('DELETE FROM messages WHERE log_id=?', (log_id,))
+        ingest_file(self.db, 'claude_code', path, self.redactor)
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM messages WHERE log_id=?', (log_id,)).fetchone()[0], 1)
+
+    def test_fast_skip_hermes_sqlite_detects_db_wal_and_sources_changes(self):
+        db_path = Path(self.tmp.name) / 'hermes-fast.sqlite3'
+        src = sqlite3.connect(db_path)
+        src.execute('PRAGMA journal_mode=WAL')
+        src.execute('PRAGMA wal_autocheckpoint=0')
+        src.executescript('CREATE TABLE sessions(id TEXT, source TEXT); CREATE TABLE messages(id INTEGER,session_id TEXT,role TEXT,content TEXT,timestamp TEXT,message_uid TEXT);')
+        src.execute("INSERT INTO sessions VALUES('hs1','local'),('hs2','remote')")
+        src.execute("INSERT INTO messages VALUES(1,'hs1','user','local one','2026-01-01T00:00:00Z','hm1')")
+        src.execute("INSERT INTO messages VALUES(2,'hs2','user','remote one','2026-01-01T00:00:01Z','hm2')")
+        src.commit(); src.close()
+
+        base_ns = time.time_ns()
+        with mock.patch('cos_memory.chat.ingest.time.time_ns', return_value=base_ns):
+            first = ingest_file(self.db, 'hermes', db_path, self.redactor)
+        self.assertEqual(first['added'], 1)
+
+        # Hermes SQLite never skips while within the racy window.
+        calls = []
+        orig_rows = chat_ingest._rows
+        def spy_rows(*args, **kwargs):
+            calls.append(args[0])
+            return orig_rows(*args, **kwargs)
+        with mock.patch('cos_memory.chat.ingest.time.time_ns', return_value=base_ns + 100), \
+                mock.patch.object(chat_ingest, '_rows', spy_rows):
+            ingest_file(self.db, 'hermes', db_path, self.redactor)
+        self.assertEqual(calls, ['hermes'])
+
+        # Advance past racy window so cache records clean timestamp, then fast-skip works.
+        aged_ns = base_ns + chat_ingest.RACY_WINDOW_NS + 5_000_000_000
+        with mock.patch('cos_memory.chat.ingest.time.time_ns', return_value=aged_ns):
+            ingest_file(self.db, 'hermes', db_path, self.redactor)
+        with mock.patch('cos_memory.chat.ingest.time.time_ns', return_value=aged_ns + 100), \
+                mock.patch.object(chat_ingest, '_rows', side_effect=AssertionError('aged hermes sqlite should skip')):
+            skipped = ingest_file(self.db, 'hermes', db_path, self.redactor)
+        self.assertTrue(skipped['unchanged'])
+
+        # Changing hermes_sources invalidates fast-skip and imports remote session.
+        with mock.patch('cos_memory.chat.ingest.time.time_ns', return_value=aged_ns + 200):
+            remote = ingest_file(self.db, 'hermes', db_path, self.redactor, hermes_sources=('local', 'remote'))
+        self.assertEqual(remote['added'], 1)
+        self.assertIn('session:hermes:hs2', remote['log_ids'])
+
+        # Re-age and confirm clean skip, then write an uncheckpointed WAL update -> must ingest new message.
+        aged2_ns = aged_ns + chat_ingest.RACY_WINDOW_NS + 10_000_000_000
+        with mock.patch('cos_memory.chat.ingest.time.time_ns', return_value=aged2_ns):
+            ingest_file(self.db, 'hermes', db_path, self.redactor, hermes_sources=('local', 'remote'))
+        src = sqlite3.connect(db_path)
+        src.execute('PRAGMA wal_autocheckpoint=0')
+        src.execute("INSERT INTO messages VALUES(3,'hs1','assistant','wal appended','2026-01-01T00:00:02Z','hm3')")
+        src.commit()
+        try:
+            with mock.patch('cos_memory.chat.ingest.time.time_ns', return_value=aged2_ns + 100):
+                after_wal = ingest_file(self.db, 'hermes', db_path, self.redactor, hermes_sources=('local', 'remote'))
+        finally:
+            src.close()
+        self.assertEqual(after_wal['added'], 1)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM messages WHERE log_id='session:hermes:hs1'").fetchone()[0], 2)
 
 
 if __name__=='__main__': unittest.main()

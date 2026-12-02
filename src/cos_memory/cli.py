@@ -189,6 +189,32 @@ def _print_kv(label: str, fields: dict) -> None:
 
 # --- chat (sync | view | mcp) ----------------------------------------------------------------------
 
+def _format_chat_sync_line(results: list[dict]) -> str:
+    if not results:
+        return "chat sync:"
+    parts: list[str] = []
+    unchanged = 0
+    deferred = 0
+    for item in results:
+        pending = item.get("pending")
+        added = int(item.get("added") or 0)
+        if pending is None:
+            deferred += 1
+        elif added > 0 or pending > 0:
+            label = item.get("log_id")
+            if not label:
+                source_key = item.get("source_key") or ""
+                label = source_key.partition(":")[0] or "source"
+            parts.append(f"{label}+{added} pending={pending}")
+        else:
+            unchanged += 1
+    if unchanged:
+        parts.append(f"unchanged={unchanged}")
+    if deferred:
+        parts.append(f"deferred={deferred}")
+    return "chat sync: " + " ".join(parts)
+
+
 def cmd_chat_sync(args: argparse.Namespace) -> int:
     del args
     paths = resolve_paths()
@@ -213,7 +239,7 @@ def cmd_chat_sync(args: argparse.Namespace) -> int:
     except (ValueError, OSError, sqlite3.Error) as exc:
         print(f"chat sync: failed without committing: {type(exc).__name__}", file=sys.stderr)
         return EXIT_ERROR
-    print("chat sync: " + " ".join(f"{r['log_id']}+{r['added']} pending={r['pending']}" for r in results))
+    print(_format_chat_sync_line(results))
     return EXIT_OK
 
 

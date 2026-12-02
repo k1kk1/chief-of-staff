@@ -130,6 +130,43 @@ class CoreCliContractTest(helpers.MemoryCase):
             13,
         )
 
+    def test_chat_sync_aggregates_unchanged_and_deferred_output(self):
+        self.assertEqual(cli._format_chat_sync_line([]), "chat sync:")
+        self.assertEqual(
+            cli._format_chat_sync_line([
+                {"log_id": f"session:pi:p{i}", "added": 0, "pending": 0} for i in range(757)
+            ]),
+            "chat sync: unchanged=757",
+        )
+        deferred_line = cli._format_chat_sync_line(
+            [{"log_id": f"session:pi:p{i}", "added": 0, "pending": 0} for i in range(10)]
+            + [{"log_id": None, "added": 0, "pending": None} for _ in range(650)]
+        )
+        self.assertEqual(deferred_line, "chat sync: unchanged=10 deferred=650")
+        self.assertNotIn("None+0", deferred_line)
+        self.assertNotIn("pending=None", deferred_line)
+        mixed_line = cli._format_chat_sync_line([
+            {"log_id": "session:pi:a", "added": 3, "pending": 0},
+            {"log_id": "session:codex:b", "added": 1, "pending": 5},
+            {"log_id": None, "added": 0, "pending": 4, "source_key": "claude_code:/tmp/x.jsonl"},
+            {"log_id": "session:pi:c", "added": 0, "pending": 0},
+            {"log_id": None, "added": 0, "pending": None},
+        ])
+        self.assertEqual(
+            mixed_line,
+            "chat sync: session:pi:a+3 pending=0 session:codex:b+1 pending=5 claude_code+0 pending=4 unchanged=1 deferred=1",
+        )
+
+        self.write_config()
+        self.stage_claude([
+            {"type": "user", "uuid": "u0", "sessionId": "agg-s", "cwd": helpers.PROJECT_A,
+             "timestamp": "2026-01-01T00:00:00Z", "message": {"content": "hello sync"}},
+        ], session="agg-s")
+        first = self.ok("chat", "sync")
+        self.assertIn("session:claude_code:agg-s+1 pending=0", first)
+        second = self.ok("chat", "sync")
+        self.assertEqual(second.strip(), "chat sync: unchanged=1")
+
     def test_writer_lock_and_unexpected_error_and_module_entry(self):
         self.write_config()
         self.ok("chat", "sync")
