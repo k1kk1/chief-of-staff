@@ -192,14 +192,15 @@ def _add_chat_learn_tables(conn: sqlite3.Connection) -> None:
 MIGRATIONS[14] = _add_chat_learn_tables
 
 
-def _drop_herdr_remnants(conn: sqlite3.Connection) -> None:
+def _drop_legacy_herdr_and_fold_queue(conn: sqlite3.Connection) -> None:
     conn.execute("DROP TABLE IF EXISTS hints")
+    conn.execute("DROP TABLE IF EXISTS fold_queue")
     columns = {row[1] for row in conn.execute("PRAGMA table_info(sessions)")}
     if "herdr_pane_id" in columns:
         conn.execute("ALTER TABLE sessions DROP COLUMN herdr_pane_id")
 
 
-MIGRATIONS[15] = _drop_herdr_remnants
+MIGRATIONS[15] = _drop_legacy_herdr_and_fold_queue
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 

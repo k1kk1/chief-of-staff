@@ -41,6 +41,7 @@ class SchemaTest(unittest.TestCase):
                      "projections"):
             self.assertIn(name, tables)
         self.assertNotIn("hints", tables)
+        self.assertNotIn("fold_queue", tables)
         self.assertNotIn("herdr_pane_id", {r[1] for r in conn.execute("PRAGMA table_info(sessions)")})
         self.assertNotIn("search_index", tables)   # FTS5 が未確認の環境でも P1 を動かす（P2 の移行で作成）
         self.assertTrue(all("fts5" not in (r[0] or "").lower() for r in conn.execute("SELECT sql FROM sqlite_master")))
@@ -83,7 +84,7 @@ class SchemaTest(unittest.TestCase):
         self.assertIsNotNone(conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='chat_summary_usage'").fetchone())
         self.assertIsNotNone(conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='chat_learn_jobs'").fetchone())
 
-    def test_schema_v15_drops_legacy_hints_and_herdr_pane_id_preserving_sessions(self):
+    def test_schema_v15_drops_legacy_hints_fold_queue_and_herdr_pane_id_preserving_rows(self):
         conn = db.connect(self.tmp / "v14-legacy.sqlite3")
         self.addCleanup(conn.close)
         self.assertEqual(migrate.ensure_schema(conn, target=14), (14, "created"))
@@ -97,6 +98,16 @@ class SchemaTest(unittest.TestCase):
                 "INSERT INTO hints (origin, name, detail, received_at) "
                 "VALUES ('herdr', 'pane.agent_status_changed', NULL, '2026-01-01T00:00:00Z')"
             )
+            conn.execute(
+                "CREATE TABLE fold_queue (log_id TEXT NOT NULL, level INTEGER NOT NULL, "
+                "node_index INTEGER NOT NULL, priority INTEGER NOT NULL, "
+                "attempts INTEGER NOT NULL DEFAULT 0, next_attempt_at TEXT, failure_reason TEXT, "
+                "PRIMARY KEY(log_id, level, node_index))"
+            )
+            conn.execute(
+                "INSERT INTO fold_queue (log_id, level, node_index, priority) "
+                "VALUES ('log:1', 1, 0, 1)"
+            )
             conn.execute("INSERT INTO projects VALUES ('p1', '[\"/work/p1\"]', 'project', '2026-01-01T00:00:00Z')")
             conn.execute(
                 "INSERT INTO sessions "
@@ -105,11 +116,15 @@ class SchemaTest(unittest.TestCase):
                 "VALUES ('sess:1', 'codex', 'nat-1', 'p1', '/work/p1', 'active', "
                 "'%42', '2026-01-01T00:00:00Z', '2026-01-01T00:00:01Z')"
             )
-        self.assertIn("hints", {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")})
+        tables_before = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        self.assertIn("hints", tables_before)
+        self.assertIn("fold_queue", tables_before)
         self.assertIn("herdr_pane_id", {r[1] for r in conn.execute("PRAGMA table_info(sessions)")})
 
         self.assertEqual(migrate.ensure_schema(conn), (15, "migrated"))
-        self.assertNotIn("hints", {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")})
+        tables_after = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        self.assertNotIn("hints", tables_after)
+        self.assertNotIn("fold_queue", tables_after)
         self.assertNotIn("herdr_pane_id", {r[1] for r in conn.execute("PRAGMA table_info(sessions)")})
         row = conn.execute(
             "SELECT session_id, agent_kind, native_session_id, project_id, cwd, status, first_seen_at, last_seen_at "
@@ -119,8 +134,12 @@ class SchemaTest(unittest.TestCase):
             tuple(row),
             ("sess:1", "codex", "nat-1", "p1", "/work/p1", "active", "2026-01-01T00:00:00Z", "2026-01-01T00:00:01Z"),
         )
+        self.assertEqual(
+            conn.execute("SELECT project_id FROM projects WHERE project_id = 'p1'").fetchone()[0],
+            "p1",
+        )
         self.assertEqual(migrate.ensure_schema(conn), (15, "current"))
-        migrate._drop_herdr_remnants(conn)
+        migrate._drop_legacy_herdr_and_fold_queue(conn)
 
     def test_newer_database_is_refused(self):
         conn = fresh(self.tmp)
