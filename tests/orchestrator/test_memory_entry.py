@@ -326,6 +326,51 @@ if (mcpEmpty.length !== 1 || !mcpEmpty[0].includes("memory-alpha")) {{
             )
             self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_pi_extension_uses_mcp_command_then_cos_python_then_python3(self):
+        script = f'''
+import extension from "{EXTENSION}";
+const handlers = new Map();
+const execs = [];
+const servers = [];
+extension({{
+  on: (name, handler) => handlers.set(name, handler),
+  exec: async (command, args) => {{
+    execs.push([command, ...args]);
+    return {{ code: 0, stdout: args.includes("--policy") ? "{{}}" : JSON.stringify({{context: ""}}) }};
+  }},
+  registerMcpServer: (_name, server) => servers.push(server),
+}});
+const ctx = {{ sessionManager: {{ getSessionId: () => "pi-s" }} }};
+await handlers.get("session_start")({{ reason: "startup" }}, ctx);
+await handlers.get("before_agent_start")({{ systemPrompt: "base" }}, ctx);
+const expected = process.env.EXPECTED_PYTHON;
+const runs = execs.map((argv) => argv[argv.indexOf("-m") - 1]);
+if (runs.length < 2 || runs.some((python) => python !== expected) || servers[0].command !== expected ||
+    execs.some((argv) => argv.join(" ").includes('"python"'))) {{
+  throw new Error(JSON.stringify({{ expected, execs, command: servers[0].command }}));
+}}
+'''
+        cases = (("/venv/bin/python", "/env/python", "/venv/bin/python"),
+                 (None, "/env/python", "/env/python"),
+                 (None, None, "python3"))
+        for command, cos_python, expected in cases:
+            with self.subTest(command=command, cos_python=cos_python), TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                project = root / "COS" / "projects" / "alpha"
+                (project / ".pi").mkdir(parents=True)
+                server = {"args": ["-m", "cos_memory.chat.scope_mcp", "--scope", "project", "--project", "alpha"]}
+                if command:
+                    server["command"] = command
+                (project / ".pi" / "mcp.json").write_text(json.dumps({"mcpServers": {"cos-memory": server}}), encoding="utf-8")
+                env = {k: v for k, v in os.environ.items() if k != "COS_PYTHON"}
+                env.update({"HOME": str(root), "COS_HOME": str(root / ".cos"), "COS_WORKSPACE": str(root / "COS"),
+                            "EXPECTED_PYTHON": expected, **({"COS_PYTHON": cos_python} if cos_python else {})})
+                result = subprocess.run(
+                    ["node", "--experimental-strip-types", "--input-type=module", "-e", script],
+                    cwd=project, env=env, text=True, capture_output=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
