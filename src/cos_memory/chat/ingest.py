@@ -1312,12 +1312,6 @@ def _ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=No
             # Invalidate only cached nodes whose covered interval contains a moved
             # or newly-added message; unaffected immutable summary branches survive.
             if changed:
-                if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fold_queue'").fetchone():
-                    queue_rows=conn.execute('SELECT level,node_index FROM fold_queue WHERE log_id=?',(log_id,)).fetchall()
-                    for level,index in queue_rows:
-                        node_start=index*(1<<level); node_end=node_start+(1<<level)-1
-                        if any(node_start<=seq<=node_end for seq in changed):
-                            conn.execute('DELETE FROM fold_queue WHERE log_id=? AND level=? AND node_index=?',(log_id,level,index))
                 for level,index in conn.execute('SELECT level,node_index FROM chat_nodes WHERE log_id=?',(log_id,)).fetchall():
                     start=index*(1<<level); end=start+(1<<level)
                     if any(start<=seq<end for seq in changed):

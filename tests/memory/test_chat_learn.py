@@ -6,9 +6,9 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from cos_memory.chat.segment import process_fold_queue, read_origins
+from cos_memory.chat.segment import read_origins
 from cos_memory.chat.store import put_body
-from cos_memory.chat.view import ensure_schema as ensure_view_schema
+from cos_memory.chat.view import build_view, ensure_schema as ensure_view_schema
 from cos_memory.learn import run_chat_learn
 from cos_memory.normalize.redact import Redactor
 from cos_memory.review.provider import FakeProvider, ProviderError
@@ -50,11 +50,18 @@ class ChatLearnTests(unittest.TestCase):
         self.assertEqual(first.stopped, 'waiting_fold')
         self.assertEqual(provider.prompts, [])
         with connect(self.path) as db:
+            self.assertIsNone(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fold_queue'").fetchone())
             calls = []
-            while process_fold_queue(db, 'log', lambda children: (calls.append(tuple(children)) or 'folded summary', 0)):
-                pass
+            view = build_view(
+                db, 'log', 4000,
+                summarize=lambda children: (calls.append(tuple(children)) or 'folded summary', 0),
+                interval=(0, 15),
+            )
             self.assertTrue(calls)
+            self.assertEqual(view['summary_warnings'], [])
             self.assertEqual(db.execute("SELECT method FROM chat_nodes WHERE log_id='log' AND level=1 AND node_index=0").fetchone()[0], 'summary')
+            self.assertGreater(db.execute("SELECT COUNT(*) FROM chat_nodes WHERE log_id='log' AND level>=1 AND method='summary'").fetchone()[0], 0)
+            self.assertIsNone(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fold_queue'").fetchone())
             # Cached nodes are retained and used by the subsequent segment render.
             from cos_memory.chat.segment import interval_id
             interval = interval_id('log', 0, 15)
@@ -63,6 +70,7 @@ class ChatLearnTests(unittest.TestCase):
         result = run_chat_learn(self.path, self.cfg, provider, self.redactor, log_id='log', start_seq=0, end_seq=15)
         self.assertEqual(result.published, 1)
         self.assertIn('\nlog_id: log\ninterval: [0,15]\nchat_tree:', provider.prompts[0])
+        self.assertIn('0+2|folded summary', provider.prompts[0])
         self.assertNotIn('digest:', provider.prompts[0])
         with connect(self.path) as db:
             knowledge = db.execute("SELECT memory_id,version FROM memory_entries WHERE status='published'").fetchone()
