@@ -380,6 +380,21 @@ def last_learn(db: Path, timezone_name: str) -> str:
     return f"前回の learn: at={when} {detail}"
 
 
+def _registration(result: subprocess.CompletedProcess) -> str:
+    """launchctl print の結果を表示文にする。登録中の plist が この plist_path() 以外・不在なら警告する。"""
+    if result.returncode != 0:
+        return "登録なし"
+    match = re.search(r"^\s*path = (.+?)\s*$", result.stdout or "", re.MULTILINE)
+    if match is None:
+        return "登録あり"
+    registered = Path(match.group(1))
+    if registered.resolve() != plist_path().resolve():
+        return f"別の plist が登録中（path={registered}; cos schedule install で再登録が必要）"
+    if not registered.exists():
+        return f"登録中の plist が無い（path={registered}; cos schedule install で再登録が必要）"
+    return "登録あり"
+
+
 def status_lines(cfg: Config, paths: Paths) -> list[str]:
     lines = []
     try:
@@ -401,8 +416,7 @@ def status_lines(cfg: Config, paths: Paths) -> list[str]:
         lines.append("schedule: launchd=-（別の home の登録）")
     else:
         try:
-            reg = _launchctl("print", f"{_domain()}/{LABEL}").returncode == 0
-            lines.append(f"schedule: launchd={'登録あり' if reg else '登録なし'}")
+            lines.append(f"schedule: launchd={_registration(_launchctl('print', f'{_domain()}/{LABEL}'))}")
         except (OSError, subprocess.SubprocessError):
             lines.append("schedule: launchd=確認できない")
     lines.append(last_learn(paths.db, cfg.timezone) if paths.db.exists() else "前回の learn: DB なし")

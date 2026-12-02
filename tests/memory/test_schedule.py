@@ -57,7 +57,10 @@ elif sys.argv[1] == "bootout":
         sys.exit(0)
     sys.exit(3)
 elif sys.argv[1] == "print":
-    sys.exit(0 if os.path.exists(reg) else 113)
+    if not os.path.exists(reg):
+        sys.exit(113)
+    if os.environ.get("FAKE_LC_PRINT_PATH"):
+        print("gui/501/dev.chief-of-staff.learn = {\n\tpath = " + os.environ["FAKE_LC_PRINT_PATH"] + "\n\tstdout path = /dev/null\n}")
 '''
 
 
@@ -74,6 +77,16 @@ class ScheduleBase(helpers.MemoryCase):
         lc.write_text(FAKE_LAUNCHCTL, encoding="utf-8")
         lc.chmod(0o755)
         self.lc_log = self.root / "lc.log"
+        # PATH を絞るテストでも実 /bin/launchctl へ落ちないよう、_launchctl を偽物の絶対パスへ固定する。
+        fake_lc = str(lc)
+
+        def fake_launchctl(*args: str) -> subprocess.CompletedProcess:
+            return subprocess.run([fake_lc, *args], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                  timeout=schedule.LAUNCHCTL_TIMEOUT, check=False)
+
+        lc_patch = mock.patch.object(schedule, "_launchctl", fake_launchctl)
+        lc_patch.start()
+        self.addCleanup(lc_patch.stop)
         patcher = mock.patch.dict(os.environ, {
             "PATH": f"{self.bin}:{os.environ['PATH']}",
             "FAKE_PI_LOG": str(self.pi_log),
@@ -149,6 +162,7 @@ class InstallTest(ScheduleBase):
         with mock.patch.dict(os.environ, {"PATH": "/usr/bin:/bin"}), \
                 mock.patch("cos_memory.schedule.os.path.exists", side_effect=lambda p: p == schedule.FM_PATH):
             self.assertEqual(self.cli("schedule", "install")[0], 0)
+        self.assertIn("bootstrap", [c[0] for c in self.lc_calls()])
         self.ok("schedule", "uninstall")
         self.configure_provider("pi")
 
@@ -175,6 +189,22 @@ class InstallTest(ScheduleBase):
         self.assertEqual(self.plist.read_bytes(), foreign)
         status_out = self.ok("schedule", "status")
         self.assertIn("別の home", status_out)
+
+    def test_status_warns_when_launchd_path_differs_or_is_missing(self):
+        self.configure_provider()
+        self.ok("schedule", "install")
+        self.assertIn("schedule: launchd=登録あり", self.ok("schedule", "status"))
+        with mock.patch.dict(os.environ, {"FAKE_LC_PRINT_PATH": str(self.plist)}):
+            self.assertIn("schedule: launchd=登録あり", self.ok("schedule", "status"))
+        stale = self.root / "gone" / f"{schedule.LABEL}.plist"
+        with mock.patch.dict(os.environ, {"FAKE_LC_PRINT_PATH": str(stale)}):
+            out = self.ok("schedule", "status")
+        self.assertIn(f"schedule: launchd=別の plist が登録中（path={stale}", out)
+        self.assertNotIn("登録あり", out)
+        self.plist.unlink()
+        with mock.patch.dict(os.environ, {"FAKE_LC_PRINT_PATH": str(self.plist)}):
+            out = self.ok("schedule", "status")
+        self.assertIn(f"schedule: launchd=登録中の plist が無い（path={self.plist}", out)
 
 
 class RunTest(ScheduleBase):
