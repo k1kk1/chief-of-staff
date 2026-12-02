@@ -59,29 +59,16 @@ def _antigravity_location(path: Path) -> tuple[str, Path | None]:
     return session, None
 
 
-def _antigravity_cwd(summary_db: Path | None, conversation_id: str, projects=()) -> str | None:
-    """Resolve cwd read-only from conversation_summaries.db with fail-closed multi-project checks."""
-    if summary_db is None or not conversation_id or not summary_db.is_file():
-        return None
-    conn = None
-    try:
-        conn = sqlite3.connect(f'{summary_db.resolve().as_uri()}?mode=ro', uri=True, timeout=0.5)
-        row = conn.execute(
-            'SELECT workspace_uris FROM conversation_summaries WHERE conversation_id = ?',
-            (conversation_id,),
-        ).fetchone()
-    except (sqlite3.Error, OSError, ValueError):
-        return None
-    finally:
-        if conn is not None:
-            try:
-                conn.close()
-            except sqlite3.Error:
-                pass
-    if row is None or not isinstance(row[0], str) or not row[0].strip():
+RACY_WINDOW_NS = 2_000_000_000
+_UNSET = object()
+
+
+def _resolve_antigravity_cwd_from_json(raw_uris: object, projects=()) -> str | None:
+    """Parse JSON workspace_uris and resolve a single safe cwd with fail-closed multi-project checks."""
+    if not isinstance(raw_uris, str) or not raw_uris.strip():
         return None
     try:
-        uris = json.loads(row[0])
+        uris = json.loads(raw_uris)
     except ValueError:
         return None
     if not isinstance(uris, list):
@@ -119,6 +106,28 @@ def _antigravity_cwd(summary_db: Path | None, conversation_id: str, projects=())
     return candidates[0]
 
 
+def _antigravity_cwd(summary_db: Path | None, conversation_id: str, projects=()) -> str | None:
+    """Resolve cwd read-only from conversation_summaries.db with fail-closed multi-project checks."""
+    if summary_db is None or not conversation_id or not summary_db.is_file():
+        return None
+    conn = None
+    try:
+        conn = sqlite3.connect(f'{summary_db.resolve().as_uri()}?mode=ro', uri=True, timeout=0.5)
+        row = conn.execute(
+            'SELECT workspace_uris FROM conversation_summaries WHERE conversation_id = ?',
+            (conversation_id,),
+        ).fetchone()
+    except (sqlite3.Error, OSError, ValueError):
+        return None
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except sqlite3.Error:
+                pass
+    return _resolve_antigravity_cwd_from_json(row[0] if row is not None else None, projects)
+
+
 def _antigravity_tool_result(rec: dict) -> str:
     """Format a GENERIC tool result within 4096 UTF-8 bytes, appending error metadata when present."""
     content = rec.get('content')
@@ -140,10 +149,10 @@ def _antigravity_tool_result(rec: dict) -> str:
     return _utf8_limit(combined)
 
 
-def _antigravity_rows(path: Path, projects=()):
+def _antigravity_rows(path: Path, projects=(), *, cwd_override=_UNSET):
     """Parse Antigravity transcript.jsonl into normalized chat rows."""
     session, summary_db = _antigravity_location(path)
-    cwd = _antigravity_cwd(summary_db, session, projects)
+    cwd = _antigravity_cwd(summary_db, session, projects) if cwd_override is _UNSET else cwd_override
     pending_batch = None
 
     def flush_batch():
@@ -235,9 +244,9 @@ def _antigravity_rows(path: Path, projects=()):
     yield from flush_batch()
 
 
-def _rows(agent: str, path: Path, hermes_sources=('local',), *, projects=()):
+def _rows(agent: str, path: Path, hermes_sources=('local',), *, projects=(), ag_cwd=_UNSET):
     if agent=='antigravity':
-        yield from _antigravity_rows(path,projects); return
+        yield from _antigravity_rows(path,projects,cwd_override=ag_cwd); return
     if agent=='hermes' and path.suffix in ('.db','.sqlite','.sqlite3'):
         yield from _sqlite_session_rows(path,hermes_sources); return
     if agent=='pi':
@@ -759,27 +768,431 @@ def _sqlite_source_signature(path):
     return json.dumps(parts) if parts[0] is not None else None
 
 
-def ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=None,clock=time.monotonic,hermes_sources=('local',)):
+def _stat_fields(st: os.stat_result) -> tuple[int, int, int, int, int]:
+    return (int(st.st_dev), int(st.st_ino), int(st.st_size), int(st.st_mtime_ns), int(st.st_ctime_ns))
+
+
+def _optional_stat_tuple(path: Path) -> tuple[bool, tuple[int, int, int, int, int] | None]:
+    try:
+        return True, _stat_fields(path.stat())
+    except FileNotFoundError:
+        return True, None
+    except OSError:
+        return False, None
+
+
+def _is_stat_clean(st_tuple: tuple[int, int, int, int, int], checked_at_ns: int, now_ns: int) -> bool:
+    cutoff_checked = checked_at_ns - RACY_WINDOW_NS
+    cutoff_now = now_ns - RACY_WINDOW_NS
+    mtime_ns, ctime_ns = st_tuple[3], st_tuple[4]
+    return mtime_ns <= cutoff_checked and ctime_ns <= cutoff_checked and mtime_ns <= cutoff_now and ctime_ns <= cutoff_now
+
+
+def _sqlite_aux_state(path: Path) -> tuple[str | None, list[tuple[int, int, int, int, int]]]:
+    parts: list[list[int] | None] = []
+    present: list[tuple[int, int, int, int, int]] = []
+    for item in (Path(path), Path(str(path) + '-wal')):
+        ok, st_tuple = _optional_stat_tuple(item)
+        if not ok:
+            return None, []
+        if st_tuple is None:
+            parts.append(None)
+        else:
+            parts.append(list(st_tuple))
+            present.append(st_tuple)
+    return json.dumps(parts, separators=(',', ':')), present
+
+
+def _read_stable_bytes(file: Path) -> tuple[bytes, str, tuple[int, int, int, int, int], bool, int]:
+    read_started_ns = time.time_ns()
+    with file.open('rb') as stream:
+        st_before = _stat_fields(os.fstat(stream.fileno()))
+        data = stream.read()
+    after_ok, st_after = _optional_stat_tuple(file)
+    fingerprint = hashlib.sha256(data).hexdigest()
+    stable = after_ok and st_after == st_before and len(data) == st_before[2]
+    return data, fingerprint, st_before, stable, read_started_ns
+
+
+def _projects_config_hash(agent: str, project, projects, hermes_sources=('local',)) -> str:
+    proj_entries = []
+    for item in projects or ():
+        roots = []
+        for root in getattr(item, 'paths', ()):
+            try:
+                resolved_root = str(Path(root).resolve())
+            except (OSError, RuntimeError):
+                resolved_root = None
+            common_git = _git_common_dir(root)
+            roots.append([str(root), resolved_root, None if common_git is None else str(common_git)])
+        roots.sort()
+        proj_entries.append([str(getattr(item, 'id', '')), roots])
+    proj_entries.sort()
+    payload = {
+        'project': str(project) if project else None,
+        'projects': proj_entries,
+        'hermes_sources': sorted({str(s) for s in hermes_sources}) if agent == 'hermes' else [],
+    }
+    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')).hexdigest()
+
+
+def _ensure_ingest_schema(conn: sqlite3.Connection) -> None:
+    store.ensure_schema(conn)
+    from .segment import ensure_schema as ensure_segment_schema
+    from .view import ensure_schema as ensure_view_schema
+    ensure_segment_schema(conn)
+    ensure_view_schema(conn)
+    conn.execute('CREATE TABLE IF NOT EXISTS chat_source_resume (source_key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, row_index INTEGER NOT NULL CHECK(row_index>=0))')
+    columns = {row[1] for row in conn.execute('PRAGMA table_info(chat_source_resume)')}
+    if 'prefix_hash' not in columns:
+        conn.execute('ALTER TABLE chat_source_resume ADD COLUMN prefix_hash TEXT')
+    conn.execute('''CREATE TABLE IF NOT EXISTS chat_source_sync_cache (
+        source_key TEXT PRIMARY KEY,
+        source_id TEXT NOT NULL,
+        agent TEXT NOT NULL,
+        st_dev INTEGER NOT NULL,
+        st_ino INTEGER NOT NULL,
+        st_size INTEGER NOT NULL,
+        st_mtime_ns INTEGER NOT NULL,
+        st_ctime_ns INTEGER NOT NULL,
+        checked_at_ns INTEGER NOT NULL,
+        fingerprint TEXT NOT NULL,
+        context_hash TEXT NOT NULL,
+        aux_signature TEXT NOT NULL,
+        antigravity_cwd TEXT,
+        native_sig TEXT NOT NULL,
+        generation INTEGER,
+        proof_json TEXT NOT NULL,
+        log_counts_json TEXT NOT NULL
+    )''')
+
+
+def _native_watermark_snapshot(conn: sqlite3.Connection, agent: str, resolved_path: Path, *, batch_ctx=None):
+    if agent not in ('codex', 'claude_code'):
+        return [], None, ''
+    if batch_ctx is not None:
+        tables = batch_ctx.tables
+        native = batch_ctx.native_by_key.get((agent, str(resolved_path)), [])
+    else:
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('log_sources','watermarks')")}
+        native = [
+            r for r in conn.execute('SELECT source_id,path FROM log_sources WHERE agent_kind=?', (agent,))
+            if Path(r[1]).expanduser().resolve() == resolved_path
+        ] if len(tables) == 2 else []
+    if len(tables) != 2 or not native:
+        return [], None, 'none'
+    if len(native) > 1:
+        return native, None, f'multi:{len(native)}'
+    native_id = native[0][0]
+    if batch_ctx is not None:
+        wm = batch_ctx.latest_watermark(native_id)
+    else:
+        wm = _latest_watermark(conn, native_id)
+    if wm is None:
+        return native, None, f'no_wm:{native_id}'
+    native_sig = json.dumps(
+        [
+            native_id,
+            int(wm['generation']),
+            str(wm['ino']),
+            str(wm['dev']),
+            int(wm['committed_offset']),
+            str(wm['head_hash']),
+            int(wm['head_len']),
+        ],
+        separators=(',', ':'),
+    )
+    return native, wm, native_sig
+
+
+class _SyncBatchContext:
+    """Immutable per-sync() lookups for config hash, native watermarks, and Antigravity summary DB."""
+
+    def __init__(self, conn: sqlite3.Connection, projects, hermes_sources):
+        self.conn = conn
+        self.projects = projects
+        self.hermes_sources = hermes_sources
+        self.default_context_hash = _projects_config_hash('pi', None, projects, hermes_sources)
+        self.hermes_context_hash = _projects_config_hash('hermes', None, projects, hermes_sources)
+        self.tables = {
+            r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('log_sources','watermarks')")
+        }
+        self.native_by_key: dict[tuple[str, str], list] = {}
+        if len(self.tables) == 2:
+            for row in conn.execute("SELECT source_id,path,agent_kind FROM log_sources WHERE agent_kind IN ('codex','claude_code')"):
+                key = (row[2], str(Path(row[1]).expanduser().resolve()))
+                self.native_by_key.setdefault(key, []).append((row[0], row[1]))
+        self._watermarks: dict[str, object] = {}
+        self._ag_uri_maps: dict[str, tuple[str, dict[str, str]]] = {}
+
+    def context_hash(self, agent: str, project) -> str:
+        if project is None:
+            return self.hermes_context_hash if agent == 'hermes' else self.default_context_hash
+        return _projects_config_hash(agent, project, self.projects, self.hermes_sources)
+
+    def latest_watermark(self, native_id: str):
+        if native_id not in self._watermarks:
+            self._watermarks[native_id] = _latest_watermark(self.conn, native_id)
+        return self._watermarks[native_id]
+
+    def antigravity_cwd(self, summary_db: Path | None, conversation_id: str, aux_sig: str | None = None) -> str | None:
+        if summary_db is None or not conversation_id or not summary_db.is_file():
+            return None
+        if aux_sig is None:
+            aux_sig, _ = _sqlite_aux_state(summary_db)
+            if aux_sig is None:
+                return _antigravity_cwd(summary_db, conversation_id, self.projects)
+        db_key = str(summary_db)
+        cached = self._ag_uri_maps.get(db_key)
+        if cached is None or cached[0] != aux_sig:
+            uri_map: dict[str, str] = {}
+            db_conn = None
+            try:
+                db_conn = sqlite3.connect(f'{summary_db.resolve().as_uri()}?mode=ro', uri=True, timeout=0.5)
+                for cid, raw_uris in db_conn.execute('SELECT conversation_id, workspace_uris FROM conversation_summaries'):
+                    if isinstance(cid, str) and isinstance(raw_uris, str):
+                        uri_map[cid] = raw_uris
+            except (sqlite3.Error, OSError, ValueError):
+                uri_map = {}
+            finally:
+                if db_conn is not None:
+                    try:
+                        db_conn.close()
+                    except sqlite3.Error:
+                        pass
+            self._ag_uri_maps[db_key] = (aux_sig, uri_map)
+        else:
+            uri_map = cached[1]
+        return _resolve_antigravity_cwd_from_json(uri_map.get(conversation_id), self.projects)
+
+
+def _try_fast_skip(
+    conn: sqlite3.Connection,
+    agent: str,
+    file: Path,
+    resolved: Path,
+    source_key: str,
+    source_id: str,
+    *,
+    projects,
+    context_hash: str,
+    is_hermes_sqlite: bool,
+    batch_ctx: _SyncBatchContext | None = None,
+):
+    """Return (fast_skip_report, None) if source is verifiably unchanged, else (None, prefetched_or_None)."""
+    if conn.execute('SELECT 1 FROM chat_source_resume WHERE source_key=?', (source_key,)).fetchone() is not None:
+        return None, None
+    cached = conn.execute('SELECT * FROM chat_source_sync_cache WHERE source_key=?', (source_key,)).fetchone()
+    if cached is None or cached['source_id'] != source_id or cached['agent'] != agent:
+        return None, None
+    if cached['context_hash'] != context_hash:
+        return None, None
+
+    cur_stat = _stat_fields(resolved.stat())
+    cached_stat = (
+        int(cached['st_dev']),
+        int(cached['st_ino']),
+        int(cached['st_size']),
+        int(cached['st_mtime_ns']),
+        int(cached['st_ctime_ns']),
+    )
+    if cur_stat != cached_stat:
+        return None, None
+
+    now_ns = time.time_ns()
+    checked_at_ns = int(cached['checked_at_ns'])
+    file_clean = _is_stat_clean(cur_stat, checked_at_ns, now_ns)
+
+    if is_hermes_sqlite:
+        aux_sig, present_stats = _sqlite_aux_state(resolved)
+        sqlite_inv = _sqlite_source_signature(resolved)
+        if aux_sig is None or sqlite_inv is None or aux_sig != cached['aux_signature']:
+            return None, None
+        if not file_clean or any(not _is_stat_clean(s, checked_at_ns, now_ns) for s in present_stats):
+            return None, None
+        inv_row = conn.execute('SELECT signature FROM chat_source_inventory WHERE source_key=?', (source_key,)).fetchone()
+        if inv_row is None or inv_row[0] != sqlite_inv:
+            return None, None
+
+    if agent == 'pi':
+        if conn.execute('SELECT 1 FROM chat_source_inventory WHERE source_key=?', (source_key,)).fetchone() is not None:
+            return None, None
+
+    ag_summary_db = None
+    ag_aux_sig = ''
+    ag_aux_clean = True
+    ag_aux_checked_ns = None
+    if agent == 'antigravity':
+        ag_session, ag_summary_db = _antigravity_location(resolved)
+        if ag_summary_db is None:
+            if cached['aux_signature'] != '':
+                return None, None
+        else:
+            ag_aux_sig, ag_present = _sqlite_aux_state(ag_summary_db)
+            if ag_aux_sig is None:
+                return None, None
+            ag_aux_clean = all(_is_stat_clean(s, checked_at_ns, now_ns) for s in ag_present)
+            if ag_aux_sig != cached['aux_signature'] or not ag_aux_clean:
+                ag_aux_checked_ns = time.time_ns()
+                cur_cwd = (
+                    batch_ctx.antigravity_cwd(ag_summary_db, ag_session, ag_aux_sig)
+                    if batch_ctx is not None
+                    else _antigravity_cwd(ag_summary_db, ag_session, projects)
+                )
+                if cur_cwd != cached['antigravity_cwd']:
+                    return None, None
+
+    if agent in ('codex', 'claude_code'):
+        _, _, native_sig = _native_watermark_snapshot(conn, agent, resolved, batch_ctx=batch_ctx)
+        if native_sig != cached['native_sig']:
+            return None, None
+        gen_row = conn.execute('SELECT generation FROM chat_source_generation_state WHERE source_id=?', (source_id,)).fetchone()
+        cur_gen = None if gen_row is None else int(gen_row[0])
+        if cur_gen != cached['generation']:
+            return None, None
+        proof_row = conn.execute(
+            'SELECT native_source_id,generation,committed_offset,fingerprint FROM chat_source_generation_proofs WHERE source_id=?',
+            (source_id,),
+        ).fetchone()
+        cur_proof_json = (
+            'null'
+            if proof_row is None
+            else json.dumps([proof_row[0], int(proof_row[1]), int(proof_row[2]), proof_row[3]], separators=(',', ':'))
+        )
+        if cur_proof_json != cached['proof_json']:
+            return None, None
+
+    try:
+        log_counts = json.loads(cached['log_counts_json'])
+    except ValueError:
+        return None, None
+    if not isinstance(log_counts, dict):
+        return None, None
+
+    ids = sorted(log_counts)
+    total = 0
+    for log_id in ids:
+        entry = log_counts[log_id]
+        if not isinstance(entry, list) or len(entry) != 3:
+            return None, None
+        expected_msg_count, expected_gen_count, expected_project = entry
+        log_row = conn.execute('SELECT total,project FROM logs WHERE log_id=?', (log_id,)).fetchone()
+        if log_row is None or log_row[1] != expected_project:
+            return None, None
+        cs_row = conn.execute('SELECT fingerprint FROM chat_sources WHERE log_id=? AND source_id=?', (log_id, source_id)).fetchone()
+        if cs_row is None or cs_row[0] != cached['fingerprint']:
+            return None, None
+        if conn.execute('SELECT 1 FROM chat_source_sessions WHERE source_key=? AND log_id=?', (source_key, log_id)).fetchone() is None:
+            return None, None
+        src_count = int(conn.execute('SELECT COUNT(*) FROM messages WHERE log_id=? AND source_id=?', (log_id, source_id)).fetchone()[0])
+        if src_count != expected_msg_count:
+            return None, None
+        log_total = int(conn.execute('SELECT COUNT(*) FROM messages WHERE log_id=?', (log_id,)).fetchone()[0])
+        if log_total != int(log_row[0]):
+            return None, None
+        leaf_count = int(conn.execute('SELECT COUNT(*) FROM chat_nodes WHERE log_id=? AND level=0', (log_id,)).fetchone()[0])
+        if leaf_count != log_total:
+            return None, None
+        if cached['generation'] is not None:
+            gen_count = int(conn.execute(
+                'SELECT COUNT(*) FROM chat_message_generations WHERE log_id=? AND source_id=? AND generation=?',
+                (log_id, source_id, int(cached['generation'])),
+            ).fetchone()[0])
+            if gen_count != expected_gen_count:
+                return None, None
+        total += log_total
+
+    if not file_clean:
+        prefetched = _read_stable_bytes(resolved)
+        _, fingerprint, fd_tuple, stable, read_started_ns = prefetched
+        if not stable or fd_tuple != cached_stat or fingerprint != cached['fingerprint']:
+            return None, prefetched
+        if _is_stat_clean(fd_tuple, read_started_ns, read_started_ns):
+            if agent != 'antigravity' or ag_summary_db is None:
+                conn.execute('UPDATE chat_source_sync_cache SET checked_at_ns=? WHERE source_key=?', (read_started_ns, source_key))
+            else:
+                ag_aux_now, ag_present_now = _sqlite_aux_state(ag_summary_db)
+                promo_ns = min(read_started_ns, ag_aux_checked_ns) if ag_aux_checked_ns is not None else read_started_ns
+                if ag_aux_now == ag_aux_sig and all(_is_stat_clean(s, promo_ns, promo_ns) for s in ag_present_now):
+                    conn.execute(
+                        'UPDATE chat_source_sync_cache SET checked_at_ns=?,aux_signature=? WHERE source_key=?',
+                        (promo_ns, ag_aux_sig, source_key),
+                    )
+    elif ag_aux_checked_ns is not None and ag_summary_db is not None:
+        ag_aux_now, ag_present_now = _sqlite_aux_state(ag_summary_db)
+        if (
+            ag_aux_now == ag_aux_sig
+            and _is_stat_clean(cur_stat, ag_aux_checked_ns, ag_aux_checked_ns)
+            and all(_is_stat_clean(s, ag_aux_checked_ns, ag_aux_checked_ns) for s in ag_present_now)
+        ):
+            conn.execute(
+                'UPDATE chat_source_sync_cache SET checked_at_ns=?,aux_signature=? WHERE source_key=?',
+                (ag_aux_checked_ns, ag_aux_sig, source_key),
+            )
+
+    if batch_ctx is None and conn.execute(
+        "SELECT 1 FROM refs WHERE state='unlinked' AND target_log_id IS NULL AND candidate IS NOT NULL LIMIT 1"
+    ).fetchone() is not None:
+        from .links import resolve_candidates
+        resolve_candidates(conn)
+
+    return {'log_id': ids[0] if ids else None, 'log_ids': ids, 'added': 0, 'total': total, 'pending': 0, 'unchanged': True}, None
+
+
+def _ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=None,clock=time.monotonic,hermes_sources=('local',),_batch_ctx=None):
     if agent not in {'pi','claude_code','codex','hermes','antigravity'}: raise ValueError('unsupported agent')
-    file=Path(path).expanduser(); source_id=f'{agent}:'+hashlib.sha256(str(file.resolve()).encode()).hexdigest()[:24]
-    file_bytes=file.read_bytes(); fingerprint=hashlib.sha256(file_bytes).hexdigest()
+    file=Path(path).expanduser()
+    resolved=file.resolve()
+    source_id=f'{agent}:'+hashlib.sha256(str(resolved).encode()).hexdigest()[:24]
+    resume_key=f'{agent}:{resolved}'
+    is_hermes_sqlite=agent=='hermes' and file.suffix in ('.db','.sqlite','.sqlite3')
+    if _batch_ctx is None:
+        _ensure_ingest_schema(conn)
+        context_hash=_projects_config_hash(agent,project,projects,hermes_sources)
+    else:
+        context_hash=_batch_ctx.context_hash(agent,project)
+
+    fast_report, prefetched = _try_fast_skip(
+        conn, agent, file, resolved, resume_key, source_id,
+        projects=projects, context_hash=context_hash, is_hermes_sqlite=is_hermes_sqlite, batch_ctx=_batch_ctx,
+    )
+    if fast_report is not None:
+        return fast_report
+
+    if prefetched is None:
+        file_bytes, fingerprint, st_tuple, stat_stable, read_started_ns = _read_stable_bytes(resolved)
+    else:
+        file_bytes, fingerprint, st_tuple, stat_stable, read_started_ns = prefetched
+
     line_ranges={}; offset=0
     if agent != 'hermes':
         for line_no,raw_line in enumerate(file_bytes.splitlines(keepends=True),1):
             line_ranges[line_no]=(offset,offset+len(raw_line)); offset+=len(raw_line)
     byte_ranges_by_start={start:span for span in line_ranges.values() for start in (span[0],)}
-    store.ensure_schema(conn); now=store.now()
-    from .segment import ensure_schema as ensure_segment_schema
-    ensure_segment_schema(conn)
-    conn.execute('CREATE TABLE IF NOT EXISTS chat_source_resume (source_key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, row_index INTEGER NOT NULL CHECK(row_index>=0))')
-    columns={row[1] for row in conn.execute('PRAGMA table_info(chat_source_resume)')}
-    if 'prefix_hash' not in columns:
-        conn.execute('ALTER TABLE chat_source_resume ADD COLUMN prefix_hash TEXT')
-    resume_key=f'{agent}:{file.resolve()}'
+    now=store.now()
     resume=conn.execute('SELECT fingerprint,row_index,prefix_hash FROM chat_source_resume WHERE source_key=?',(resume_key,)).fetchone()
+
+    ag_summary_db=None; ag_aux_before=''; ag_cwd=_UNSET
+    if agent=='antigravity':
+        ag_session, ag_summary_db = _antigravity_location(resolved)
+        if ag_summary_db is not None:
+            ag_aux_before, _ = _sqlite_aux_state(ag_summary_db)
+            if _batch_ctx is not None and ag_aux_before is not None:
+                ag_cwd = _batch_ctx.antigravity_cwd(ag_summary_db, ag_session, ag_aux_before)
+            else:
+                ag_cwd = _antigravity_cwd(ag_summary_db, ag_session, projects)
+        else:
+            ag_cwd = None
+
+    if is_hermes_sqlite:
+        hermes_aux_before, _ = _sqlite_aux_state(resolved)
+        sqlite_signature = _sqlite_source_signature(resolved)
+    else:
+        hermes_aux_before = None
+        sqlite_signature = None
+
     conn.execute('SAVEPOINT chat_ingest')
-    sqlite_signature = _sqlite_source_signature(file) if agent=='hermes' and file.suffix in ('.db','.sqlite','.sqlite3') else None
-    try: rows=list(_rows(agent,file,hermes_sources,projects=projects))
+    try: rows=list(_rows(agent,file,hermes_sources,projects=projects,ag_cwd=ag_cwd))
     except Exception:
         conn.execute('ROLLBACK TO chat_ingest'); conn.execute('RELEASE chat_ingest'); raise
     # Persist all source memberships before applying a bounded prefix. A shared
@@ -788,27 +1201,23 @@ def ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=Non
         conn.execute('INSERT OR IGNORE INTO chat_source_sessions VALUES (?,?)', (resume_key,f'session:{agent}:{session}'))
     if agent=='pi':
         conn.execute('DELETE FROM chat_source_inventory WHERE source_key=?',(resume_key,))
-    if agent=='hermes' and file.suffix in ('.db','.sqlite','.sqlite3'):
-        if sqlite_signature and sqlite_signature==_sqlite_source_signature(file):
+    if is_hermes_sqlite:
+        if sqlite_signature and sqlite_signature==_sqlite_source_signature(resolved):
             conn.execute('INSERT OR REPLACE INTO chat_source_inventory VALUES (?,?)',(resume_key,sqlite_signature))
         else:
             conn.execute('DELETE FROM chat_source_inventory WHERE source_key=?',(resume_key,))
-    native=[]; wm=None; generation=None
-    tables={r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('log_sources','watermarks')")}
-    if agent in ('codex','claude_code') and len(tables)==2:
-        native=[r for r in conn.execute('SELECT source_id,path FROM log_sources WHERE agent_kind=?',(agent,))
-                if Path(r[1]).expanduser().resolve()==file.resolve()]
-        if len(native)==1:
-            wm=_latest_watermark(conn,native[0][0])
-            if wm is not None:
-                with file.open('rb') as current:
-                    st=os.fstat(current.fileno())
-                    if _judge_generation(current.fileno(),st,wm) is None and hashlib.sha256(current.read()).hexdigest()==fingerprint:
-                        generation=int(wm['generation'])
+    native, wm, native_sig = _native_watermark_snapshot(conn, agent, resolved, batch_ctx=_batch_ctx)
+    generation=None
+    if agent in ('codex','claude_code') and len(native)==1 and wm is not None:
+        with resolved.open('rb') as current:
+            st=os.fstat(current.fileno())
+            if _judge_generation(current.fileno(),st,wm) is None and hashlib.sha256(current.read()).hexdigest()==fingerprint:
+                generation=int(wm['generation'])
     previous=conn.execute('SELECT generation FROM chat_source_generation_state WHERE source_id=?',(source_id,)).fetchone()
     if agent in ('codex','claude_code') and generation is None and (native or previous) and conn.execute(
             'SELECT 1 FROM messages WHERE source_id=? LIMIT 1', (source_id,)).fetchone():
         conn.execute('DELETE FROM chat_source_generation_proofs WHERE source_id=?',(source_id,))
+        conn.execute('DELETE FROM chat_source_sync_cache WHERE source_key=?',(resume_key,))
         conn.execute('RELEASE chat_ingest')
         return {'log_id':None,'log_ids':[],'added':0,'total':0,'pending':max(1,len(rows))}
     # A resume offset from a different or unproven generation is never reused.
@@ -891,6 +1300,7 @@ def ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=Non
                         attach(conn,origin,origin_seq,target_log=log_id,ref_type=str(reference.get('type') or 'delegate'))
                     else:
                         attach(conn,log_id,seq,target_log=None,ref_type=str(reference.get('type') or 'delegate'),candidate=f'{origin}#{origin_seq}')
+        from .view import _leaf, _persist
         for log_id in totals:
             before={row[0]:(row[1],row[2],row[3]) for row in conn.execute('SELECT seq,source_id,source_uid,body_id FROM messages WHERE log_id=?',(log_id,))}
             _resequence(conn,log_id)
@@ -901,8 +1311,6 @@ def ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=Non
             _invalidate_changed_intervals(conn,log_id,modified_ids)
             # Invalidate only cached nodes whose covered interval contains a moved
             # or newly-added message; unaffected immutable summary branches survive.
-            from .view import ensure_schema as ensure_view_schema, _leaf, _persist
-            ensure_view_schema(conn)
             if changed:
                 if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fold_queue'").fetchone():
                     queue_rows=conn.execute('SELECT level,node_index FROM fold_queue WHERE log_id=?',(log_id,)).fetchall()
@@ -920,8 +1328,9 @@ def ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=Non
                     _persist(conn,log_id,0,seq,_leaf(body),'excerpt' if len(body.encode())>512 else 'original')
             count=conn.execute('SELECT COUNT(*) FROM messages WHERE log_id=?',(log_id,)).fetchone()[0]
             conn.execute('UPDATE logs SET updated_at=?,total=? WHERE log_id=?',(now,count,log_id))
-        from .links import resolve_candidates
-        resolve_candidates(conn)
+        if _batch_ctx is None:
+            from .links import resolve_candidates
+            resolve_candidates(conn)
         # Input with no recognized messages is not recorded as a session/source.
         if pending == 0:
             conn.execute('DELETE FROM chat_source_resume WHERE source_key=?',(resume_key,))
@@ -932,20 +1341,93 @@ def ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=Non
         conn.execute('DELETE FROM chat_source_generation_proofs WHERE source_id=?',(source_id,))
         if generation is not None:
             conn.execute('INSERT OR REPLACE INTO chat_source_generation_state VALUES (?,?)',(source_id,generation))
+        proof_written=False
+        proof_json='null'
         if generation is not None and not pending:
             expected={(f'session:{agent}:{row[5]}', f'gen:{generation}:{row[0]}' if generation > 1 else str(row[0])) for row in rows}
             actual={(r[0],str(r[1])) for r in conn.execute('SELECT log_id,source_uid FROM chat_message_generations WHERE source_id=? AND generation=?',(source_id,generation))}
-            with file.open('rb') as current:
+            with resolved.open('rb') as current:
                 st=os.fstat(current.fileno())
                 same=_judge_generation(current.fileno(),st,wm) is None and hashlib.sha256(current.read()).hexdigest()==fingerprint
             if expected==actual and same:
                 conn.execute('INSERT INTO chat_source_generation_proofs VALUES (?,?,?,?,?)',
                              (source_id,native[0][0],generation,wm['committed_offset'],fingerprint))
+                proof_written=True
+                proof_json=json.dumps([native[0][0],int(generation),int(wm['committed_offset']),fingerprint],separators=(',',':'))
+
+        can_cache=(pending==0 and stat_stable)
+        if is_hermes_sqlite:
+            hermes_aux_after, _ = _sqlite_aux_state(resolved)
+            if (
+                hermes_aux_before is None
+                or hermes_aux_before != hermes_aux_after
+                or not sqlite_signature
+                or sqlite_signature != _sqlite_source_signature(resolved)
+            ):
+                can_cache=False
+            aux_signature_to_save=hermes_aux_after or ''
+        elif agent=='antigravity':
+            ag_aux_after = '' if ag_summary_db is None else _sqlite_aux_state(ag_summary_db)[0]
+            if ag_aux_before is None or ag_aux_before != ag_aux_after:
+                can_cache=False
+            aux_signature_to_save=ag_aux_after or ''
+        else:
+            aux_signature_to_save=''
+
+        if agent in ('codex','claude_code'):
+            if generation is not None:
+                if not proof_written:
+                    can_cache=False
+            elif native or previous:
+                can_cache=False
+
+        if can_cache:
+            ids_sorted=sorted({f'session:{agent}:{row[5]}' for row in rows}) if resume_index else sorted(totals)
+            log_counts={}
+            for lid in ids_sorted:
+                msg_count=int(conn.execute(
+                    'SELECT COUNT(*) FROM messages WHERE log_id=? AND source_id=?',
+                    (lid,source_id),
+                ).fetchone()[0])
+                gen_count=int(conn.execute(
+                    'SELECT COUNT(*) FROM chat_message_generations WHERE log_id=? AND source_id=? AND generation=?',
+                    (lid,source_id,generation),
+                ).fetchone()[0]) if generation is not None else 0
+                proj_row=conn.execute('SELECT project FROM logs WHERE log_id=?',(lid,)).fetchone()
+                log_counts[lid]=[msg_count,gen_count,None if proj_row is None else proj_row[0]]
+            conn.execute(
+                'INSERT OR REPLACE INTO chat_source_sync_cache VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                (
+                    resume_key,
+                    source_id,
+                    agent,
+                    st_tuple[0],
+                    st_tuple[1],
+                    st_tuple[2],
+                    st_tuple[3],
+                    st_tuple[4],
+                    read_started_ns,
+                    fingerprint,
+                    context_hash,
+                    aux_signature_to_save,
+                    None if ag_cwd is _UNSET else ag_cwd,
+                    native_sig,
+                    generation,
+                    proof_json,
+                    json.dumps(log_counts,ensure_ascii=False,separators=(',',':')),
+                ),
+            )
+        else:
+            conn.execute('DELETE FROM chat_source_sync_cache WHERE source_key=?',(resume_key,))
         conn.execute('RELEASE chat_ingest')
     except BaseException:
         conn.execute('ROLLBACK TO chat_ingest'); conn.execute('RELEASE chat_ingest'); raise
     ids=sorted(totals)
     return {'log_id':ids[0] if ids else None,'log_ids':ids,'added':added,'total':sum(conn.execute('SELECT COUNT(*) FROM messages WHERE log_id=?',(i,)).fetchone()[0] for i in ids),'pending':pending}
+
+
+def ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=None,clock=time.monotonic,hermes_sources=('local',)):
+    return _ingest_file(conn,agent,path,redactor,project=project,projects=projects,deadline=deadline,clock=clock,hermes_sources=hermes_sources,_batch_ctx=None)
 
 
 def _register_deferred_pi_source(conn, source_key, path):
@@ -969,28 +1451,34 @@ def _register_deferred_pi_source(conn, source_key, path):
 
 def sync(conn,sources,redactor,*,projects=(),time_budget_seconds=2.0,clock=time.monotonic,hermes_sources=('local',)):
     """Process source messages until budget expires; rotate the first source between invocations."""
-    sources=list(sources)
-    if sources:
+    _ensure_ingest_schema(conn)
+    source_items=[(agent,path,f'{agent}:{Path(path).expanduser().resolve()}') for agent,path in sources]
+    previous=None
+    if source_items:
         conn.execute('CREATE TABLE IF NOT EXISTS chat_sync_cursor (cursor_id INTEGER PRIMARY KEY CHECK(cursor_id=1), source_key TEXT NOT NULL)')
         previous=conn.execute('SELECT source_key FROM chat_sync_cursor WHERE cursor_id=1').fetchone()
-        keys=[f'{agent}:{Path(path).expanduser().resolve()}' for agent,path in sources]
+        keys=[item[2] for item in source_items]
         start=(keys.index(previous[0])+1) % len(keys) if previous and previous[0] in keys else 0
-        sources=sources[start:]+sources[:start]
+        source_items=source_items[start:]+source_items[:start]
+    batch_ctx=_SyncBatchContext(conn,projects,hermes_sources)
     deadline=clock()+max(0.0,time_budget_seconds) if time_budget_seconds is not None else None
     reports=[]
-    for agent,path in sources:
-        source_key=f'{agent}:{Path(path).expanduser().resolve()}'
+    last_processed_key=None
+    for agent,path,source_key in source_items:
         if deadline is not None and clock()>=deadline:
             if agent == 'pi':
                 _register_deferred_pi_source(conn,source_key,path)
             reports.append({'log_id':None,'log_ids':[],'added':0,'total':0,'pending':None,'deferred':str(path),'source_key':source_key})
             continue
-        report=ingest_file(conn,agent,path,redactor,projects=projects,deadline=deadline,clock=clock,hermes_sources=hermes_sources)
+        report=_ingest_file(conn,agent,path,redactor,projects=projects,deadline=deadline,clock=clock,hermes_sources=hermes_sources,_batch_ctx=batch_ctx)
         report['source_key']=source_key
         reports.append(report)
-        if sources:
-            source_key=f'{agent}:{Path(path).expanduser().resolve()}'
-            conn.execute('INSERT INTO chat_sync_cursor(cursor_id,source_key) VALUES (1,?) ON CONFLICT(cursor_id) DO UPDATE SET source_key=excluded.source_key',(source_key,))
+        last_processed_key=source_key
+    if last_processed_key is not None and (previous is None or previous[0] != last_processed_key):
+        conn.execute('INSERT INTO chat_sync_cursor(cursor_id,source_key) VALUES (1,?) ON CONFLICT(cursor_id) DO UPDATE SET source_key=excluded.source_key',(last_processed_key,))
+    if source_items:
+        from .links import resolve_candidates
+        resolve_candidates(conn)
     from .links import default_workspace_roots,reconcile_task_workspaces
     for workspace_root in default_workspace_roots():
         reconcile_task_workspaces(conn,workspace_root,redactor)
