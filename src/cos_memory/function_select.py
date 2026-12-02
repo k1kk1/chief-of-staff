@@ -20,7 +20,7 @@ _OTHER_FUNCTIONS = ("orchestrator",)  # Orchestrator の機能 agent の可否�
 _COMMON = "default"
 _ENTRY_KEYS = frozenset({"agent", "model", "effort"})
 # 外部実行役IDは設定検証にのみ使い、Memoryでは実行しない。
-_KNOWN_COMMON_AGENTS = frozenset((*PROVIDER_NAMES, "hermes", "antigravity"))
+_KNOWN_COMMON_AGENTS = frozenset((*PROVIDER_NAMES, "antigravity"))
 _DEFAULT_AGENT = {"learn": "pi", "ct_summary": "apple-fm"}
 
 

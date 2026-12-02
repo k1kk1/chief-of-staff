@@ -21,12 +21,14 @@ read-only `python3 -m cos_memory judge-reject --help` で確認した既存契�
 ## 3. Agent解決
 1. agentの解決: CLI `--agent` > `[projects.<slug>] agent` > `[functions.orchestrator]` > `[functions.default]` > `[default] agent`。起動先（host）の解決は持たない。
 2. model/effortは CLI > `[functions.orchestrator]` > `[agents.<id>]` > エージェント CLI の既定。
-3. Agent CLI 仕様は agent registry（`src/cos_command/agents.py`）で管理する。対応は pi・codex・claude・hermes。antigravity は委任先専用で、指定されたら何も配置・起動・記録せず終了コード 2。registry に無い ID も同じく終了コード 2。
+3. Agent CLI 仕様は agent registry（`src/cos_command/agents.py`）で管理する。対応は pi・codex・claude。hermes は「hermes は cos start 非対応（対応: codex, claude, pi）」で終了コード 2（会話ログの取込は Memory 側で維持）。antigravity は委任先専用で、指定されたら何も配置・起動・記録せず終了コード 2。registry に無い ID も同じく終了コード 2。
 
 ## 4. 起動契約
 | 操作 | 入力 | 返却 | 副作用/再実行 |
 |---|---|---|---|
-| エージェント CLI の前面実行 | agent, model, effort, prompt, 作業フォルダ | CLI の終了コード | 非冪等。0 以外は結果不明として再起動しない |
+| 範囲ロックの取得 | COS_HOME, scope（global / project）, slug, agent | `ScopeLock`（取得失敗は `ScopeLocked`） | `state/locks/{global,project-<slug>}.lock`（0600・ディレクトリ 0700）へ `flock(LOCK_EX\|LOCK_NB)`。取得後に `schema_version`・pid・scope・project・agent・started_at の JSON を書く。fd は `O_CLOEXEC` で子プロセス非継承。失敗時は `cos start` が終了コード 3・無副作用 |
+| 稼働中の確認 | COS_HOME, scope, slug | 保持中のメタ情報 dict または None | `state.active_lock()`：ロックファイルを読み取り専用で開き `flock(LOCK_SH\|LOCK_NB)` を試す。取れれば即解除して None。ファイルを作らない（`cos status` が使う） |
+| エージェント CLI の前面実行 | agent, model, effort, prompt, 作業フォルダ | CLI の終了コード | 非冪等。0 以外は結果不明として再起動しない。範囲ロックは配置前から記録確定まで保持 |
 
 Orca・herdr などの端末アプリの中で使うときは、利用者がタブ・ペインを開いてその中で `cos start` を実行する。タブ名の付与や二重起動の注意は個別ルール（`AGENTS.cos.md`）とスクリプトで扱い、`cos` は端末アプリを制御しない（2026-12-02 確認：Orca のターミナルタブで直接起動した `claude` は `orca agent list` にターミナルエージェントとして表示される）。
 
@@ -72,7 +74,7 @@ Orca・herdr などの端末アプリの中で使うときは、利用者がタ�
 - Mock E2E: `PATH`・`HOME`・`COS_HOME`・`COS_MEMORY_HOME`を一時dirへ向け、エージェント CLI の実行を fake の run で置換。
 - 外部境界: assertで実エージェント CLI 未起動、HTTP未送信、モデル未呼出、本番DBパス未参照、hook/launchd未変更を検証。
 - 計測: ct sync時間、モデル呼出有無、起動/read所要時間、件数と失敗数をfake clockまたはMockで記録。
-- 実装前確認: Pi/Hermes/Claude/Codex の引数は read-only help/資料で根拠を得る。
+- 実装前確認: Pi/Claude/Codex の引数は read-only help/資料で根拠を得る。
 
 ## 10. 承認・副作用
 本件設計/Mockではsetup実行・PATH書込・外部モデル呼出をしない。従量課金は不可。既存hook/launchdは変更しない。
@@ -91,8 +93,8 @@ Orca・herdr などの端末アプリの中で使うときは、利用者がタ�
 未決定。事実として扱うな。
 - 2026-11-28時点の限定実測：実FM ct build 3件・計11秒、dry-run 未要約202件。全件同期時間・トークン消費は未検証で、この実測を全件同期の代表値とみなさない。追加の本番同期を行わず、通常 start は同期しない。restart の同期必須・失敗時起動抑止は維持する。
 - `cos setup` PATH配置先、DB initの条件と複合操作の再開契約。
-- pi/hermes one-shot構文、SSH Claude引数。
-- stateファイル形式、複数同時run排他、保持期間。
+- pi one-shot構文、SSH Claude引数。
+- stateファイルの保持期間（同じ範囲の同時起動は範囲ロックで排他済み）。
 
 ## 13. Design Acceptance
 - [ ] 7実装単位の依存が循環せず所有範囲が特定される（検証：チケット化時の依存グラフレビュー）

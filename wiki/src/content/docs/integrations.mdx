@@ -5,7 +5,7 @@ description: 対応エージェント・起動のしかた（いまのターミ�
 
 import { Aside, TabItem, Tabs } from '@astrojs/starlight/components';
 
-**正式対応エージェントは Claude Code・Codex・Pi・Hermes で、`cos start` はいまのターミナルで起動する。Antigravity は Orca の委任先専用で、会話取り込み（`cos chat sync`）に対応する**
+**`cos start` が起動する正式対応エージェントは Claude Code・Codex・Pi で、いまのターミナルで起動する。Hermes は会話取り込み（`cos chat sync`）だけに対応する。Antigravity は Orca の委任先専用で、会話取り込み（`cos chat sync`）に対応する**
 
 ## サポート範囲
 
@@ -48,9 +48,8 @@ import { Aside, TabItem, Tabs } from '@astrojs/starlight/components';
 | 機能 | 内容 |
 | --- | --- |
 | 会話の取り込み | `cos chat sync`（設定された Hermes DB。旧 `main` は対象外） |
-| 記憶入口（代替読込） | 自動 MCP/hook なし。`cos start` が起動プロンプトへ `memory_startup_fallback` を付与 |
 | 学習・要約実行役 | 非対応（実行時依存にしない） |
-| 起動 | `cos start`（いまのターミナル） |
+| 起動 | 非対応。`cos start` で指定すると「hermes は cos start 非対応（対応: codex, claude, pi）」と表示して終了コード 2（何も配置・起動・記録しない） |
 
 </TabItem>
 <TabItem label="Antigravity（部分対応）">
@@ -68,7 +67,7 @@ import { Aside, TabItem, Tabs } from '@astrojs/starlight/components';
 
 | 機能 | 内容 |
 | --- | --- |
-| 起動 | `cos` / `cos start` を実行したターミナルでエージェント CLI を前面で起動（`claude`・`codex`・`pi`・`hermes`） |
+| 起動 | `cos` / `cos start` を実行したターミナルでエージェント CLI を前面で起動（`claude`・`codex`・`pi`）。同じ範囲の二重起動は OS 排他ロックで拒否（終了コード 3） |
 | 作業場所 | `~/COS/` または `~/COS/projects/<slug>/` |
 | Orca・herdr | タブ・ペインを開いてその中で `cos start` を実行する。`cos` は Orca・herdr を制御しない |
 | タブ名 | `cos` は付けない。個別ルール（`AGENTS.cos.md`）やスクリプトで付ける |
@@ -80,7 +79,7 @@ import { Aside, TabItem, Tabs } from '@astrojs/starlight/components';
 
 - **自動配置は作業場所だけ**：`cos start` は `~/COS/`（全体用）または `~/COS/projects/<slug>/`（プロジェクト用）にだけ agent の設定ファイルを配置し、個人のグローバル設定（`~/.claude/`・`~/.codex/`・`~/.pi/`）は書き換えません。
 - **Codex の信頼確認**：`--print` 以外の起動では、`cos start` が `codex app-server` の読み取り専用 `hooks/list` で作業フォルダの hook 信頼状態を確認します（hook 自体は実行しません）。信頼済みならスナップショットと承認案内は付けません。未承認時は Codex 上での作業フォルダ信頼・`/hooks` 承認・`cos-memory` MCP 承認を促す案内をプロンプトへ添えます。
-- **Codex / Hermes の代替読込（`memory_startup_fallback`）**：`hermes` または hook 未信頼の `codex` を起動する場合（プロジェクト用では `~/.cos/memory.toml` に該当 project ID があるとき）、`cos start` は同期後に `[memory_entry.*]` の `map` / `view` に従った一時スナップショットを起動プロンプトへ含めます（DB の会話やファイルは変更しません。`--print` 時は実 DB を読みません）。
+- **Codex の代替読込（`memory_startup_fallback`）**：hook 未信頼の `codex` を起動する場合（プロジェクト用では `~/.cos/memory.toml` に該当 project ID があるとき）、`cos start` は同期後に `[memory_entry.*]` の `map` / `view` に従った一時スナップショットを起動プロンプトへ含めます（DB の会話やファイルは変更しません。`--print` 時は実 DB を読みません）。
 
 ### Antigravity の現状
 
@@ -104,7 +103,7 @@ flowchart TB
 ### オーケストレーターを Orca で開く
 
 - Orca でターミナルタブを開き、その中で `cos start`（または `cos`）を実行します。Orca はタブの中で起動したエージェントをターミナルエージェントとして認識します（`orca agent list` に表示）。
-- `cos` はタブ名を付けず、同じオーケストレーターの二重起動も判定しません。タブ名（例：`COS Orchestrator | <slug>`）や二重起動への注意は個別ルール（`AGENTS.cos.md`）とスクリプトで行います。
+- `cos` はタブ名を付けず、Orca のタブも調べません。タブ名（例：`COS Orchestrator | <slug>`）は個別ルール（`AGENTS.cos.md`）とスクリプトで付けます。同じオーケストレーターの二重起動は、どのタブ・ペインから実行しても `cos start` の範囲ロック（`~/.cos/state/locks/`）が終了コード 3 で拒否します。
 
 ### 返却の受け取り
 

@@ -1,6 +1,6 @@
 """`cos status`: one screen of what each COS function runs on, projects and last launches, the morning run and gaps.
 
-Read only: no config or DB is written, no model is called and no agent is started.
+Read only: no config, DB or lock file is written, no model is called and no agent is started.
 Missing facts read 確認不能, never a guess.
 """
 from __future__ import annotations
@@ -25,7 +25,7 @@ ORDER = ("orchestrator", "learn", "ct_summary")
 MEMORY_FUNCTIONS = ("learn", "ct_summary")
 FM_PATH = "/usr/bin/fm"
 FM_DEFAULT_URL = "http://127.0.0.1:1976/v1"
-CLI_COMMANDS = {"pi": "pi", "codex": "codex", "claude": "claude", "hermes": "hermes"}
+CLI_COMMANDS = {"pi": "pi", "codex": "codex", "claude": "claude"}
 SETUP_DOC = "docs/orchestrator/cos-orchestrator-setup.md"
 
 
@@ -219,9 +219,13 @@ def collect(home: Path, workspace: Path, env: Mapping[str, str], probes: Probes 
 
 
 def _last_launch(home: Path, scope: str, project: str | None) -> str:
-    """The newest `cos start` record for this scope; Orca or other terminals are never asked."""
+    """The newest `cos start` record for this scope, plus 稼働中 while its scope lock is held."""
     record = state.last(home, scope=scope, project=project)
-    return state.describe(record).removeprefix("前回起動: ") if record else "起動記録なし"
+    line = state.describe(record).removeprefix("前回起動: ") if record else "起動記録なし"
+    held = state.active_lock(home, scope=scope, project=project)
+    if held is not None:
+        line = f"稼働中（pid={held.get('pid', '?')} agent={held.get('agent', '?')}） " + line
+    return line
 
 
 def _pad(text: str, width: int) -> str:

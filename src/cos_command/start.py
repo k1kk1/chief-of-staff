@@ -20,6 +20,7 @@ from cos_orchestrator.start import (MemoryEntryStatus, codex_trust_guidance,
 from . import agents, state
 
 SETUP_DOC = "docs/orchestrator/cos-orchestrator-setup.md"
+EXIT_LOCKED = 3  # same code as cos_memory's EXIT_LOCKED: the scope is already running
 
 
 def argument_parser() -> argparse.ArgumentParser:
@@ -86,6 +87,29 @@ def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
 
     slug = project.slug if project else None
     launch_scope = "project" if project else "global"
+    launch = lambda: _launch(parser, args, environ, clock, run, trust_probe, home, workspace, project, choice)
+    if args.print:  # --print changes nothing, so it never takes the lock
+        return launch()
+    # Held from before rule placement until the record is finished: a second start of this scope changes nothing.
+    lock = state.ScopeLock(home, scope=launch_scope, project=slug, agent=choice["agent"], now=clock())
+    try:
+        lock.__enter__()
+    except state.ScopeLocked as exc:
+        print(f"{parser.prog}: {exc}; 二重起動のため nothing was started", file=sys.stderr)
+        return EXIT_LOCKED
+    except OSError as exc:
+        print(f"{parser.prog}: could not take the scope lock ({exc}); nothing was started", file=sys.stderr)
+        return 1
+    try:
+        return launch()
+    finally:
+        lock.__exit__(None, None, None)
+
+
+def _launch(parser, args, environ, clock, run, trust_probe, home: Path, workspace: Path,
+            project, choice: dict) -> int:
+    slug = project.slug if project else None
+    launch_scope = "project" if project else "global"
     previous = state.last(home, scope=launch_scope, project=slug)
     last_line = state.describe(previous, clock()) if previous else None
     if last_line and not args.print:  # --print keeps stdout pure JSON; the line is in its prompt
@@ -132,7 +156,7 @@ def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
         trust_pending=memory_status.trust_pending,
         print_mode=args.print, agent=choice["agent"],
     )
-    if choice["agent"] in ("codex", "hermes") and not memory_status.enabled and (not project or memory_project_id(project, environ)):
+    if choice["agent"] == "codex" and not memory_status.enabled and (not project or memory_project_id(project, environ)):
         prompt += "\n\n" + orch_start.memory_startup_fallback(
             "project" if project else "full", memory_project_id(project, environ),
             env=environ, print_mode=args.print)

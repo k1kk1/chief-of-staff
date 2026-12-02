@@ -1,17 +1,23 @@
 """Launch history under COS_HOME/state: one JSON record per launch, replaced atomically.
 
 A record is written as "starting" before the agent CLI is run, so a crash between the launch and the final
-write leaves a visible unknown outcome instead of no trace. Retention and cross-process locking are not
-decided (design §12): every record has its own file, so concurrent runs never share a file and none is rotated.
+write leaves a visible unknown outcome instead of no trace. Retention is not decided (design §12): every
+record has its own file, so concurrent runs never share a file and none is rotated.
+
+One orchestrator per scope: `ScopeLock` holds an OS lock (flock) on COS_HOME/state/locks/<scope>.lock while
+the agent runs; the OS releases it when the process ends, so a crash never leaves a stale lock.
 """
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import fcntl
 import json
 import os
 from pathlib import Path
 import tempfile
 import uuid
+
+from cos_orchestrator.projects import SLUG
 
 STARTING, STARTED, FAILED, UNKNOWN = "starting", "started", "failed", "unknown"
 # starting means the final write never happened, so it is reported like unknown.
@@ -101,3 +107,93 @@ def describe(record: dict, now: datetime | None = None) -> str:
     if result in UNCERTAIN or result is None:
         line += "（結果不明: 前回のセッションを確認する。自動では再起動しない）"
     return line
+
+
+class ScopeLocked(RuntimeError):
+    """Another `cos start` holds this scope; `info` is what its lock file says (pid / agent / started_at)."""
+
+    def __init__(self, scope: str, project: str | None, info: dict):
+        self.scope, self.project, self.info = scope, project, info
+        target = f"project {project}" if project else "全体"
+        details = " ".join(f"{key}={info[key]}" for key in ("pid", "agent", "started_at") if key in info)
+        super().__init__(f"{target} のオーケストレーターは起動中" + (f"（{details}）" if details else ""))
+
+
+def lock_path(home: Path, *, scope: str, project: str | None = None) -> Path:
+    if scope == "global" and project is None:
+        name = "global.lock"
+    elif scope == "project" and isinstance(project, str) and SLUG.fullmatch(project):
+        name = f"project-{project}.lock"
+    else:
+        raise ValueError(f"invalid lock scope {scope!r} / project {project!r}")
+    return Path(home) / "state" / "locks" / name
+
+
+def _read_info(fd: int) -> dict:
+    """What a lock file says; anything unreadable or malformed reads as nothing."""
+    try:
+        os.lseek(fd, 0, os.SEEK_SET)
+        raw = os.read(fd, 65536)
+        info = json.loads(raw.decode("utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(info, dict):
+        return {}
+    return {key: info[key] for key in ("pid", "agent", "started_at") if isinstance(info.get(key), (str, int))}
+
+
+class ScopeLock:
+    """Exclusive, non-blocking lock for one orchestrator scope; raises ScopeLocked when it is held."""
+
+    def __init__(self, home: Path, *, scope: str, project: str | None = None, agent: str,
+                 now: datetime | None = None):
+        self.path = lock_path(home, scope=scope, project=project)
+        self.scope, self.project, self.agent, self.now = scope, project, agent, now
+        self.fd: int | None = None
+
+    def __enter__(self) -> "ScopeLock":
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fd = os.open(self.path, os.O_CREAT | os.O_RDWR | getattr(os, "O_CLOEXEC", 0), 0o600)
+        try:
+            os.set_inheritable(fd, False)  # the agent CLI must not keep the lock after cos exits
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise ScopeLocked(self.scope, self.project, _read_info(fd)) from None
+            record = {"schema_version": 1, "pid": os.getpid(), "scope": self.scope, "project": self.project,
+                      "agent": self.agent, "started_at": (self.now or datetime.now(timezone.utc)).isoformat()}
+            os.ftruncate(fd, 0)
+            os.lseek(fd, 0, os.SEEK_SET)
+            os.write(fd, (json.dumps(record, ensure_ascii=False) + "\n").encode("utf-8"))
+        except BaseException:
+            os.close(fd)
+            raise
+        self.fd = fd
+        return self
+
+    def __exit__(self, *exc) -> None:
+        if self.fd is not None:
+            try:
+                fcntl.flock(self.fd, fcntl.LOCK_UN)
+            finally:
+                os.close(self.fd)
+                self.fd = None
+
+
+def active_lock(home: Path, *, scope: str, project: str | None = None) -> dict | None:
+    """Lock file info when a `cos start` holds this scope right now, else None. Never creates a file."""
+    try:
+        fd = os.open(lock_path(home, scope=scope, project=project), os.O_RDONLY | getattr(os, "O_CLOEXEC", 0))
+    except (OSError, ValueError):
+        return None
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return _read_info(fd)
+        except OSError:
+            return None
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        return None
+    finally:
+        os.close(fd)

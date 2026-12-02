@@ -89,13 +89,13 @@ class OrchestratorConfigAndFunctionsTests(unittest.TestCase):
             '[default]\nagent = "pi"\n'
             '[functions.default]\nagent = "claude"\n'
             '[functions.learn]\nagent = "codex"\nmodel = "gpt-x"\n'
-            '[projects.p]\nagent = "hermes"\n'
+            '[projects.p]\nagent = "codex"\n'
         ))
         self.assertEqual(config.resolve_function(cfg, "learn").agent, "codex")
         self.assertEqual(config.resolve_function(cfg, "learn").model, "gpt-x")
         self.assertEqual(config.resolve_function(cfg, "ct_summary").agent, "claude")
         self.assertEqual(config.resolve_function(cfg, "orchestrator").agent, "claude")
-        self.assertEqual(config.resolve_function(cfg, "orchestrator", project_ids=["p"]).agent, "hermes")
+        self.assertEqual(config.resolve_function(cfg, "orchestrator", project_ids=["p"]).agent, "codex")
         self.assertEqual(config.resolve_function(cfg, "orchestrator", project_ids=["p"], agent="pi").agent, "pi")
 
         # [default] agent=pi does not leak into learn / ct_summary.
@@ -111,6 +111,7 @@ class OrchestratorConfigAndFunctionsTests(unittest.TestCase):
             '[functions.delegate]\nagent = "codex"\n',
             '[functions.bogus]\nagent = "pi"\n',
             '[functions.learn]\nagent = "hermes"\n',
+            '[functions.default]\nagent = "hermes"\n',
             '[functions.learn]\nagent = "antigravity"\n',
             '[functions.ct_summary]\nagent = "antigravity"\n',
             '[functions.learn]\nfoo = "x"\n',
@@ -123,6 +124,13 @@ class OrchestratorConfigAndFunctionsTests(unittest.TestCase):
                 with self.assertRaises(mem_config.ConfigError):
                     mem_cfg = mem_config.parse_config({"projects": [{"id": "a", "paths": ["/tmp/a"]}]})
                     function_select.select_function("learn", mem_cfg, cos_config_path=self.path)
+
+    def test_hermes_orchestrator_rejected_but_empty_agent_table_loads(self):
+        with self.assertRaisesRegex(ValueError, "not supported for orchestrator"):
+            config.load(self.write('[functions.orchestrator]\nagent = "hermes"\n'))
+        cfg = config.load(self.write('[default]\nagent = "pi"\n[agents.hermes]\n'))
+        self.assertEqual(cfg["agents"]["hermes"], {})
+        self.assertEqual(config.resolve_function(cfg, "orchestrator").agent, "pi")
 
     def test_antigravity_allowed_for_orchestrator_and_default_only(self):
         mem_none = mem_config.parse_config({"projects": [{"id": "a", "paths": ["/tmp/a"]}]})
