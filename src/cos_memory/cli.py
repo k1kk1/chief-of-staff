@@ -571,10 +571,6 @@ def _run_chat_learn_cli(paths: Paths, cfg: Config, provider, redactor: Redactor,
                     if getattr(summarize, "limit_reached", False) or "fold_pending" in view_result.get("summary_warnings", []):
                         report.stopped = "waiting_fold"
                         break
-                    conn.execute("""DELETE FROM fold_queue WHERE log_id=? AND EXISTS (
-                        SELECT 1 FROM chat_nodes n WHERE n.log_id=fold_queue.log_id
-                          AND n.level=fold_queue.level AND n.node_index=fold_queue.node_index
-                          AND n.method IN ('summary','concat'))""", (log_id,))
                     conn.commit()
                     item = run_chat_learn(paths.db, cfg, provider, redactor,
                                           log_id=log_id, start_seq=start_seq, end_seq=end_seq,

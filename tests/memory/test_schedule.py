@@ -258,12 +258,6 @@ class RunTest(ScheduleBase):
         self.configure_provider()
         self.stage_conversation()
         self.ok("chat", "sync")
-        # Fold leaves so learn processes the interval cleanly via fake pi.
-        from cos_memory.chat.segment import process_fold_queue
-        with self.db() as conn:
-            while process_fold_queue(conn, "session:claude_code:sched-s", lambda children: ("folded summary", 0)):
-                pass
-            conn.commit()
         self.ok("schedule", "install", "--limit", "1")
         data = plistlib.loads(self.plist.read_bytes())
         env = {**data["EnvironmentVariables"], "FAKE_PI_LOG": str(self.pi_log)}
