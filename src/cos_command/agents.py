@@ -28,10 +28,6 @@ def _pi_native(model, effort) -> list[str]:
     return (["--model", model] if model else []) + (["--thinking", effort] if effort else [])
 
 
-def _hermes_native(model, effort) -> list[str]:
-    return (["-m", model] if model else []) + (["--reasoning", effort] if effort else [])
-
-
 def _positional(prompt: str) -> list[str]:
     # claude/codex help documents no `--` terminator, so a leading dash would be read as an option.
     if prompt.startswith("-"):
@@ -49,9 +45,6 @@ REGISTRY: dict[str, AgentSpec] = {
     "pi": AgentSpec(
         "pi",
         interactive=lambda m, e, p: ["pi", *_pi_native(m, e), "--", p]),
-    "hermes": AgentSpec(
-        "hermes",
-        interactive=lambda m, e, p: ["hermes", "chat", *_hermes_native(m, e), "-q", p]),
 }
 
 

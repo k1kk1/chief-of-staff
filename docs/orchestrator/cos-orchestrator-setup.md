@@ -44,7 +44,7 @@ cos --help
 # 起動・委任のエージェントは --agent > [projects.<slug>] > [default] の順に決まる
 
 [default]
-agent = "claude"  # cos start が起動するエージェント（"claude", "codex", "pi", "hermes"。antigravity は委任先専用）
+agent = "claude"  # cos start が起動するエージェント（"claude", "codex", "pi"。antigravity は委任先専用）
 
 # エージェントごとのモデルと effort（effort には model の指定が必要）
 # [agents.claude]
@@ -55,7 +55,7 @@ agent = "claude"  # cos start が起動するエージェント（"claude", "cod
 # [projects.my-project]
 # agent = "codex"
 
-# 機能ごとの実行役（learn・ct_summary は pi/codex/claude/apple-fm、orchestrator は pi/codex/claude/hermes）
+# 機能ごとの実行役（learn・ct_summary は pi/codex/claude/apple-fm、orchestrator は pi/codex/claude）
 # [functions.learn]
 # agent = "pi"
 # model = "openai/gpt-6-luna"
@@ -107,7 +107,7 @@ daily_token_budget = 200000     # 1日の上限（200,000 トークン）
 
 ### 2.4 状態確認：`cos status`
 
-設定が整ったら `cos status` を実行し、設定・登録プロジェクト・前回の `cos start` の記録・スケジュール・不足項目を確認します（読み取り専用で設定や DB を変更しません）。
+設定が整ったら `cos status` を実行し、設定・登録プロジェクト・前回の `cos start` の記録と稼働中の範囲・スケジュール・不足項目を確認します（読み取り専用で設定や DB を変更しません）。
 
 ```sh
 cos status
@@ -138,7 +138,9 @@ cos start --print           # 起動や配置を行わず、起動コマンド�
 ```
 
 - `cos start` はルールと記憶入口（hook・MCP）を配置し、最初の指示を作り、**いまのターミナル**でエージェントを起動します。起動先を選ぶ設定やオプション（旧 `--host`・`--worktree`・`--new`）はありません。
-- Orca・herdr などで使うときは、タブ・ペインを開いてその中で `cos start` を実行します。`cos` は Orca・herdr を制御しません。タブ名の付与や同じオーケストレーターの二重起動への注意は、個別ルール（`AGENTS.cos.md`）や利用者のスクリプトで行います。
+- Orca・herdr などで使うときは、タブ・ペインを開いてその中で `cos start` を実行します。`cos` は Orca・herdr を制御しません。タブ名の付与は、個別ルール（`AGENTS.cos.md`）や利用者のスクリプトで行います。
+- 同じ範囲（全体、または同じプロジェクト）の `cos start` は同時に 1 つだけです。起動中にもう一度実行すると、何も配置・記録せずに起動中の pid・agent を表示して終了コード 3 で止まります（全体と各プロジェクト、別のプロジェクト同士は並行して起動できます）。ロックは `~/.cos/state/locks/` にあり、エージェントが終了すれば（異常終了でも）自動で解放されるため手で消す必要はありません。`cos status` では起動中の範囲が「稼働中（pid=… agent=…）」と表示されます。
+- `cos start` が起動できるエージェントは `claude`・`codex`・`pi` です。`hermes` を指定すると「hermes は cos start 非対応（対応: codex, claude, pi）」と表示して終了コード 2 で止まります（Hermes の会話ログは `cos chat sync` で引き続き取り込めます）。
 - Antigravity は委任先（Orca の Worker）専用です。`cos start` で指定すると、何も配置・起動せずに「antigravity は cos start 非対応（委任先専用）」と表示して終了コード 2 で止まります。
 - 以前の設定に `host`（`[default]`・`[projects.<slug>]`）や `[orca]` テーブル（`stale_tab` など）が残っていると、設定誤り（終了コード 2）として消すべきキーを表示します。該当の行・テーブルを `~/.cos/config.toml` から削除してください。
 - 開いたチャットに依頼を書くと、オーケストレーターが Goal・Context・Constraints・Done when に整理して作業担当へ委任し、返却を照合して報告します。

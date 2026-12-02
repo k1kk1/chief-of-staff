@@ -16,7 +16,7 @@ import { Aside, Steps } from '@astrojs/starlight/components';
 - macOS（毎朝の定期実行は launchd を使用）
 - Python 3.11 以上（標準ライブラリだけで動作）
 - `uv`（ない場合は `brew install uv`）
-- ターミナル（Orca・herdr などのタブ・ペインでもよい）と、対応エージェント（Claude Code・Codex・Pi・Hermes）のいずれか1つ以上（Antigravity は Orca の委任先専用）
+- ターミナル（Orca・herdr などのタブ・ペインでもよい）と、`cos start` で起動する対応エージェント（Claude Code・Codex・Pi）のいずれか1つ以上（Hermes は会話取り込みだけに対応、Antigravity は Orca の委任先専用）
 
 ## 1. 導入
 
@@ -43,7 +43,7 @@ cos --help
 ```toml
 # 端末ごとの設定（原本例: src/cos_orchestrator/home/config.example.toml）
 [default]
-agent = "claude"  # cos start が起動するエージェント（claude / codex / pi / hermes。antigravity は委任先専用）
+agent = "claude"  # cos start が起動するエージェント（claude / codex / pi。antigravity は委任先専用）
 
 # エージェントごとのモデルと effort（任意。effort には model の指定が必要）
 # [agents.claude]
@@ -56,7 +56,7 @@ agent = "claude"  # cos start が起動するエージェント（claude / codex
 
 # 機能ごとの実行役（任意。未指定時は [functions.default] → [default] / memory.toml [review] を参照）
 # [functions.default]
-# agent = "claude"  # その機能が使える agent のみ有効（例: hermes・antigravity は learn に使えない）
+# agent = "claude"  # その機能が使える agent のみ有効（例: antigravity は learn に使えない）
 # [functions.learn]
 # agent = "pi"
 # model = "openai/gpt-6-luna"

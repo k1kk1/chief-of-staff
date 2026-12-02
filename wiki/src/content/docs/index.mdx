@@ -32,7 +32,7 @@ import { Aside, Card, CardGrid, Steps } from '@astrojs/starlight/components';
 
 ## 誰のためか
 
-- 複数の AI エージェント（Claude Code・Codex・Pi・Hermes）を並べて開発する個人
+- 複数の AI エージェント（Claude Code・Codex・Pi）を並べて開発する個人
 - 前の会話で調べたことを次の作業で使い直したい人
 - 依頼と結果の照合をオーケストレーターに任せたい人
 
@@ -40,7 +40,7 @@ import { Aside, Card, CardGrid, Steps } from '@astrojs/starlight/components';
 
 | 区分 | 内容 |
 | --- | --- |
-| 対応エージェント | Claude Code・Codex・Pi・Hermes（Hermes は会話入力元・起動先で学習実行役は非対応。Antigravity は Orca の委任先専用で `cos chat sync` の取込に対応：[詳細](integrations.mdx#antigravity-の現状)） |
+| 対応エージェント | Claude Code・Codex・Pi（`cos start` の起動先）。Hermes は会話入力元（`cos chat sync`）だけに対応し、起動先・学習実行役は非対応。Antigravity は Orca の委任先専用で `cos chat sync` の取込に対応（[詳細](integrations.mdx#antigravity-の現状)） |
 | 起動先 | `cos start` を実行したターミナル（Orca・herdr ではタブ・ペインを開いてその中で実行。`cos` は Orca・herdr を制御しない） |
 | コア機能 | `cos`/`start`・`status`・`chat sync\|view\|mcp`・`learn`・`knowledge list\|search\|add\|revoke`・`hook`・`schedule`・`backup` |
 

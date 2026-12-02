@@ -38,7 +38,7 @@ def project_title(slug: str) -> str:
 def memory_startup_fallback(scope: str, project: str | None, *, env: Mapping[str, str] | None = None,
                             print_mode: bool = False, run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
                             mcp_call=None) -> str:
-    """Build an ephemeral prompt snapshot for Codex/Hermes/Antigravity when native hooks cannot supply context."""
+    """Build an ephemeral prompt snapshot for Codex/Antigravity when native hooks cannot supply context."""
     role = "project" if project else "global"
     if print_mode:
         return ("COS Memory hook/prompt fallback: --print は実DBを読まず、通常起動で同期後に設定済みの"
@@ -395,10 +395,6 @@ def _unmanaged_entry_prompt(agent: str, scope: str, memory_id: str | None, *,
         return (f"Codex の作業フォルダ信頼・hook/MCP 承認が未確認のため project 設定からの記憶入口は未確定"
                 f"（設定上の可視範囲: {scope_label}）。"
                 f"起動時スナップショットと利用可能な {MEMORY_TOOLS} を確認する。")
-    if agent == "hermes":
-        return (f"Hermes は自動 MCP/hook 導入の対象外のため、起動時スナップショットを記憶入口として使う"
-                f"（設定上の可視範囲: {scope_label}）。"
-                f"利用可能な {MEMORY_TOOLS} を確認する。")
     return (f"作業フォルダの COS Memory MCP/hook 設定が未確認のため、記憶入口は未確定"
             f"（設定上の可視範囲: {scope_label}）。"
             f"作業フォルダの MCP/hook 状態と利用可能な {MEMORY_TOOLS} を確認する。")

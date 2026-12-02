@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import contextlib
 from datetime import datetime, timedelta, timezone
+import fcntl
 import io
 import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -205,7 +207,7 @@ class RoutingAndDirectorySeparationTest(Base):
         ws_repos = self.workspace / "projects" / "alpha" / "repos"
         ws_repos.mkdir()
 
-        for agent in ("pi", "codex", "claude", "hermes"):
+        for agent in ("pi", "codex", "claude"):
             for scope in ("global", "project"):
                 with self.subTest(agent=agent, scope=scope), \
                         mock.patch("cos_command.start.managed_memory_config", return_value=start.MemoryEntryStatus()), \
@@ -267,20 +269,13 @@ class RoutingAndDirectorySeparationTest(Base):
         self.assertIn("このセッション内から `cos start` を再実行せず", prompt_codex)
         self.assertNotIn("memory.toml", prompt_codex)
 
-        # 3. Hermes -> startup snapshot guidance, no memory.toml
-        for agent in ("hermes",):
-            _, _, prompt_snap = orch_start.target(self.home, self.workspace, proj, env,
-                                                  managed_entry=False, agent=agent)
-            self.assertIn("起動時スナップショット", prompt_snap)
-            self.assertNotIn("memory.toml", prompt_snap)
-
-        # 4. Other unmanaged (e.g. pi/claude without installed hooks) -> working folder MCP/hook unconfirmed
+        # 3. Other unmanaged (e.g. pi/claude without installed hooks) -> working folder MCP/hook unconfirmed
         _, _, prompt_other = orch_start.target(self.home, self.workspace, proj, env,
                                                managed_entry=False, agent="pi")
         self.assertIn("作業フォルダの COS Memory MCP/hook 設定が未確認", prompt_other)
         self.assertNotIn("memory.toml", prompt_other)
 
-        # 5. memory_startup_fallback includes all 6 tool names even on error fallback
+        # 4. memory_startup_fallback includes all 6 tool names even on error fallback
         err_fallback = orch_start.memory_startup_fallback(
             "project", "alpha", env=env, run=mock.Mock(side_effect=OSError("no db")))
         for tool_name in ("memory_view", "memory_logs", "memory_search",
@@ -370,14 +365,14 @@ class AgentArgvTest(unittest.TestCase):
                          ["claude", "--model", "m", "--effort", "low", "hi"])
         self.assertEqual(agents.interactive_argv("pi", "m", "high", "-x"),
                          ["pi", "--model", "m", "--thinking", "high", "--", "-x"])
-        self.assertEqual(agents.interactive_argv("hermes", "m", "low", "hi"),
-                         ["hermes", "chat", "-m", "m", "--reasoning", "low", "-q", "hi"])
         with self.assertRaises(agents.UnsupportedAgent):
             agents.interactive_argv("codex", None, None, "-leading-dash")
         with self.assertRaisesRegex(agents.UnsupportedAgent, "委任先専用"):
             agents.interactive_argv("antigravity", None, None, "hi")
-        with self.assertRaisesRegex(agents.UnsupportedAgent, "対応: codex, claude, pi, hermes"):
+        with self.assertRaisesRegex(agents.UnsupportedAgent, "対応: codex, claude, pi"):
             agents.interactive_argv("unknown", None, None, "hi")
+        with self.assertRaisesRegex(agents.UnsupportedAgent, r"hermes は cos start 非対応（対応: codex, claude, pi）"):
+            agents.spec("hermes")
 
 
 class StateAndLaunchLifecycleTest(Base):
@@ -457,6 +452,119 @@ class StateAndLaunchLifecycleTest(Base):
         self.assertNotIn(local_minute(times["alpha2"]), run_g2.started[0][0][-1])
         self.assertEqual(state.last(self.home, scope="project", project="beta")["started_at"],
                          times["beta"].isoformat())
+
+
+class ScopeLockTest(Base):
+    def test_same_scope_second_start_exits_3_without_side_effects(self):
+        self.register("alpha")
+        for args, scope, slug in ((["--global"], "global", None), (["--project", "alpha"], "project", "alpha")):
+            with self.subTest(scope=scope), state.ScopeLock(self.home, scope=scope, project=slug, agent="codex"):
+                code, out, err, run = self.run_cos(args)
+                self.assertEqual((code, run.started, out), (3, [], ""))
+                self.assertIn("起動中", err)
+                self.assertIn(f"pid={os.getpid()}", err)
+                self.assertIn("agent=codex", err)
+                self.assertFalse(state.launches_dir(self.home).exists())
+                self.assertFalse((self.workspace / "AGENTS.md").exists())
+                self.assertFalse((self.workspace / "projects" / "alpha" / "AGENTS.md").exists())
+                self.assertFalse((self.workspace / "projects" / "alpha" / ".pi").exists())
+
+    def test_lock_is_held_during_the_run_and_released_after(self):
+        seen = []
+
+        def run(command, cwd=None):
+            seen.append(state.active_lock(self.home, scope="global"))
+            return subprocess.CompletedProcess(command, 0)
+
+        code, _, err, _ = self.run_cos(["--global"], run=run)
+        self.assertEqual(code, 0, err)
+        self.assertEqual((seen[0]["pid"], seen[0]["agent"]), (os.getpid(), "pi"))
+        self.assertIsNone(state.active_lock(self.home, scope="global"))
+        self.assertEqual(self.run_cos(["--global"])[0], 0)
+
+    def test_other_scopes_lock_in_parallel_and_print_ignores_the_lock(self):
+        self.register("alpha")
+        self.register("beta")
+        with state.ScopeLock(self.home, scope="global", agent="pi"), \
+                state.ScopeLock(self.home, scope="project", project="alpha", agent="pi"), \
+                state.ScopeLock(self.home, scope="project", project="beta", agent="pi"):
+            with self.assertRaises(state.ScopeLocked):
+                with state.ScopeLock(self.home, scope="project", project="alpha", agent="pi"):
+                    pass
+            code, out, err, run = self.run_cos(["--project", "alpha", "--print"])
+            self.assertEqual((code, run.started), (0, []), err)
+            json.loads(out)
+        with state.ScopeLock(self.home, scope="global", agent="pi"):
+            code, _, err, _ = self.run_cos(["--project", "alpha"])
+            self.assertEqual(code, 0, err)
+
+    def test_lock_fd_is_not_inherited_and_unsafe_names_are_rejected(self):
+        with state.ScopeLock(self.home, scope="global", agent="pi") as lock:
+            self.assertFalse(os.get_inheritable(lock.fd))
+            self.assertEqual(stat_mode(lock.path), 0o600)
+            self.assertEqual(stat_mode(lock.path.parent), 0o700)
+            self.assertEqual(json.loads(lock.path.read_text(encoding="utf-8"))["scope"], "global")
+        for scope, slug in (("project", "../x"), ("project", None), ("global", "alpha"), ("other", None)):
+            with self.subTest(scope=scope, slug=slug), self.assertRaises(ValueError):
+                state.ScopeLock(self.home, scope=scope, project=slug, agent="pi")
+
+    def test_lock_held_by_another_process_and_reacquired_after_it_exits(self):
+        src = Path(start.__file__).resolve().parents[1]
+        holder = subprocess.Popen(
+            [sys.executable, "-c",
+             "import sys; from pathlib import Path; from cos_command import state\n"
+             "with state.ScopeLock(Path(sys.argv[1]), scope='global', agent='claude'):\n"
+             "    print('held', flush=True); sys.stdin.read()",
+             str(self.home)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env={**self.env, "PYTHONPATH": str(src)})
+        self.addCleanup(holder.kill)
+        self.assertEqual(holder.stdout.readline().strip(), "held")
+        self.assertEqual(state.active_lock(self.home, scope="global")["agent"], "claude")
+        code, _, err, run = self.run_cos(["--global"])
+        self.assertEqual((code, run.started), (3, []))
+        self.assertIn(f"pid={holder.pid}", err)
+        holder.kill()  # abnormal end: the OS releases the lock
+        holder.wait()
+        holder.stdin.close()
+        holder.stdout.close()
+        self.assertIsNone(state.active_lock(self.home, scope="global"))
+        self.assertEqual(self.run_cos(["--global"])[0], 0)
+
+    def test_broken_lock_file_is_handled(self):
+        path = state.lock_path(self.home, scope="global")
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"\xff not json")
+        self.assertIsNone(state.active_lock(self.home, scope="global"))
+        with state.ScopeLock(self.home, scope="global", agent="pi"):
+            pass
+        path.write_bytes(b"[1, 2]")
+        fd = os.open(path, os.O_RDWR)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        self.assertEqual(state.active_lock(self.home, scope="global"), {})
+        with self.assertRaises(state.ScopeLocked) as caught:
+            with state.ScopeLock(self.home, scope="global", agent="pi"):
+                pass
+        self.assertEqual(caught.exception.info, {})
+
+
+class HermesRejectedTest(Base):
+    def test_hermes_by_flag_or_config_exits_2_without_side_effects(self):
+        for config_text, args in (('[default]\nagent = "pi"\n', ["--agent", "hermes"]),
+                                  ('[default]\nagent = "hermes"\n', []),
+                                  ('[default]\nagent = "pi"\n[agents.hermes]\n', ["--agent", "hermes"])):
+            with self.subTest(config=config_text, args=args):
+                (self.home / "config.toml").write_text(config_text, encoding="utf-8")
+                code, _, err, run = self.run_cos(["--global", *args])
+                self.assertEqual((code, run.started), (2, []))
+                self.assertIn("hermes は cos start 非対応（対応: codex, claude, pi）", err)
+                self.assertFalse((self.home / "state").exists())
+                self.assertFalse((self.workspace / "AGENTS.md").exists())
+
+
+def stat_mode(path: Path) -> int:
+    return path.stat().st_mode & 0o777
+
 
 if __name__ == "__main__":
     unittest.main()

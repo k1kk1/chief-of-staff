@@ -19,7 +19,7 @@ import { Aside, Steps } from '@astrojs/starlight/components';
 </Steps>
 
 <Aside>
-`cos start` はいまのターミナルでエージェントを起動するだけで、Orca・herdr は制御しません。タブ名の付与や同じオーケストレーターを二重に開かない注意は、個別ルール（`~/COS/AGENTS.cos.md`）とスクリプトで行います。
+`cos start` はいまのターミナルでエージェントを起動するだけで、Orca・herdr は制御しません。タブ名の付与は個別ルール（`~/COS/AGENTS.cos.md`）とスクリプトで行います。同じ範囲（全体、または同じプロジェクト）のオーケストレーターを二重に起動しようとすると、`cos start` は何も配置せず終了コード 3 で止まります（別の範囲は並行して起動できます）。
 </Aside>
 
 ### `cos start` の主なオプション
@@ -27,7 +27,7 @@ import { Aside, Steps } from '@astrojs/starlight/components';
 | オプション | 働き |
 | --- | --- |
 | `--global` / `--project <slug>` | 全体用（`~/COS/`）または指定プロジェクト用を起動（併用不可、省略時は現在のフォルダから自動選択） |
-| `--agent <id>` | 起動するエージェント ID を一時指定（設定ファイルより優先。`claude`・`codex`・`pi`・`hermes`。`antigravity` は委任先専用で終了コード 2） |
+| `--agent <id>` | 起動するエージェント ID を一時指定（設定ファイルより優先。`claude`・`codex`・`pi`。`hermes` は非対応、`antigravity` は委任先専用で、どちらも終了コード 2） |
 | `--model <id>` / `--effort <level>` | 使用モデルと推論強度を指定（`--effort` を使うにはモデル指定が必要） |
 | `--print` | 起動やファイル配置を行わず、コマンドとプロンプトを JSON で表示 |
 
@@ -44,7 +44,7 @@ cos status
 | 機能ごとの LLM | オーケストレーター・学習・要約の agent / model / effort と設定元 |
 | 配置 | `COS_HOME`・`COS_WORKSPACE` のパス |
 | 通常セッションの記憶入口 | `memory_entry` の役割別（全体・`project`・作業エージェント）の `view` / `map` / `delta` / `map_limit` |
-| プロジェクトとオーケストレーター | 全体用と `~/COS/projects/<slug>/project.md` の状態・前回の `cos start` の記録（Orca には問い合わせない） |
+| プロジェクトとオーケストレーター | 全体用と `~/COS/projects/<slug>/project.md` の状態・前回の `cos start` の記録・起動中なら「稼働中（pid=… agent=…）」（Orca には問い合わせない） |
 | 毎朝の定期実行 | launchd 登録・前回の実行状況 |
 | 足りないもの | 「なし」なら設定完了 |
 

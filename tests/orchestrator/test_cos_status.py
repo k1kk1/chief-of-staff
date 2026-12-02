@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 import subprocess
@@ -112,6 +113,16 @@ class StatusTest(unittest.TestCase):
 
         self.allowed = [("alpha", (str(self.repo),)), ("beta", (str(self.tmp / "beta"),))]
         self.assertIn("足りないもの\n  なし", self.show(port_open=lambda host, port: True))
+
+    def test_running_scope_shown_while_its_lock_is_held(self):
+        with state.ScopeLock(self.home, scope="project", project="beta", agent="claude"):
+            text = self.show(port_open=lambda host, port: True)
+        self.assertIn("全体  前回起動 起動記録なし", text)
+        self.assertIn(f"beta  {self.tmp / 'beta'}  前回起動 稼働中（pid={os.getpid()} agent=claude） 起動記録なし", text)
+        self.assertNotIn("alpha  " + str(self.repo) + "  前回起動 稼働中", text)
+        with state.ScopeLock(self.home, scope="global", agent="pi"):
+            self.assertIn("全体  前回起動 稼働中（pid=", self.show(port_open=lambda host, port: True))
+        self.assertNotIn("稼働中", self.show(port_open=lambda host, port: True))
 
     def test_missing_binaries_fm_and_role_memory_entry_displayed(self):
         (self.home / "config.toml").write_text(
