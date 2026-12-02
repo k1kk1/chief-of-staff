@@ -21,7 +21,6 @@ CREATE TABLE sessions (
   cwd               TEXT,                       -- project の確定に使った cwd
   status            TEXT NOT NULL DEFAULT 'active'
                     CHECK (status IN ('active','idle','ended','unknown')),
-  herdr_pane_id     TEXT,                       -- 補助情報 永続キーにしない
   first_seen_at     TEXT NOT NULL,
   last_seen_at      TEXT NOT NULL,
   UNIQUE (agent_kind, native_session_id)
@@ -65,15 +64,6 @@ CREATE TABLE events (
   parser_version TEXT NOT NULL
 );
 CREATE INDEX events_session ON events (session_id, byte_start);
-
-CREATE TABLE hints (                            -- herdr などからの合図（追記専用 ロック対象外 §7.3）
-  hint_id     INTEGER PRIMARY KEY,
-  origin      TEXT NOT NULL,                    -- 'herdr' / 'schedule' / 'manual'
-  name        TEXT NOT NULL,                    -- 購読名のドット表記 例 pane.agent_status_changed（§11）
-  detail      TEXT,                             -- JSON
-  received_at TEXT NOT NULL,
-  consumed_at TEXT
-);
 
 CREATE TABLE quarantine (
   item_id     INTEGER PRIMARY KEY,

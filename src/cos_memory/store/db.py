@@ -1,6 +1,6 @@
-"""接続・PRAGMA・書き込みトランザクション・書き手のロック・hint の追記専用の経路（詳細設計 §6・§7.3）。
+"""接続・PRAGMA・書き込みトランザクション・書き手のロック（詳細設計 §6・§7.3）。
 
-DB への書き込みはこのモジュールの write_transaction 経由だけ（hint の追記を除く 専用の短いトランザクション）。
+DB への書き込みはこのモジュールの write_transaction 経由だけ。
 """
 
 from __future__ import annotations

@@ -1,6 +1,7 @@
 """CLI contract tests for the 6 core cos_memory commands."""
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import os
@@ -203,6 +204,140 @@ class CoreCliContractTest(helpers.MemoryCase):
                                       capture_output=True, text=True, cwd=tmp)
                 self.assertEqual(proc.returncode, expected, proc.stderr)
             self.assertTrue(os.path.exists(os.path.join(cos_dir, "cos.sqlite3")))
+
+
+class SummaryTelemetryCliTest(helpers.MemoryCase):
+    """Telemetry propagation tests for _run_chat_learn_cli and _chat_summary_callbacks."""
+
+    def _stage_candidate_session(self, session: str, *, message_count: int = 2, body_len: int = 2100) -> None:
+        records = []
+        for idx in range(message_count):
+            records.append({
+                "type": "user" if idx == 0 else "assistant",
+                "uuid": f"{session}-u{idx}",
+                "sessionId": session,
+                "cwd": helpers.PROJECT_A,
+                "timestamp": f"2026-01-01T00:00:{idx:02d}Z",
+                "message": {"content": f"Synthetic message {idx} " + ("x" * body_len)},
+            })
+        self.stage_claude(records, session=session)
+
+    def _run_learn_cli(self, *, primary_factory=None, make_provider_fn=None):
+        from cos_memory.config import load_config, resolve_paths
+        from cos_memory.review.provider import FakeProvider
+
+        self.write_config()
+        paths = resolve_paths()
+        cfg = load_config(paths.config)
+        redactor = cli._redactor(paths)
+        learn_provider = FakeProvider(json.dumps({"action": "learn_none", "proposals": [], "needs_evidence": []}))
+        with contextlib.ExitStack() as stack:
+            if primary_factory is not None:
+                stack.enter_context(mock.patch("cos_memory.chat.apple_fm.AppleFmProvider", side_effect=primary_factory))
+            if make_provider_fn is not None:
+                stack.enter_context(mock.patch("cos_memory.review.provider.make_provider", side_effect=make_provider_fn))
+            return cli._run_chat_learn_cli(paths, cfg, learn_provider, redactor, limit=1)
+
+    def _make_fm_pair(self, primary_exc: Exception, *, fallback_usage: tuple[int, int], fallback_exc: Exception | None = None):
+        primary = SimpleNamespace(
+            name="apple-fm",
+            model="fm/system",
+            effort="off",
+            last_usage=None,
+            complete=mock.Mock(side_effect=primary_exc),
+        )
+        fallback = SimpleNamespace(name="pi", model="m", effort="medium", last_usage=None)
+
+        def fallback_complete(_prompt: str) -> str:
+            fallback.last_usage = fallback_usage
+            if fallback_exc is not None:
+                raise fallback_exc
+            return "fallback summary"
+
+        fallback.complete = mock.Mock(side_effect=fallback_complete)
+        return primary, fallback
+
+    def _attempts(self) -> list[tuple]:
+        rows = self.q(
+            "SELECT outcome, failure_kind, usage_state, input_tokens, output_tokens "
+            "FROM chat_summary_attempts ORDER BY attempt_id"
+        )
+        return [tuple(row) for row in rows]
+
+    def test_run_chat_learn_cli_records_fm_timeout_with_fallback_success(self):
+        from cos_memory.chat.apple_fm import AppleFmTimeout
+
+        self._stage_candidate_session("fm-timeout-ok", message_count=2, body_len=2100)
+        primary, fallback = self._make_fm_pair(AppleFmTimeout("timed out"), fallback_usage=(120, 35))
+        report = self._run_learn_cli(primary_factory=lambda: primary, make_provider_fn=lambda *_a, **_kw: fallback)
+        self.assertEqual(report.stopped, "limit")
+        self.assertEqual(self._attempts(), [("success", "timeout", "known", 120, 35)])
+
+    def test_run_chat_learn_cli_records_fm_rejected_with_fallback_failure(self):
+        from cos_memory.chat.apple_fm import AppleFmRejected
+        from cos_memory.review.provider import ProviderError
+
+        self._stage_candidate_session("fm-rejected-fail", message_count=2, body_len=2100)
+        primary, fallback = self._make_fm_pair(
+            AppleFmRejected("rejected"),
+            fallback_usage=(40, 0),
+            fallback_exc=ProviderError("fallback failed"),
+        )
+        report = self._run_learn_cli(primary_factory=lambda: primary, make_provider_fn=lambda *_a, **_kw: fallback)
+        self.assertEqual(report.stopped, "waiting_fold")
+        self.assertEqual(self._attempts(), [("failure", "rejected", "known", 40, 0)])
+
+    def test_run_chat_learn_cli_summary_limit_not_invoked_does_not_leak_prior_timeout(self):
+        from cos_memory.chat.apple_fm import AppleFmTimeout
+        from cos_memory.chat.view import MAX_SUMMARY_CALLS_PER_LEARN
+
+        self._stage_candidate_session("fm-limit", message_count=18, body_len=400)
+        primary, fallback = self._make_fm_pair(AppleFmTimeout("timed out"), fallback_usage=(120, 35))
+        report = self._run_learn_cli(primary_factory=lambda: primary, make_provider_fn=lambda *_a, **_kw: fallback)
+        self.assertEqual(report.stopped, "waiting_fold")
+        attempts = self._attempts()
+        self.assertEqual(len(attempts), MAX_SUMMARY_CALLS_PER_LEARN + 1)
+        self.assertEqual(
+            attempts[:MAX_SUMMARY_CALLS_PER_LEARN],
+            [("success", "timeout", "known", 120, 35)] * MAX_SUMMARY_CALLS_PER_LEARN,
+        )
+        self.assertEqual(attempts[MAX_SUMMARY_CALLS_PER_LEARN], ("not_invoked", "unavailable", "unknown", None, None))
+
+    def test_run_chat_learn_cli_direct_non_fm_provider_error_records_provider_error_not_none(self):
+        from cos_memory.review.provider import ProviderError
+
+        (self.home / "config.toml").write_text('[functions.ct_summary]\nagent = "pi"\n', encoding="utf-8")
+        self._stage_candidate_session("direct-fail", message_count=2, body_len=2100)
+        direct = SimpleNamespace(
+            name="pi",
+            model="m",
+            effort="medium",
+            last_usage=None,
+            complete=mock.Mock(side_effect=ProviderError("direct failure")),
+        )
+        report = self._run_learn_cli(make_provider_fn=lambda *_a, **_kw: direct)
+        self.assertEqual(report.stopped, "waiting_fold")
+        self.assertEqual(self._attempts(), [("failure", "provider_error", "unknown", None, None)])
+
+    def test_run_chat_learn_cli_direct_non_fm_success_never_leaves_none_failure_kind(self):
+        (self.home / "config.toml").write_text('[functions.ct_summary]\nagent = "pi"\n', encoding="utf-8")
+        self._stage_candidate_session("direct-ok", message_count=2, body_len=2100)
+        direct = SimpleNamespace(
+            name="pi",
+            model="m",
+            effort="medium",
+            last_usage=None,
+            last_fm_failure_kind=None,
+        )
+
+        def direct_ok(_prompt: str) -> str:
+            direct.last_usage = (25, 10)
+            return "direct summary"
+
+        direct.complete = mock.Mock(side_effect=direct_ok)
+        report = self._run_learn_cli(make_provider_fn=lambda *_a, **_kw: direct)
+        self.assertEqual(report.stopped, "limit")
+        self.assertEqual(self._attempts(), [("success", "none", "known", 25, 10)])
 
 
 if __name__ == "__main__":

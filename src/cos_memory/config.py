@@ -276,6 +276,8 @@ def _full_project_root(cwd: str) -> str | None:
 
 def parse_config(data: dict, *, require_projects: bool = True) -> Config:
     """tomllib で読んだ辞書を検証して Config にする。"""
+    if "herdr" in data:
+        raise ConfigError("[herdr] は廃止された設定です（memory.toml から削除してください）")
     general = _table(data, "general")
     timezone = general.get("timezone", "Asia/Tokyo")
     if not isinstance(timezone, str) or not timezone:
