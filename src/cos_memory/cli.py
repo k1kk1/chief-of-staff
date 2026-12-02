@@ -295,6 +295,7 @@ def _chat_summary_callbacks(cfg: Config):
         prompt = ("Summarize these adjacent conversation lines in Japanese or their original language. "
                   "Preserve useful facts, be concise, and keep the result within 512 UTF-8 bytes.\n" + "\n".join(lines))
         summarize.last_usage = None
+        summarize.last_fm_failure_kind = None
         usage_cleared = True
         for active_provider in (provider, getattr(provider, "primary", None), getattr(provider, "fallback", None)):
             if active_provider is not None:
@@ -306,11 +307,12 @@ def _chat_summary_callbacks(cfg: Config):
             response = provider.complete(prompt)
         except Exception:
             summarize.last_usage = getattr(provider, "last_usage", None) if usage_cleared else None
-            summarize.last_fm_failure_kind = getattr(provider, "last_fm_failure_kind", "none")
+            fm_failure = getattr(provider, "last_fm_failure_kind", None)
+            summarize.last_fm_failure_kind = None if fm_failure in (None, "none") else fm_failure
             raise
         usage = getattr(provider, "last_usage", None) if usage_cleared else None
         summarize.last_usage = usage
-        summarize.last_fm_failure_kind = getattr(provider, "last_fm_failure_kind", "none")
+        summarize.last_fm_failure_kind = getattr(provider, "last_fm_failure_kind", None) or "none"
         usage_tokens = sum(usage) if isinstance(usage, tuple) and len(usage) == 2 and all(
             isinstance(value, int) and not isinstance(value, bool) and value >= 0 for value in usage) else None
         from .chat.view import SummaryResult
@@ -522,6 +524,8 @@ def _run_chat_learn_cli(paths: Paths, cfg: Config, provider, redactor: Redactor,
 
         def summarize(lines):
             nonlocal summary_calls
+            summarize.last_usage = None
+            summarize.last_fm_failure_kind = None
             if provider_summarize is None:
                 raise SummaryNotInvoked("summary provider unavailable")
             if summary_calls >= MAX_SUMMARY_CALLS_PER_LEARN:
@@ -529,7 +533,16 @@ def _run_chat_learn_cli(paths: Paths, cfg: Config, provider, redactor: Redactor,
                 raise SummaryNotInvoked("per-learn summary call limit reached")
             summary_calls += 1
             provider_summarize.fallback_allowed = getattr(summarize, "fallback_allowed", False)
-            return provider_summarize(lines)
+            try:
+                result = provider_summarize(lines)
+            except Exception:
+                summarize.last_usage = getattr(provider_summarize, "last_usage", None)
+                fm_failure = getattr(provider_summarize, "last_fm_failure_kind", None)
+                summarize.last_fm_failure_kind = None if fm_failure in (None, "none") else fm_failure
+                raise
+            summarize.last_usage = getattr(provider_summarize, "last_usage", None)
+            summarize.last_fm_failure_kind = getattr(provider_summarize, "last_fm_failure_kind", None) or "none"
+            return result
 
         summarize.budget_exempt = getattr(provider_summarize, "budget_exempt", False)
         work = retry_work + [("candidate", c, r) for c, r in candidates_pending] + [
