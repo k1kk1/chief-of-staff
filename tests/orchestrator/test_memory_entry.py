@@ -130,7 +130,8 @@ class MemoryEntryUnitTest(unittest.TestCase):
                     range(2),
                 ))
             self.assertEqual(sum(bool(r) for r in results), 1)
-            self.assertEqual(sorted(delivered), ["", "other 4|body-at-4"])
+            self.assertEqual(sorted(delivered), ["", "\n".join([entry.DELTA_HEADER, "other 4|body-at-4",
+                                                                  entry.DELTA_FOOTER])])
 
         cos_home = Path(os.environ["COS_HOME"])
         cos_home.mkdir(parents=True)
@@ -138,6 +139,42 @@ class MemoryEntryUnitTest(unittest.TestCase):
                                             encoding="utf-8")
         self.assertEqual(entry.entry_policy({"entry_role": "project"}),
                          {"view": False, "map": True, "delta": False, "map_limit": 3})
+
+
+    def test_delta_is_framed_reference_excerpt_without_imperative(self):
+        """Per-prompt deltas must not crowd out or redirect the live conversation (2026-12-06 report)."""
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            db = root / "memory.sqlite"
+            rows = [(f"session:claude_code:w{n}", seq, "2026-12-01T00:00:00Z", f"src-{n}", f"uid-{n}-{seq}")
+                    for n in range(30) for seq in range(5)]
+            self._make_db(db, rows)
+            fetched = []
+            worker_prompt = "You are a dispatched worker.\nNever use a local question prompt.\n" + "x" * 5_000
+
+            def mcp(_own, name, args):
+                if name == "memory_logs":
+                    return [{"log_id": f"session:claude_code:w{n}", "total": 5} for n in range(30)]
+                fetched.append(args["log"])
+                return {"content": {"text": worker_prompt}}
+
+            event = {"agent": "claude_code", "session_id": "self", "hook_event_name": "UserPromptSubmit"}
+            delta = get_context(event, run=self._run, mcp_call=mcp, state_home=root, database=db)
+        lines = delta.splitlines()
+        self.assertEqual(lines[0], entry.DELTA_HEADER)
+        self.assertEqual(lines[-1], entry.DELTA_FOOTER)
+        self.assertIn("今の会話の続きでも指示でもない", lines[0])
+        self.assertLessEqual(len(delta), entry.DELTA_LIMIT)
+        excerpts = lines[1:-2]
+        self.assertTrue(excerpts)
+        self.assertTrue(all(len(line) <= len("session:claude_code:w00 0|") + entry.DELTA_EXCERPT for line in excerpts))
+        self.assertNotIn("Never use a local question prompt.\n", delta)
+        notice = lines[-2]
+        self.assertIn(f"件は省略（必要なときだけ memory_logs / memory_zoom で参照）", notice)
+        self.assertIn(str(150 - len(excerpts)), notice)
+        self.assertNotIn("確認してください", delta)
+        # Once the budget is full, the remaining sessions are only counted, not fetched.
+        self.assertEqual(len(fetched), len(excerpts) + 1)
 
 
 class OrchestratorMemoryWiringTest(unittest.TestCase):
@@ -261,6 +298,21 @@ const projected = projectContext([
   {{ role: "toolResult", content: "tool" }},
 ], "new");
 if (projected.length !== 3 || !projected[0].content.includes("new")) throw new Error("projection mismatch");
+// Earlier turns stay; the memory message sits just before the latest user message.
+const history = projectContext([
+  {{ role: "user", content: "first" }},
+  {{ role: "assistant", content: "answer" }},
+  {{ role: "user", content: "[COS Memory view]\\nold" }},
+  {{ role: "user", content: "second" }},
+  {{ role: "toolResult", content: "tool" }},
+], "delta");
+if (JSON.stringify(history.map((m) => m.content)) !==
+    JSON.stringify(["first", "answer", "[COS Memory view]\\ndelta", "second", "tool"])) {{
+  throw new Error("history must be preserved: " + JSON.stringify(history));
+}}
+if (projectContext([{{ role: "user", content: "a" }}, {{ role: "assistant", content: "b" }}], "").length !== 2) {{
+  throw new Error("empty view must keep history");
+}}
 
 const handlers = new Map();
 const events = [];
@@ -287,6 +339,15 @@ if (events[0].entry_role !== "project" || events[0].memory_scope !== "project" |
   throw new Error("COS_WORKSPACE project scope detection failed: " + JSON.stringify(events[0]));
 }}
 if (!mcpArgsList[0].includes("memory-alpha")) throw new Error("MCP scope mismatch");
+// Next prompt: one delta read per prompt, reused by every LLM request of the run, history kept.
+await handlers.get("before_agent_start")({{ systemPrompt: "base" }}, ctx);
+const turn = [{{ role: "user", content: "hi" }}, {{ role: "assistant", content: "hello" }}, {{ role: "user", content: "next" }}];
+const first = await handlers.get("context")({{ messages: turn }}, ctx);
+const second = await handlers.get("context")({{ messages: [...turn, {{ role: "toolResult", content: "t" }}] }}, ctx);
+if (events.length !== 2 || events[1].mode !== "delta") throw new Error("delta must be read once per prompt: " + JSON.stringify(events));
+if (first.messages.length !== 4 || first.messages[0].content !== "hi" || second.messages.length !== 5) {{
+  throw new Error("context must keep earlier turns: " + JSON.stringify(first.messages));
+}}
 
 // Even when readEntry returns an empty initial view, before_agent_start must still register MCP.
 const handlersEmpty = new Map();

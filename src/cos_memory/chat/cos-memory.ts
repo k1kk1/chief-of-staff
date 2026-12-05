@@ -4,7 +4,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 
-const MEMORY_RULES = "記憶：<memory> は今の会話の一覧。必要な情報は memory_zoom で原文を開き、他の会話は memory_search / memory_logs で探す。";
+const MEMORY_RULES = "記憶：[COS Memory view] は記憶の参考情報。直前までの会話を優先し、足りないときだけ memory_zoom で原文を開き、他の会話は memory_search / memory_logs で探す。";
 const MEMORY_MARKER = "[COS Memory view]";
 
 type EntryRole = "global" | "project" | "worker";
@@ -67,16 +67,18 @@ function memoryScope(): MemoryScope {
   return { entry_role: "worker", ...extra };
 }
 
-/** Remove only the prior ephemeral COS message, retaining the active run's user/tool messages. */
+/** Replace only a prior ephemeral COS message and place the new one just before the latest user message.
+ * Earlier turns are kept: dropping them made the agent forget the live conversation and reread memory. */
 export function projectContext(messages: AgentMessage[], view: string): AgentMessage[] {
   const withoutOldView = messages.filter((message) =>
     !(message.role === "user" && typeof message.content === "string" && message.content.startsWith(MEMORY_MARKER)));
-  let lastUser = -1;
+  if (!view) return withoutOldView;
+  let lastUser = withoutOldView.length;
   for (let i = withoutOldView.length - 1; i >= 0; i--) {
     if (withoutOldView[i].role === "user") { lastUser = i; break; }
   }
-  const currentRun = lastUser < 0 ? [] : withoutOldView.slice(lastUser);
-  return view ? [{ role: "user", content: `${MEMORY_MARKER}\n${view}` }, ...currentRun] : currentRun;
+  return [...withoutOldView.slice(0, lastUser), { role: "user", content: `${MEMORY_MARKER}\n${view}` },
+    ...withoutOldView.slice(lastUser)];
 }
 
 function fallbackPolicy(role: EntryRole): EntryPolicy { return { ...DEFAULTS[role] }; }
@@ -84,7 +86,8 @@ function fallbackPolicy(role: EntryRole): EntryPolicy { return { ...DEFAULTS[rol
 export default function (pi: ExtensionAPI) {
   let mcpRegistered = false;
   let lifecycle: "startup" | "resume" | "compact" | undefined = "startup";
-  let preparedContext = "";
+  // Memory text for the current prompt; reused by every LLM request of that run.
+  let runContext = "";
   let policy = fallbackPolicy("worker");
   let role: EntryRole = "worker";
   let scope: MemoryScope = { entry_role: role };
@@ -159,38 +162,29 @@ export default function (pi: ExtensionAPI) {
     role = scope.entry_role;
     policy = await readPolicy();
     lifecycle = event.reason === "resume" || event.reason === "fork" ? "resume" : "startup";
-    preparedContext = "";
+    runContext = "";
     mcpRegistered = false;
   });
 
   pi.on("before_agent_start", async (_event, ctx) => {
     registerMcp(ctx);
-    if (!lifecycle) return { systemPrompt: `${_event.systemPrompt}\n\n${MEMORY_RULES}` };
     const phase = lifecycle;
     lifecycle = undefined;
-    const mode = phase === "startup" ? "full" : "refresh";
-    preparedContext = await readEntry(ctx, mode, phase);
+    // One entry read per prompt: view/map at startup or resume, otherwise the other-session delta.
+    runContext = phase ? await readEntry(ctx, phase === "startup" ? "full" : "refresh", phase)
+      : policy.delta ? await readEntry(ctx, "delta") : "";
     return { systemPrompt: `${_event.systemPrompt}\n\n${MEMORY_RULES}` };
   });
 
-  pi.on("context", async (event, ctx) => {
-    if (preparedContext) {
-      const content = preparedContext;
-      preparedContext = "";
-      return { messages: projectContext(event.messages, content) };
-    }
-    if (!policy.delta) return { messages: event.messages };
-    const delta = await readEntry(ctx, "delta");
-    return { messages: projectContext(event.messages, delta) };
-  });
+  pi.on("context", async (event) => ({ messages: projectContext(event.messages, runContext) }));
 
   pi.on("session_compact", async (_event, ctx) => {
     lifecycle = undefined;
-    preparedContext = await readEntry(ctx, "refresh", "compact");
+    runContext = await readEntry(ctx, "refresh", "compact");
   });
   pi.on("session_compact_failed", async (_event, ctx) => {
     lifecycle = undefined;
-    preparedContext = await readEntry(ctx, "refresh", "compact");
+    runContext = await readEntry(ctx, "refresh", "compact");
   });
 
   pi.on("agent_settled", async (_event, ctx) => {
