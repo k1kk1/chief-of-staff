@@ -139,6 +139,7 @@ cos start --print           # 起動や配置を行わず、起動コマンド�
 
 - `cos start` はルールと記憶入口（hook・MCP）を配置し、最初の指示を作り、**いまのターミナル**でエージェントを起動します。起動先を選ぶ設定やオプション（旧 `--host`・`--worktree`・`--new`）はありません。
 - Orca・herdr などで使うときは、タブ・ペインを開いてその中で `cos start` を実行します。`cos` は Orca・herdr を制御しません。タブ名の付与は、個別ルール（`AGENTS.cos.md`）や利用者のスクリプトで行います。
+- herdr の操作条件と Orca との委任方法の違いは [herdr での COS 利用](herdr-operation.md) を参照してください。
 - 同じ範囲（全体、または同じプロジェクト）の `cos start` は同時に 1 つだけです。起動中にもう一度実行すると、何も配置・記録せずに起動中の pid・agent を表示して終了コード 3 で止まります（全体と各プロジェクト、別のプロジェクト同士は並行して起動できます）。ロックは `~/.cos/state/locks/` にあり、エージェントが終了すれば（異常終了でも）自動で解放されるため手で消す必要はありません。`cos status` では起動中の範囲が「稼働中（pid=… agent=…）」と表示されます。
 - `cos start` が起動できるエージェントは `claude`・`codex`・`pi` です。`hermes` を指定すると「hermes は cos start 非対応（対応: codex, claude, pi）」と表示して終了コード 2 で止まります（Hermes の会話ログは `cos chat sync` で引き続き取り込めます）。
 - Antigravity は委任先（Orca の Worker）専用です。`cos start` で指定すると、何も配置・起動せずに「antigravity は cos start 非対応（委任先専用）」と表示して終了コード 2 で止まります。
