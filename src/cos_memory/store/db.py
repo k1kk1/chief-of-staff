@@ -8,6 +8,7 @@ from __future__ import annotations
 import fcntl
 import os
 import sqlite3
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
@@ -71,19 +72,35 @@ def write_transaction(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
 
 
 class WriterLock:
-    """書き手のロック（fcntl.flock の排他・非ブロッキング）。取得できなければ LockBusy。"""
+    """書き手のロック（fcntl.flock の排他・非ブロッキング）。取得できなければ LockBusy。
 
-    def __init__(self, lock_path: Path | str):
+    wait 秒（既定 0＝即時）だけ非ブロッキングの取得を短い間隔で再試行する。上限付きなので
+    長く保持する書き手（learn など）がいても呼び出し側が無期限に止まらない。
+    """
+
+    _RETRY_INTERVAL = 0.05
+
+    def __init__(self, lock_path: Path | str, *, wait: float = 0.0):
         self.lock_path = Path(lock_path)
+        self.wait = max(0.0, float(wait))
         self._fd: int | None = None
 
     def __enter__(self) -> "WriterLock":
         fd = os.open(self.lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+        deadline = time.monotonic() + self.wait
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except OSError:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise LockBusy(str(self.lock_path)) from None
+                    time.sleep(min(self._RETRY_INTERVAL, remaining))
+        except BaseException:
             os.close(fd)
-            raise LockBusy(str(self.lock_path)) from None
+            raise
         self._fd = fd
         return self
 

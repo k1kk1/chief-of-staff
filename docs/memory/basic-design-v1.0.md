@@ -90,6 +90,7 @@
 - `cos chat mcp --log <log ID>`：標準入出力の MCP サーバー
 - 道具：`memory_view`・`memory_zoom`・`memory_date`・`memory_logs`・`memory_search`・`memory_origin`
 - MCP の view は要約 Provider を呼ばず 保存済みの行や暫定行を使用
+- MCP サーバーの起動・`initialize`・`tools/list` は書き手のロックを取らない（ロック外は WAL かつ現行 schema の確認だけ DB の作成・移行・WAL への切替時のみ取得） 道具の呼出しはロックを最大 10 秒待ち 取れなければ道具のエラーを返して接続を保つ（同時の `cos chat sync` やエージェントの再起動で切断しない）
 - `cos hook`：会話入口と MCP の最小フック導入・状態確認・削除（旧 `hook context` や `cos launch`・`cos start codex` は廃止）
 - 既存の `AGENTS.md`・`CLAUDE.md` や個人設定を無断で書き換えない
 

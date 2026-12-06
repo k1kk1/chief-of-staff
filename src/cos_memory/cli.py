@@ -248,17 +248,16 @@ def cmd_chat_mcp(args: argparse.Namespace) -> int:
     cfg = _require_config(paths, require_projects=False)
     try:
         from .chat.mcp import MemoryMCP, serve
-        from .chat.scope_mcp import _LockedServer
-        with WriterLock(paths.lock):
-            conn = _open_db(paths)
-            try:
-                row = conn.execute("SELECT project FROM logs WHERE log_id=?", (args.log,)).fetchone()
-                if row is None:
-                    raise ValueError("unknown session log")
-                project = row["project"] if hasattr(row, "keys") else row[0]
-            except BaseException:
-                conn.close()
-                raise
+        from .chat.scope_mcp import _LockedServer, open_mcp_db
+        conn = open_mcp_db(paths)
+        try:
+            row = conn.execute("SELECT project FROM logs WHERE log_id=?", (args.log,)).fetchone()
+            if row is None:
+                raise ValueError("unknown session log")
+            project = row["project"] if hasattr(row, "keys") else row[0]
+        except BaseException:
+            conn.close()
+            raise
         access = "full" if cfg.access == "full" else "project"
         server = _LockedServer(MemoryMCP(conn, own_log=args.log, scope=access, project=project), paths.lock)
         try:
