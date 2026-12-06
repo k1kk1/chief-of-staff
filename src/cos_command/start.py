@@ -1,4 +1,7 @@
-"""`cos start` / `cos`: start the global (~/COS) or project (~/COS/projects/<slug>) orchestrator in this terminal."""
+"""`cos start` / `cos`: start the global (~/COS) or project (~/COS/projects/<slug>) orchestrator in this terminal.
+
+`--attach --pid` / `--release` register or unregister an already running (resumed) session instead (attach.py).
+"""
 from __future__ import annotations
 
 import argparse
@@ -17,7 +20,7 @@ from cos_orchestrator.function_launch import launch_choice
 from cos_orchestrator.start import (MemoryEntryStatus, codex_trust_guidance,
                                     managed_memory_config, memory_project_id)
 
-from . import agents, state
+from . import agents, attach, state
 
 SETUP_DOC = "docs/orchestrator/cos-orchestrator-setup.md"
 EXIT_LOCKED = 3  # same code as cos_memory's EXIT_LOCKED: the scope is already running
@@ -33,7 +36,16 @@ def argument_parser() -> argparse.ArgumentParser:
     parser.add_argument("--agent", help="agent ID (default: config [default])")
     parser.add_argument("--model")
     parser.add_argument("--effort")
-    parser.add_argument("--print", action="store_true", help="print the launch command; do not start")
+    parser.add_argument("--print", action="store_true", help="print the launch command; do not start "
+                                                               "(with --attach: show the candidate process, read only)")
+    parser.add_argument("--attach", action="store_true",
+                        help="register an already running (resumed) orchestrator session named by --pid for the "
+                             "--global or --project scope, instead of starting one (macOS only)")
+    parser.add_argument("--pid", type=int, help="with --attach: process ID of the agent CLI (claude, codex, pi) "
+                                                "running in the scope's COS workspace")
+    parser.add_argument("--release", action="store_true",
+                        help="end the --attach registration of the --global or --project scope "
+                             "(the agent keeps running)")
     return parser
 
 
@@ -42,6 +54,19 @@ def parse_arguments(argv: list[str] | None):
     args = parser.parse_args(argv)
     if args.global_ and args.project:
         parser.error("--global cannot be combined with --project")
+    if args.attach and args.release:
+        parser.error("--attach cannot be combined with --release")
+    if args.pid is not None and not args.attach:
+        parser.error("--pid needs --attach")
+    if (args.attach or args.release) and (args.model or args.effort):
+        parser.error("--model/--effort cannot be combined with --attach/--release")
+    if args.release and (args.agent or args.print):
+        parser.error("--release takes only --global or --project")
+    if (args.attach and not args.print) or args.release:
+        if not (args.global_ or args.project):
+            parser.error("--attach/--release need an explicit --global or --project <slug>")
+        if args.attach and args.pid is None:
+            parser.error("--attach needs --pid <agent pid> (find it with: cos start --attach --print)")
     return parser, args
 
 
@@ -49,12 +74,21 @@ def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
          clock: Callable[[], datetime] | None = None,
          run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
          cwd: Path | None = None,
-         trust_probe: Callable[[Path, str], bool] | None = None) -> int:
+         trust_probe: Callable[[Path, str], bool] | None = None,
+         alive: Callable[..., bool | None] | None = None) -> int:
+    alive = alive or attach.procinfo.alive
     environ = os.environ if env is None else env
     clock = clock or (lambda: datetime.now(timezone.utc))
     parser, args = parse_arguments(argv)
     home = agent_config.cos_home(environ)
     workspace = agent_config.cos_workspace(environ)
+    if args.attach and args.print:
+        return attach.print_candidate(workspace=workspace, pid=args.pid, project=args.project, global_=args.global_)
+    if args.attach:
+        return attach.attach(home=home, workspace=workspace, pid=args.pid, project=args.project, agent=args.agent,
+                             clock=clock)
+    if args.release:
+        return attach.release(home=home, workspace=workspace, project=args.project, clock=clock)
 
     cfg_path = home / "config.toml"
     if not cfg_path.is_file():
@@ -101,6 +135,18 @@ def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
         print(f"{parser.prog}: could not take the scope lock ({exc}); nothing was started", file=sys.stderr)
         return 1
     try:
+        # A registered session whose guard died no longer holds the flock: refuse while its agent may be alive.
+        try:
+            live = attach.live_attachment(home, scope=launch_scope, project=slug, alive=alive,
+                                          mark_stale=True, now=clock())
+        except (OSError, ValueError) as exc:
+            print(f"{parser.prog}: launch records could not be checked ({exc}); nothing was started", file=sys.stderr)
+            return 1
+        if live is not None:
+            label = f"project {slug}" if slug else "全体"
+            print(f"{parser.prog}: {label}: {attach.describe_live(*live, slug)}; 二重起動のため nothing was started",
+                  file=sys.stderr)
+            return EXIT_LOCKED
         return launch()
     finally:
         lock.__exit__(None, None, None)

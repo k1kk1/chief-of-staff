@@ -50,6 +50,7 @@ class Probes:
     fm_url: Callable[[Mapping[str, str]], str] | None = None
     memory_projects: Callable[[Mapping[str, str]], list | None] = projects.memory_projects
     cwd: Path | None = None
+    alive: Callable[..., bool | None] | None = None  # process liveness for --attach registrations (read only)
 
 
 def _memory_choices(cos_config: Path, env: Mapping[str, str]) -> dict:
@@ -178,7 +179,7 @@ def collect(home: Path, workspace: Path, env: Mapping[str, str], probes: Probes 
     listed = []
     all_projects = projects.registered(workspace)
     for project in all_projects:
-        listed.append((project, _last_launch(home, "project", project.slug),
+        listed.append((project, _last_launch(home, "project", project.slug, probes.alive),
                        current[0] == "project" and current[1].slug == project.slug))
     schedule = (probes.schedule or _schedule_lines)(env)
 
@@ -218,19 +219,28 @@ def collect(home: Path, workspace: Path, env: Mapping[str, str], probes: Probes 
     return {"rows": rows, "config": str(path), "memory_config": str(mem_paths.config),
             "cos_home": str(home), "cos_workspace": str(workspace),
             "memory_entry": entry_policy,
-            "global": _last_launch(home, "global", None),
+            "global": _last_launch(home, "global", None, probes.alive),
             "global_here": current[0] == "global", "projects": listed,
             "registry": str(projects.registry(workspace)),
             "schedule": schedule, "missing": missing}
 
 
-def _last_launch(home: Path, scope: str, project: str | None) -> str:
-    """The newest `cos start` record for this scope, plus 稼働中 while its scope lock is held."""
+def _last_launch(home: Path, scope: str, project: str | None, alive=None) -> str:
+    """The newest `cos start` record for this scope, plus 稼働中 while its scope lock is held, or 要確認 when a
+    registered (--attach) agent may still run but its guard no longer holds the lock. Never writes."""
+    from cos_command import attach
     record = state.last(home, scope=scope, project=project)
     line = state.describe(record).removeprefix("前回起動: ") if record else "起動記録なし"
     held = state.active_lock(home, scope=scope, project=project)
-    if held is not None:
+    if held is not None and held.get("mode") == state.ATTACH_MODE:
+        line = (f"稼働中（登録 agent={held.get('agent', '?')} agent_pid={held.get('agent_pid', '?')} "
+                f"guard={held.get('pid', '?')}） " + line)
+    elif held is not None:
         line = f"稼働中（pid={held.get('pid', '?')} agent={held.get('agent', '?')}） " + line
+    else:
+        live = attach.live_attachment(home, scope=scope, project=project, alive=alive or attach.procinfo.alive)
+        if live is not None:
+            line = f"要確認: {attach.describe_live(*live, project)}。cos start は拒否する " + line
     return line
 
 

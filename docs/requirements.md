@@ -8,7 +8,7 @@
 
 ## 8つのコア機能
 
-1. **`cos` / `cos start`**：全体用（`~/COS/`）またはプロジェクト用（`~/COS/projects/<slug>/`）のオーケストレーターを、ルールと記憶入口（hook・MCP）を配置したうえで、いまのターミナルで起動する
+1. **`cos` / `cos start`**：全体用（`~/COS/`）またはプロジェクト用（`~/COS/projects/<slug>/`）のオーケストレーターを、ルールと記憶入口（hook・MCP）を配置したうえで、いまのターミナルで起動する。`cos start` を経ずに再開した既存セッションは `--attach` で範囲の稼働中として登録し、`--release` で解除する
 2. **`cos status`**：設定・登録済みプロジェクト・セッション・定期実行・不足項目を読み取り専用で一覧表示する
 3. **`cos chat sync | view | mcp`**：許可プロジェクトの会話ログを取り込み、二分木で秘匿化保存し、view 表示と stdio MCP サーバーを提供する
 4. **`cos learn`**：会話木から事実・判断・手順を学習し、プロジェクト知識を自動公開する（日次 200,000 トークン上限）
@@ -74,7 +74,8 @@
 - 対応エージェント：Claude Code・Codex・Pi（`cos start` の起動先はこの 3 種）　Hermes は会話の入力元（`cos chat sync` の取込）としてだけ扱い、`cos start` の起動先・学習実行役には使わない
 - 起動先：`cos start` を実行したターミナルのみ（Orca・herdr などはタブ・ペインを開いてその中で `cos start` を実行する。`cos` は Orca・herdr を制御しない）
 - Antigravity は委任先（Orca の Worker）専用で、`cos start` では起動しない
-- 同じ範囲（全体・各プロジェクト）の `cos start` は同時に 1 つだけ：OS の排他ロック（`~/.cos/state/locks/`）で二重起動を配置・記録の前に拒否する（終了コード 3）
+- 同じ範囲（全体・各プロジェクト）のオーケストレーター（`cos start` または `--attach` の登録）は同時に 1 つだけ：OS の排他ロック（`~/.cos/state/locks/`）で二重起動を配置・記録の前に拒否する（終了コード 3）
+- 再開セッションの後付け登録（`cos start --attach --pid <pid> --global|--project <slug>`、macOS のみ）：Orca のチャット・ターミナルの別を問わず、対象のエージェント CLI プロセス（claude・codex・pi、同じ利用者、作業フォルダがその範囲の COS 作業場所と一致）を明示して登録する。登録の寿命はその OS プロセスの寿命で、プロセスが終われば登録も終わり、作り直された（再開・再生成された）セッションは再登録が必要。見張りだけが異常終了して対象が生存（または生存を確認できない）ときは `--release` まで同じ範囲の起動・登録を拒否する（フェイルクローズ）。登録は Memory の設定・承認・状態と独立し、ルール・記憶入口の配置も行わない。macOS 以外では登録・解除を拒否し（終了コード 2）、通常の `cos start` は変わらない
 - 対象外として整理した旧機能：`cos setup`・`cos init`・`cos restart`・`cos project`・ルール配置の二択/退避/回復・起動先の選択（`--host`・設定の `host`）・Orca 起動（タブ名付け・Orca タブ単位の二重起動判定・`[orca] stale_tab`）・`herdr` / `background` ホスト・旧 `delegate`/`collect`/`verify`/`launch`/`hint`・Task Workspace・`.aidd` 読取・`cos ct`・旧 v1 経路（`discover`/`ingest`/`run`/`triage`/`replay`/`skills setup`/`start codex`/`migration_v2`/`~/.cos-memory` フォールバック）・`judge-reject`・`knowledge rollback/history`・`hook context`
 - 未検証事項：現行配置での実エージェントによるルール読込・実ログ取込・実環境 MCP/hook/launchd 動作は実機検証が必要
 

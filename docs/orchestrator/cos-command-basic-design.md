@@ -63,8 +63,17 @@
    - 範囲ごとの排他：エージェント検証の直後、ルール配置・Memory 設定配置・起動記録より前に `~/.cos/state/locks/global.lock` または `project-<slug>.lock` へ `flock` の排他ロック（非ブロッキング）を取り、エージェント CLI の終了と記録の確定まで保持する。取得できなければ保持中の pid・agent・開始時刻を示し、何も配置・記録せず終了コード 3（`cos_memory` のロック中と同じ）で止める。全体とプロジェクト、別のプロジェクト同士は並行して起動できる。ロックの fd は子プロセスへ継承させず（`O_CLOEXEC`）、異常終了時は OS が解放するため残骸のロックは起動を妨げない。`--print` はロックを取らない。
    - 起動の記録は `~/.cos/state/launches/` に残す（起動前に starting、終了コード 0 で started、0 以外は結果不明として再起動しない）。
    - `--print` は起動や配置を行わず起動指示の内容のみ表示する。
+   - ロック取得後・配置の前に、同じ範囲の登録（下記）で見張りが止まったものを確認し、登録したエージェントが生存または生存を確認できなければ何も配置・記録せず終了コード 3。終了していれば（PID が別プロセスに再利用された場合を含む）その記録を `ended`（`guard_lost`）に直して起動する。
+   - **再開セッションの後付け登録（`--attach` / `--release`、macOS のみ）**：`cos start` を経ずに再開したオーケストレーター（Orca の再開チャット、ターミナルで再開した Claude・Codex・Pi）を範囲の稼働中として登録する。
+     - 対象指定：`--pid <pid>` と `--global` または `--project <slug>` の明示が必須（`cos start --attach --print` は読み取りだけで、祖先の対応エージェントまたは `--pid` の対象と、作業フォルダから決まる範囲を表示する）。対象は同じ uid の claude・codex・pi のプロセス（libproc の名前、node の場合は argv で判定）で、プロセスの作業フォルダが指定範囲の作業場所（`~/COS/` または `~/COS/projects/<slug>/`）と同一であること。リポジトリ・worktree・`repos/` など COS 作業場所以外は登録しない。別ユーザー・確認不能なプロセスは終了コード 2。
+     - 手順：対象確認 → 範囲ロック取得（取れなければ終了コード 3）→ 見張りが止まった登録の確認（上記と同じ、生存・確認不能なら終了コード 3）→ 起動記録 `mode=attach`・`attaching`（`agent_pid`・`agent_started_us`）→ 見張り（guard）を別セッション（`setsid`）で起動し、ロックの fd を引き継ぐ → guard が kqueue `NOTE_EXIT` を対象 PID に登録した後で開始時刻を再照合し（PID 再利用の防止）、ロック情報を guard の pid・開始時刻に書き換え、記録を `attached` にして準備完了を返す → 親は fd を閉じても解除せず終了コード 0。準備完了が来なければ（10 秒）guard を止め、記録を `failed` にしてロックを解放し終了コード 1（対象が先に終了していれば 2）。
+     - 終了：対象プロセスが終われば guard が記録を `ended` にしてロックを解放する。登録の寿命は OS プロセスの寿命で、Orca のセッション ID やチャットとは結び付けない。プロセスが作り直されたら（再開・Orca による再生成）登録は終わり、再登録が必要。対象が `exec` しても同じプロセスなので登録は続く（終了で解放）。
+     - クラッシュ：guard が異常終了すると OS がロックを解放するため、記録（`attaching`/`attached`）の (pid, 開始時刻) で生存を確認し、生存または確認不能なら `cos start`・`--attach` を拒否する（フェイルクローズ）。記録はすべて一時ファイルからの原子的置換で、書き込み途中のクラッシュでも壊れた記録を残さない。`attaching` のまま止まった記録も同じく生存確認の対象になる。
+     - 解除：`--release --global|--project <slug>` は、保持者が登録の guard なら、ロック情報の pid の uid と開始時刻が一致したときだけ SIGTERM を送り（最大 5 秒待つ）、記録を `released` にする。見張りが止まった登録はロックを取って `released` にする。保持者が `cos start` なら終了コード 2（そのエージェントを終了する）。エージェント自体は止めない。
+     - 分離：登録・解除は Memory の設定・承認（`.mcp.json`・`.claude/`・`.codex/`・`.pi/`・`memory.toml`・DB）、ルール配置、最初の指示の注入に一切触れない。再開セッションの記憶入口は既存の project hook（resume）が担う。Orca へは問い合わせない。
+     - 未対応 OS：macOS 以外では `--attach`・`--release` を終了コード 2 で拒否し、通常の `cos start` は変わらない。
 2. **`cos status`**：
-   - `~/.cos/config.toml`、`~/.cos/memory.toml`、`~/COS/projects/<slug>/project.md`、全体用・プロジェクト用それぞれの前回の `cos start` の記録と、ロック保持中なら「稼働中（pid=… agent=…）」、launchd スケジュール、不足項目を読み取り専用で表示する。Orca には問い合わせない（Orca が無い環境でも同じく動く）。
+   - `~/.cos/config.toml`、`~/.cos/memory.toml`、`~/COS/projects/<slug>/project.md`、全体用・プロジェクト用それぞれの前回の `cos start` の記録と、ロック保持中なら「稼働中（pid=… agent=…）」（登録なら「稼働中（登録 agent=… agent_pid=… guard=…）」）、見張りが止まった登録の対象が生存または確認不能なら「要確認」、launchd スケジュール、不足項目を読み取り専用で表示する。Orca には問い合わせない（Orca が無い環境でも同じく動く）。
 3. **`cos chat sync | view | mcp`**：
    - `memory.toml` の許可プロジェクトに属するセッションログを同期し、二分木と秘匿化本文を `~/.cos/cos.sqlite3` に保存する。`view` で予算内表示、`mcp` で stdio MCP サーバー（`memory_view`・`memory_zoom`・`memory_date`・`memory_logs`・`memory_search`・`memory_origin`）を提供する。
 4. **`cos learn`**：
@@ -82,3 +91,4 @@
 
 - 本書および関連仕様書の単一仕様（8 コア機能・`~/.cos` と `~/COS` の分離・設定ファイル原本主義）に基づき、旧経路（`cos setup`・`cos init`・`cos restart`・`cos project`・`rule_placement` 二択分岐・起動先の選択（`--host`）と Orca 起動・`herdr`/`background` ホスト・旧 Task Workspace / `.aidd` 読取・`cos ct`・旧 v1 経路）は削除・統合済み。
 - 現行配置での実エージェント（Claude Code・Codex・Pi）のルール読込順、実ログ取込、実環境での MCP/hook/launchd 動作は実機検証が必要であり、未検証事項を実装確認済みとして扱わない。
+- 後付け登録（2026-12-06 確認）：Orca チャットの Claude はツールのシェルから祖先検出・登録でき、guard はツール呼び出しの終了後も残る。ターミナルの claude・codex・pi（pty で起動した実 CLI、一時 HOME）は別シェルからの `--pid` 指定で検出・登録でき、終了で `ended`・ロック解放になる。未検証：Codex・Pi のツールのシェル（サンドボックスを含む）から実行したときに guard が残るか（残らなければ見張り停止としてフェイルクローズになる）、Orca がチャットのプロセスを作り直す条件、スリープ・復帰後の kqueue 通知。

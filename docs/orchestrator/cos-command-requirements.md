@@ -16,8 +16,8 @@
 
 ## コアコマンド（8機能）
 
-1. **`cos` / `cos start`**：全体用（`~/COS/`）またはプロジェクト用（`~/COS/projects/<slug>/`）のオーケストレーターを、いまのターミナルで起動する。作業場所に単一仕様の製品 `AGENTS.md` を配置し、既定の `~/COS/AGENTS.cos.md` が無ければ作成する（既存個別ルールは上書きしない）。起動先の選択は持たず、Orca・herdr などのタブ・ペインの中で実行する。起動できるエージェントは pi・codex・claude の 3 種で、Hermes・Antigravity（委任先専用）を指定すると終了コード 2 で止める。同じ範囲（全体または同じプロジェクト）の二重起動は OS 排他ロックで配置・記録の前に拒否し、終了コード 3 で止める（別の範囲は並行して起動できる）
-2. **`cos status`**：`~/.cos/config.toml`、`~/.cos/memory.toml`、`~/COS/projects/<slug>/project.md`、前回の `cos start` の記録と稼働中（ロック保持中）の範囲、launchd スケジュール、不足項目を読み取り専用で表示する
+1. **`cos` / `cos start`**：全体用（`~/COS/`）またはプロジェクト用（`~/COS/projects/<slug>/`）のオーケストレーターを、いまのターミナルで起動する。作業場所に単一仕様の製品 `AGENTS.md` を配置し、既定の `~/COS/AGENTS.cos.md` が無ければ作成する（既存個別ルールは上書きしない）。起動先の選択は持たず、Orca・herdr などのタブ・ペインの中で実行する。起動できるエージェントは pi・codex・claude の 3 種で、Hermes・Antigravity（委任先専用）を指定すると終了コード 2 で止める。同じ範囲（全体または同じプロジェクト）の二重起動は OS 排他ロックで配置・記録の前に拒否し、終了コード 3 で止める（別の範囲は並行して起動できる）。`cos start` を経ずに再開した既存セッションは `--attach --pid <pid>` と明示の `--global`／`--project <slug>` で後付け登録でき（macOS のみ）、同じロックで `cos start` と相互に排他する。登録はそのプロセスの終了で終わり（再生成されたセッションは再登録が必要）、`--release` で解除する。見張りが止まっても対象が生存または確認不能なら拒否を続ける。登録は Memory の設定・承認と独立し、何も配置しない
+2. **`cos status`**：`~/.cos/config.toml`、`~/.cos/memory.toml`、`~/COS/projects/<slug>/project.md`、前回の `cos start`（および登録）の記録と稼働中（ロック保持中・登録中）の範囲、見張りが止まった登録の要確認、launchd スケジュール、不足項目を読み取り専用で表示する
 3. **`cos chat sync | view | mcp`**：許可プロジェクトの会話取り込み、二分木 view の表示、stdio MCP サーバーの提供
 4. **`cos learn`**：会話木から学習してプロジェクト知識を公開する（日次 200,000 トークン上限）
 5. **`cos knowledge list | search | add | revoke`**：公開済み知識の一覧・検索・手動追加・理由付き取り消し

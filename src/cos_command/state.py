@@ -6,6 +6,8 @@ record has its own file, so concurrent runs never share a file and none is rotat
 
 One orchestrator per scope: `ScopeLock` holds an OS lock (flock) on COS_HOME/state/locks/<scope>.lock while
 the agent runs; the OS releases it when the process ends, so a crash never leaves a stale lock.
+A `cos start --attach` registration holds the same lock from a detached guard (see attach.py); because a dead
+guard also frees the flock, its attach record is what keeps the scope closed while the registered agent lives.
 """
 from __future__ import annotations
 
@@ -22,6 +24,11 @@ from cos_orchestrator.projects import SLUG
 STARTING, STARTED, FAILED, UNKNOWN = "starting", "started", "failed", "unknown"
 # starting means the final write never happened, so it is reported like unknown.
 UNCERTAIN = frozenset({STARTING, UNKNOWN})
+# `cos start --attach` registrations (mode "attach"): attaching -> attached -> ended / released, or failed.
+ATTACH_MODE = "attach"
+ATTACHING, ATTACHED, ENDED, RELEASED = "attaching", "attached", "ended", "released"
+ATTACH_ACTIVE = frozenset({ATTACHING, ATTACHED})
+LOCK_INFO_KEYS = ("mode", "pid", "agent", "started_at", "agent_pid", "agent_started_us", "guard_started_us", "record")
 
 
 def launches_dir(home: Path) -> Path:
@@ -44,7 +51,8 @@ def _write(path: Path, record: dict) -> None:
 
 
 def begin(home: Path, *, agent: str, command: list[str], now: datetime | None = None,
-          scope: str | None = None, project: str | None = None) -> Path:
+          scope: str | None = None, project: str | None = None, mode: str | None = None,
+          result: str = STARTING, extra: dict | None = None) -> Path:
     """Create the record before launching; raises OSError when it cannot be saved."""
     now = now or datetime.now(timezone.utc)
     directory = launches_dir(home)
@@ -55,12 +63,15 @@ def begin(home: Path, *, agent: str, command: list[str], now: datetime | None = 
         "started_at": now.isoformat(),
         "agent": agent,
         "command": command,
-        "result": STARTING,
+        "result": result,
     }
+    if mode is not None:
+        record["mode"] = mode
     if scope is not None:
         record["scope"] = scope
     if project is not None:
         record["project"] = project
+    record.update(extra or {})
     _write(path, record)
     return path
 
@@ -103,6 +114,8 @@ def describe(record: dict, now: datetime | None = None) -> str:
         when = "時刻不明"
     result = record.get("result")
     parts = [record.get("agent", "?"), f"結果 {result or '不明'}"]
+    if record.get("mode") == ATTACH_MODE:
+        parts.insert(1, f"登録 agent_pid={record.get('agent_pid', '?')}")
     line = f"前回起動: {when} " + " ".join(parts)
     if result in UNCERTAIN or result is None:
         line += "（結果不明: 前回のセッションを確認する。自動では再起動しない）"
@@ -110,13 +123,16 @@ def describe(record: dict, now: datetime | None = None) -> str:
 
 
 class ScopeLocked(RuntimeError):
-    """Another `cos start` holds this scope; `info` is what its lock file says (pid / agent / started_at)."""
+    """Another `cos start` or registration holds this scope; `info` is what its lock file says."""
 
     def __init__(self, scope: str, project: str | None, info: dict):
         self.scope, self.project, self.info = scope, project, info
         target = f"project {project}" if project else "全体"
-        details = " ".join(f"{key}={info[key]}" for key in ("pid", "agent", "started_at") if key in info)
-        super().__init__(f"{target} のオーケストレーターは起動中" + (f"（{details}）" if details else ""))
+        keys = ("agent", "agent_pid", "pid", "started_at") if info.get("mode") == ATTACH_MODE else ("pid", "agent", "started_at")
+        details = " ".join(f"{'guard' if key == 'pid' and info.get('mode') == ATTACH_MODE else key}={info[key]}"
+                           for key in keys if key in info)
+        kind = "は登録済みセッションが稼働中" if info.get("mode") == ATTACH_MODE else "は起動中"
+        super().__init__(f"{target} のオーケストレーター{kind}" + (f"（{details}）" if details else ""))
 
 
 def lock_path(home: Path, *, scope: str, project: str | None = None) -> Path:
@@ -139,16 +155,23 @@ def _read_info(fd: int) -> dict:
         return {}
     if not isinstance(info, dict):
         return {}
-    return {key: info[key] for key in ("pid", "agent", "started_at") if isinstance(info.get(key), (str, int))}
+    return {key: info[key] for key in LOCK_INFO_KEYS if isinstance(info.get(key), (str, int))}
+
+
+def write_lock_info(fd: int, info: dict) -> None:
+    """Replace what the held lock file says (display and --release only; exclusion is the flock itself)."""
+    os.ftruncate(fd, 0)
+    os.lseek(fd, 0, os.SEEK_SET)
+    os.write(fd, (json.dumps({"schema_version": 1, **info}, ensure_ascii=False) + "\n").encode("utf-8"))
 
 
 class ScopeLock:
     """Exclusive, non-blocking lock for one orchestrator scope; raises ScopeLocked when it is held."""
 
     def __init__(self, home: Path, *, scope: str, project: str | None = None, agent: str,
-                 now: datetime | None = None):
+                 now: datetime | None = None, mode: str = "start"):
         self.path = lock_path(home, scope=scope, project=project)
-        self.scope, self.project, self.agent, self.now = scope, project, agent, now
+        self.scope, self.project, self.agent, self.now, self.mode = scope, project, agent, now, mode
         self.fd: int | None = None
 
     def __enter__(self) -> "ScopeLock":
@@ -160,16 +183,20 @@ class ScopeLock:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 raise ScopeLocked(self.scope, self.project, _read_info(fd)) from None
-            record = {"schema_version": 1, "pid": os.getpid(), "scope": self.scope, "project": self.project,
-                      "agent": self.agent, "started_at": (self.now or datetime.now(timezone.utc)).isoformat()}
-            os.ftruncate(fd, 0)
-            os.lseek(fd, 0, os.SEEK_SET)
-            os.write(fd, (json.dumps(record, ensure_ascii=False) + "\n").encode("utf-8"))
+            write_lock_info(fd, {"mode": self.mode, "pid": os.getpid(), "scope": self.scope, "project": self.project,
+                                 "agent": self.agent,
+                                 "started_at": (self.now or datetime.now(timezone.utc)).isoformat()})
         except BaseException:
             os.close(fd)
             raise
         self.fd = fd
         return self
+
+    def handoff(self) -> None:
+        """Close this fd without unlocking: a guard that inherited the same open file keeps the lock."""
+        if self.fd is not None:
+            os.close(self.fd)
+            self.fd = None
 
     def __exit__(self, *exc) -> None:
         if self.fd is not None:
