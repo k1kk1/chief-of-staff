@@ -70,7 +70,7 @@ import { Aside, TabItem, Tabs } from '@astrojs/starlight/components';
 | 起動 | `cos` / `cos start` を実行したターミナルでエージェント CLI を前面で起動（`claude`・`codex`・`pi`）。同じ範囲の二重起動は OS 排他ロックで拒否（終了コード 3） |
 | 作業場所 | `~/COS/` または `~/COS/projects/<slug>/` |
 | Orca・herdr | タブ・ペインを開いてその中で `cos start` を実行する。`cos` は Orca・herdr を制御しない |
-| タブ名 | `cos` は付けない。個別ルール（`AGENTS.cos.md`）やスクリプトで付ける |
+| タブ名 | `cos` は付けない。付けたい場合は任意で個別ルール（`AGENTS.cos.md`）やスクリプトで付ける |
 
 - 起動先の選択（旧 `--host`）・Orca 起動・`herdr` および `background` ホストはコア機能の対象外です。
 - 実ログでの取込や実エージェントでのフック・MCP 動作は実機環境での確認が必要です。
@@ -103,7 +103,7 @@ flowchart TB
 ### オーケストレーターを Orca で開く
 
 - Orca でターミナルタブを開き、その中で `cos start`（または `cos`）を実行します。Orca はタブの中で起動したエージェントをターミナルエージェントとして認識します（`orca agent list` に表示）。
-- `cos` はタブ名を付けず、Orca のタブも調べません。タブ名（例：`COS Orchestrator | <slug>`）は個別ルール（`AGENTS.cos.md`）とスクリプトで付けます。同じオーケストレーターの二重起動は、どのタブ・ペインから実行しても `cos start` の範囲ロック（`~/.cos/state/locks/`）が終了コード 3 で拒否します。
+- `cos` はタブ名を付けず、Orca のタブも調べません。タブ名（例：`COS Orchestrator | <slug>`）を付けたい場合は任意で個別ルール（`AGENTS.cos.md`）やスクリプトで付けます。同じオーケストレーターの二重起動は、どのタブ・ペインから実行しても `cos start` の範囲ロック（`~/.cos/state/locks/`）が終了コード 3 で拒否します。
 
 ### 返却の受け取り
 

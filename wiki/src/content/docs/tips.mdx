@@ -5,11 +5,11 @@ description: 依頼の書き方・個別ルール（AGENTS.cos.md）・記憶の
 
 import { Aside } from '@astrojs/starlight/components';
 
-**依頼は 4 要素で書き、好みは `AGENTS.cos.md` に置き、記憶は推測の前に `memory_*` で原文まで開く**
+**依頼は確かめられる形で書き（例：4 要素）、好みは任意の `AGENTS.cos.md` に置き、記憶は推測の前に `memory_*` で原文まで開く**
 
 ## 依頼の書き方（4要素）
 
-**Goal → Context → Constraints → Done when の順に 確かめられる形で書く**
+**型は自由。一例として Goal → Context → Constraints → Done when の順に 確かめられる形で書く**
 
 | 要素 | 書くこと |
 | --- | --- |
@@ -34,19 +34,19 @@ Done when: ページの条件が install.sh と一致し リンク切れが 0
 
 ## 返答と質問の形式を自分好みにする
 
-**`~/COS/AGENTS.cos.md`（共通）や `~/COS/projects/<slug>/AGENTS.cos.md`（固有）に個人の好みを書く**
+**任意で `~/COS/AGENTS.cos.md`（共通）や `~/COS/projects/<slug>/AGENTS.cos.md`（固有）を作り、個人の好みを書く**
 
 ```markdown
-# 個別ルール（編集可）
+# 個別ルール（任意例）
 
 - 確認粒度は曖昧な判断のみ尋ねる。
 - 返答は「結論・やったこと・確認依頼・次の一手」でまとめる。
 - 委任先エージェントや `~/COS/projects/<slug>/repos/` の運用ルールもここに書ける。
 ```
 
-- 読込順：製品ルール `AGENTS.md` →（プロジェクト用なら `project.md`）→ `~/COS/AGENTS.cos.md` → `~/COS/projects/<slug>/AGENTS.cos.md` → `<project_root>/AGENTS.cos.md`。
-- 個別ルールの優先順は **「作業場所の固有 > リポジトリの固有 > 共通」** です。安全境界（製品ルール）や対象プロジェクトのルールと競合する場合は停止して確認します。
-- `~/COS/`（全体用）と `~/COS/projects/<slug>/`（プロジェクト用）のどちらでも、起動時に同じルートへ製品 `AGENTS.md` と未存在時のみ `AGENTS.cos.md` 雛形が自動配置されます（プロジェクト用起動時は共通 `~/COS/AGENTS.cos.md` も未存在なら作成。既存の `AGENTS.cos.md` は上書きしません）。リポジトリ側の `<project_root>/AGENTS.cos.md` は手動で作成します。
+- 読込順：製品ルール `AGENTS.md` →（プロジェクト用なら `project.md`）→ `~/COS/AGENTS.cos.md` → `~/COS/projects/<slug>/AGENTS.cos.md`（個別ルールはあれば読む）。
+- 個別ルールの優先順は **「プロジェクト固有 > 共通」** の 2 層です。安全境界（製品ルール）や対象プロジェクトのルールと競合する場合は停止して確認します。
+- 起動時に配置されるのは製品 `AGENTS.md` だけです。`AGENTS.cos.md` は利用者が作業場所に任意で作るユーザーカスタムファイルで、`cos` は雛形の配置・自動生成・上書き・Git 管理を行いません（製品リポジトリや対象プロジェクトのリポジトリにも置きません）。
 - Codex など `AGENTS.md` のみを自動読込する仕組みの制約にも対応するため、各作業場所の `AGENTS.md` から `./AGENTS.cos.md` や `../../AGENTS.cos.md` 等を具体的な相対パスで明示参照しています。
 - 旧 `AGENTS.local.md` や `RECOMMENDED.md` は自動参照しません。`~/COS/local/` に任意で置いたスタイル・スキルは必要時に参照します。
 

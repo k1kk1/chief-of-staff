@@ -26,7 +26,7 @@
 | 区分 | パス（環境変数・既定） | 用途・配置物 |
 | --- | --- | --- |
 | 内部設定・DB | `COS_HOME`（既定 `~/.cos/`） | `config.toml`・`memory.toml`・`cos.sqlite3`・`redact.key`・`lock`・`backups/`・`logs/`・`state/` |
-| 人間向け作業場所 | `COS_WORKSPACE`（既定 `~/COS/`） | 全体用（`AGENTS.md`・`AGENTS.cos.md`）、`projects/<slug>/`、`tasks/`、任意の `local/` |
+| 人間向け作業場所 | `COS_WORKSPACE`（既定 `~/COS/`） | 全体用（`AGENTS.md`・任意の `AGENTS.cos.md`）、`projects/<slug>/`、`tasks/`、任意の `local/` |
 
 - `~/.cos/` にはプロジェクトフォルダ・`AGENTS.md`・`AGENTS.cos.md`・`tasks/`・`local/` を置かない。旧 `~/.cos-memory` と `AI_COMPANION_HOME` フォールバックは使用しない。
 - `~/COS/projects/<slug>/` にはプロジェクト用 `AGENTS.md`、任意のプロジェクト固有 `AGENTS.cos.md`、`project.md`（プロジェクト登録・概要）、任意の利用者管理 `repos/` を置く。
@@ -37,14 +37,15 @@
 | --- | --- | --- | --- |
 | `~/COS/AGENTS.md` | 製品ルール | `cos` が配置（編集不可） | 全体用の仕組み・安全境界・Memory 規則・読込順 |
 | `~/COS/projects/<slug>/AGENTS.md` | 製品ルール | `cos` が配置（編集不可） | プロジェクト用の仕組み・安全境界・Memory 規則・読込順 |
-| `~/COS/AGENTS.cos.md` | 個別ルール（共通） | 利用者が編集 | 確認粒度・返答形式・委任先・`repos/` 運用等の作業スタイル |
-| `~/COS/projects/<slug>/AGENTS.cos.md` | 個別ルール（固有・任意） | 利用者が編集 | 特定プロジェクト向けの作業スタイル（共通より優先） |
-| `<project_root>/AGENTS.cos.md` | 個別ルール（固有・任意） | 利用者が編集 | リポジトリ側に置く任意のプロジェクト用作業スタイル |
+| `~/COS/AGENTS.cos.md` | 個別ルール（共通・任意） | 利用者が作成・編集 | 確認粒度・返答形式・委任先・`repos/` 運用等の作業スタイル |
+| `~/COS/projects/<slug>/AGENTS.cos.md` | 個別ルール（固有・任意） | 利用者が作成・編集 | 特定プロジェクト向けの作業スタイル（共通より優先） |
 | `<project_root>/AGENTS.md`・`CLAUDE.md` | 対象ルール | 対象プロジェクト所有 | 対象の開発ルール（`cos` は作成・改変・上書きしない） |
 
 - **単一仕様の配置**：`cos` / `cos start` は対象作業場所（`~/COS/` または `~/COS/projects/<slug>/`）に製品ルール `AGENTS.md` を配置する。置換/追記の二択（`--rules-choice`）・対話確認・`AGENTS.bak.md`・回復領域分岐は持たない。
-- `~/COS/AGENTS.cos.md` は未存在時のみ雛形を置き、既存の個別ルールは絶対に上書きしない。プロジェクト固有の `AGENTS.cos.md` は利用者が任意に作成する。
+- 個別ルール `AGENTS.cos.md` は利用者が作業場所に任意で置くユーザーカスタムファイルで、`cos` は雛形の配置・自動生成・上書き・削除・Git 管理を行わない（存在すれば読むだけ）。製品リポジトリや対象プロジェクトのリポジトリには置かない。
+- 個別ルールの優先順は「プロジェクト固有（`~/COS/projects/<slug>/AGENTS.cos.md`） > 共通（`~/COS/AGENTS.cos.md`）」の 2 層。
 - 個別ルールが安全境界（製品ルール）や対象プロジェクトのルールと両立しない場合は、実行を止めて利用者に確認する。
+- 製品ルールは中立を保ち、特定のエージェントやツールの用途制限・禁止や特定ワークフローの強制を含めない。進め方の型（例：Goal・Context・Constraints・Done when、タブ名付け）は個別ルールで任意に選ぶ。
 
 ## 設定ファイル原本主義とプロジェクト登録
 
@@ -58,7 +59,7 @@
 
 1. **`cos` / `cos start`**：
    - `--global`・`--project <slug>`・カレントディレクトリ（登録済み `project.md` のルート/worktree または `~/COS/projects/<slug>/` に一致すればそのプロジェクト、それ以外は全体用）でスコープを決定する。未登録フォルダの自動登録や未設定時の対話 setup は行わない。
-   - ルールと記憶入口（hook・MCP）を配置し、最初の指示を作り、いまのターミナルでエージェント CLI（pi・codex・claude）を前面で起動する。起動先の選択・Orca の制御（タブ名付け・Orca タブ単位の二重起動判定・古いタブの付け替え）は持たない。Orca・herdr などではタブ・ペインを開いてその中で `cos start` を実行し、タブ名や二重起動の注意は個別ルール（`AGENTS.cos.md`）とスクリプトで扱う。
+   - ルールと記憶入口（hook・MCP）を配置し、最初の指示を作り、いまのターミナルでエージェント CLI（pi・codex・claude）を前面で起動する。起動先の選択・Orca の制御（タブ名付け・Orca タブ単位の二重起動判定・古いタブの付け替え）は持たない。Orca・herdr などではタブ・ペインを開いてその中で `cos start` を実行し、タブ名や二重起動の注意が必要なら、利用者が任意で個別ルール（`AGENTS.cos.md`）やスクリプトで扱う。
    - Antigravity は委任先専用。`--agent`・設定のどちらで指定しても、何も配置・起動・記録せず「antigravity は cos start 非対応（委任先専用）」と表示して終了コード 2 で止める（`--print` も同じ）。Hermes も同じく「hermes は cos start 非対応（対応: codex, claude, pi）」で終了コード 2（会話ログの取込は `cos chat sync` で維持）。
    - 範囲ごとの排他：エージェント検証の直後、ルール配置・Memory 設定配置・起動記録より前に `~/.cos/state/locks/global.lock` または `project-<slug>.lock` へ `flock` の排他ロック（非ブロッキング）を取り、エージェント CLI の終了と記録の確定まで保持する。取得できなければ保持中の pid・agent・開始時刻を示し、何も配置・記録せず終了コード 3（`cos_memory` のロック中と同じ）で止める。全体とプロジェクト、別のプロジェクト同士は並行して起動できる。ロックの fd は子プロセスへ継承させず（`O_CLOEXEC`）、異常終了時は OS が解放するため残骸のロックは起動を妨げない。`--print` はロックを取らない。
    - 起動の記録は `~/.cos/state/launches/` に残す（起動前に starting、終了コード 0 で started、0 以外は結果不明として再起動しない）。

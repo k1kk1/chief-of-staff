@@ -90,11 +90,13 @@ class Base(unittest.TestCase):
 
 
 class SingleSpecRulePlacementTest(Base):
-    def test_global_places_agents_and_preserves_existing_cos_md(self):
+    def test_global_places_only_agents_md_and_never_touches_cos_md(self):
         placed = projects.place_rules(self.workspace)
-        self.assertEqual(placed, ["AGENTS.md", "AGENTS.cos.md"])
+        self.assertEqual(placed, ["AGENTS.md"])
         self.assertEqual((self.workspace / "AGENTS.md").read_bytes(),
                          (projects.HOME_TEMPLATE / "AGENTS.global.md").read_bytes())
+        self.assertFalse(os.path.lexists(self.workspace / "AGENTS.cos.md"))
+        self.assertFalse((projects.HOME_TEMPLATE / "AGENTS.cos.md").exists())
         personal = self.workspace / "AGENTS.cos.md"
         personal.write_text("# owner custom\n", encoding="utf-8")
         # Updating AGENTS.md never overwrites AGENTS.cos.md.
@@ -104,25 +106,21 @@ class SingleSpecRulePlacementTest(Base):
         self.assertEqual(personal.read_text(encoding="utf-8"), "# owner custom\n")
         self.assert_cos_home_pure()
 
-    def test_project_first_launch_places_same_root_and_common_cos_md_without_overwriting(self):
+    def test_project_launch_never_creates_or_overwrites_cos_md(self):
         repo = self.register("alpha")
         proj = projects.load(self.workspace, "alpha")
         proj_dir = projects.workspace_dir(self.workspace, "alpha")
-        self.assertFalse((self.workspace / "AGENTS.cos.md").exists())
-        self.assertFalse((proj_dir / "AGENTS.cos.md").exists())
 
         prepared = projects.prepare_workspace(self.workspace, proj)
         self.assertEqual(prepared, proj_dir)
         self.assertEqual((proj_dir / "AGENTS.md").read_bytes(),
                          (projects.HOME_TEMPLATE / "AGENTS.project.md").read_bytes())
-        proj_cos = proj_dir / "AGENTS.cos.md"
-        self.assertTrue(proj_cos.is_file())
-        self.assertEqual(proj_cos.read_bytes(), (projects.HOME_TEMPLATE / "AGENTS.cos.md").read_bytes())
-        common = self.workspace / "AGENTS.cos.md"
-        self.assertTrue(common.is_file())
-        self.assertEqual(common.read_bytes(), (projects.HOME_TEMPLATE / "AGENTS.cos.md").read_bytes())
-        self.assertFalse((repo / "AGENTS.cos.md").exists())
+        for location in (self.workspace, proj_dir, repo):
+            with self.subTest(location=str(location)):
+                self.assertFalse(os.path.lexists(location / "AGENTS.cos.md"))
 
+        common = self.workspace / "AGENTS.cos.md"
+        proj_cos = proj_dir / "AGENTS.cos.md"
         common.write_text("# user customized common\n", encoding="utf-8")
         proj_cos.write_text("# user customized project\n", encoding="utf-8")
         (proj_dir / "AGENTS.md").write_text("tampered", encoding="utf-8")
@@ -132,21 +130,25 @@ class SingleSpecRulePlacementTest(Base):
                          (projects.HOME_TEMPLATE / "AGENTS.project.md").read_bytes())
         self.assertEqual(common.read_text(encoding="utf-8"), "# user customized common\n")
         self.assertEqual(proj_cos.read_text(encoding="utf-8"), "# user customized project\n")
-        self.assertFalse((repo / "AGENTS.cos.md").exists())
+        self.assertFalse(os.path.lexists(repo / "AGENTS.cos.md"))
         self.assert_cos_home_pure()
 
-    def test_symlinked_cos_md_is_never_overwritten(self):
+    def test_symlinked_cos_md_is_never_touched(self):
         outside = self.root / "outside-cos.md"
         outside.write_text("# linked cos\n", encoding="utf-8")
         self.register("alpha")
+        proj = projects.load(self.workspace, "alpha")
         proj_dir = projects.workspace_dir(self.workspace, "alpha")
         (self.workspace / "AGENTS.cos.md").symlink_to(outside)
         (proj_dir / "AGENTS.cos.md").symlink_to(self.root / "dangling-cos.md")
 
         self.assertEqual(projects.place_scope_rules(self.workspace, "global"), ["AGENTS.md"])
         self.assertEqual(projects.place_scope_rules(proj_dir, "project"), ["AGENTS.md"])
+        projects.prepare_workspace(self.workspace, proj)
         self.assertEqual(outside.read_text(encoding="utf-8"), "# linked cos\n")
+        self.assertTrue((self.workspace / "AGENTS.cos.md").is_symlink())
         self.assertTrue((proj_dir / "AGENTS.cos.md").is_symlink())
+        self.assertEqual(os.readlink(proj_dir / "AGENTS.cos.md"), str(self.root / "dangling-cos.md"))
         self.assertFalse((self.root / "dangling-cos.md").exists())
 
     def test_symlink_agents_md_is_refused_in_global_and_project(self):
@@ -227,9 +229,12 @@ class RoutingAndDirectorySeparationTest(Base):
                     if scope == "project":
                         self.assertIn(str(self.workspace / "projects" / "alpha" / "project.md"), prompt)
                         self.assertIn(str(self.workspace / "projects" / "alpha" / "AGENTS.cos.md"), prompt)
-                        self.assertIn(str(repo / "AGENTS.cos.md"), prompt)
                         self.assertIn(str(ws_repos), prompt)
                         self.assertIn(str(self.workspace / "tasks"), prompt)
+                    else:
+                        self.assertIn(str(self.workspace / "projects" / "<slug>" / "AGENTS.cos.md"), prompt)
+                    self.assertNotIn(str(repo / "AGENTS.cos.md"), prompt)
+                    self.assertNotIn("project root の AGENTS.cos.md", prompt)
                     self.assertNotIn("RECOMMENDED.md", prompt)
                     self.assertNotIn("index.md", prompt)
                     self.assertIn("読込と確認を終えたら、未確認の作業を勝手に開始せず、簡潔に準備完了を伝えて利用者の依頼を待つ。", prompt)
