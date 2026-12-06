@@ -31,6 +31,12 @@ cos --help
 - 更新：`uv tool install --reinstall <同じパス>`（`--editable` なら不要）
 - 旧 `cos-memory` スクリプトは廃止済みです。
 
+`COS_HOME`（既定 `~/.cos`）は現在のユーザーが所有するディレクトリとし、権限を `0700` にしてください。新規作成は `mkdir -m 700 ~/.cos` で行えます。既存ディレクトリは内容を確認してから権限を変更してください。
+
+以下の設定例の `[review] provider = "pi"` を使う場合は、Pi CLI の導入とサブスクリプション認証が必要です。
+
+`cos hook install claude` は `~/.claude/settings.json` に書き込み、`cos schedule install` は `~/Library/LaunchAgents/` に書き込み launchd に登録します。
+
 ## 2. 設定ファイルの作成（原本主義）
 
 `cos` には対話セットアップや設定生成コマンド（`cos setup` / `cos init` / `cos project`）を置かず、以下の原本ファイルを直接作成・編集します。DB（`~/.cos/cos.sqlite3`）と `redact.key`（`~/.cos/redact.key`）は `cos chat sync` や `cos learn` などの Memory コマンド初回実行時に自動初期化されます。

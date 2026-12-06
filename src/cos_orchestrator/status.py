@@ -157,6 +157,12 @@ def collect(home: Path, workspace: Path, env: Mapping[str, str], probes: Probes 
         missing.append((f"製品ルール {'・'.join(str(workspace / name) for name in rules)} が無い",
                         "cos start 実行時に自動配置される"))
 
+    from cos_memory.config import ConfigError, validate_home
+    try:
+        validate_home(home)
+    except ConfigError as exc:
+        missing.append((f"COS_HOME {home}: {exc}", f"{SETUP_DOC} を参照して修正"))
+
     from cos_memory.config import resolve_paths as memory_resolve_paths
     mem_paths = memory_resolve_paths(dict(env))
     if probes.memory_projects(env) is None:
