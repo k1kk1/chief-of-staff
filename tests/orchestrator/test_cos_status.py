@@ -31,7 +31,7 @@ class StatusTest(unittest.TestCase):
         self.tmp = Path(temp.name).resolve()
         self.home = self.tmp / "cos"
         self.workspace = self.tmp / "workspace"
-        self.home.mkdir()
+        self.home.mkdir(mode=0o700)
         (self.workspace / "projects" / "alpha").mkdir(parents=True)
         (self.workspace / "projects" / "beta").mkdir(parents=True)
         (self.home / "config.toml").write_text(CONFIG, encoding="utf-8")
@@ -77,6 +77,15 @@ class StatusTest(unittest.TestCase):
         self.assertEqual(before_home, {p: p.read_bytes() for p in self.home.rglob("*") if p.is_file()})
         self.assertEqual(before_ws, {p: p.read_bytes() for p in self.workspace.rglob("*") if p.is_file()})
         return out.getvalue()
+
+    def test_home_permissions_are_reported_without_changing_them(self):
+        self.home.chmod(0o755)
+        text = self.show()
+        self.assertIn("group/other 権限がある", text)
+        self.assertIn("0700", text)
+        self.assertEqual(self.home.stat().st_mode & 0o777, 0o755)
+        self.home.chmod(0o700)
+        self.assertNotIn("group/other 権限がある", self.show())
 
     def test_functions_show_sources_and_doc_fixes_without_cos_setup(self):
         text = self.show()
