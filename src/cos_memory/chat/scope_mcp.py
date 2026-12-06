@@ -7,9 +7,9 @@ import sqlite3
 import sys
 from typing import Any
 
-from ..cli import _open_db, _require_home
-from ..config import Paths, resolve_paths
-from ..store.db import LockBusy, WriterLock, connect
+from ..cli import BackupError, _open_db, _require_home
+from ..config import ConfigError, Paths, resolve_paths
+from ..store.db import PRAGMAS, LockBusy, WriterLock
 from ..store.migrate import SCHEMA_VERSION, SchemaError, current_version
 from .mcp import MemoryMCP, serve
 
@@ -51,18 +51,27 @@ class _LockedServer:
 
 
 def open_mcp_db(paths: Paths, *, wait: float | None = None) -> sqlite3.Connection:
-    """Open the DB for an MCP server without the writer lock when the schema is already current.
+    """Open the DB for an MCP server without the writer lock when nothing needs to change.
 
-    Only creating or migrating the DB needs the lock (bounded wait); in WAL mode the server can
-    open and read while a sync or learn holds it.
+    The lock-free path only reads: it opens the existing file (``mode=rw`` never creates it),
+    checks that it is already in WAL mode at the current schema version, and applies only the
+    connection-local PRAGMAs (no ``journal_mode`` assignment). Creating the DB, migrating an
+    older schema, or switching a non-WAL DB to WAL goes through ``_open_db`` under the writer
+    lock (bounded wait), which re-checks the version so a concurrent migration is not repeated.
     """
     if paths.db.exists() and not paths.db.is_symlink():
-        conn = connect(paths.db, create=False)
+        conn = sqlite3.connect(paths.db.resolve().as_uri() + "?mode=rw", uri=True,
+                               isolation_level=None, timeout=5.0)
         try:
+            conn.row_factory = sqlite3.Row
+            for pragma in PRAGMAS:
+                if "journal_mode" not in pragma:
+                    conn.execute(pragma)
+            wal = str(conn.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "wal"
             version = current_version(conn)
             if version is not None and version > SCHEMA_VERSION:
                 raise SchemaError(f"DB の schema_version（{version}）がこのコードの版（{SCHEMA_VERSION}）より新しい")
-            if version == SCHEMA_VERSION:
+            if wal and version == SCHEMA_VERSION:
                 return conn
         except BaseException:
             conn.close()
@@ -92,7 +101,7 @@ def main(argv: list[str] | None = None) -> int:
             serve(server)  # type: ignore[arg-type]
         finally:
             conn.close()
-    except (OSError, ValueError, RuntimeError, sqlite3.Error, LockBusy, SchemaError) as exc:
+    except (OSError, ValueError, RuntimeError, sqlite3.Error, LockBusy, SchemaError, ConfigError, BackupError) as exc:
         print(f"cos memory scoped MCP: failed: {type(exc).__name__}", file=sys.stderr)
         return 1
     return 0

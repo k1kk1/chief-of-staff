@@ -9,6 +9,8 @@ from __future__ import annotations
 import io
 import json
 import os
+import queue
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -26,8 +28,23 @@ LIST = {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}
 CALL = {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "memory_logs", "arguments": {}}}
 
 
+PROC_TIMEOUT = 30
+
+
 def _lines(*requests) -> str:
     return "".join(json.dumps(r) + "\n" for r in requests)
+
+
+def _readline(proc: subprocess.Popen, timeout: float = PROC_TIMEOUT) -> str:
+    """Read one stdout line with a deadline; kill the server instead of hanging the suite."""
+    box: queue.Queue = queue.Queue()
+    threading.Thread(target=lambda: box.put(proc.stdout.readline()), daemon=True).start()
+    try:
+        return box.get(timeout=timeout)
+    except queue.Empty:
+        proc.kill()
+        proc.communicate(timeout=PROC_TIMEOUT)
+        raise AssertionError(f"MCP server gave no reply within {timeout}s") from None
 
 
 class WriterLockWaitTest(helpers.MemoryCase):
@@ -141,13 +158,14 @@ class ScopeMCPLockTest(helpers.MemoryCase):
                                      stderr=subprocess.PIPE, text=True, env=env)
             second = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                       stderr=subprocess.PIPE, text=True, env=env)
-            probe_out, probe_err = probe.communicate(_lines(INIT), timeout=30)
+            probe_out, probe_err = probe.communicate(_lines(INIT), timeout=PROC_TIMEOUT)
             second.stdin.write(_lines(INIT, INITIALIZED, LIST))
             second.stdin.flush()
-            first_reply = json.loads(second.stdout.readline())
-            list_reply = json.loads(second.stdout.readline())
+            self.addCleanup(lambda: second.poll() is None and second.kill())
+            first_reply = json.loads(_readline(second))
+            list_reply = json.loads(_readline(second))
         # Lock released (sync finished): the still-open session serves a tool call.
-        second_out, second_err = second.communicate(_lines(CALL), timeout=30)
+        second_out, second_err = second.communicate(_lines(CALL), timeout=PROC_TIMEOUT)
         self.assertEqual(probe.returncode, 0, probe_err)
         self.assertEqual(json.loads(probe_out)["id"], 1)
         self.assertEqual(second.returncode, 0, second_err)
@@ -156,6 +174,113 @@ class ScopeMCPLockTest(helpers.MemoryCase):
         call_reply = json.loads(second_out)
         self.assertEqual(call_reply["id"], 3)
         self.assertNotIn("isError", call_reply["result"])
+
+
+    # --- review follow-ups: non-WAL DB, old schema / concurrent migration, default wait, probes ---
+
+    def _set_version(self, version: int) -> None:
+        conn = self.db()
+        conn.execute("UPDATE meta SET value=? WHERE key='schema_version'", (str(version),))
+        conn.commit()
+
+    def _version_and_mode(self) -> tuple[int, str]:
+        conn = sqlite3.connect(self.home / "cos.sqlite3")
+        try:
+            return (int(conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0]),
+                    conn.execute("PRAGMA journal_mode").fetchone()[0])
+        finally:
+            conn.close()
+
+    def test_lock_free_open_never_changes_journal_mode(self):
+        conn = sqlite3.connect(self.home / "cos.sqlite3")
+        self.assertEqual(conn.execute("PRAGMA journal_mode=DELETE").fetchone()[0], "delete")
+        conn.close()
+        with db.WriterLock(self.lock):  # e.g. a sync is running: no switch to WAL without the lock
+            code, replies = self._serve(_lines(INIT), wait=0.1)
+            self.assertEqual((code, replies), (1, []))
+            self.assertEqual(self._version_and_mode()[1], "delete")
+        code, replies = self._serve(_lines(INIT, CALL))  # lock free: switches to WAL under the lock
+        self.assertEqual(code, 0)
+        self.assertNotIn("isError", replies[1]["result"])
+        self.assertEqual(self._version_and_mode()[1], "wal")
+
+    def test_old_schema_is_not_migrated_without_the_lock(self):
+        from cos_memory.store.migrate import SCHEMA_VERSION
+        self._set_version(SCHEMA_VERSION - 1)
+        with db.WriterLock(self.lock):
+            code, _ = self._serve(_lines(INIT), wait=0.1)
+            self.assertEqual(code, 1)
+            self.assertEqual(self._version_and_mode()[0], SCHEMA_VERSION - 1)
+        code, replies = self._serve(_lines(INIT, CALL))
+        self.assertEqual(code, 0)
+        self.assertNotIn("isError", replies[1]["result"])
+        self.assertEqual(self._version_and_mode()[0], SCHEMA_VERSION)
+
+    def test_concurrent_migration_is_waited_for_and_not_repeated(self):
+        from cos_memory import cli
+        from cos_memory.config import resolve_paths
+        from cos_memory.store.migrate import SCHEMA_VERSION
+        self._set_version(SCHEMA_VERSION - 1)
+        backups = self.home / "backups"
+        before = len(list(backups.glob("*.sqlite3"))) if backups.exists() else 0
+        holder = db.WriterLock(self.lock).__enter__()
+        migrated = threading.Event()
+
+        def other_process_migrates():
+            try:
+                time.sleep(0.3)
+                cli._open_db(resolve_paths()).close()  # migrates (with backup) while holding the lock
+                migrated.set()
+            finally:
+                holder.__exit__(None, None, None)
+
+        worker = threading.Thread(target=other_process_migrates)
+        worker.start()
+        code, replies = self._serve(_lines(INIT, CALL), wait=10)
+        worker.join(PROC_TIMEOUT)
+        self.assertTrue(migrated.is_set())
+        self.assertEqual(code, 0)
+        self.assertNotIn("isError", replies[1]["result"])
+        self.assertEqual(self._version_and_mode(), (SCHEMA_VERSION, "wal"))
+        self.assertEqual(len(list(backups.glob("*.sqlite3"))), before + 1)  # one migration, one backup
+
+    def test_default_lock_wait_is_ten_seconds_for_startup_and_tool_calls(self):
+        self.assertEqual(scope_mcp.LOCK_WAIT_SECONDS, 10.0)
+        self.assertEqual(scope_mcp._LockedServer(mock.Mock(), self.lock).wait, 10.0)
+        (self.home / "cos.sqlite3").unlink()
+        waits = []
+        real = db.WriterLock
+
+        def spy(path, *, wait=0.0):
+            waits.append(wait)
+            return real(path, wait=wait)
+
+        with mock.patch.object(scope_mcp, "WriterLock", spy):
+            scope_mcp.open_mcp_db(scope_mcp.resolve_paths()).close()
+        self.assertEqual(waits, [10.0])
+
+    def test_probe_exits_at_once_then_sequential_restarts_while_lock_is_held(self):
+        env = dict(os.environ, PYTHONPATH=str(helpers.REPO / "src"))
+        cmd = [sys.executable, "-m", "cos_memory.chat.scope_mcp", "--scope", "full"]
+        with db.WriterLock(self.lock):
+            for round_no in range(3):
+                # Probe: stdin closed before any request, or killed right after initialize.
+                probe = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                         stderr=subprocess.PIPE, text=True, env=env)
+                if round_no == 2:
+                    probe.stdin.write(_lines(INIT)); probe.stdin.flush()
+                    self.assertEqual(json.loads(_readline(probe))["id"], 1)
+                    probe.kill()
+                    probe.communicate(timeout=PROC_TIMEOUT)
+                else:
+                    _, err = probe.communicate("", timeout=PROC_TIMEOUT)
+                    self.assertEqual(probe.returncode, 0, err)
+                restarted = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                             stderr=subprocess.PIPE, text=True, env=env)
+                out, err = restarted.communicate(_lines(INIT, INITIALIZED, LIST), timeout=PROC_TIMEOUT)
+                self.assertEqual(restarted.returncode, 0, err)
+                self.assertEqual([json.loads(line)["id"] for line in out.splitlines()], [1, 2])
+        self.assertEqual(self._version_and_mode()[1], "wal")
 
 
 if __name__ == "__main__":
