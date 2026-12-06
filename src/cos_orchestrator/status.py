@@ -50,6 +50,7 @@ class Probes:
     fm_url: Callable[[Mapping[str, str]], str] | None = None
     memory_projects: Callable[[Mapping[str, str]], list | None] = projects.memory_projects
     cwd: Path | None = None
+    sessions: Callable[[], list] | None = None  # running agent processes (read only; macOS process scan)
 
 
 def _memory_choices(cos_config: Path, env: Mapping[str, str]) -> dict:
@@ -173,12 +174,15 @@ def collect(home: Path, workspace: Path, env: Mapping[str, str], probes: Probes 
     rows = [orchestrator_row(cfg, "orchestrator", path)]
     rows += [memory_row(name, memory.get(name, UNKNOWN), memory.get("_memory_config"), path) for name in MEMORY_FUNCTIONS]
 
+    from cos_command import attach
+    sessions = attach.memoized(probes.sessions or attach.default_sessions())
+
     here = probes.cwd
     current = projects.find_for_path(home, workspace, here) if here else (None, None)
     listed = []
     all_projects = projects.registered(workspace)
     for project in all_projects:
-        listed.append((project, _last_launch(home, "project", project.slug),
+        listed.append((project, _last_launch(home, "project", project.slug, sessions, workspace),
                        current[0] == "project" and current[1].slug == project.slug))
     schedule = (probes.schedule or _schedule_lines)(env)
 
@@ -218,19 +222,38 @@ def collect(home: Path, workspace: Path, env: Mapping[str, str], probes: Probes 
     return {"rows": rows, "config": str(path), "memory_config": str(mem_paths.config),
             "cos_home": str(home), "cos_workspace": str(workspace),
             "memory_entry": entry_policy,
-            "global": _last_launch(home, "global", None),
+            "global": _last_launch(home, "global", None, sessions, workspace),
             "global_here": current[0] == "global", "projects": listed,
             "registry": str(projects.registry(workspace)),
             "schedule": schedule, "missing": missing}
 
 
-def _last_launch(home: Path, scope: str, project: str | None) -> str:
-    """The newest `cos start` record for this scope, plus 稼働中 while its scope lock is held."""
+def _last_launch(home: Path, scope: str, project: str | None, sessions=None,
+                 workspace: Path | None = None) -> str:
+    """Read-only launch, lock, registration and advisory process status."""
+    from cos_command import attach
     record = state.last(home, scope=scope, project=project)
     line = state.describe(record).removeprefix("前回起動: ") if record else "起動記録なし"
     held = state.active_lock(home, scope=scope, project=project)
+    accounted: set[int] = set()  # Known lock holder and its descendants
     if held is not None:
-        line = f"稼働中（pid={held.get('pid', '?')} agent={held.get('agent', '?')}） " + line
+        accounted |= {value for key, value in held.items() if key == "pid" and isinstance(value, int)}
+    if held is not None:
+        if held.get("mode") == "start":
+            line = f"稼働中（pid={held.get('pid', '?')} agent={held.get('agent', '?')}、情報は参考） " + line
+        else:
+            line = "範囲ロック使用中（起動または登録操作） " + line
+    try:
+        registration = attach.read_registration(home, scope, project)
+        if registration and registration["status"] == "active":
+            line = f"登録中 {registration['source']}:{registration['session_id']}（利用終了時に明示解除が必要） " + line
+    except (OSError, ValueError) as exc:
+        line = f"要確認: 登録記録を読めない（{exc}）。cos start は拒否する " + line
+    if sessions is not None and workspace is not None:
+        seen = attach.unaccounted(sessions, workspace, project, exclude=accounted, with_unchecked=scope == "global")
+        if seen.found or seen.unchecked or seen.error:
+            label = f"project {project}" if project else "全体"
+            line += "\n      " + attach.describe_unaccounted(seen, label)
     return line
 
 

@@ -6,6 +6,7 @@ record has its own file, so concurrent runs never share a file and none is rotat
 
 One orchestrator per scope: `ScopeLock` holds an OS lock (flock) on COS_HOME/state/locks/<scope>.lock while
 the agent runs; the OS releases it when the process ends, so a crash never leaves a stale lock.
+Persistent session registrations use the same scope lock while reading or updating their separate records.
 """
 from __future__ import annotations
 
@@ -13,8 +14,10 @@ from datetime import datetime, timezone
 import fcntl
 import json
 import os
+import stat
 from pathlib import Path
 import tempfile
+import time
 import uuid
 
 from cos_orchestrator.projects import SLUG
@@ -22,6 +25,7 @@ from cos_orchestrator.projects import SLUG
 STARTING, STARTED, FAILED, UNKNOWN = "starting", "started", "failed", "unknown"
 # starting means the final write never happened, so it is reported like unknown.
 UNCERTAIN = frozenset({STARTING, UNKNOWN})
+LOCK_INFO_KEYS = ("mode", "pid", "agent", "started_at")
 
 
 def launches_dir(home: Path) -> Path:
@@ -39,8 +43,12 @@ def _write(path: Path, record: dict) -> None:
         except BaseException:
             staged.unlink(missing_ok=True)
             raise
-    os.chmod(staged, 0o600)
-    os.replace(staged, path)
+    try:
+        os.chmod(staged, 0o600)
+        os.replace(staged, path)
+    except BaseException:
+        staged.unlink(missing_ok=True)
+        raise
 
 
 def begin(home: Path, *, agent: str, command: list[str], now: datetime | None = None,
@@ -48,7 +56,9 @@ def begin(home: Path, *, agent: str, command: list[str], now: datetime | None = 
     """Create the record before launching; raises OSError when it cannot be saved."""
     now = now or datetime.now(timezone.utc)
     directory = launches_dir(home)
-    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    Path(home).mkdir(mode=0o700, parents=True, exist_ok=True)
+    (Path(home) / "state").mkdir(mode=0o700, exist_ok=True)
+    directory.mkdir(mode=0o700, exist_ok=True)
     path = directory / f"{now.strftime('%Y%m%dT%H%M%S%fZ')}-{uuid.uuid4().hex[:8]}.json"
     record: dict = {
         "schema_version": 1,
@@ -110,13 +120,13 @@ def describe(record: dict, now: datetime | None = None) -> str:
 
 
 class ScopeLocked(RuntimeError):
-    """Another `cos start` holds this scope; `info` is what its lock file says (pid / agent / started_at)."""
+    """Another `cos start` or registration holds this scope; `info` is what its lock file says."""
 
     def __init__(self, scope: str, project: str | None, info: dict):
         self.scope, self.project, self.info = scope, project, info
         target = f"project {project}" if project else "全体"
         details = " ".join(f"{key}={info[key]}" for key in ("pid", "agent", "started_at") if key in info)
-        super().__init__(f"{target} のオーケストレーターは起動中" + (f"（{details}）" if details else ""))
+        super().__init__(f"{target} の範囲ロックは使用中" + (f"（参考: {details}）" if details else ""))
 
 
 def lock_path(home: Path, *, scope: str, project: str | None = None) -> Path:
@@ -129,6 +139,12 @@ def lock_path(home: Path, *, scope: str, project: str | None = None) -> Path:
     return Path(home) / "state" / "locks" / name
 
 
+def check_private_home(home: Path) -> None:
+    info = Path(home).lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise PermissionError(f"COS_HOME must be a private directory owned by this user: {home}")
+
+
 def _read_info(fd: int) -> dict:
     """What a lock file says; anything unreadable or malformed reads as nothing."""
     try:
@@ -139,32 +155,61 @@ def _read_info(fd: int) -> dict:
         return {}
     if not isinstance(info, dict):
         return {}
-    return {key: info[key] for key in ("pid", "agent", "started_at") if isinstance(info.get(key), (str, int))}
+    return {key: info[key] for key in LOCK_INFO_KEYS if isinstance(info.get(key), (str, int))}
+
+
+def write_lock_info(fd: int, info: dict) -> None:
+    """Replace what the held lock file says (display and --release only; exclusion is the flock itself).
+
+    One positioned write padded with spaces over the old length, then a truncate: a concurrent reader sees
+    either the old or the new JSON (trailing spaces are valid JSON whitespace), never an empty file.
+    """
+    data = (json.dumps({"schema_version": 1, **info}, ensure_ascii=False) + "\n").encode("utf-8")
+    old_size = os.fstat(fd).st_size
+    os.pwrite(fd, data + b" " * max(0, old_size - len(data)), 0)
+    os.ftruncate(fd, max(len(data), old_size))
 
 
 class ScopeLock:
-    """Exclusive, non-blocking lock for one orchestrator scope; raises ScopeLocked when it is held."""
+    """Exclusive scope lock, retrying up to timeout; raises ScopeLocked if still held."""
 
     def __init__(self, home: Path, *, scope: str, project: str | None = None, agent: str,
-                 now: datetime | None = None):
+                 now: datetime | None = None, mode: str = "start", timeout: float = 0):
         self.path = lock_path(home, scope=scope, project=project)
-        self.scope, self.project, self.agent, self.now = scope, project, agent, now
+        self.scope, self.project, self.agent, self.now, self.mode = scope, project, agent, now, mode
         self.fd: int | None = None
+        self.timeout = timeout
 
     def __enter__(self) -> "ScopeLock":
-        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        fd = os.open(self.path, os.O_CREAT | os.O_RDWR | getattr(os, "O_CLOEXEC", 0), 0o600)
+        home = self.path.parent.parent.parent
+        home.mkdir(mode=0o700, parents=True, exist_ok=True)
+        check_private_home(home)
+        (home / "state").mkdir(mode=0o700, exist_ok=True)
+        parent = (home / "state").lstat()
+        if not stat.S_ISDIR(parent.st_mode) or parent.st_uid != os.getuid() or parent.st_mode & 0o022:
+            raise PermissionError("state directory must be owned by this user and not group/world writable")
+        self.path.parent.mkdir(mode=0o700, exist_ok=True)
+        directory = self.path.parent.lstat()
+        if not stat.S_ISDIR(directory.st_mode) or directory.st_uid != os.getuid() or directory.st_mode & 0o022:
+            raise PermissionError("scope lock directory must be owned by this user and not group/world writable")
+        fd = os.open(self.path, os.O_CREAT | os.O_RDWR | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0), 0o600)
         try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
+                raise PermissionError("unsafe scope lock file")
             os.set_inheritable(fd, False)  # the agent CLI must not keep the lock after cos exits
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                raise ScopeLocked(self.scope, self.project, _read_info(fd)) from None
-            record = {"schema_version": 1, "pid": os.getpid(), "scope": self.scope, "project": self.project,
-                      "agent": self.agent, "started_at": (self.now or datetime.now(timezone.utc)).isoformat()}
-            os.ftruncate(fd, 0)
-            os.lseek(fd, 0, os.SEEK_SET)
-            os.write(fd, (json.dumps(record, ensure_ascii=False) + "\n").encode("utf-8"))
+            deadline = time.monotonic() + self.timeout
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise ScopeLocked(self.scope, self.project, _read_info(fd)) from None
+                    time.sleep(min(0.02, max(0, deadline - time.monotonic())))
+            write_lock_info(fd, {"mode": self.mode, "pid": os.getpid(), "scope": self.scope, "project": self.project,
+                                 "agent": self.agent,
+                                 "started_at": (self.now or datetime.now(timezone.utc)).isoformat()})
         except BaseException:
             os.close(fd)
             raise

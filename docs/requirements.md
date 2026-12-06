@@ -85,3 +85,8 @@
 - コマンドと起動の要件：[COS コマンド要件](orchestrator/cos-command-requirements.md)
 - コマンドとオーケストレーターの基本設計：[COS コマンド基本設計](orchestrator/cos-command-basic-design.md)
 - セットアップ・設定ファイルの原本例・利用手順：[セットアップ](orchestrator/cos-orchestrator-setup.md)
+
+
+## 会話の明示登録
+
+既存の会話は `cos start --attach --source <名前空間> --session-id <会話ID> --global|--project <slug>` で明示登録し、同じ範囲・名前空間・ID を指定した `--release` で明示解除する。登録はプロセス終了を越えて保持され、同じ範囲の起動と登録を拒否する。`cos status` は明示解除の必要性と破損を表示する。ロックのもとで登録の形式・チェックサム・権限を検査し、破損は自動解除しない。会話 ID は利用者の宣言で本人認証ではなく、同一 OS ユーザーの意図的な偽装や記録の完全削除は防げない。登録・解除は macOS で利用でき、他 OS でも既存登録を無視して起動しない。登録は Memory 設定・承認・DB と独立する。Orca の会話 ID は `ORCA_AGENT_SESSION_ID` や Orca のセッション ID 表示で確認でき、同じ会話の2ターンで一致したが、再起動後の安定性は未検証。

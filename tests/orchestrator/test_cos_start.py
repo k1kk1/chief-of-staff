@@ -45,7 +45,7 @@ class Base(unittest.TestCase):
         self.root = Path(tmp.name).resolve()
         self.home = self.root / "cos"
         self.workspace = self.root / "workspace"
-        self.home.mkdir()
+        self.home.mkdir(mode=0o700)
         self.workspace.mkdir()
         (self.home / "config.toml").write_text('[default]\nagent = "pi"\n', encoding="utf-8")
         self.env = {
@@ -79,6 +79,7 @@ class Base(unittest.TestCase):
     def run_cos(self, argv=(), *, run=None, clock=lambda: NOW, **kw):
         run = run or FakeRun()
         kw.setdefault("cwd", self.workspace)
+        kw.setdefault("sessions", lambda: [])  # no live agent processes unless a test says so
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = start.main(list(argv), env=self.env, clock=clock, run=run, **kw)
@@ -500,7 +501,7 @@ class ScopeLockTest(Base):
             with self.subTest(scope=scope), state.ScopeLock(self.home, scope=scope, project=slug, agent="codex"):
                 code, out, err, run = self.run_cos(args)
                 self.assertEqual((code, run.started, out), (3, [], ""))
-                self.assertIn("起動中", err)
+                self.assertIn("ロックは使用中", err)
                 self.assertIn(f"pid={os.getpid()}", err)
                 self.assertIn("agent=codex", err)
                 self.assertFalse(state.launches_dir(self.home).exists())
@@ -571,6 +572,7 @@ class ScopeLockTest(Base):
 
     def test_broken_lock_file_is_handled(self):
         path = state.lock_path(self.home, scope="global")
+        path.parent.parent.mkdir(mode=0o700)
         path.parent.mkdir(parents=True)
         path.write_bytes(b"\xff not json")
         self.assertIsNone(state.active_lock(self.home, scope="global"))

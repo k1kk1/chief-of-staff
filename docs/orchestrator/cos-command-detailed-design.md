@@ -26,7 +26,10 @@ read-only `python3 -m cos_memory judge-reject --help` で確認した既存契�
 ## 4. 起動契約
 | 操作 | 入力 | 返却 | 副作用/再実行 |
 |---|---|---|---|
-| 範囲ロックの取得 | COS_HOME, scope（global / project）, slug, agent | `ScopeLock`（取得失敗は `ScopeLocked`） | `state/locks/{global,project-<slug>}.lock`（0600・ディレクトリ 0700）へ `flock(LOCK_EX\|LOCK_NB)`。取得後に `schema_version`・pid・scope・project・agent・started_at の JSON を書く。fd は `O_CLOEXEC` で子プロセス非継承。失敗時は `cos start` が終了コード 3・無副作用 |
+| 範囲ロックの取得 | COS_HOME, scope（global / project）, slug, agent | `ScopeLock`（取得失敗は `ScopeLocked`） | `state/locks/{global,project-<slug>}.lock`（0600・ディレクトリ 0700）へ `flock(LOCK_EX\|LOCK_NB)` を最大2秒再試行。取得後に `schema_version`・pid・scope・project・agent・started_at の JSON を書く。fd は `O_CLOEXEC` で子プロセス非継承。失敗時は `cos start` が終了コード 3・無副作用 |
+| 登録（`--attach`） | scope, source, session ID | 0/1/2/3 | ScopeLock 下で記録を検証し atomic replace と fsync で永続化。 |
+| ロック外セッション（注意） | COS_WORKSPACE, scope, slug, 除外 pid・除外する祖先 | `Unaccounted(found, unchecked, error)` | `attach.running_agents()`（`procinfo.list_pids` + `inspect`、同じ uid の対応エージェントだけ。argv は node のときだけ読む）→ `attach.unaccounted()`：cwd が範囲の作業場所と同一、除外 pid とその子孫・対象の祖先を除き、木の最上位だけ。cwd を読めない自分のエージェントと一覧の失敗も返す。`cos start`・`cos status` は表示だけで止めない |
+| 解除（`--release`） | scope, source, session ID | 0/1/2/3 | ScopeLock 下で登録 ID と一致した場合だけ明示解除。 |
 | 稼働中の確認 | COS_HOME, scope, slug | 保持中のメタ情報 dict または None | `state.active_lock()`：ロックファイルを読み取り専用で開き `flock(LOCK_SH\|LOCK_NB)` を試す。取れれば即解除して None。ファイルを作らない（`cos status` が使う） |
 | エージェント CLI の前面実行 | agent, model, effort, prompt, 作業フォルダ | CLI の終了コード | 非冪等。0 以外は結果不明として再起動しない。範囲ロックは配置前から記録確定まで保持 |
 
