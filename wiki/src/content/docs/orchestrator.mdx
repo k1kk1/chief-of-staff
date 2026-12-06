@@ -5,7 +5,7 @@ description: 依頼の流れ・製品ルールと個別ルールの境界・範�
 
 import { Aside, Card, CardGrid } from '@astrojs/starlight/components';
 
-**依頼を4要素に整理して委任し 返却を Done when と照合して報告する**
+**依頼を整理して委任し 返却を完了条件と照合して報告する（整理の型は個別ルールで任意に選ぶ）**
 
 ## 依頼の流れ
 
@@ -13,7 +13,7 @@ import { Aside, Card, CardGrid } from '@astrojs/starlight/components';
 
 ```mermaid
 flowchart TB
-  A[依頼] --> B[4要素に整理]
+  A[依頼] --> B[依頼を整理]
   B --> C{範囲内か}
   C -->|範囲外| Q[オーナーに確認]
   C -->|範囲内| D[作業エージェントへ委任]
@@ -23,7 +23,7 @@ flowchart TB
 ```mermaid
 flowchart TB
   D[委任] --> E[返却]
-  E --> F[Done when と照合]
+  E --> F[完了条件と照合]
   F --> G[報告]
 ```
 
@@ -35,20 +35,20 @@ flowchart TB
 | --- | --- | --- | --- |
 | `~/COS/AGENTS.md` | 製品ルール（全体用） | 不可（`cos` が配置） | スコープ分離・読込順・Memory 規則・安全境界 |
 | `~/COS/projects/<slug>/AGENTS.md` | 製品ルール（プロジェクト用） | 不可（`cos` が配置） | スコープ分離・読込順・Memory 規則・安全境界 |
-| `~/COS/AGENTS.cos.md` | 個別ルール（共通） | 可 | 確認粒度・返答形式・委任先・`repos/` 運用等の好み |
-| `~/COS/projects/<slug>/AGENTS.cos.md` | 個別ルール（作業場所固有・任意） | 可 | プロジェクト固有の作業スタイル（最優先） |
-| `<project_root>/AGENTS.cos.md` | 個別ルール（リポジトリ固有・任意） | 可 | リポジトリ側に置く任意の個別ルール（共通より優先） |
+| `~/COS/AGENTS.cos.md` | 個別ルール（共通・任意） | 可（利用者が作成） | 確認粒度・返答形式・委任先・`repos/` 運用等の好み |
+| `~/COS/projects/<slug>/AGENTS.cos.md` | 個別ルール（プロジェクト固有・任意） | 可（利用者が作成） | プロジェクト固有の作業スタイル（共通より優先） |
 | `<project_root>/AGENTS.md`・`CLAUDE.md` | 対象プロジェクトのルール | 対象側が所有 | 対象の開発ルール（`cos` は作成・改変しない） |
 
 - `COS_WORKSPACE` の既定は `~/COS/`、`COS_HOME` の既定は `~/.cos/` です。
-- 読込順：作業場所の製品ルール `AGENTS.md` →（プロジェクト用なら `project.md`）→ `~/COS/AGENTS.cos.md` → `~/COS/projects/<slug>/AGENTS.cos.md` → `<project_root>/AGENTS.cos.md`。
-- 個別ルールの優先順は **「作業場所の固有 > リポジトリの固有 > 共通」** です。安全境界（製品ルール）や対象プロジェクトのルールと競合する場合は、実行を止めて利用者に確認します。
+- 読込順：作業場所の製品ルール `AGENTS.md` →（プロジェクト用なら `project.md`）→ `~/COS/AGENTS.cos.md` → `~/COS/projects/<slug>/AGENTS.cos.md`（個別ルールはあれば読む）。
+- 個別ルールの優先順は **「プロジェクト固有 > 共通」** の 2 層です。安全境界（製品ルール）や対象プロジェクトのルールと競合する場合は、実行を止めて利用者に確認します。
 - 製品ルール `AGENTS.md` は利用者の独自拡張ルールと合わせて 150〜200 行以内に余裕をもって収まるよう極力簡潔に保ち、コマンドの細かな仕様や使い方は `cos --help`・[コマンドリファレンス](commands.mdx)・仕様書を参照する方針としています。
 - ルール配置は単一仕様です。`cos` / `cos start` は作業場所（`~/COS/` または `~/COS/projects/<slug>/`）に製品 `AGENTS.md` を配置し、置換/追記の確認ダイアログ（`--rules-choice`）や退避ファイル（`AGENTS.bak.md`）は作りません。
-- `global`（`~/COS/`）と `project`（`~/COS/projects/<slug>/`）のどちらでも、同じルートに製品 `AGENTS.md` と**未存在時のみ `AGENTS.cos.md` 雛形**を自動配置します（`project` 初回起動時は共通 `~/COS/AGENTS.cos.md` も未存在なら作成。既存の `AGENTS.cos.md` は上書きしません）。リポジトリ側の `<project_root>/AGENTS.cos.md` は自動生成せず、必要に応じて手動で作成します。
+- `AGENTS.cos.md` は利用者が作業場所（`~/COS/`・`~/COS/projects/<slug>/`）に任意で置くユーザーカスタムファイルです。`cos` は雛形の配置・自動生成・上書き・Git 管理を行わず、製品リポジトリや対象プロジェクトのリポジトリにも置きません。
+- 製品ルールは中立で、特定のエージェントやツールの用途や特定の進め方（4 要素・タブ名付けなど）を強制しません。これらは個別ルールで任意に決めます。
 - Codex など `AGENTS.md` のみを自動読込する仕組みの制約に対応するため、`AGENTS.md` 内から同じルートの `./AGENTS.cos.md` や他ファイル（全体用は `./projects/<slug>/project.md`・`./projects/<slug>/AGENTS.cos.md`・`./tasks/`・`./local/`、プロジェクト用は `./project.md`・`../../AGENTS.cos.md`・`../../tasks/`・`../../local/`・`./repos/`）を具体的な相対パス付きで明示参照します。
 - 製品ルールを `AGENTS.global.md` と `AGENTS.project.md` の別ファイルに分けているのは、COS Memory の参照範囲（`full scope` vs `project scope`）と相対パス規則（`./...` vs `../../...`・`./repos/`）が異なるためです。
-- 製品ルールの原本はパッケージ内の `src/cos_orchestrator/home/AGENTS.{global,project,cos}.md` であり、リポジトリ直下の `template/` は同じ 3 ファイルを単独配布用に同期した実ファイルです。
+- 製品ルールの原本はパッケージ内の `src/cos_orchestrator/home/AGENTS.{global,project}.md` であり、リポジトリ直下の `template/` は同じ 2 ファイルを単独配布用に同期した実ファイルです。
 - 不可逆な操作（破壊的 Git 操作・外部公開・課金・データ消去・秘密情報の外部送信）は利用者の事前承認を得ます。
 
 ## プロジェクト登録：`project.md` と `memory.toml`
@@ -81,18 +81,18 @@ flowchart TB
 <CardGrid>
 	<Card title="全体用">
 		- 作業場所：`~/COS/`
-		- 名前：`COS Orchestrator | 全体`（タブ名は個別ルール側で付ける）
+		- 名前：`COS Orchestrator | 全体`（タブ名を付けるなら個別ルールやスクリプトで任意に付ける）
 		- 範囲：登録済みプロジェクト横断
 	</Card>
 	<Card title="プロジェクト用">
 		- 作業場所：`~/COS/projects/<slug>/`
-		- 名前：`COS Orchestrator | <slug>`（タブ名は個別ルール側で付ける）
+		- 名前：`COS Orchestrator | <slug>`（タブ名を付けるなら個別ルールやスクリプトで任意に付ける）
 		- 範囲：登録ルート・その worktree・`~/COS/tasks/`・任意の `repos/`
 	</Card>
 </CardGrid>
 
-<Aside type="caution">
-プロジェクト用の担当範囲外への書き込み・委任・コマンド実行の前に確認する（読むだけは確認しない）
+<Aside type="tip">
+担当範囲外への書き込み・委任・コマンド実行の確認粒度は個別ルールで任意に決める（例：書き込み前に確認し、読むだけは確認しない）
 </Aside>
 
 ## 起動プロンプトと確認
@@ -102,7 +102,7 @@ flowchart TB
 | 要素 | 内容 |
 | --- | --- |
 | 役割と作業場所 | 全体用は冒頭で全体用オーケストレーターである旨を宣言（`COS_HOME` / `COS_WORKSPACE`）、プロジェクト用は `<slug>`・`~/COS/projects/<slug>/`・`project.root` を明示 |
-| 読込順 | 製品 `AGENTS.md` →（プロジェクト用は `project.md`）→ `~/COS/AGENTS.cos.md` → プロジェクト固有 `AGENTS.cos.md`（推測補完・対象側ルール改変の禁止を含む） |
+| 読込順 | 製品 `AGENTS.md` →（プロジェクト用は `project.md`）→ `~/COS/AGENTS.cos.md` → プロジェクト固有 `AGENTS.cos.md`（個別ルールはあれば読む。推測補完・対象側ルール改変の禁止を含む） |
 | 担当範囲 | 全体用は登録済みプロジェクト一覧（名前・ルート・`project.md`）、プロジェクト用はルート・`worktree` 一覧・`~/COS/tasks`・`repos/`（存在時） |
 | Memory 入口 | 原因別に案内（`claude` / `pi` / `codex` 有効時は作業場所 MCP/hook、`codex` 未信頼時は未確定理由とスナップショット（`memory_startup_fallback`）、project ID 未登録・未確認時は原因ごとの確認箇所） |
 | 待機指示 | 末尾に「読込と確認を終えたら、未確認の作業を勝手に開始せず、簡潔に準備完了を伝えて利用者の依頼を待つ」を付加（プロンプト全体は日本語常体で統一） |
@@ -122,7 +122,7 @@ cos start --print
 
 ## 委任の約束
 
-**依頼文の4要素と返却の照合**
+**依頼の整理と返却の照合**
 
-- `cos` には旧委任コマンド（`delegate`・`collect`・`verify`）は存在しません。Orca 等の利用ツールの手順とルール（4 要素：Goal・Context・Constraints・Done when と照合）に従って委任・返却確認を行います。
+- `cos` には旧委任コマンド（`delegate`・`collect`・`verify`）は存在しません。利用ツールの手順と個別ルールに従って委任・返却確認を行います（依頼文の型は任意。例：Goal・Context・Constraints・Done when の 4 要素と照合）。
 - 返却ファイルが必要な場合は `~/COS/tasks/` を使います。

@@ -59,7 +59,7 @@ cos [start] [--project SLUG | --global] \
 
 - **`--global` と `--project` の併用不可**：同時に指定すると引数エラー（終了コード `2`）になります。
 - **省略時の `cwd` 自動選択ルール**：`cwd` が `~/COS/projects/<slug>/...` 配下、登録済みプロジェクトの `root` 配下、またはその Git worktree 内にある場合は該当 `<slug>` のプロジェクト用を選択します。それ以外（`~/COS/`・`~/.cos/`・未登録フォルダ等）では全体用を選択します。
-- **起動先はいまのターミナルだけ**：エージェント CLI を `cos start` を実行したターミナルで前面実行します。起動先の選択（旧 `--host`）、Orca の制御（タブ名付け・Orca タブ単位の二重起動判定・古いタブの付け替え・旧 `--worktree` / `--new`）はありません。Orca・herdr ではタブ・ペインを開いてその中で `cos start` を実行し、タブ名は個別ルール（`AGENTS.cos.md`）側で付けます。
+- **起動先はいまのターミナルだけ**：エージェント CLI を `cos start` を実行したターミナルで前面実行します。起動先の選択（旧 `--host`）、Orca の制御（タブ名付け・Orca タブ単位の二重起動判定・古いタブの付け替え・旧 `--worktree` / `--new`）はありません。Orca・herdr ではタブ・ペインを開いてその中で `cos start` を実行し、タブ名を付けたい場合は任意で個別ルール（`AGENTS.cos.md`）やスクリプトで付けます。
 - **対応エージェント**：`claude`・`codex`・`pi`・`antigravity` の 4 種です（`antigravity` は `agy --prompt-interactive` で起動し、記憶入口を作業場所の `.agents/plugins/cos-memory/` に置きます）。`hermes` は `--agent`・設定のどちらで指定しても何も配置・起動・記録せず「hermes は cos start 非対応（対応: codex, claude, pi, antigravity）」と表示して終了コード `2` になります（Hermes の会話ログは `cos chat sync` で引き続き取り込めます）。
 - **同じ範囲の二重起動は拒否（終了コード `3`）**：エージェントを確認した直後、ルール配置・Memory 設定配置・起動記録より前に、範囲ごとの OS 排他ロック（`~/.cos/state/locks/global.lock` または `project-<slug>.lock`、`flock`）を取ります。同じ範囲で `cos start` が起動中なら、何も配置・記録せず起動中の `pid`・`agent`・開始時刻を表示して終了コード `3` で止まります。全体用とプロジェクト用、別のプロジェクト同士は並行して起動できます。ロックはエージェント終了と起動記録の確定まで保持され、異常終了でも OS が解放するため手で消す必要はありません（起動したエージェントへロックは継承されません）。`--print` はロックを取りません。
 - **削除済みの設定キー**：`~/.cos/config.toml` に `host`（`[default]`・`[projects.<slug>]`）や `[orca]` テーブルが残っていると、消すべきキーを示して終了コード `2` になります。
@@ -72,7 +72,7 @@ cos start --print
 
 `--print` は設定・プロンプト・起動引数の確認専用であり、以下を**一切行わずに** `title`・`workdir`・`argv`・`prompt` の JSON を出力して終了コード `0` で終了します。
 
-- 作業場所へのルール配置（`AGENTS.md` / `AGENTS.cos.md`）および MCP / hook 設定の書き込み
+- 作業場所への製品ルール `AGENTS.md` の配置（`AGENTS.cos.md` は作成・変更しない）および MCP / hook 設定の書き込み
 - Codex の `app-server`（`hooks/list`）呼び出しによる信頼状態確認
 - 実 DB への `chat sync` や `memory_startup_fallback` の取得
 - `~/.cos/state/launches/` への起動履歴記録とエージェント起動
@@ -323,7 +323,7 @@ cos backup [--output PATH]
 | --- | --- | --- |
 | `COS_HOME` | `~/.cos` | 内部設定（`config.toml`）・起動履歴（`state/`）・および `COS_MEMORY_HOME` 未設定時の Memory 格納先 |
 | `COS_MEMORY_HOME` | （未設定時は `COS_HOME` → `~/.cos`） | `cos_memory` / Memory サブコマンド（`chat`・`learn`・`knowledge`・`schedule`・`backup` 等）で `COS_HOME` より優先されるデータディレクトリ |
-| `COS_WORKSPACE` | `~/COS` | 人間向けの作業場所・製品ルール（`AGENTS.md`）・個別ルール（`AGENTS.cos.md`）・`projects/<slug>/`・`tasks/`・`local/` のルート |
+| `COS_WORKSPACE` | `~/COS` | 人間向けの作業場所・製品ルール（`AGENTS.md`）・任意の個別ルール（`AGENTS.cos.md`）・`projects/<slug>/`・`tasks/`・`local/` のルート |
 | `COS_MEMORY_DEBUG` | 未設定 | 空でない値を設定すると、Memory サブコマンドで想定外のエラー（終了コード `1`）が発生した際に標準エラー出力へトレースバックを出力する |
 
 ---

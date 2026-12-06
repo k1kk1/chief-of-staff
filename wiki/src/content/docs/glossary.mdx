@@ -10,16 +10,16 @@ description: 用語とよくある疑問
 | 用語 | 意味 |
 | --- | --- |
 | `cos` | Chief of Staff の公開コマンド（8 コア機能） |
-| COS Orchestrator | 依頼を 4 要素に整理して委任し、返却を照合する自律エージェント |
+| COS Orchestrator | 依頼を整理して委任し、返却を照合する自律エージェント |
 | COS Memory | 全セッションの会話を二分木と知識にして保存・参照する層 |
 | `COS_HOME`（`~/.cos/`） | 設定（`config.toml`・`memory.toml`）・DB（`cos.sqlite3`）・`redact.key` 等の内部格納先 |
-| `COS_WORKSPACE`（`~/COS/`） | 人間向けの作業場所・ルール（`AGENTS.md`・`AGENTS.cos.md`・`projects/`・`tasks/`・`local/`） |
+| `COS_WORKSPACE`（`~/COS/`） | 人間向けの作業場所・ルール（`AGENTS.md`・任意の `AGENTS.cos.md`・`projects/`・`tasks/`・`local/`） |
 | 全体用 | 登録済みプロジェクトを横断して扱うオーケストレーター（`~/COS/`、`COS Orchestrator \| 全体`） |
 | プロジェクト用 | 指定プロジェクトを担当するオーケストレーター（`~/COS/projects/<slug>/`、`COS Orchestrator \| <slug>`） |
 | `project.md` | `~/COS/projects/<slug>/project.md` に置くプロジェクト登録と概要 |
 | `AGENTS.md`（COS 配置） | `cos` が `~/COS/` と `~/COS/projects/<slug>/` に配置する編集不可の製品ルール |
-| `AGENTS.cos.md` | 利用者が編集できる個別ルール（共通 `~/COS/AGENTS.cos.md`・固有 `~/COS/projects/<slug>/AGENTS.cos.md` 等） |
-| 4要素 | Goal・Context・Constraints・Done when |
+| `AGENTS.cos.md` | 利用者が作業場所に任意で作る個別ルール（共通 `~/COS/AGENTS.cos.md`・プロジェクト固有 `~/COS/projects/<slug>/AGENTS.cos.md`。`cos` は自動生成・Git 管理しない） |
+| 4要素 | Goal・Context・Constraints・Done when（依頼文の型の一例） |
 | Done when | 達成を確かめられる完了条件 |
 | 秘匿化 | 秘密情報を `[REDACTED:<種類>:<HMAC8文字>]` へ置き換える不可逆処理 |
 | 二分木 / view | 発言を葉、隣接 2 つを親とする木と、予算内で全体を覆う行一覧 |

@@ -18,7 +18,7 @@
 
 以下は策定時の設計記録  「今」「既存」「before」は当時の状態、「after」「予定」は当時の計画であり、現行の実装や利用手順を示さない  現在の委任・返却は [セットアップと利用](cos-orchestrator-setup.md#委任pi-manager-と-orca) を参照する  廃止した CLI や旧内部 API は使わない
 
-旧 `AGENTS.local.md` の自動参照や旧配置の記述は新設計では採用しない  個人拡張は COS home と任意の project root の `AGENTS.cos.md` に置く
+旧 `AGENTS.local.md` の自動参照や旧配置の記述は新設計では採用しない  個人拡張は利用者が作業場所（`~/COS/AGENTS.cos.md`・`~/COS/projects/<slug>/AGENTS.cos.md`）に任意で置く `AGENTS.cos.md` とし、project root には置かない
 
 **cos を「記憶と設定のコマンド」に絞り 起動・委任の手順はルールとスキル Orca・herdr 固有の処理は入れ替えられるパックへ移す**
 
