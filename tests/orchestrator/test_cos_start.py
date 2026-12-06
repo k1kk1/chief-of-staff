@@ -79,6 +79,7 @@ class Base(unittest.TestCase):
     def run_cos(self, argv=(), *, run=None, clock=lambda: NOW, **kw):
         run = run or FakeRun()
         kw.setdefault("cwd", self.workspace)
+        kw.setdefault("sessions", lambda: [])  # no live agent processes unless a test says so
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = start.main(list(argv), env=self.env, clock=clock, run=run, **kw)

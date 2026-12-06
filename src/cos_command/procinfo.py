@@ -34,6 +34,7 @@ class ProcInfo:
     start_us: int
     cwd: str | None
     argv: tuple[str, ...] | None
+    path: str | None = None  # executable path (proc_pidpath)
 
 
 SUPPORTED = sys.platform == "darwin"
@@ -108,6 +109,26 @@ def _cwd(pid: int) -> str | None:
     return raw.decode("utf-8", "surrogateescape") or None
 
 
+def _path(pid: int) -> str | None:
+    libproc, _ = _load()
+    buffer = ctypes.create_string_buffer(4 * _MAXPATHLEN)
+    size = libproc.proc_pidpath(ctypes.c_int(pid), buffer, ctypes.c_uint32(len(buffer)))
+    return buffer.value.decode("utf-8", "surrogateescape") if size > 0 else None
+
+
+def list_pids() -> list[int]:
+    """Every pid on the system (other users' included; callers inspect only their own). Raises Unverifiable."""
+    libproc, _ = _load()
+    count = libproc.proc_listallpids(None, 0)
+    if count <= 0:
+        raise Unverifiable("proc_listallpids failed")
+    buffer = (ctypes.c_int * (count + 256))()
+    count = libproc.proc_listallpids(buffer, ctypes.sizeof(buffer))
+    if count <= 0:
+        raise Unverifiable("proc_listallpids failed")
+    return [buffer[index] for index in range(min(count, len(buffer))) if buffer[index] > 0]
+
+
 def _argv(pid: int) -> tuple[str, ...] | None:
     """argv from sysctl KERN_PROCARGS2 ([argc][exec path][padding][argv...][env...]); None when unreadable."""
     _, libc = _load()
@@ -136,11 +157,12 @@ def inspect(pid: int) -> ProcInfo:
     info = _bsdinfo(pid)
     start_us = info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec
     comm = info.pbi_comm.decode("utf-8", "replace")
-    cwd, argv = _cwd(pid), _argv(pid)
+    cwd, argv, path = _cwd(pid), _argv(pid), _path(pid)
     again = _bsdinfo(pid)  # the cwd/argv reads raced nothing: same process before and after
     if again.pbi_start_tvsec * 1_000_000 + again.pbi_start_tvusec != start_us:
         raise ProcessGone(pid)
-    return ProcInfo(pid=pid, ppid=info.pbi_ppid, uid=info.pbi_uid, comm=comm, start_us=start_us, cwd=cwd, argv=argv)
+    return ProcInfo(pid=pid, ppid=info.pbi_ppid, uid=info.pbi_uid, comm=comm, start_us=start_us, cwd=cwd, argv=argv,
+                    path=path)
 
 
 def start_time(pid: int) -> tuple[int, int]:

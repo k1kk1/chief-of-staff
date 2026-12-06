@@ -75,7 +75,8 @@ def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
          run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
          cwd: Path | None = None,
          trust_probe: Callable[[Path, str], bool] | None = None,
-         alive: Callable[..., bool | None] | None = None) -> int:
+         alive: Callable[..., bool | None] | None = None,
+         sessions: Callable[[], list] | None = None) -> int:
     alive = alive or attach.procinfo.alive
     environ = os.environ if env is None else env
     clock = clock or (lambda: datetime.now(timezone.utc))
@@ -86,7 +87,7 @@ def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
         return attach.print_candidate(workspace=workspace, pid=args.pid, project=args.project, global_=args.global_)
     if args.attach:
         return attach.attach(home=home, workspace=workspace, pid=args.pid, project=args.project, agent=args.agent,
-                             clock=clock)
+                             clock=clock, sessions=sessions)
     if args.release:
         return attach.release(home=home, workspace=workspace, project=args.project, clock=clock)
 
@@ -142,9 +143,19 @@ def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
         except (OSError, ValueError) as exc:
             print(f"{parser.prog}: launch records could not be checked ({exc}); nothing was started", file=sys.stderr)
             return 1
+        label = f"project {slug}" if slug else "全体"
         if live is not None:
-            label = f"project {slug}" if slug else "全体"
             print(f"{parser.prog}: {label}: {attach.describe_live(*live, slug)}; 二重起動のため nothing was started",
+                  file=sys.stderr)
+            return EXIT_LOCKED
+        # A resumed session that was never registered (or whose process was re-created) holds no lock either.
+        try:
+            others = attach.unregistered((sessions or attach.default_sessions())(), workspace, slug)
+        except attach.procinfo.Unverifiable as exc:
+            print(f"{parser.prog}: 稼働中のセッションを確認できない（{exc}）; nothing was started", file=sys.stderr)
+            return 1
+        if others:
+            print(f"{parser.prog}: {label}: {attach.describe_unregistered(others, slug)}; 二重起動のため nothing was started",
                   file=sys.stderr)
             return EXIT_LOCKED
         return launch()

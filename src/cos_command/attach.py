@@ -14,6 +14,7 @@ and no rules are placed. macOS only; elsewhere --attach/--release refuse (exit 2
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 from pathlib import Path
@@ -30,6 +31,7 @@ from cos_orchestrator import projects
 from . import procinfo, state
 
 EXIT_LOCKED = 3
+_CRITICAL_SIGNALS = {signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT, signal.SIGTSTP}
 READY_TIMEOUT = 10.0
 RELEASE_TIMEOUT = 5.0
 AGENTS = ("claude", "codex", "pi")
@@ -40,12 +42,18 @@ class TargetError(ValueError):
 
 
 def agent_kind(info: procinfo.ProcInfo) -> str | None:
-    """claude / codex / pi from the process name, or None when it is not one of the supported agent CLIs."""
+    """claude / codex / pi from the process name, or None when it is not one of the supported agent CLIs.
+
+    Exact names only: helpers such as codex-code-mode-host share the agent's cwd but not its lifetime.
+    """
     comm = info.comm
     if comm in ("claude", "codex", "pi"):
         return comm
-    if comm.startswith("codex-"):  # native binary shipped as codex-<target>
-        return "codex"
+    if info.path:
+        # Claude's native installer runs ~/.local/share/claude/versions/<version>, so comm is the version.
+        parts = Path(info.path).parts
+        if len(parts) >= 3 and parts[-3:-1] == ("claude", "versions"):
+            return "claude"
     if comm == "node" and info.argv:
         # Pi sets process.title to "pi" (argv[0]); an npm-wrapped CLI shows its script as argv[1].
         names = [os.path.basename(part) for part in info.argv[:2]]
@@ -103,6 +111,71 @@ def ancestors(start: int, inspect: Callable[[int], procinfo.ProcInfo], limit: in
         pid = info.ppid
 
 
+# --- unregistered sessions ---------------------------------------------------------------------------------
+
+
+def running_agents(*, list_pids: Callable[[], list[int]] | None = None,
+                   inspect: Callable[[int], procinfo.ProcInfo] = procinfo.inspect,
+                   uid: int | None = None) -> list[procinfo.ProcInfo]:
+    """This user's running claude / codex / pi processes (read only). Raises Unverifiable if listing fails."""
+    uid = os.getuid() if uid is None else uid
+    found = []
+    for pid in (list_pids or procinfo.list_pids)():
+        try:
+            info = inspect(pid)
+        except (procinfo.ProcessGone, procinfo.Unverifiable):
+            continue  # gone meanwhile, or another user's process: never touched
+        if info.uid == uid and agent_kind(info):
+            found.append(info)
+    return found
+
+
+def no_sessions() -> list[procinfo.ProcInfo]:
+    return []
+
+
+def default_sessions() -> Callable[[], list[procinfo.ProcInfo]]:
+    """The process scan on macOS; elsewhere nothing can be detected (normal `cos start` is unchanged)."""
+    return running_agents if procinfo.SUPPORTED else no_sessions
+
+
+def _within_trees(info: procinfo.ProcInfo, roots: set[int], by_pid: dict[int, procinfo.ProcInfo],
+                  inspect: Callable[[int], procinfo.ProcInfo]) -> bool:
+    pid, seen = info.pid, 0
+    while pid > 1 and seen < 64:
+        if pid in roots:
+            return True
+        parent = by_pid.get(pid)
+        if parent is None:
+            try:
+                parent = inspect(pid)
+            except (procinfo.ProcessGone, procinfo.Unverifiable):
+                return False
+        pid, seen = parent.ppid, seen + 1
+    return False
+
+
+def unregistered(agents: list[procinfo.ProcInfo], workspace: Path, project: str | None, *,
+                 exclude: set[int] = frozenset(),
+                 inspect: Callable[[int], procinfo.ProcInfo] = procinfo.inspect) -> list[procinfo.ProcInfo]:
+    """Agents whose cwd is this scope's COS workspace and which are not (descendants of) the excluded pids:
+    orchestrators that neither `cos start` nor a registration accounts for. Topmost process of each tree only."""
+    target = scope_dir(workspace, project)
+    here = [info for info in agents if info.cwd and _same_dir(info.cwd, target)]
+    by_pid = {info.pid: info for info in agents}
+    here = [info for info in here if not _within_trees(info, set(exclude), by_pid, inspect)]
+    pids = {info.pid for info in here}
+    return [info for info in here if not _within_trees(dataclasses.replace(info, pid=info.ppid), pids, by_pid, inspect)]
+
+
+def describe_unregistered(found: list[procinfo.ProcInfo], project: str | None) -> str:
+    listed = "・".join(f"pid={info.pid} agent={agent_kind(info)}" for info in found)
+    first = found[0].pid
+    return (f"作業場所で cos start を経ていない（未登録の）エージェントが稼働中（{listed}）。"
+            f"そのセッションを使うなら cos start --attach --pid {first} {scope_option(project)} で登録し、"
+            "使わないなら終了してから実行する")
+
+
 # --- records -----------------------------------------------------------------------------------------------
 
 
@@ -113,7 +186,10 @@ def _records(home: Path, scope: str, project: str | None):
         return
     for path in sorted(directory.glob("*.json"), reverse=True):
         try:
-            record = json.loads(path.read_text(encoding="utf-8"))
+            raw = path.read_bytes()
+            if b'"attach"' not in raw:  # cos start records: skip without parsing
+                continue
+            record = json.loads(raw.decode("utf-8"))
         except (OSError, ValueError):
             continue
         if not isinstance(record, dict) or record.get("mode") != state.ATTACH_MODE:
@@ -164,29 +240,64 @@ class _Released(Exception):
     pass
 
 
+_TERM = {"raise": True}
+
+
 def _on_term(signum, frame):
-    raise _Released()
+    if _TERM["raise"]:
+        raise _Released()
+
+
+def _read_line(fd: int, timeout: float) -> str:
+    """One line from fd: the line, "timeout", or "eof" (the writer is gone)."""
+    deadline = time.monotonic() + timeout
+    data = b""
+    while b"\n" not in data:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return "timeout"
+        ready, _, _ = select.select([fd], [], [], left)
+        if not ready:
+            return "timeout"
+        chunk = os.read(fd, 256)
+        if not chunk:
+            return "eof"
+        data += chunk
+    return data.split(b"\n", 1)[0].decode("utf-8", "replace")
 
 
 def guard_main(argv: list[str]) -> int:
-    """Detached guard: holds the inherited lock fd until the agent process exits (or --release sends SIGTERM)."""
+    """Detached guard: holds the inherited lock fd until the agent process exits (or --release sends SIGTERM).
+
+    Handshake with `cos start --attach`: the guard arms (kevent + identity check + lock info) and sends
+    "armed <pid> <start_us>"; the caller then records `attached` and answers "commit". Without the commit
+    (the caller died or was interrupted) the guard marks the record failed and exits, which frees the lock,
+    so no registration is ever left behind that nobody confirmed.
+    """
     import argparse
     parser = argparse.ArgumentParser(prog="cos-attach-guard")
     for name in ("--record", "--home", "--scope", "--project", "--agent"):
         parser.add_argument(name)
-    for name in ("--pid", "--start-us", "--lock-fd", "--ready-fd"):
+    for name in ("--pid", "--start-us", "--lock-fd", "--ready-fd", "--commit-fd"):
         parser.add_argument(name, type=int, required=True)
+    parser.add_argument("--commit-timeout", type=float, default=READY_TIMEOUT)
     args = parser.parse_args(argv)
     for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGPIPE):
         signal.signal(sig, signal.SIG_IGN)
     signal.signal(signal.SIGTERM, _on_term)
     record = Path(args.record)
-    ready = os.fdopen(args.ready_fd, "w", encoding="utf-8")
+
+    def close(result: str, note: str) -> None:
+        _TERM["raise"] = False
+        try:
+            state.finish(record, result=result, note=note, ended_at=datetime.now(timezone.utc).isoformat())
+        except (OSError, ValueError):
+            pass  # left attaching/attached: the agent-liveness check keeps the scope closed (fail closed)
 
     def fail(reason: str) -> int:
+        close(state.FAILED, f"guard not armed: {reason}")
         try:
-            ready.write(f"fail {reason}\n")
-            ready.flush()
+            os.write(args.ready_fd, f"fail {reason}\n".encode())
         except OSError:
             pass
         return 1
@@ -202,69 +313,62 @@ def guard_main(argv: list[str]) -> int:
             return fail("gone")
         me = os.getpid()
         _, my_start = procinfo.start_time(me)
-        now = datetime.now(timezone.utc)
         state.write_lock_info(args.lock_fd, {
             "mode": state.ATTACH_MODE, "pid": me, "guard_started_us": my_start, "scope": args.scope,
             "project": args.project or None, "agent": args.agent, "agent_pid": args.pid,
-            "agent_started_us": args.start_us, "started_at": now.isoformat(), "record": record.name})
-        state.finish(record, result=state.ATTACHED, guard_pid=me, guard_started_us=my_start)
-        ready.write("ready\n")
-        ready.flush()
-        ready.close()
+            "agent_started_us": args.start_us, "started_at": datetime.now(timezone.utc).isoformat(),
+            "record": record.name})
+        try:
+            os.write(args.ready_fd, f"armed {me} {my_start}\n".encode())
+        except OSError:  # EPIPE: the caller is gone before confirming
+            close(state.FAILED, "caller exited before the registration was confirmed")
+            return 1
+        os.close(args.ready_fd)
+        answer = _read_line(args.commit_fd, args.commit_timeout)
+        os.close(args.commit_fd)
+        if answer != "commit":
+            close(state.FAILED, f"registration not confirmed by the caller ({answer})")
+            return 1
     except _Released:
-        return fail("released")
+        close(state.RELEASED, "released by cos start --release before confirmation")
+        return 1
     except (OSError, ValueError, procinfo.Unverifiable, procinfo.ProcessGone) as exc:
         return fail(type(exc).__name__)
 
-    result, note = state.ENDED, "agent process exited"
     try:
         while True:
             events = queue.control(None, 4, None)
             if any(event.fflags & select.KQ_NOTE_EXIT for event in events):
+                _TERM["raise"] = False
+                result, note = state.ENDED, "agent process exited"
                 break
     except _Released:
         result, note = state.RELEASED, "released by cos start --release"
     except OSError as exc:
         result, note = state.ENDED, f"guard stopped watching ({exc})"
-    signal.signal(signal.SIGTERM, signal.SIG_IGN)
-    try:
-        state.finish(record, result=result, note=note, ended_at=datetime.now(timezone.utc).isoformat())
-    except (OSError, ValueError):
-        pass  # the record stays attached; the next start sees the agent gone and closes it as guard_lost
+    close(result, note)
     return 0  # exiting closes the lock fd, which releases the scope
 
 
 def spawn_guard(*, home: Path, record: Path, scope: str, project: str | None, agent: str, pid: int,
-                start_us: int, lock_fd: int, ready_fd: int) -> subprocess.Popen:
+                start_us: int, lock_fd: int, ready_fd: int, commit_fd: int) -> subprocess.Popen:
     package_root = str(Path(__file__).resolve().parents[1])
     env = dict(os.environ)
     env["PYTHONPATH"] = package_root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
     argv = [sys.executable, "-m", "cos_command.attach", "--record", str(record), "--home", str(home),
             "--scope", scope, "--project", project or "", "--agent", agent, "--pid", str(pid),
-            "--start-us", str(start_us), "--lock-fd", str(lock_fd), "--ready-fd", str(ready_fd)]
+            "--start-us", str(start_us), "--lock-fd", str(lock_fd), "--ready-fd", str(ready_fd),
+            "--commit-fd", str(commit_fd)]
     # Own session (setsid): no terminal signals; stdio on /dev/null so the caller's shell tool never waits on it.
     return subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                            pass_fds=(lock_fd, ready_fd), start_new_session=True, cwd="/", env=env)
-
-
-def _wait_ready(read_fd: int, timeout: float) -> str:
-    deadline = time.monotonic() + timeout
-    data = b""
-    while b"\n" not in data:
-        left = deadline - time.monotonic()
-        if left <= 0:
-            return "timeout"
-        ready, _, _ = select.select([read_fd], [], [], left)
-        if not ready:
-            return "timeout"
-        chunk = os.read(read_fd, 256)
-        if not chunk:
-            return "eof"
-        data += chunk
-    return data.split(b"\n", 1)[0].decode("utf-8", "replace")
+                            pass_fds=(lock_fd, ready_fd, commit_fd), start_new_session=True, cwd="/", env=env)
 
 
 # --- commands ----------------------------------------------------------------------------------------------
+
+
+def scope_option(project: str | None) -> str:
+    return f"--project {project}" if project else "--global"
 
 
 def _scope(project: str | None) -> tuple[str, str]:
@@ -314,6 +418,7 @@ def attach(*, home: Path, workspace: Path, pid: int, project: str | None, agent:
            inspect: Callable[[int], procinfo.ProcInfo] = procinfo.inspect,
            alive: Callable[..., bool | None] = procinfo.alive,
            spawn: Callable[..., subprocess.Popen] = spawn_guard,
+           sessions: Callable[[], list[procinfo.ProcInfo]] | None = None,
            clock: Callable[[], datetime] | None = None, ready_timeout: float = READY_TIMEOUT) -> int:
     prog = "cos start --attach"
     clock = clock or (lambda: datetime.now(timezone.utc))
@@ -361,42 +466,65 @@ def attach(*, home: Path, workspace: Path, pid: int, project: str | None, agent:
             print(f"{prog}: {label}: {describe_live(*live, project)}; nothing was registered", file=sys.stderr)
             return EXIT_LOCKED
         try:
+            others = unregistered((sessions or default_sessions())(), workspace, project, exclude={info.pid},
+                                  inspect=inspect)
+        except procinfo.Unverifiable as exc:
+            print(f"{prog}: 稼働中のセッションを確認できない（{exc}）; nothing was registered", file=sys.stderr)
+            return 1
+        if others:
+            print(f"{prog}: {label}: pid {info.pid} 以外にも{describe_unregistered(others, project)}; "
+                  "二重起動のため nothing was registered", file=sys.stderr)
+            return EXIT_LOCKED
+        try:
             record = state.begin(home, agent=kind, command=[], now=clock(), scope=scope, project=project,
                                  mode=state.ATTACH_MODE, result=state.ATTACHING,
                                  extra={"agent_pid": info.pid, "agent_started_us": info.start_us})
         except OSError as exc:
             print(f"{prog}: could not save the launch record ({exc}); nothing was registered", file=sys.stderr)
             return 1
-        read_fd, write_fd = os.pipe()
+        ready_r, ready_w = os.pipe()
+        commit_r, commit_w = os.pipe()
         guard = None
-        outcome = "interrupted"
+        blocked = False
         try:
             try:
                 guard = spawn(home=home, record=record, scope=scope, project=project, agent=kind, pid=info.pid,
-                              start_us=info.start_us, lock_fd=lock.fd, ready_fd=write_fd)
+                              start_us=info.start_us, lock_fd=lock.fd, ready_fd=ready_w, commit_fd=commit_r)
             except OSError as exc:
                 outcome = f"spawn {exc}"
             else:
-                os.close(write_fd)
-                write_fd = -1
-                outcome = _wait_ready(read_fd, ready_timeout)
-        except BaseException:
-            # Interrupted (e.g. Ctrl-C) before the hand-off: stop the guard first, because unlocking our fd
-            # would also unlock the guard's shared one and leave it watching without the lock.
+                outcome = _read_line(ready_r, ready_timeout)
+            if outcome.startswith("armed "):
+                # From here to the hand-off nothing may interrupt us half way: an unlock of our fd would also
+                # unlock the guard's shared one. SIGKILL cannot be blocked; then the guard sees no commit.
+                signal.pthread_sigmask(signal.SIG_BLOCK, _CRITICAL_SIGNALS)
+                blocked = True
+                guard_pid, guard_start = (int(part) for part in outcome.split()[1:3])
+                state.finish(record, result=state.ATTACHED, guard_pid=guard_pid, guard_started_us=guard_start)
+                os.write(commit_w, b"commit\n")
+                lock.handoff()  # the guard keeps the shared lock; closing our fd must not unlock it
+                handed_off = True
+        except BaseException as exc:
+            # Interrupted (e.g. Ctrl-C) or the commit failed: stop the guard before unlocking, then report.
             _stop_guard(guard)
-            _mark_failed(record, "interrupted")
+            _mark_failed(record, f"not confirmed: {type(exc).__name__}")
+            if isinstance(exc, (OSError, ValueError)):
+                print(f"{prog}: 登録を確定できない（{exc}）; nothing was registered", file=sys.stderr)
+                return 1
             raise
         finally:
-            if write_fd >= 0:
-                os.close(write_fd)
-            os.close(read_fd)
-        if outcome == "ready":
-            lock.handoff()  # the guard keeps the shared lock; closing our fd must not unlock it
-            handed_off = True
+            for fd in (ready_r, ready_w, commit_r, commit_w):
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+            if blocked:
+                signal.pthread_sigmask(signal.SIG_UNBLOCK, _CRITICAL_SIGNALS)
+        if handed_off:
             rules = scope_dir(workspace, project) / "AGENTS.md"
             print(f"{label} のオーケストレーターとして pid {info.pid}（{kind}）を登録した。"
-                  f"このプロセスの終了で登録も終わる（再生成・再開したら再登録が必要）。解除: cos start --release "
-                  f"{'--project ' + project if project else '--global'}")
+                  f"このプロセスの終了で登録も終わる（再開・再生成でプロセスが変わったら再登録が必要。"
+                  f"cos status で確認できる）。解除: cos start --release {scope_option(project)}")
             if not rules.is_file():
                 print(f"{prog}: 注意: 製品ルール {rules} が無い（cos start で配置される）", file=sys.stderr)
             return 0
@@ -451,14 +579,18 @@ def release(*, home: Path, workspace: Path, project: str | None,
         if info.get("mode") == "release":
             print(f"{prog}: {label} は別の解除が実行中", file=sys.stderr)
             return EXIT_LOCKED
-        if info.get("mode") != state.ATTACH_MODE:
+        if not info:
+            print(f"{prog}: {label} のロック保持者を確認できない; 何も送っていない。cos status で確認する", file=sys.stderr)
+            return 1
+        if info.get("mode") != state.ATTACH_MODE:  # "start", or a lock written before modes existed
             print(f"{prog}: {label} は cos start が実行中（pid={info.get('pid', '?')}）。登録ではないので解除できない。"
                   "そのエージェントを終了する", file=sys.stderr)
             return 2
         guard, guard_start = info.get("pid"), info.get("guard_started_us")
         if not (isinstance(guard, int) and isinstance(guard_start, int)):
-            print(f"{prog}: 見張りを特定できない（ロック情報が不完全）; 何も送っていない", file=sys.stderr)
-            return 1
+            print(f"{prog}: {label} は登録処理の途中（見張りがまだ確定していない）; 何も送っていない。少し待って再実行する",
+                  file=sys.stderr)
+            return EXIT_LOCKED
         try:
             owner, started = start_time(guard)
         except procinfo.ProcessGone:
@@ -480,9 +612,16 @@ def release(*, home: Path, workspace: Path, project: str | None,
             try:
                 lock = take()
                 break
-            except state.ScopeLocked:
+            except state.ScopeLocked as again:
+                if again.info.get("pid") != guard or again.info.get("guard_started_us") != guard_start:
+                    # The guard ended, and another start or registration already holds the scope.
+                    print(f"{prog}: {label} の登録は解除されたが、すでに別の起動・登録が範囲を取得している"
+                          f"（{again}）", file=sys.stderr)
+                    return EXIT_LOCKED
                 if time.monotonic() >= deadline:
-                    print(f"{prog}: {timeout:.0f} 秒待っても見張りが終わらない", file=sys.stderr)
+                    print(f"{prog}: 見張り pid {guard} に SIGTERM を送ったが {timeout:.0f} 秒以内に終わらない"
+                          "（停止中の可能性）。解除はまだ完了していない。シグナルは保留されているので、見張りが動けば解除される。"
+                          "cos status で確認する", file=sys.stderr)
                     return 1
                 sleep(0.1)
             except OSError as exc:

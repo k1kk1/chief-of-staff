@@ -46,8 +46,12 @@ def _write(path: Path, record: dict) -> None:
         except BaseException:
             staged.unlink(missing_ok=True)
             raise
-    os.chmod(staged, 0o600)
-    os.replace(staged, path)
+    try:
+        os.chmod(staged, 0o600)
+        os.replace(staged, path)
+    except BaseException:
+        staged.unlink(missing_ok=True)
+        raise
 
 
 def begin(home: Path, *, agent: str, command: list[str], now: datetime | None = None,
@@ -159,10 +163,15 @@ def _read_info(fd: int) -> dict:
 
 
 def write_lock_info(fd: int, info: dict) -> None:
-    """Replace what the held lock file says (display and --release only; exclusion is the flock itself)."""
-    os.ftruncate(fd, 0)
-    os.lseek(fd, 0, os.SEEK_SET)
-    os.write(fd, (json.dumps({"schema_version": 1, **info}, ensure_ascii=False) + "\n").encode("utf-8"))
+    """Replace what the held lock file says (display and --release only; exclusion is the flock itself).
+
+    One positioned write padded with spaces over the old length, then a truncate: a concurrent reader sees
+    either the old or the new JSON (trailing spaces are valid JSON whitespace), never an empty file.
+    """
+    data = (json.dumps({"schema_version": 1, **info}, ensure_ascii=False) + "\n").encode("utf-8")
+    old_size = os.fstat(fd).st_size
+    os.pwrite(fd, data + b" " * max(0, old_size - len(data)), 0)
+    os.ftruncate(fd, max(len(data), old_size))
 
 
 class ScopeLock:

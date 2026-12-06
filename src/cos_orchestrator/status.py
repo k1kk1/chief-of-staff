@@ -51,6 +51,7 @@ class Probes:
     memory_projects: Callable[[Mapping[str, str]], list | None] = projects.memory_projects
     cwd: Path | None = None
     alive: Callable[..., bool | None] | None = None  # process liveness for --attach registrations (read only)
+    sessions: Callable[[], list] | None = None  # running agent processes (read only; macOS process scan)
 
 
 def _memory_choices(cos_config: Path, env: Mapping[str, str]) -> dict:
@@ -174,12 +175,18 @@ def collect(home: Path, workspace: Path, env: Mapping[str, str], probes: Probes 
     rows = [orchestrator_row(cfg, "orchestrator", path)]
     rows += [memory_row(name, memory.get(name, UNKNOWN), memory.get("_memory_config"), path) for name in MEMORY_FUNCTIONS]
 
+    from cos_command import attach, procinfo
+    try:
+        agents = (probes.sessions or attach.default_sessions())()
+    except procinfo.Unverifiable:
+        agents = None  # 確認不能
+
     here = probes.cwd
     current = projects.find_for_path(home, workspace, here) if here else (None, None)
     listed = []
     all_projects = projects.registered(workspace)
     for project in all_projects:
-        listed.append((project, _last_launch(home, "project", project.slug, probes.alive),
+        listed.append((project, _last_launch(home, "project", project.slug, probes.alive, agents, workspace),
                        current[0] == "project" and current[1].slug == project.slug))
     schedule = (probes.schedule or _schedule_lines)(env)
 
@@ -219,19 +226,23 @@ def collect(home: Path, workspace: Path, env: Mapping[str, str], probes: Probes 
     return {"rows": rows, "config": str(path), "memory_config": str(mem_paths.config),
             "cos_home": str(home), "cos_workspace": str(workspace),
             "memory_entry": entry_policy,
-            "global": _last_launch(home, "global", None, probes.alive),
+            "global": _last_launch(home, "global", None, probes.alive, agents, workspace),
             "global_here": current[0] == "global", "projects": listed,
             "registry": str(projects.registry(workspace)),
             "schedule": schedule, "missing": missing}
 
 
-def _last_launch(home: Path, scope: str, project: str | None, alive=None) -> str:
+def _last_launch(home: Path, scope: str, project: str | None, alive=None, agents=None,
+                 workspace: Path | None = None) -> str:
     """The newest `cos start` record for this scope, plus 稼働中 while its scope lock is held, or 要確認 when a
     registered (--attach) agent may still run but its guard no longer holds the lock. Never writes."""
     from cos_command import attach
     record = state.last(home, scope=scope, project=project)
     line = state.describe(record).removeprefix("前回起動: ") if record else "起動記録なし"
     held = state.active_lock(home, scope=scope, project=project)
+    accounted: set[int] = set()  # cos start (and its agent), the registered agent, a guard-lost agent
+    if held is not None:
+        accounted |= {value for key, value in held.items() if key in ("pid", "agent_pid") and isinstance(value, int)}
     if held is not None and held.get("mode") == state.ATTACH_MODE:
         line = (f"稼働中（登録 agent={held.get('agent', '?')} agent_pid={held.get('agent_pid', '?')} "
                 f"guard={held.get('pid', '?')}） " + line)
@@ -241,6 +252,14 @@ def _last_launch(home: Path, scope: str, project: str | None, alive=None) -> str
         live = attach.live_attachment(home, scope=scope, project=project, alive=alive or attach.procinfo.alive)
         if live is not None:
             line = f"要確認: {attach.describe_live(*live, project)}。cos start は拒否する " + line
+            if isinstance(live[0].get("agent_pid"), int):
+                accounted.add(live[0]["agent_pid"])
+    if agents is None:
+        line += "（未登録セッションの有無: 確認不能）"
+    elif workspace is not None:
+        found = attach.unregistered(agents, workspace, project, exclude=accounted)
+        if found:
+            line = f"要確認: {attach.describe_unregistered(found, project)}。cos start は拒否する " + line
     return line
 
 

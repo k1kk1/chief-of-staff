@@ -64,6 +64,7 @@ class StatusTest(unittest.TestCase):
             port_open=lambda host, port: False,
             cwd=self.repo,
             memory_projects=lambda env: self.allowed,
+            sessions=lambda: [],
         )
         base.update(kw)
         return status.Probes(**base)

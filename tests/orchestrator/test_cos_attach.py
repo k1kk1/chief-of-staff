@@ -23,9 +23,9 @@ from .test_cos_start import NOW, Base, FakeRun
 UID = os.getuid()
 
 
-def proc(pid=4242, *, comm="claude", cwd=None, uid=UID, start_us=111, argv=None, ppid=1):
+def proc(pid=4242, *, comm="claude", cwd=None, uid=UID, start_us=111, argv=None, ppid=1, path=None):
     return procinfo.ProcInfo(pid=pid, ppid=ppid, uid=uid, comm=comm, start_us=start_us,
-                             cwd=None if cwd is None else str(cwd), argv=argv)
+                             cwd=None if cwd is None else str(cwd), argv=argv, path=path)
 
 
 class FakeGuard:
@@ -39,8 +39,10 @@ class FakeGuard:
         if self.answer == "spawn-error":
             raise OSError("spawn refused")
         self.lock_fd = os.dup(kw["lock_fd"])  # same open file description, like an inherited fd
+        self.commit_fd = os.dup(kw["commit_fd"])
         if self.answer is not None:
-            os.write(kw["ready_fd"], (self.answer + "\n").encode())
+            line = "armed 555 99" if self.answer == "ready" else self.answer
+            os.write(kw["ready_fd"], (line + "\n").encode())
             if self.answer != "ready":
                 os.close(self.lock_fd)
                 self.lock_fd = None
@@ -57,10 +59,20 @@ class FakeGuard:
     def wait(self):
         return 0
 
+    def committed(self) -> bytes:
+        os.set_blocking(self.commit_fd, False)
+        try:
+            return os.read(self.commit_fd, 64)
+        except BlockingIOError:
+            return b""
+
     def die(self):
         if self.lock_fd is not None:
             os.close(self.lock_fd)
             self.lock_fd = None
+        if getattr(self, "commit_fd", None) is not None:
+            os.close(self.commit_fd)
+            self.commit_fd = None
 
 
 class AttachBase(Base):
@@ -73,7 +85,7 @@ class AttachBase(Base):
         self.proj_dir = self.workspace / "projects" / "alpha"
 
     def attach(self, *, info=None, project="alpha", agent=None, alive=lambda *a, **k: True, guard=None,
-               timeout=1.0):
+               timeout=1.0, sessions=attach.no_sessions):
         info = info or proc(cwd=self.proj_dir)
         guard = guard or FakeGuard()
         self.addCleanup(guard.die)
@@ -81,7 +93,7 @@ class AttachBase(Base):
         with contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
             code = attach.attach(home=self.home, workspace=self.workspace, pid=info.pid, project=project,
                                  agent=agent, inspect=lambda pid: info, alive=alive, spawn=guard,
-                                 clock=lambda: NOW, ready_timeout=timeout)
+                                 sessions=sessions, clock=lambda: NOW, ready_timeout=timeout)
         return code, out.getvalue(), err.getvalue(), guard
 
     def records(self):
@@ -99,7 +111,10 @@ class AttachBase(Base):
 class AgentKindTest(unittest.TestCase):
     def test_supported_agent_processes(self):
         cases = [(proc(comm="claude"), "claude"), (proc(comm="codex"), "codex"),
-                 (proc(comm="codex-aarch64-a"), "codex"), (proc(comm="pi"), "pi"),
+                 (proc(comm="codex-code-mode"), None),  # helper sharing codex's cwd, not its lifetime
+                 (proc(comm="codex-aarch64-a"), None), (proc(comm="pi"), "pi"),
+                 (proc(comm="2.1.332", path="/Users/u/.local/share/claude/versions/2.1.332"), "claude"),
+                 (proc(comm="2.1.332", path="/opt/other/versions/2.1.332"), None),
                  (proc(comm="node", argv=("pi", "", "")), "pi"),  # Pi sets process.title
                  (proc(comm="node", argv=("node", "/x/bin/pi", "--continue")), "pi"),
                  (proc(comm="node", argv=("node", "/x/@anthropic-ai/claude-code/cli.js")), "claude"),
@@ -148,8 +163,9 @@ class AttachTest(AttachBase):
         held = state.active_lock(self.home, scope="project", project="alpha")
         self.assertEqual(held["mode"], state.ATTACH_MODE)
         [record] = self.records()
-        self.assertEqual((record["mode"], record["result"], record["agent_pid"], record["agent_started_us"]),
-                         ("attach", "attaching", 4242, 111))  # the real guard writes attached
+        self.assertEqual((record["mode"], record["result"], record["agent_pid"], record["agent_started_us"],
+                          record["guard_pid"], record["guard_started_us"]), ("attach", "attached", 4242, 111, 555, 99))
+        self.assertEqual(guard.committed(), b"commit\n")  # confirmed only after the record says attached
         code, _, err, run = self.run_cos(["--project", "alpha"], alive=lambda *a, **k: True)
         self.assertEqual((code, run.started), (3, []), err)
         guard.die()
@@ -247,7 +263,7 @@ class AttachTest(AttachBase):
     def test_interrupt_before_hand_off_stops_the_guard_then_unlocks(self):
         guard = FakeGuard(answer=None)
         self.addCleanup(guard.die)
-        with mock.patch.object(attach, "_wait_ready", side_effect=KeyboardInterrupt), \
+        with mock.patch.object(attach, "_read_line", side_effect=KeyboardInterrupt), \
                 self.assertRaises(KeyboardInterrupt):
             attach.attach(home=self.home, workspace=self.workspace, pid=4242, project="alpha", agent=None,
                           inspect=lambda pid: proc(cwd=self.proj_dir), alive=lambda *a, **k: True, spawn=guard)
@@ -345,13 +361,122 @@ class ReleaseTest(AttachBase):
         self.assertEqual(self.run_cos(["--project", "alpha"], alive=lambda *a, **k: True)[0], 0)
 
 
+class UnregisteredSessionTest(AttachBase):
+    """A live agent in the scope's workspace that no lock accounts for (never registered, or re-created)."""
+
+    def test_cos_start_refuses_and_shows_the_attach_command(self):
+        resumed = proc(pid=900, cwd=self.proj_dir)
+        elsewhere = proc(pid=901, cwd=self.workspace)  # the 全体 workspace is another scope
+        code, _, err, run = self.run_cos(["--project", "alpha"], sessions=lambda: [resumed, elsewhere])
+        self.assertEqual((code, run.started), (3, []))
+        self.assertIn("pid=900 agent=claude", err)
+        self.assertNotIn("901", err)
+        self.assertIn("cos start --attach --pid 900 --project alpha", err)
+        self.assertFalse((self.proj_dir / "AGENTS.md").exists())
+        self.assertFalse(state.launches_dir(self.home).exists())
+        code, _, err, run = self.run_cos(["--project", "alpha"], sessions=lambda: [elsewhere])
+        self.assertEqual(code, 0, err)
+
+    def test_children_of_one_session_are_reported_once(self):
+        parent = proc(pid=900, cwd=self.proj_dir)
+        child = proc(pid=950, ppid=900, cwd=self.proj_dir)
+        found = attach.unregistered([parent, child], self.workspace, "alpha", inspect=lambda pid: self.fail(pid))
+        self.assertEqual([info.pid for info in found], [900])
+        self.assertEqual(attach.unregistered([parent, child], self.workspace, "alpha", exclude={900},
+                                             inspect=lambda pid: self.fail(pid)), [])
+
+    def test_attach_ignores_its_own_target_and_its_children(self):
+        target = proc(pid=4242, cwd=self.proj_dir)
+        helper = proc(pid=4300, ppid=4242, cwd=self.proj_dir)
+        code, _, err, _ = self.attach(info=target, sessions=lambda: [target, helper])
+        self.assertEqual(code, 0, err)
+
+    def test_attach_refuses_when_another_session_runs_in_the_workspace(self):
+        target = proc(pid=4242, cwd=self.proj_dir)
+        other = proc(pid=7000, cwd=self.proj_dir)
+        code, _, err, guard = self.attach(info=target, sessions=lambda: [target, other])
+        self.assertEqual(code, 3)
+        self.assertIn("pid=7000", err)
+        self.assertEqual(guard.calls, [])
+
+    def test_unverifiable_scan_fails_closed(self):
+        def broken():
+            raise procinfo.Unverifiable("proc_listallpids failed")
+        code, _, err, run = self.run_cos(["--project", "alpha"], sessions=broken)
+        self.assertEqual((code, run.started), (1, []))
+        self.assertIn("確認できない", err)
+
+    def test_running_agents_keeps_only_own_agent_processes(self):
+        table = {1: procinfo.Unverifiable("root"), 2: proc(pid=2, comm="zsh"), 3: proc(pid=3),
+                 4: proc(pid=4, uid=UID + 1), 5: procinfo.ProcessGone(5), 6: proc(pid=6, comm="codex-code-mode")}
+
+        def inspect(pid):
+            value = table[pid]
+            if isinstance(value, Exception):
+                raise value
+            return value
+        found = attach.running_agents(list_pids=lambda: list(table), inspect=inspect)
+        self.assertEqual([info.pid for info in found], [3])
+
+
+class ReleaseHonestyTest(AttachBase):
+    def held(self, info):
+        lock = state.ScopeLock(self.home, scope="project", project="alpha", agent="claude", mode="attach")
+        lock.__enter__()
+        state.write_lock_info(lock.fd, info)
+        self.addCleanup(lock.__exit__, None, None, None)
+        return lock
+
+    def release(self, **kw):
+        err, out = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
+            code = attach.release(home=self.home, workspace=self.workspace, project="alpha", clock=lambda: NOW,
+                                  sleep=lambda s: None, **kw)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_stopped_guard_is_reported_as_not_yet_released(self):
+        self.held({"mode": "attach", "pid": 555, "guard_started_us": 99})
+        code, out, err = self.release(start_time=lambda pid: (UID, 99), kill=lambda *a: None, timeout=0)
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("解除はまだ完了していない", err)
+
+    def test_scope_taken_by_someone_else_after_the_guard_is_reported(self):
+        lock = self.held({"mode": "attach", "pid": 555, "guard_started_us": 99})
+
+        def kill(pid, sig):  # the guard ends and a cos start takes the scope at once
+            state.write_lock_info(lock.fd, {"mode": "start", "pid": 777, "agent": "pi"})
+        code, out, err = self.release(start_time=lambda pid: (UID, 99), kill=kill, timeout=5)
+        self.assertEqual((code, out), (3, ""))
+        self.assertIn("別の起動・登録", err)
+
+    def test_unknown_or_unconfirmed_holder_sends_nothing(self):
+        for info, expected, message in (({}, 1, "確認できない"),
+                                        ({"mode": "attach", "pid": 555}, 3, "登録処理の途中")):
+            with self.subTest(info=info):
+                lock = self.held(info)
+                if not info:
+                    os.ftruncate(lock.fd, 0)
+                sent = []
+                code, _, err = self.release(kill=lambda *a: sent.append(a), timeout=0)
+                self.assertEqual((code, sent), (expected, []))
+                self.assertIn(message, err)
+                lock.__exit__(None, None, None)
+
+    def test_lock_info_rewrite_never_reads_empty(self):
+        lock = self.held({"mode": "attach", "pid": 1, "agent": "x" * 300})
+        state.write_lock_info(lock.fd, {"mode": "attach", "pid": 2})
+        text = lock.path.read_text(encoding="utf-8")
+        self.assertEqual(json.loads(text)["pid"], 2)
+        self.assertNotIn("xxx", text)
+
+
 class StatusAttachTest(AttachBase):
-    def status_text(self, alive):
+    def status_text(self, alive, sessions=lambda: []):
         before = {p: p.read_bytes() for p in self.home.rglob("*") if p.is_file()}
         out = io.StringIO()
         probes = status.Probes(memory=lambda path, env: {}, schedule=lambda env: [], which=lambda c: "/bin/x",
                                exists=lambda p: True, port_open=lambda h, p: True, cwd=self.root,
-                               memory_projects=lambda env: [], alive=alive)
+                               memory_projects=lambda env: [], alive=alive, sessions=sessions)
         with contextlib.redirect_stdout(out):
             status.main([], env=self.env, probes=probes)
         self.assertEqual(before, {p: p.read_bytes() for p in self.home.rglob("*") if p.is_file()})
@@ -367,7 +492,26 @@ class StatusAttachTest(AttachBase):
         self.assertIn("cos start --release --project alpha", line)
         self.assertIn("要確認", self.status_text(lambda *a, **k: None))
         self.assertNotIn("要確認", self.status_text(lambda *a, **k: False))
-        self.assertEqual(self.records()[0]["result"], "attaching")  # status never closes records
+        self.assertEqual(self.records()[0]["result"], "attached")  # status never closes records
+
+
+class StatusUnregisteredTest(StatusAttachTest):
+    def test_unregistered_session_is_shown_with_the_command(self):
+        line = self.status_text(lambda *a, **k: False, sessions=lambda: [proc(pid=900, cwd=self.proj_dir)])
+        self.assertIn("要確認", line)
+        self.assertIn("cos start --attach --pid 900 --project alpha", line)
+
+    def test_lock_holders_agent_is_not_unregistered(self):
+        with state.ScopeLock(self.home, scope="project", project="alpha", agent="pi"):
+            child = proc(pid=900, ppid=os.getpid(), cwd=self.proj_dir)  # launched by that cos start
+            line = self.status_text(lambda *a, **k: False, sessions=lambda: [child])
+        self.assertIn("稼働中（pid=", line)
+        self.assertNotIn("要確認", line)
+
+    def test_scan_failure_reads_unknown(self):
+        def broken():
+            raise procinfo.Unverifiable("x")
+        self.assertIn("確認不能", self.status_text(lambda *a, **k: False, sessions=broken))
 
 
 @unittest.skipUnless(sys.platform == "darwin", "libproc and kqueue are macOS only")
@@ -400,6 +544,43 @@ class RealProcessTest(AttachBase):
 
     def guard_pid(self):
         return state.active_lock(self.home, scope="project", project="alpha")["pid"]
+
+    def guard_with_dead_caller(self, *, before_armed: bool):
+        """Spawn the real guard as attach() would, then behave like a caller that died (no commit)."""
+        target = self.spawn_target(self.proj_dir)
+        lock = state.ScopeLock(self.home, scope="project", project="alpha", agent="claude", mode="attach")
+        lock.__enter__()
+        record = state.begin(self.home, agent="claude", command=[], scope="project", project="alpha",
+                             mode=state.ATTACH_MODE, result=state.ATTACHING,
+                             extra={"agent_pid": target.pid, "agent_started_us": procinfo.start_time(target.pid)[1]})
+        ready_r, ready_w = os.pipe()
+        commit_r, commit_w = os.pipe()
+        if before_armed:
+            os.close(ready_r)  # the caller is gone: the guard's "armed" write fails with EPIPE
+        guard = attach.spawn_guard(home=self.home, record=record, scope="project", project="alpha",
+                                   agent="claude", pid=target.pid, start_us=procinfo.start_time(target.pid)[1],
+                                   lock_fd=lock.fd, ready_fd=ready_w, commit_fd=commit_r)
+        if not before_armed:
+            self.assertTrue(attach._read_line(ready_r, 5).startswith("armed "))
+            os.close(ready_r)
+        for fd in (ready_w, commit_r, commit_w):
+            os.close(fd)  # the caller's end of the commit pipe closes without "commit"
+        lock.handoff()  # a dying caller closes its fd without unlocking
+        self.assertEqual(guard.wait(timeout=10), 1)
+        self.wait_free()
+        self.assertIsNone(target.poll())
+        return self.records()[0]
+
+    def test_caller_death_before_or_after_armed_leaves_no_registration(self):
+        for before in (True, False):
+            with self.subTest(before_armed=before):
+                record = self.guard_with_dead_caller(before_armed=before)
+                self.assertEqual(record["result"], "failed")
+                self.assertIn("confirm", record["note"])
+                # nothing is left that would make cos start fail closed
+                self.assertEqual(self.run_cos(["--project", "alpha"])[0], 0)
+                for path in state.launches_dir(self.home).glob("*.json"):
+                    path.unlink()
 
     def test_procinfo_identifies_processes_and_detects_reuse(self):
         me = procinfo.inspect(os.getpid())
