@@ -38,7 +38,7 @@
 ## 配置と設定ファイル原本主義
 
 - **`~/.cos/`（`COS_HOME`）**：設定・DB・内部データ専用（`config.toml`、`memory.toml`、`cos.sqlite3`、`redact.key`、`lock`、`backups/`、`logs/`、`state/`）。旧 `~/.cos-memory` と `AI_COMPANION_HOME` へのフォールバックは廃止する
-- **`~/COS/`（`COS_WORKSPACE`）**：人間向けのオーケストレーター作業場所とルール（`AGENTS.md`、`AGENTS.cos.md`、`projects/<slug>/`、`tasks/`、`local/`）
+- **`~/COS/`（`COS_WORKSPACE`）**：人間向けのオーケストレーター作業場所とルール（`AGENTS.md`、任意の `AGENTS.cos.md`、`projects/<slug>/`、`tasks/`、`local/`）
 - `~/.cos/memory.toml` は利用者が原本を直接編集する（`cos init`・`cos setup`・`cos project` は廃止）
 - DB（`~/.cos/cos.sqlite3`）と `redact.key`（`~/.cos/redact.key`）は Memory コマンドの初回実行時に欠落していれば自動初期化する
 

@@ -25,7 +25,7 @@ ORDER = ("orchestrator", "learn", "ct_summary")
 MEMORY_FUNCTIONS = ("learn", "ct_summary")
 FM_PATH = "/usr/bin/fm"
 FM_DEFAULT_URL = "http://127.0.0.1:1976/v1"
-CLI_COMMANDS = {"pi": "pi", "codex": "codex", "claude": "claude"}
+CLI_COMMANDS = {"pi": "pi", "codex": "codex", "claude": "claude", "antigravity": "agy"}
 SETUP_DOC = "docs/orchestrator/cos-orchestrator-setup.md"
 
 
@@ -50,7 +50,6 @@ class Probes:
     fm_url: Callable[[Mapping[str, str]], str] | None = None
     memory_projects: Callable[[Mapping[str, str]], list | None] = projects.memory_projects
     cwd: Path | None = None
-    alive: Callable[..., bool | None] | None = None  # process liveness for --attach registrations (read only)
     sessions: Callable[[], list] | None = None  # running agent processes (read only; macOS process scan)
 
 
@@ -183,7 +182,7 @@ def collect(home: Path, workspace: Path, env: Mapping[str, str], probes: Probes 
     listed = []
     all_projects = projects.registered(workspace)
     for project in all_projects:
-        listed.append((project, _last_launch(home, "project", project.slug, probes.alive, sessions, workspace),
+        listed.append((project, _last_launch(home, "project", project.slug, sessions, workspace),
                        current[0] == "project" and current[1].slug == project.slug))
     schedule = (probes.schedule or _schedule_lines)(env)
 
@@ -223,25 +222,24 @@ def collect(home: Path, workspace: Path, env: Mapping[str, str], probes: Probes 
     return {"rows": rows, "config": str(path), "memory_config": str(mem_paths.config),
             "cos_home": str(home), "cos_workspace": str(workspace),
             "memory_entry": entry_policy,
-            "global": _last_launch(home, "global", None, probes.alive, sessions, workspace),
+            "global": _last_launch(home, "global", None, sessions, workspace),
             "global_here": current[0] == "global", "projects": listed,
             "registry": str(projects.registry(workspace)),
             "schedule": schedule, "missing": missing}
 
 
-def _last_launch(home: Path, scope: str, project: str | None, alive=None, sessions=None,
+def _last_launch(home: Path, scope: str, project: str | None, sessions=None,
                  workspace: Path | None = None) -> str:
-    """The newest `cos start` record for this scope, plus 稼働中 while its scope lock is held, or 要確認 when a
-    registered session remains active until explicitly released. Never writes."""
+    """Read-only launch, lock, registration and advisory process status."""
     from cos_command import attach
     record = state.last(home, scope=scope, project=project)
     line = state.describe(record).removeprefix("前回起動: ") if record else "起動記録なし"
     held = state.active_lock(home, scope=scope, project=project)
-    accounted: set[int] = set()  # cos start (and its agent), the registered agent, a guard-lost agent
+    accounted: set[int] = set()  # Known lock holder and its descendants
     if held is not None:
-        accounted |= {value for key, value in held.items() if key in ("pid", "agent_pid") and isinstance(value, int)}
+        accounted |= {value for key, value in held.items() if key == "pid" and isinstance(value, int)}
     if held is not None:
-        line = f"稼働中（pid={held.get('pid', '?')} agent={held.get('agent', '?')}） " + line
+        line = "範囲ロック使用中（起動または登録操作） " + line
     try:
         registration = attach.read_registration(home, scope, project)
         if registration and registration["status"] == "active":

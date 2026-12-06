@@ -3,7 +3,7 @@
 # model 未指定はエージェント自身の既定
 
 [default]
-agent = "<agent ID>"  # cos start が起動するエージェント（"pi" / "codex" / "claude"。antigravity は委任先専用）
+agent = "<agent ID>"  # cos start が起動するエージェント（"pi" / "codex" / "claude" / "antigravity"）
 
 # エージェントごとのモデルと effort（effort には model が必要）
 # [agents.<agent ID>]
@@ -14,7 +14,7 @@ agent = "<agent ID>"  # cos start が起動するエージェント（"pi" / "co
 # [projects.<slug>]
 # agent = "<agent ID>"
 
-# 機能ごとの実行役（learn・ct_summary は pi/codex/claude/apple-fm、orchestrator は pi/codex/claude）
+# 機能ごとの実行役（learn・ct_summary は pi/codex/claude/apple-fm、orchestrator は pi/codex/claude/antigravity）
 # 優先順: 機能別指定 > [functions.default] > [default]（orchestrator のみ）
 # 未指定: orchestrator は [default] の agent、learn・ct_summary は memory.toml の [review] または既定
 # [functions.default]

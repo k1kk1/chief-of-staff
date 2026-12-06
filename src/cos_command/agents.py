@@ -28,6 +28,10 @@ def _pi_native(model, effort) -> list[str]:
     return (["--model", model] if model else []) + (["--thinking", effort] if effort else [])
 
 
+def _antigravity_native(model, effort) -> list[str]:
+    return (["--model", model] if model else []) + (["--effort", effort] if effort else [])
+
+
 def _positional(prompt: str) -> list[str]:
     # claude/codex help documents no `--` terminator, so a leading dash would be read as an option.
     if prompt.startswith("-"):
@@ -45,16 +49,14 @@ REGISTRY: dict[str, AgentSpec] = {
     "pi": AgentSpec(
         "pi",
         interactive=lambda m, e, p: ["pi", *_pi_native(m, e), "--", p]),
+    # `agy --prompt-interactive <value>` always takes the next argument as the prompt, even with a leading dash.
+    "antigravity": AgentSpec(
+        "antigravity",
+        interactive=lambda m, e, p: ["agy", *_antigravity_native(m, e), "--prompt-interactive", p]),
 }
 
 
-# Delegate-only agents run as Orca workers, never as the orchestrator in this terminal.
-DELEGATE_ONLY = frozenset({"antigravity"})
-
-
 def spec(agent: str) -> AgentSpec:
-    if agent in DELEGATE_ONLY:
-        raise UnsupportedAgent(f"{agent} は cos start 非対応（委任先専用）")
     try:
         return REGISTRY[agent]
     except KeyError:

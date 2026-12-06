@@ -8,7 +8,7 @@
 
 ## 8つのコア機能
 
-1. **`cos` / `cos start`**：全体用（`~/COS/`）またはプロジェクト用（`~/COS/projects/<slug>/`）のオーケストレーターを、ルールと記憶入口（hook・MCP）を配置したうえで、いまのターミナルで起動する。`cos start` を経ずに再開した既存セッションは `--attach` で範囲の稼働中として登録し、`--release` で解除する
+1. **`cos` / `cos start`**：全体用（`~/COS/`）またはプロジェクト用（`~/COS/projects/<slug>/`）のオーケストレーターを、ルールと記憶入口（hook・MCP）を配置したうえで、いまのターミナルで起動する
 2. **`cos status`**：設定・登録済みプロジェクト・セッション・定期実行・不足項目を読み取り専用で一覧表示する
 3. **`cos chat sync | view | mcp`**：許可プロジェクトの会話ログを取り込み、二分木で秘匿化保存し、view 表示と stdio MCP サーバーを提供する
 4. **`cos learn`**：会話木から事実・判断・手順を学習し、プロジェクト知識を自動公開する（日次 200,000 トークン上限）
@@ -23,7 +23,7 @@
 
 - **`~/.cos/`（`COS_HOME`）**：設定・DB・内部データ専用（`config.toml`、`memory.toml`、`cos.sqlite3`、`redact.key`、`lock`、`backups/`、`logs/`、`state/`）。プロジェクトフォルダ・`AGENTS.md`・`AGENTS.cos.md`・`tasks/`・`local/` は置かない。旧 `~/.cos-memory` / `AI_COMPANION_HOME` フォールバックは廃止する
 - **`~/COS/`（`COS_WORKSPACE`）**：人間向けのオーケストレーター作業場所とルール
-  - 全体用作業場所：`~/COS/`（`AGENTS.md` 全体用製品ルール、`AGENTS.cos.md` 共通個別ルール）
+  - 全体用作業場所：`~/COS/`（`AGENTS.md` 全体用製品ルール、任意の `AGENTS.cos.md` 共通個別ルール）
   - プロジェクト用作業場所：`~/COS/projects/<slug>/`（`AGENTS.md` プロジェクト用製品ルール、任意の `AGENTS.cos.md` プロジェクト固有個別ルール、`project.md` プロジェクト登録/概要、任意の利用者管理 `repos/`）
   - タスク・返却ファイル：`~/COS/tasks/`
   - 任意のローカルスタイル・スキル：`~/COS/local/`
@@ -31,8 +31,9 @@
 ### ルール境界
 
 - **製品ルール（`AGENTS.md`・編集不可・`cos` が配置）**：仕組みと安全境界（全体用とプロジェクト用の範囲分離、読込順、COS Memory の二分木と `memory_view` / `memory_logs` / `memory_search` / `memory_zoom` / `memory_origin` の利用規則、未確認事項の断定禁止、対象リポジトリの `AGENTS.md` / `CLAUDE.md` と既存変更の保護、同時編集の回避、不可逆操作の事前承認）
-- **個別ルール（`AGENTS.cos.md`・利用者が編集可）**：共通 `~/COS/AGENTS.cos.md`、任意の `~/COS/projects/<slug>/AGENTS.cos.md`、任意の `<project_root>/AGENTS.cos.md`。確認粒度・返答形式・委任先エージェント/ツール・`repos/` 運用・担当範囲外確認などの進め方を定める
-- 進め方は個別ルール（プロジェクト固有 > 共通）に従い、安全境界や対象プロジェクトのルールと競合する場合は停止して利用者に確認する
+- **個別ルール（`AGENTS.cos.md`・利用者が任意に作成・編集）**：利用者の作業場所だけに置くユーザーカスタムファイル（共通 `~/COS/AGENTS.cos.md`、プロジェクト固有 `~/COS/projects/<slug>/AGENTS.cos.md`）。確認粒度・返答形式・委任先エージェント/ツール・`repos/` 運用・担当範囲外確認などの進め方を定める。`cos` は雛形の配置・自動生成・上書き・Git 管理を行わず、存在すれば読むだけとする（製品リポジトリや対象プロジェクトのリポジトリには置かない）
+- 進め方は個別ルール（プロジェクト固有 > 共通 の 2 層）に従い、安全境界や対象プロジェクトのルールと競合する場合は停止して利用者に確認する
+- 製品ルール・コード・仕様は中立を保ち、特定のエージェントやツールの用途を制限・禁止するルールや特定ワークフローへの強制を持ち込まない。未実装の連携は「禁止」ではなく「未対応（手動設定または将来の対応対象）」として扱う
 
 ### 設定ファイル原本主義
 
@@ -66,16 +67,14 @@
 ### オーケストレーターと依頼
 
 - 全体用とプロジェクト用の選択・起動とプロジェクト用の対象範囲（登録ルート・worktree・`~/COS/tasks/`・任意の `repos/`）の明示
-- 一度の作業を Goal・Context・Constraints・Done when の4要素に整理して担当へ受け渡し 返却・未確認事項を照合して報告
+- 依頼を整理して担当へ受け渡し 返却・未確認事項を照合して報告（整理の形式は個別ルールで選ぶ。例：Goal・Context・Constraints・Done when の4要素）
 - 委任・返却・照合の手順はルールとスキルで実施し `cos` の専用コマンドには持たない
 
 ## 対象範囲と現状
 
-- 対応エージェント：Claude Code・Codex・Pi（`cos start` の起動先はこの 3 種）　Hermes は会話の入力元（`cos chat sync` の取込）としてだけ扱い、`cos start` の起動先・学習実行役には使わない
+- 対応エージェント：Claude Code・Codex・Pi・Antigravity（`cos start` の起動先はこの 4 種。Antigravity は学習実行役には使わない）　Hermes は会話の入力元（`cos chat sync` の取込）としてだけ扱い、`cos start` の起動先・学習実行役には使わない
 - 起動先：`cos start` を実行したターミナルのみ（Orca・herdr などはタブ・ペインを開いてその中で `cos start` を実行する。`cos` は Orca・herdr を制御しない）
-- Antigravity は委任先（Orca の Worker）専用で、`cos start` では起動しない
-- 同じ範囲（全体・各プロジェクト）のオーケストレーター（`cos start` または `--attach` の登録）は同時に 1 つだけ：OS の排他ロック（`~/.cos/state/locks/`）で二重起動を配置・記録の前に拒否する（終了コード 3）
-- 既存会話は `cos start --attach --source <名前空間> --session-id <会話ID> --global|--project <slug>` で明示登録し、同じ名前空間・ID・範囲を指定した `--release` で明示解除する。登録はプロセス終了後も保持し、同範囲の起動と登録を拒否する（終了コード 3）。登録・解除は macOS のみ、他 OS でも既存登録・読めない登録を無視して起動しない。会話 ID は利用者の宣言で本人認証ではなく、同一 OS ユーザーによる意図的偽装や登録記録の完全削除は防げない。登録と解除は Memory の設定・承認・DB やルール配置に触れない。
+- 同じ範囲（全体・各プロジェクト）の `cos start` は同時に 1 つだけ：OS の排他ロック（`~/.cos/state/locks/`）で二重起動を配置・記録の前に拒否する（終了コード 3）
 - 対象外として整理した旧機能：`cos setup`・`cos init`・`cos restart`・`cos project`・ルール配置の二択/退避/回復・起動先の選択（`--host`・設定の `host`）・Orca 起動（タブ名付け・Orca タブ単位の二重起動判定・`[orca] stale_tab`）・`herdr` / `background` ホスト・旧 `delegate`/`collect`/`verify`/`launch`/`hint`・Task Workspace・`.aidd` 読取・`cos ct`・旧 v1 経路（`discover`/`ingest`/`run`/`triage`/`replay`/`skills setup`/`start codex`/`migration_v2`/`~/.cos-memory` フォールバック）・`judge-reject`・`knowledge rollback/history`・`hook context`
 - 未検証事項：現行配置での実エージェントによるルール読込・実ログ取込・実環境 MCP/hook/launchd 動作は実機検証が必要
 
@@ -86,3 +85,8 @@
 - コマンドと起動の要件：[COS コマンド要件](orchestrator/cos-command-requirements.md)
 - コマンドとオーケストレーターの基本設計：[COS コマンド基本設計](orchestrator/cos-command-basic-design.md)
 - セットアップ・設定ファイルの原本例・利用手順：[セットアップ](orchestrator/cos-orchestrator-setup.md)
+
+
+## 会話の明示登録
+
+既存の会話は `cos start --attach --source <名前空間> --session-id <会話ID> --global|--project <slug>` で明示登録し、同じ範囲・名前空間・ID を指定した `--release` で明示解除する。登録はプロセス終了を越えて保持され、同じ範囲の起動と登録を拒否する。`cos status` は明示解除の必要性と破損を表示する。ロックのもとで登録の形式・チェックサム・権限を検査し、破損は自動解除しない。会話 ID は利用者の宣言で本人認証ではなく、同一 OS ユーザーの意図的な偽装や記録の完全削除は防げない。登録・解除は macOS で利用でき、他 OS でも既存登録を無視して起動しない。登録は Memory 設定・承認・DB と独立する。Orca の会話 ID は `ORCA_AGENT_SESSION_ID` や Orca のセッション ID 表示で確認でき、同じ会話の2ターンで一致したが、再起動後の安定性は未検証。

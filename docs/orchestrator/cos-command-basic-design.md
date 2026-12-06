@@ -26,7 +26,7 @@
 | 区分 | パス（環境変数・既定） | 用途・配置物 |
 | --- | --- | --- |
 | 内部設定・DB | `COS_HOME`（既定 `~/.cos/`） | `config.toml`・`memory.toml`・`cos.sqlite3`・`redact.key`・`lock`・`backups/`・`logs/`・`state/` |
-| 人間向け作業場所 | `COS_WORKSPACE`（既定 `~/COS/`） | 全体用（`AGENTS.md`・`AGENTS.cos.md`）、`projects/<slug>/`、`tasks/`、任意の `local/` |
+| 人間向け作業場所 | `COS_WORKSPACE`（既定 `~/COS/`） | 全体用（`AGENTS.md`・任意の `AGENTS.cos.md`）、`projects/<slug>/`、`tasks/`、任意の `local/` |
 
 - `~/.cos/` にはプロジェクトフォルダ・`AGENTS.md`・`AGENTS.cos.md`・`tasks/`・`local/` を置かない。旧 `~/.cos-memory` と `AI_COMPANION_HOME` フォールバックは使用しない。
 - `~/COS/projects/<slug>/` にはプロジェクト用 `AGENTS.md`、任意のプロジェクト固有 `AGENTS.cos.md`、`project.md`（プロジェクト登録・概要）、任意の利用者管理 `repos/` を置く。
@@ -37,14 +37,15 @@
 | --- | --- | --- | --- |
 | `~/COS/AGENTS.md` | 製品ルール | `cos` が配置（編集不可） | 全体用の仕組み・安全境界・Memory 規則・読込順 |
 | `~/COS/projects/<slug>/AGENTS.md` | 製品ルール | `cos` が配置（編集不可） | プロジェクト用の仕組み・安全境界・Memory 規則・読込順 |
-| `~/COS/AGENTS.cos.md` | 個別ルール（共通） | 利用者が編集 | 確認粒度・返答形式・委任先・`repos/` 運用等の作業スタイル |
-| `~/COS/projects/<slug>/AGENTS.cos.md` | 個別ルール（固有・任意） | 利用者が編集 | 特定プロジェクト向けの作業スタイル（共通より優先） |
-| `<project_root>/AGENTS.cos.md` | 個別ルール（固有・任意） | 利用者が編集 | リポジトリ側に置く任意のプロジェクト用作業スタイル |
+| `~/COS/AGENTS.cos.md` | 個別ルール（共通・任意） | 利用者が作成・編集 | 確認粒度・返答形式・委任先・`repos/` 運用等の作業スタイル |
+| `~/COS/projects/<slug>/AGENTS.cos.md` | 個別ルール（固有・任意） | 利用者が作成・編集 | 特定プロジェクト向けの作業スタイル（共通より優先） |
 | `<project_root>/AGENTS.md`・`CLAUDE.md` | 対象ルール | 対象プロジェクト所有 | 対象の開発ルール（`cos` は作成・改変・上書きしない） |
 
 - **単一仕様の配置**：`cos` / `cos start` は対象作業場所（`~/COS/` または `~/COS/projects/<slug>/`）に製品ルール `AGENTS.md` を配置する。置換/追記の二択（`--rules-choice`）・対話確認・`AGENTS.bak.md`・回復領域分岐は持たない。
-- `~/COS/AGENTS.cos.md` は未存在時のみ雛形を置き、既存の個別ルールは絶対に上書きしない。プロジェクト固有の `AGENTS.cos.md` は利用者が任意に作成する。
+- 個別ルール `AGENTS.cos.md` は利用者が作業場所に任意で置くユーザーカスタムファイルで、`cos` は雛形の配置・自動生成・上書き・削除・Git 管理を行わない（存在すれば読むだけ）。製品リポジトリや対象プロジェクトのリポジトリには置かない。
+- 個別ルールの優先順は「プロジェクト固有（`~/COS/projects/<slug>/AGENTS.cos.md`） > 共通（`~/COS/AGENTS.cos.md`）」の 2 層。
 - 個別ルールが安全境界（製品ルール）や対象プロジェクトのルールと両立しない場合は、実行を止めて利用者に確認する。
+- 製品ルールは中立を保ち、特定のエージェントやツールの用途制限・禁止や特定ワークフローの強制を含めない。進め方の型（例：Goal・Context・Constraints・Done when、タブ名付け）は個別ルールで任意に選ぶ。
 
 ## 設定ファイル原本主義とプロジェクト登録
 
@@ -58,16 +59,14 @@
 
 1. **`cos` / `cos start`**：
    - `--global`・`--project <slug>`・カレントディレクトリ（登録済み `project.md` のルート/worktree または `~/COS/projects/<slug>/` に一致すればそのプロジェクト、それ以外は全体用）でスコープを決定する。未登録フォルダの自動登録や未設定時の対話 setup は行わない。
-   - ルールと記憶入口（hook・MCP）を配置し、最初の指示を作り、いまのターミナルでエージェント CLI（pi・codex・claude）を前面で起動する。起動先の選択・Orca の制御（タブ名付け・Orca タブ単位の二重起動判定・古いタブの付け替え）は持たない。Orca・herdr などではタブ・ペインを開いてその中で `cos start` を実行し、タブ名や二重起動の注意は個別ルール（`AGENTS.cos.md`）とスクリプトで扱う。
-   - 範囲ごとの排他：エージェント検証の直後、ルール配置・Memory 設定配置・起動記録より前に `~/.cos/state/locks/global.lock` または `project-<slug>.lock` へ `flock` の排他ロック（非ブロッキング）を取り、エージェント CLI の終了と記録の確定まで保持する。取得できなければ保持中の pid・agent・開始時刻を示し、何も配置・記録せず終了コード 3（`cos_memory` のロック中と同じ）で止める。全体とプロジェクト、別のプロジェクト同士は並行して起動できる。ロックの fd は子プロセスへ継承させず（`O_CLOEXEC`）、異常終了時は OS が解放するため残骸のロックは起動を妨げない。`--print` はロックを取らない。
+   - ルールと記憶入口（hook・MCP）を配置し、最初の指示を作り、いまのターミナルでエージェント CLI（pi・codex・claude・antigravity）を前面で起動する。起動先の選択・Orca の制御（タブ名付け・Orca タブ単位の二重起動判定・古いタブの付け替え）は持たない。Orca・herdr などではタブ・ペインを開いてその中で `cos start` を実行し、タブ名や二重起動の注意が必要なら、利用者が任意で個別ルール（`AGENTS.cos.md`）やスクリプトで扱う。
+   - Antigravity は `agy [--model <m>] [--effort <e>] --prompt-interactive <最初の指示>` で起動する。記憶入口は作業場所の workspace plugin `.agents/plugins/cos-memory/`（`plugin.json`・`mcp_config.json` の `cos-memory` MCP・`hooks.json` の `SessionStart` で view、各ターン最初の `PreInvocation`（`invocationNum` 0）で delta）に置き、`~/.gemini/` の個人設定は変更しない。作業フォルダの信頼と MCP ツールの許可は Antigravity が初回に利用者へ確認する。Antigravity は作業フォルダから Git ルートまでの上位 `.agents/` も読むため、プロジェクト用の起動で上位に COS Memory plugin があれば範囲を保てないとして何も起動せず終了コード 1 で止める。`--continue` / `--resume` の再開では `SessionStart` が発火しないため view は注入されない。
+   - Hermes は「hermes は cos start 非対応（対応: codex, claude, pi, antigravity）」で終了コード 2（会話ログの取込は `cos chat sync` で維持）。
+   - 範囲ごとの排他：エージェント検証の直後、ルール配置・Memory 設定配置・起動記録より前に `~/.cos/state/locks/global.lock` または `project-<slug>.lock` へ `flock` の排他ロック（最大2秒待機）を取り、エージェント CLI の終了と記録の確定まで保持する。取得できなければロック使用中と表示し（pid 等は参考情報）、何も配置・記録せず終了コード 3（`cos_memory` のロック中と同じ）で止める。全体とプロジェクト、別のプロジェクト同士は並行して起動できる。ロックの fd は子プロセスへ継承させず（`O_CLOEXEC`）、異常終了時は OS が解放するため残骸のロックは起動を妨げない。`--print` はロックを取らない。
    - 起動の記録は `~/.cos/state/launches/` に残す（起動前に starting、終了コード 0 で started、0 以外は結果不明として再起動しない）。
    - `--print` は起動や配置を行わず起動指示の内容のみ表示する。
-   - 既存会話は `cos start --attach --source <名前空間> --session-id <会話ID> --global|--project <slug>` で明示登録し、同じ名前空間・ID・範囲を指定した `--release` で明示解除する。登録はプロセス終了後も保持し、同範囲の起動と登録を拒否する（終了コード 3）。登録・解除は macOS のみ、他 OS でも既存登録・読めない登録を無視して起動しない。会話 ID は利用者の宣言で本人認証ではなく、同一 OS ユーザーによる意図的偽装や登録記録の完全削除は防げない。登録と解除は Memory の設定・承認・DB やルール配置に触れない。
-   - 各範囲の OS ロック取得後、`state/registrations/<scope>.json` を確認する。形式とチェックサムの不一致、権限不正・読取不能は失敗側に倒し、自動解除しない。チェックサムは偶発的な破損の検出用であり、偽装の防止にはならない。登録書込は一時ファイルの fsync、原子的置換、ディレクトリ fsync の順で行う。
-   - `cos status` は登録中の名前空間・ID と明示解除の必要性または記録の破損を表示する。`source` は英数字・ハイフン・ピリオド・アンダースコア（先頭は英数字、最大64文字）、ID は空白のない表示可能文字で最大256文字。識別子の衝突は名前空間内で利用者が管理し、別範囲の同じ ID は独立した登録として扱う。未登録セッションは排他対象にできない。
-
-2. **`cos status`**：設定・前回の起動・範囲の登録と明示解除の必要性・破損・スケジュール・不足項目を読み取り専用で表示する。
-
+2. **`cos status`**：
+   - `~/.cos/config.toml`、`~/.cos/memory.toml`、`~/COS/projects/<slug>/project.md`、全体用・プロジェクト用それぞれの前回の `cos start` の記録と、ロック保持中なら「範囲ロック使用中」、launchd スケジュール、不足項目を読み取り専用で表示する。Orca には問い合わせない（Orca が無い環境でも同じく動く）。
 3. **`cos chat sync | view | mcp`**：
    - `memory.toml` の許可プロジェクトに属するセッションログを同期し、二分木と秘匿化本文を `~/.cos/cos.sqlite3` に保存する。`view` で予算内表示、`mcp` で stdio MCP サーバー（`memory_view`・`memory_zoom`・`memory_date`・`memory_logs`・`memory_search`・`memory_origin`）を提供する。
 4. **`cos learn`**：
@@ -86,4 +85,7 @@
 - 本書および関連仕様書の単一仕様（8 コア機能・`~/.cos` と `~/COS` の分離・設定ファイル原本主義）に基づき、旧経路（`cos setup`・`cos init`・`cos restart`・`cos project`・`rule_placement` 二択分岐・起動先の選択（`--host`）と Orca 起動・`herdr`/`background` ホスト・旧 Task Workspace / `.aidd` 読取・`cos ct`・旧 v1 経路）は削除・統合済み。
 - 現行配置での実エージェント（Claude Code・Codex・Pi）のルール読込順、実ログ取込、実環境での MCP/hook/launchd 動作は実機検証が必要であり、未検証事項を実装確認済みとして扱わない。
 
-- Orca の実会話 ID は同じ会話の2ターンで一致したが、再起動後の安定性と本人認証は未確認。
+
+## 会話の明示登録
+
+既存の会話は `cos start --attach --source <名前空間> --session-id <会話ID> --global|--project <slug>` で明示登録し、同じ範囲・名前空間・ID を指定した `--release` で明示解除する。登録はプロセス終了を越えて保持され、同じ範囲の起動と登録を拒否する。`cos status` は明示解除の必要性と破損を表示する。ロックのもとで登録の形式・チェックサム・権限を検査し、破損は自動解除しない。会話 ID は利用者の宣言で本人認証ではなく、同一 OS ユーザーの意図的な偽装や記録の完全削除は防げない。登録・解除は macOS で利用でき、他 OS でも既存登録を無視して起動しない。登録は Memory 設定・承認・DB と独立する。Orca の会話 ID は `ORCA_AGENT_SESSION_ID` や Orca のセッション ID 表示で確認でき、同じ会話の2ターンで一致したが、再起動後の安定性は未検証。

@@ -63,6 +63,31 @@ class MemoryEntryUnitTest(unittest.TestCase):
                                      run=self._run, mcp_call=lambda *_a: [], state_home=Path(tmp))
             self.assertIn("memory_view", precompact)
 
+    def test_antigravity_hook_payload_maps_to_full_and_first_invocation_delta(self):
+        base = {"agent": "antigravity", "conversationId": "c-1", "memory_scope": "full",
+                "workspacePaths": ["/w"], "lastUserInput": "hi"}
+        start_event = entry.antigravity_event({**base, "hookEventName": "SessionStart"})
+        self.assertEqual((start_event["session_id"], hook_mode(start_event)), ("c-1", "full"))
+        self.assertEqual(start_event["memory_scope"], "full")
+        self.assertEqual(log_id(start_event["agent"], start_event["session_id"]), "session:antigravity:c-1")
+        first = entry.antigravity_event({**base, "hookEventName": "PreInvocation", "invocationNum": 0})
+        self.assertEqual(hook_mode(first), "delta")
+        self.assertIsNone(entry.antigravity_event({**base, "hookEventName": "PreInvocation", "invocationNum": 2}))
+        with self.assertRaises(ValueError):
+            entry.antigravity_event({**base, "hookEventName": "Stop"})
+        with self.assertRaises(ValueError):
+            entry.antigravity_event({"agent": "antigravity", "hookEventName": "SessionStart"})
+        self.assertEqual(entry._hook_result(start_event, "VIEW"),
+                         {"injectSteps": [{"systemMessage": {"systemMessage": "VIEW"}}]})
+        self.assertEqual(entry._hook_result(first, ""), {})
+        # Later model calls of the same turn return at once, without syncing.
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), patch.object(entry, "hook_output") as called:
+            code = entry.main(["--hook", "--agent", "antigravity", "--event",
+                               json.dumps({**base, "hookEventName": "PreInvocation", "invocationNum": 1})])
+        self.assertEqual((code, out.getvalue().strip()), (0, "{}"))
+        called.assert_not_called()
+
     def test_sync_precedes_view_and_settings_generation(self):
         calls = []
 
@@ -236,6 +261,30 @@ class OrchestratorMemoryWiringTest(unittest.TestCase):
         }), encoding="utf-8")
         with self.assertRaises(ValueError):
             orch_start.verify_project_memory(claude_work, "claude", "memory-alpha", self.env)
+
+    def test_antigravity_plugin_is_cos_owned_and_scope_verified(self):
+        from cos_memory import hook_install
+        workdir = self.cos_ws / "projects" / "alpha"
+        status = orch_start.managed_memory_config(
+            workdir, "antigravity", project="alpha", memory_project="memory-alpha", install=True, env=self.env)
+        self.assertTrue(status.enabled)
+        plugin = workdir / ".agents" / "plugins" / "cos-memory"
+        self.assertEqual(json.loads((plugin / "plugin.json").read_text(encoding="utf-8")), {"name": "cos-memory"})
+        before = {name: (plugin / name).read_bytes() for name in ("plugin.json", "mcp_config.json", "hooks.json")}
+        again = orch_start.managed_memory_config(
+            workdir, "antigravity", project="alpha", memory_project="memory-alpha", install=True, env=self.env)
+        self.assertTrue(again.enabled)
+        self.assertEqual(before, {name: (plugin / name).read_bytes() for name in before})
+        # Another project ID in the existing plugin fails closed before anything is rewritten.
+        with self.assertRaises(ValueError):
+            orch_start.verify_project_memory(workdir, "antigravity", "memory-beta", self.env)
+        # A plugin file COS did not write is never overwritten.
+        (plugin / "hooks.json").write_text('{"mine": {}}', encoding="utf-8")
+        with self.assertRaises(hook_install.InstallError):
+            orch_start.managed_memory_config(
+                workdir, "antigravity", project="alpha", memory_project="memory-alpha", install=True, env=self.env)
+        self.assertEqual((plugin / "hooks.json").read_text(encoding="utf-8"), '{"mine": {}}')
+        self.assertEqual((plugin / "mcp_config.json").read_bytes(), before["mcp_config.json"])
 
     def test_codex_trust_pending_falls_back_to_prompt_snapshot_until_trusted(self):
         (self.cos_home / "config.toml").write_text('[default]\nagent = "codex"\n', encoding="utf-8")

@@ -21,19 +21,19 @@ read-only `python3 -m cos_memory judge-reject --help` で確認した既存契�
 ## 3. Agent解決
 1. agentの解決: CLI `--agent` > `[projects.<slug>] agent` > `[functions.orchestrator]` > `[functions.default]` > `[default] agent`。起動先（host）の解決は持たない。
 2. model/effortは CLI > `[functions.orchestrator]` > `[agents.<id>]` > エージェント CLI の既定。
-3. Agent CLI 仕様は agent registry（`src/cos_command/agents.py`）で管理する。対応は pi・codex・claude。hermes は「hermes は cos start 非対応（対応: codex, claude, pi）」で終了コード 2（会話ログの取込は Memory 側で維持）。antigravity は委任先専用で、指定されたら何も配置・起動・記録せず終了コード 2。registry に無い ID も同じく終了コード 2。
+3. Agent CLI 仕様は agent registry（`src/cos_command/agents.py`）で管理する。対応は pi・codex・claude・antigravity（`agy --prompt-interactive`）。hermes は「hermes は cos start 非対応（対応: codex, claude, pi, antigravity）」で終了コード 2（会話ログの取込は Memory 側で維持）。registry に無い ID も同じく終了コード 2。
 
 ## 4. 起動契約
 | 操作 | 入力 | 返却 | 副作用/再実行 |
 |---|---|---|---|
-| 範囲ロックの取得 | COS_HOME, scope（global / project）, slug, agent | `ScopeLock`（取得失敗は `ScopeLocked`） | `state/locks/{global,project-<slug>}.lock`（0600・ディレクトリ 0700）へ `flock(LOCK_EX\|LOCK_NB)`。取得後に `schema_version`・pid・scope・project・agent・started_at の JSON を書く。fd は `O_CLOEXEC` で子プロセス非継承。失敗時は `cos start` が終了コード 3・無副作用 |
+| 範囲ロックの取得 | COS_HOME, scope（global / project）, slug, agent | `ScopeLock`（取得失敗は `ScopeLocked`） | `state/locks/{global,project-<slug>}.lock`（0600・ディレクトリ 0700）へ `flock(LOCK_EX\|LOCK_NB)` を最大2秒再試行。取得後に `schema_version`・pid・scope・project・agent・started_at の JSON を書く。fd は `O_CLOEXEC` で子プロセス非継承。失敗時は `cos start` が終了コード 3・無副作用 |
 | 登録（`--attach`） | scope, source, session ID | 0/1/2/3 | ScopeLock 下で記録を検証し atomic replace と fsync で永続化。 |
 | ロック外セッション（注意） | COS_WORKSPACE, scope, slug, 除外 pid・除外する祖先 | `Unaccounted(found, unchecked, error)` | `attach.running_agents()`（`procinfo.list_pids` + `inspect`、同じ uid の対応エージェントだけ。argv は node のときだけ読む）→ `attach.unaccounted()`：cwd が範囲の作業場所と同一、除外 pid とその子孫・対象の祖先を除き、木の最上位だけ。cwd を読めない自分のエージェントと一覧の失敗も返す。`cos start`・`cos status` は表示だけで止めない |
 | 解除（`--release`） | scope, source, session ID | 0/1/2/3 | ScopeLock 下で登録 ID と一致した場合だけ明示解除。 |
 | 稼働中の確認 | COS_HOME, scope, slug | 保持中のメタ情報 dict または None | `state.active_lock()`：ロックファイルを読み取り専用で開き `flock(LOCK_SH\|LOCK_NB)` を試す。取れれば即解除して None。ファイルを作らない（`cos status` が使う） |
 | エージェント CLI の前面実行 | agent, model, effort, prompt, 作業フォルダ | CLI の終了コード | 非冪等。0 以外は結果不明として再起動しない。範囲ロックは配置前から記録確定まで保持 |
 
-Orca・herdr などの端末アプリの中で使うときは、利用者がタブ・ペインを開いてその中で `cos start` を実行する。タブ名の付与や二重起動の注意は個別ルール（`AGENTS.cos.md`）とスクリプトで扱い、`cos` は端末アプリを制御しない（2026-12-02 確認：Orca のターミナルタブで直接起動した `claude` は `orca agent list` にターミナルエージェントとして表示される）。
+Orca・herdr などの端末アプリの中で使うときは、利用者がタブ・ペインを開いてその中で `cos start` を実行する。タブ名の付与や二重起動の注意が必要なら、利用者が任意で作業場所の個別ルール（`~/COS/AGENTS.cos.md` 等）やスクリプトで扱い、`cos` は端末アプリを制御しない（2026-12-02 確認：Orca のターミナルタブで直接起動した `claude` は `orca agent list` にターミナルエージェントとして表示される）。
 
 ## 5. 設定と状態
 - Config正本: `COS_HOME/config.toml`。厳密schema検証。削除済みの `host`（`[default]`・`[projects.<slug>]`）と `[orca]` テーブルは消すべきキーを示す設定誤り（終了コード 2）とし、読み替えない。
@@ -51,7 +51,7 @@ Orca・herdr などの端末アプリの中で使うときは、利用者がタ�
 | 状況 | 終了/返却 | 回復 |
 |---|---|---|
 | 未知verb・廃止オプション（`--host`・`--worktree`・`--new`） | argparse相当の終了コード 2 | usage表示、外部作用なし |
-| `cos start` 非対応 agent（antigravity など） | 終了コード 2 | 配置・起動・記録なし。対応 agent を指定 |
+| `cos start` 非対応 agent（hermes など） | 終了コード 2 | 配置・起動・記録なし。対応 agent を指定 |
 | config不正/不足・削除済みキー | 終了コード 2 | パスと項目名（消すべきキー）を示し修正後再実行 |
 | エージェント CLI を起動できない | 終了コード 2・failed | 明確な失敗のみ利用者が再試行 |
 | エージェント CLI が 0 以外で終了 | 終了コード 1・unknown状態 | セッションを確認、自動で再起動しない |

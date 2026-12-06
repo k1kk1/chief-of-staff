@@ -17,6 +17,7 @@ import os
 import stat
 from pathlib import Path
 import tempfile
+import time
 import uuid
 
 from cos_orchestrator.projects import SLUG
@@ -24,8 +25,7 @@ from cos_orchestrator.projects import SLUG
 STARTING, STARTED, FAILED, UNKNOWN = "starting", "started", "failed", "unknown"
 # starting means the final write never happened, so it is reported like unknown.
 UNCERTAIN = frozenset({STARTING, UNKNOWN})
-ATTACH_MODE = "attach"
-LOCK_INFO_KEYS = ("mode", "pid", "agent", "started_at", "agent_pid", "agent_started_us", "guard_started_us", "record")
+LOCK_INFO_KEYS = ("mode", "pid", "agent", "started_at")
 
 
 def launches_dir(home: Path) -> Path:
@@ -52,8 +52,7 @@ def _write(path: Path, record: dict) -> None:
 
 
 def begin(home: Path, *, agent: str, command: list[str], now: datetime | None = None,
-          scope: str | None = None, project: str | None = None, mode: str | None = None,
-          result: str = STARTING, extra: dict | None = None) -> Path:
+          scope: str | None = None, project: str | None = None) -> Path:
     """Create the record before launching; raises OSError when it cannot be saved."""
     now = now or datetime.now(timezone.utc)
     directory = launches_dir(home)
@@ -64,15 +63,12 @@ def begin(home: Path, *, agent: str, command: list[str], now: datetime | None = 
         "started_at": now.isoformat(),
         "agent": agent,
         "command": command,
-        "result": result,
+        "result": STARTING,
     }
-    if mode is not None:
-        record["mode"] = mode
     if scope is not None:
         record["scope"] = scope
     if project is not None:
         record["project"] = project
-    record.update(extra or {})
     _write(path, record)
     return path
 
@@ -115,8 +111,6 @@ def describe(record: dict, now: datetime | None = None) -> str:
         when = "時刻不明"
     result = record.get("result")
     parts = [record.get("agent", "?"), f"結果 {result or '不明'}"]
-    if record.get("mode") == ATTACH_MODE:
-        parts.insert(1, f"登録 agent_pid={record.get('agent_pid', '?')}")
     line = f"前回起動: {when} " + " ".join(parts)
     if result in UNCERTAIN or result is None:
         line += "（結果不明: 前回のセッションを確認する。自動では再起動しない）"
@@ -129,11 +123,8 @@ class ScopeLocked(RuntimeError):
     def __init__(self, scope: str, project: str | None, info: dict):
         self.scope, self.project, self.info = scope, project, info
         target = f"project {project}" if project else "全体"
-        keys = ("agent", "agent_pid", "pid", "started_at") if info.get("mode") == ATTACH_MODE else ("pid", "agent", "started_at")
-        details = " ".join(f"{'guard' if key == 'pid' and info.get('mode') == ATTACH_MODE else key}={info[key]}"
-                           for key in keys if key in info)
-        kind = "は登録済みセッションが稼働中" if info.get("mode") == ATTACH_MODE else "は起動中"
-        super().__init__(f"{target} のオーケストレーター{kind}" + (f"（{details}）" if details else ""))
+        details = " ".join(f"{key}={info[key]}" for key in ("pid", "agent", "started_at") if key in info)
+        super().__init__(f"{target} の範囲ロックは使用中" + (f"（参考: {details}）" if details else ""))
 
 
 def lock_path(home: Path, *, scope: str, project: str | None = None) -> Path:
@@ -175,13 +166,17 @@ class ScopeLock:
     """Exclusive, non-blocking lock for one orchestrator scope; raises ScopeLocked when it is held."""
 
     def __init__(self, home: Path, *, scope: str, project: str | None = None, agent: str,
-                 now: datetime | None = None, mode: str = "start"):
+                 now: datetime | None = None, mode: str = "start", timeout: float = 0):
         self.path = lock_path(home, scope=scope, project=project)
         self.scope, self.project, self.agent, self.now, self.mode = scope, project, agent, now, mode
         self.fd: int | None = None
+        self.timeout = timeout
 
     def __enter__(self) -> "ScopeLock":
-        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        home = self.path.parent.parent.parent
+        home.mkdir(mode=0o700, parents=True, exist_ok=True)
+        (home / "state").mkdir(mode=0o700, exist_ok=True)
+        self.path.parent.mkdir(mode=0o700, exist_ok=True)
         directory = self.path.parent.lstat()
         if not stat.S_ISDIR(directory.st_mode) or directory.st_uid != os.getuid() or directory.st_mode & 0o022:
             raise PermissionError("scope lock directory must be owned by this user and not group/world writable")
@@ -191,10 +186,15 @@ class ScopeLock:
             if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
                 raise PermissionError("unsafe scope lock file")
             os.set_inheritable(fd, False)  # the agent CLI must not keep the lock after cos exits
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                raise ScopeLocked(self.scope, self.project, _read_info(fd)) from None
+            deadline = time.monotonic() + self.timeout
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise ScopeLocked(self.scope, self.project, _read_info(fd)) from None
+                    time.sleep(min(0.02, max(0, deadline - time.monotonic())))
             write_lock_info(fd, {"mode": self.mode, "pid": os.getpid(), "scope": self.scope, "project": self.project,
                                  "agent": self.agent,
                                  "started_at": (self.now or datetime.now(timezone.utc)).isoformat()})

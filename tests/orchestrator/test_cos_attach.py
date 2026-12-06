@@ -1,4 +1,9 @@
-"""Persistent scope registration regression tests."""
+"""Persistent scope registration regression tests.
+
+The former PID guard/kqueue handshake, signalling and liveness tests covered a removed design.
+The surviving process-scan, lock, CLI, status, Memory isolation and fail-closed guarantees are
+covered here and in test_cos_start/test_cos_status; PID reuse is no longer an identity mechanism.
+"""
 import contextlib
 import io
 import json
@@ -9,12 +14,69 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
-from cos_command import attach, state, start
+from cos_command import attach, state, start, procinfo
 from cos_orchestrator import status
 from datetime import datetime, timezone
 from .test_cos_start import Base
 
 NOW = lambda: datetime.now(timezone.utc)
+
+
+def proc(pid=900, *, comm="claude", cwd=None, uid=None, ppid=1, argv=None, path=None):
+    return procinfo.ProcInfo(pid=pid, ppid=ppid, uid=os.getuid() if uid is None else uid, comm=comm,
+                             start_us=111, cwd=str(cwd) if cwd is not None else None, argv=argv, path=path)
+
+
+class CliAndScanTests(unittest.TestCase):
+    def test_bad_arguments_never_reach_launch(self):
+        cases = [["--global", "--source", ""], ["--global", "--session-id", ""],
+                 ["--global", "--project", ""], ["--project", ""],
+                 ["--attach", "--global", "--source", "orca", "--session-id", "x", "--agent", ""],
+                 ["--release", "--global", "--source", "orca", "--session-id", "x", "--model", ""],
+                 ["--attach", "--global"], ["--release", "--global", "--source", "orca"],
+                 ["--attach", "--release", "--global", "--source", "orca", "--session-id", "x"]]
+        for case in cases:
+            with self.subTest(case=case), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as cm:
+                    start.parse_arguments(case)
+                self.assertEqual(cm.exception.code, 2)
+
+    def test_help_describes_normal_start_and_limits(self):
+        help_text = start.argument_parser().format_help()
+        for word in ("ターミナル", "プロジェクト", "エージェント", "起動せず", "本人認証", "完全削除"):
+            self.assertIn(word, help_text)
+
+    def test_agent_identification(self):
+        for name, expected in (("claude", "claude"), ("pi", "pi"), ("codex", "codex"),
+                               ("agy", "antigravity"), ("codex-code-mode", None)):
+            self.assertEqual(attach.agent_kind(proc(comm=name)), expected)
+        self.assertEqual(attach.agent_kind(proc(comm="node", argv=("node", "/bin/codex.js"))), "codex")
+        self.assertEqual(attach.agent_kind(proc(comm="1.2", path="/x/claude/versions/1.2")), "claude")
+
+    def test_scan_filters_user_and_trees_and_reports_unknowns(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            parent = proc(pid=900, cwd=root)
+            child = proc(pid=901, ppid=900, cwd=root)
+            unknown = proc(pid=902)
+            other = proc(pid=903, uid=os.getuid() + 1)
+            table = {x.pid: x for x in (parent, child, unknown, other)}
+            found = attach.running_agents(list_pids=lambda: list(table), inspect=table.__getitem__)
+            self.assertEqual([x.pid for x in found], [900, 901, 902])
+            seen = attach.unaccounted(lambda: found, root, None, inspect=table.__getitem__)
+            self.assertEqual([x.pid for x in seen.found], [900])
+            self.assertEqual([x.pid for x in seen.unchecked], [902])
+            seen = attach.unaccounted(lambda: found[:2], root, None, exclude={900}, inspect=table.__getitem__)
+            self.assertFalse(seen)
+            def broken():
+                raise procinfo.Unverifiable("scan error")
+            self.assertIn("確認できなかった", attach.describe_unaccounted(attach.unaccounted(broken, root, None), "全体"))
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS process inspection")
+    def test_real_process_inspection(self):
+        me = procinfo.inspect(os.getpid())
+        self.assertEqual((me.uid, me.pid), (os.getuid(), os.getpid()))
+        self.assertTrue(os.path.samefile(me.cwd, os.getcwd()))
 
 class RegistrationTests(unittest.TestCase):
     def setUp(self):
@@ -42,6 +104,15 @@ class RegistrationTests(unittest.TestCase):
         self.assertEqual(self.call(attach.release), 0)
         self.assertEqual(attach.read_registration(self.home, "global", None)["status"], "released")
         self.assertEqual(self.call(attach.register, source="codex"), 0)
+
+    def test_status_does_not_claim_registered_process_is_unregistered(self):
+        self.ws.mkdir()
+        self.assertEqual(self.call(attach.register), 0)
+        line = status._last_launch(self.home, "global", None, lambda: [proc(cwd=self.ws)], self.ws)
+        self.assertIn("登録中", line)
+        self.assertIn("対応は判別できない", line)
+        self.assertNotIn("登録の外", line)
+        self.assertNotIn("確認し で", line)
 
     def test_corrupt_record_fails_closed(self):
         self.assertEqual(self.call(attach.register), 0)
@@ -71,11 +142,66 @@ class RegistrationTests(unittest.TestCase):
             self.assertEqual(self.call(attach.register, source=source, session_id=sid), 2)
         self.assertFalse(self.home.exists())
 
+    def test_new_home_private_and_unsafe_home_rejected(self):
+        old = os.umask(0o022)
+        try:
+            self.assertEqual(self.call(attach.register), 0)
+        finally:
+            os.umask(old)
+        self.assertEqual(self.home.stat().st_mode & 0o777, 0o700)
+        self.assertEqual((self.home / "state").stat().st_mode & 0o777, 0o700)
+        self.home.chmod(0o755)
+        self.assertEqual(self.call(attach.release), 1)
+        self.assertEqual(attach.read_registration(self.home, "global", None)["status"], "active")
+
+    def test_invalid_release_project_does_not_create_lock(self):
+        for project in ("typo", "../bad"):
+            self.assertEqual(self.call(attach.release, project=project), 2)
+        self.assertFalse(self.home.exists())
+
+    def test_schema_rejects_bad_version_timestamp_mode_and_fifo(self):
+        self.assertEqual(self.call(attach.register), 0)
+        path = attach.registration_path(self.home, "global", None)
+        original = json.loads(path.read_text())
+        for changes in ({"version": True}, {"registered_at": None}):
+            record = original | changes
+            record["checksum"] = attach._checksum(record)
+            path.write_text(json.dumps(record))
+            self.assertEqual(self.call(attach.release), 1)
+        path.write_text(json.dumps(original))
+        path.chmod(0o644)
+        self.assertEqual(self.call(attach.release), 1)
+        path.unlink()
+        os.mkfifo(path)
+        self.assertEqual(self.call(attach.release), 1)
+
+    def test_sync_failure_reports_uncertain_committed_result(self):
+        with mock.patch.object(attach, "_sync_directory", side_effect=[None, OSError("sync")]), \
+             contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(attach.register(**self.args), 1)
+        self.assertIn("書込済み", err.getvalue())
+        self.assertEqual(attach.read_registration(self.home, "global", None)["status"], "active")
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS registration")
+    def test_concurrent_release_is_idempotent(self):
+        self.assertEqual(self.call(attach.register), 0)
+        code = ("from pathlib import Path; from datetime import datetime,timezone; "
+                "from cos_command import attach; import sys; "
+                "sys.exit(attach.release(home=Path(sys.argv[1]),workspace=Path(sys.argv[2]),project=None,"
+                "source='orca',session_id='abc',clock=lambda:datetime.now(timezone.utc)))")
+        env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parents[2] / "src"))
+        children = [subprocess.Popen([sys.executable, "-c", code, str(self.home), str(self.ws)],
+                                     env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(8)]
+        results = [p.wait(timeout=10) for p in children]
+        for p in children:
+            p.communicate()
+        self.assertEqual(results, [0] * 8)
+
     def test_registration_does_not_touch_memory_or_workspace(self):
         self.ws.mkdir()
         marker = self.ws / "marker"
         marker.write_text("unchanged")
-        self.home.mkdir()
+        self.home.mkdir(mode=0o700)
         memory = self.home / "memory.toml"
         memory.write_text("unchanged")
         self.assertEqual(self.call(attach.register), 0)

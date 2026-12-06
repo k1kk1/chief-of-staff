@@ -16,7 +16,7 @@ import { Aside, Steps } from '@astrojs/starlight/components';
 - macOS（毎朝の定期実行は launchd を使用）
 - Python 3.11 以上（標準ライブラリだけで動作）
 - `uv`（ない場合は `brew install uv`）
-- ターミナル（Orca・herdr などのタブ・ペインでもよい）と、`cos start` で起動する対応エージェント（Claude Code・Codex・Pi）のいずれか1つ以上（Hermes は会話取り込みだけに対応、Antigravity は Orca の委任先専用）
+- ターミナル（Orca・herdr などのタブ・ペインでもよい）と、`cos start` で起動する対応エージェント（Claude Code・Codex・Pi・Antigravity）のいずれか1つ以上（Hermes は会話取り込みだけに対応）
 
 ## 1. 導入
 
@@ -43,7 +43,7 @@ cos --help
 ```toml
 # 端末ごとの設定（原本例: src/cos_orchestrator/home/config.example.toml）
 [default]
-agent = "claude"  # cos start が起動するエージェント（claude / codex / pi。antigravity は委任先専用）
+agent = "claude"  # cos start が起動するエージェント（claude / codex / pi / antigravity）
 
 # エージェントごとのモデルと effort（任意。effort には model の指定が必要）
 # [agents.claude]
@@ -127,7 +127,7 @@ daily_token_budget = 200000     # 1日の上限（200,000 トークン）
 - 説明: プロジェクトの概要と対象範囲
 ```
 
-- `~/COS/AGENTS.cos.md`（共通）と `~/COS/projects/<slug>/AGENTS.cos.md`（作業場所固有）は、それぞれの作業場所での初回起動時に未存在なら製品 `AGENTS.md` と同じルートへ自動作成されます（既存の `AGENTS.cos.md` は上書きしません）。リポジトリ側の `<project_root>/AGENTS.cos.md` は自動作成されないため必要に応じて手動で作成します。
+- 進め方の好みを決めたいときは、任意で `~/COS/AGENTS.cos.md`（共通）や `~/COS/projects/<slug>/AGENTS.cos.md`（プロジェクト固有・共通より優先）を作成します。`cos` はこれらを自動作成・上書きしません（[例](tips.mdx#返答と質問の形式を自分好みにする)）。
 - 対象リポジトリの `<project_root>/AGENTS.md`・`CLAUDE.md` は `cos` が変更・作成しません。
 
 ## 3. 状態確認と起動

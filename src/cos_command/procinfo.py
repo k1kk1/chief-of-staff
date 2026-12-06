@@ -1,13 +1,4 @@
-"""Read-only facts about one OS process (macOS libproc / sysctl): uid, parent, name, start time, cwd, argv.
-
-Used by `cos start --attach` to identify a resumed agent process by (pid, start time in µs), which a reused
-pid never repeats. Three outcomes are kept apart and never guessed:
-
-- a ``ProcInfo``: the process exists and belongs to this user;
-- ``ProcessGone``: the kernel says no such process (ESRCH) or it is a zombie, so it has ended;
-- ``Unverifiable``: anything else (another user's process, an unsupported OS, an unexpected error).
-  Callers treat it as "may still be alive" (fail closed), never as ended.
-"""
+"""Read-only macOS process inspection for advisory scans."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -168,25 +159,3 @@ def inspect(pid: int) -> ProcInfo:
         raise ProcessGone(pid)
     return ProcInfo(pid=pid, ppid=info.pbi_ppid, uid=info.pbi_uid, comm=comm, start_us=start_us, cwd=cwd, argv=argv,
                     path=path)
-
-
-def start_time(pid: int) -> tuple[int, int]:
-    """(uid, start time in µs) of pid; raises ProcessGone or Unverifiable."""
-    info = _bsdinfo(pid)
-    return info.pbi_uid, info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec
-
-
-def alive(pid: int, start_us: int, *, uid: int | None = None) -> bool | None:
-    """True: that exact process still runs. False: it ended (or the pid now names a newer process).
-    None: unknown (fail closed)."""
-    try:
-        owner, started = start_time(pid)
-    except ProcessGone:
-        return False
-    except Unverifiable:
-        return None
-    if started != start_us:
-        return False  # the pid was reused by a process started at another time
-    if uid is not None and owner != uid:
-        return None
-    return True

@@ -128,11 +128,11 @@ class StatusTest(unittest.TestCase):
         with state.ScopeLock(self.home, scope="project", project="beta", agent="claude"):
             text = self.show(port_open=lambda host, port: True)
         self.assertIn("全体  前回起動 起動記録なし", text)
-        self.assertIn(f"beta  {self.tmp / 'beta'}  前回起動 稼働中（pid={os.getpid()} agent=claude） 起動記録なし", text)
-        self.assertNotIn("alpha  " + str(self.repo) + "  前回起動 稼働中", text)
+        self.assertIn(f"beta  {self.tmp / 'beta'}  前回起動 範囲ロック使用中（起動または登録操作） 起動記録なし", text)
+        self.assertNotIn("alpha  " + str(self.repo) + "  前回起動 範囲ロック使用中", text)
         with state.ScopeLock(self.home, scope="global", agent="pi"):
-            self.assertIn("全体  前回起動 稼働中（pid=", self.show(port_open=lambda host, port: True))
-        self.assertNotIn("稼働中", self.show(port_open=lambda host, port: True))
+            self.assertIn("全体  前回起動 範囲ロック使用中", self.show(port_open=lambda host, port: True))
+        self.assertNotIn("範囲ロック使用中", self.show(port_open=lambda host, port: True))
 
     def test_missing_binaries_fm_and_role_memory_entry_displayed(self):
         (self.home / "config.toml").write_text(
@@ -171,7 +171,7 @@ class StatusTest(unittest.TestCase):
             dispatcher.main(["status", "--ingest"])
         self.assertEqual(caught.exception.code, 2)
 
-    def test_antigravity_orchestrator_is_reported_as_delegate_only_and_keeps_memory_choices(self):
+    def test_antigravity_orchestrator_is_supported_and_keeps_memory_choices(self):
         (self.home / "config.toml").write_text('[functions.default]\nagent = "antigravity"\n', encoding="utf-8")
         (self.home / "memory.toml").write_text(
             f'[[projects]]\nid = "alpha"\npaths = ["{self.repo}"]\nscope = "project"\n'
@@ -181,7 +181,7 @@ class StatusTest(unittest.TestCase):
         text = self.show(memory=None, port_open=lambda host, port: True)
         self.assertIn("antigravity モデル既定 ← [functions.default]", text)
         self.assertNotIn("確認不能", text)
-        self.assertIn("オーケストレーターの antigravity は cos start 非対応（委任先専用）", text)
+        self.assertNotIn("cos start 非対応", text)
 
 
 if __name__ == "__main__":

@@ -16,11 +16,12 @@ from typing import Callable, Mapping
 
 from cos_memory.chat.entry import _mcp_call, _render_map
 from cos_memory.config import resolve_paths as memory_paths
-from cos_memory.hook_install import (CODEX_CONTEXT_LIMIT, CODEX_SESSION_MATCHERS,
-                                    codex_hook_settings, install as install_memory_hook,
+from cos_memory.hook_install import (ANTIGRAVITY_PLUGIN, CODEX_CONTEXT_LIMIT, CODEX_SESSION_MATCHERS,
+                                    antigravity_inherited_plugins, codex_hook_settings,
+                                    install as install_memory_hook, install_antigravity,
                                     install_codex_mcp, install_mcp, status as memory_hook_status,
-                                    status_codex_mcp, status_mcp, validate_codex_hooks,
-                                    validate_codex_mcp)
+                                    status_antigravity, status_codex_mcp, status_mcp,
+                                    validate_codex_hooks, validate_codex_mcp)
 
 from . import config, projects
 
@@ -38,7 +39,7 @@ def project_title(slug: str) -> str:
 def memory_startup_fallback(scope: str, project: str | None, *, env: Mapping[str, str] | None = None,
                             print_mode: bool = False, run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
                             mcp_call=None) -> str:
-    """Build an ephemeral prompt snapshot for Codex/Antigravity when native hooks cannot supply context."""
+    """Build an ephemeral prompt snapshot for Codex when native hooks cannot supply context."""
     role = "project" if project else "global"
     if print_mode:
         return ("COS Memory hook/prompt fallback: --print は実DBを読まず、通常起動で同期後に設定済みの"
@@ -88,6 +89,9 @@ def managed_entry_prompt(agent: str, scope: str, project: str | None) -> str:
         setup = "Pi の project extension が起動・resume・compact と各プロンプトへ view / delta を注入する。"
     elif agent == "codex":
         setup = "Codex の project hook が startup / resume / compact / clear と各プロンプトへ view / delta を注入する。"
+    elif agent == "antigravity":
+        setup = ("Antigravity の workspace plugin（.agents/plugins/cos-memory）の hook が新しい会話の開始時に view を、"
+                 "各プロンプトに delta を注入する（--continue / --resume の再開時は view を注入しない）。")
     else:
         setup = "Claude の project hook が起動・resume・compact・各プロンプトへ view / delta を注入する。"
     return (f"COS Memory 入口はこの作業フォルダの project 設定から読み込む。{setup}"
@@ -254,7 +258,9 @@ def verify_project_memory(workdir: Path, agent: str, memory_id: str | None,
     paths = {"pi": (".pi/mcp.json", ".pi/settings.json"),
              "claude": (".mcp.json", ".claude/settings.local.json", ".claude/settings.json"),
              "claude_code": (".mcp.json", ".claude/settings.local.json", ".claude/settings.json"),
-             "codex": (".codex/config.toml", ".codex/hooks.json")}.get(agent, ())
+             "codex": (".codex/config.toml", ".codex/hooks.json"),
+             "antigravity": tuple(str(ANTIGRAVITY_PLUGIN / name) for name in ("mcp_config.json", "hooks.json")),
+             }.get(agent, ())
     memory_home = str(memory_paths(None if env is None else dict(env)).home)
     cos_home = str(config.cos_home(env))
     cos_workspace = str(config.cos_workspace(env))
@@ -322,7 +328,7 @@ def managed_memory_config(workdir: Path, agent: str, *, project: str | None,
     """Install or inspect only this COS workfolder's project-level agent settings."""
     if project:
         verify_project_memory(workdir, agent, memory_project, env)
-    if (agent not in ("pi", "claude", "claude_code", "codex")
+    if (agent not in ("pi", "claude", "claude_code", "codex", "antigravity")
             or (project and not projects.SLUG.fullmatch(memory_project or ""))):
         return MemoryEntryStatus()
     if not install and not workdir.exists():
@@ -360,6 +366,23 @@ def managed_memory_config(workdir: Path, agent: str, *, project: str | None,
             return MemoryEntryStatus(configured=True, trust_pending=True)
         ready = (trust_probe or _codex_probe)(workdir, expected_hook_command)
         return MemoryEntryStatus(configured=True, enabled=bool(ready), trust_pending=not bool(ready))
+
+    if agent == "antigravity":
+        inherited = antigravity_inherited_plugins(workdir) if project and workdir.exists() else []
+        if inherited:
+            # Antigravity also loads plugins from ancestors up to the Git root: a wider scope would leak in.
+            raise MemoryScopeError(f"上位フォルダの Antigravity COS Memory plugin（{', '.join(map(str, inherited))}）"
+                                   "も読み込まれるため project の範囲を保てない")
+        hook_command = ["env", f"COS_MEMORY_HOME={memory_home}", f"COS_HOME={cos_home}",
+                        f"COS_WORKSPACE={cos_workspace}", command, "-m",
+                        "cos_memory.chat.entry", "--hook", "--agent", "antigravity", "--entry-role", role,
+                        "--memory-scope", scope]
+        if project:
+            hook_command += ["--memory-project", memory_project or project]
+        if install:
+            install_antigravity(workdir, command=command, args=mcp_args, env=mcp_env, hook_command=hook_command)
+        enabled = status_antigravity(workdir, command=command, args=mcp_args, env=mcp_env, hook_command=hook_command)
+        return MemoryEntryStatus(configured=enabled, enabled=enabled)
 
     kind = "claude" if agent in ("claude", "claude_code") else "pi"
     mcp_path = ".mcp.json" if kind == "claude" else ".pi/mcp.json"
@@ -428,8 +451,8 @@ def target(home: Path, workspace: Path, project: projects.Project | None,
         f"COS_HOME は {home}、COS_WORKSPACE（作業ディレクトリ）は {workspace}。",
         f"最初に {workspace / 'AGENTS.md'} を読み、その指示に従う。",
         f"次に {workspace / 'AGENTS.cos.md'} があれば読む。特定の登録プロジェクトに取り組むときは "
-        f"{workspace / 'projects' / '<slug>' / 'project.md'}、{workspace / 'projects' / '<slug>' / 'AGENTS.cos.md'}、"
-        "登録 project root の AGENTS.cos.md があれば順に読む。",
+        f"{workspace / 'projects' / '<slug>' / 'project.md'}、{workspace / 'projects' / '<slug>' / 'AGENTS.cos.md'} "
+        "があれば順に読む。",
         "欠落や設定外の内容を推測して補わない。対象プロジェクトの AGENTS.md・CLAUDE.md は改変しない。",
     ])
     prompt = rules + "\n\n" + entry + "\n\n" + projects.overview(workspace) + "\n\n" + WAIT_INSTRUCTION
