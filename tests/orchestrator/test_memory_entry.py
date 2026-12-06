@@ -209,7 +209,7 @@ class OrchestratorMemoryWiringTest(unittest.TestCase):
         self.root = Path(tmp.name).resolve()
         self.cos_home = self.root / "cos"
         self.cos_ws = self.root / "workspace"
-        self.cos_home.mkdir()
+        self.cos_home.mkdir(mode=0o700)
         (self.cos_ws / "projects" / "alpha").mkdir(parents=True)
         (self.cos_home / "config.toml").write_text('[default]\nagent = "pi"\n', encoding="utf-8")
         self.repo = self.root / "repo"

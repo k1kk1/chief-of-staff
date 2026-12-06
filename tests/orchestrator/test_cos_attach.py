@@ -170,6 +170,9 @@ class RegistrationTests(unittest.TestCase):
         self.assertEqual((self.home / "state").stat().st_mode & 0o777, 0o700)
         self.home.chmod(0o755)
         self.assertEqual(self.call(attach.release), 1)
+        with self.assertRaises(PermissionError):
+            attach.read_registration(self.home, "global", None)
+        self.home.chmod(0o700)
         self.assertEqual(attach.read_registration(self.home, "global", None)["status"], "active")
 
     def test_invalid_release_project_does_not_create_lock(self):
@@ -191,11 +194,33 @@ class RegistrationTests(unittest.TestCase):
             path.write_text(json.dumps(changed))
             self.assertEqual(self.call(attach.release), 1)
         path.write_text(json.dumps(original))
-        for directory in (path.parent, path.parent.parent):
-            directory.chmod(0o755)
+        for directory, mode in ((path.parent, 0o755), (path.parent.parent, 0o777)):
+            directory.chmod(mode)
             self.assertEqual(self.call(attach.release), 1)
             directory.chmod(0o700)
         self.assertEqual(self.call(attach.register, clock=lambda: datetime.now()), 2)
+
+    def test_home_and_registration_directory_symlinks_fail_closed(self):
+        self.assertEqual(self.call(attach.register), 0)
+        path = attach.registration_path(self.home, "global", None)
+        saved = path.read_bytes()
+        path.unlink()
+        path.symlink_to(path.parent / "missing")
+        self.assertEqual(self.call(attach.release), 1)
+        path.unlink()
+        path.write_bytes(saved)
+        path.chmod(0o600)
+        for directory in (path.parent, path.parent.parent, self.home):
+            moved = directory.with_name(directory.name + "-real")
+            directory.rename(moved)
+            directory.symlink_to(moved, target_is_directory=True)
+            try:
+                self.assertEqual(self.call(attach.release), 1)
+                with self.assertRaises((OSError, ValueError)):
+                    attach.read_registration(self.home, "global", None)
+            finally:
+                directory.unlink()
+                moved.rename(directory)
 
     def test_release_write_failure_and_sync_failure(self):
         self.assertEqual(self.call(attach.register), 0)
@@ -292,6 +317,22 @@ class RegistrationTests(unittest.TestCase):
 
 
 class StartIntegrationTests(Base):
+    def test_upgrade_from_84836ca_state_755(self):
+        # 84836ca creates the middle directory using parents=True under umask 022.
+        legacy_state = self.home / "state"
+        legacy_state.mkdir(mode=0o755)
+        legacy_state.chmod(0o755)
+        (legacy_state / "locks").mkdir(mode=0o700)
+        (legacy_state / "launches").mkdir(mode=0o700)
+        self.assertEqual(self.run_cos(["--global"])[0], 0)
+        self.assertNotIn("要確認", status._last_launch(self.home, "global", None))
+        identity = ["--global", "--source", "orca", "--session-id", "id"]
+        with mock.patch.object(attach.procinfo, "SUPPORTED", True):
+            self.assertEqual(self.run_cos(["--attach", *identity])[0], 0)
+            self.assertEqual(self.run_cos(["--global"])[0], 3)
+            self.assertEqual(self.run_cos(["--release", *identity])[0], 0)
+        self.assertEqual(legacy_state.stat().st_mode & 0o777, 0o755)
+
     def test_cli_attach_release_and_status(self):
         identity = ["--global", "--source", "orca", "--session-id", "session-1"]
         with mock.patch.object(attach.procinfo, "SUPPORTED", True):
@@ -372,8 +413,16 @@ class StartIntegrationTests(Base):
         args = dict(home=self.home, workspace=self.workspace, project=None, source="orca", session_id="id", clock=NOW)
         with mock.patch.object(attach.procinfo, "SUPPORTED", True), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(attach.register(**args), 0)
-        entered, proceed = threading.Event(), threading.Event()
+        entered, proceed, contended = threading.Event(), threading.Event(), threading.Event()
         releases, starts = [], []
+        real_flock = state.fcntl.flock
+        def observe_flock(fd, operation):
+            try:
+                return real_flock(fd, operation)
+            except BlockingIOError:
+                if threading.current_thread().name == "waiting-start":
+                    contended.set()
+                raise
         def sync(_path):
             entered.set()
             self.assertTrue(proceed.wait(3))
@@ -381,13 +430,17 @@ class StartIntegrationTests(Base):
             releases.append(attach.release(**args))
         def run_start():
             starts.append(self.run_cos(["--global"])[0])
-        with mock.patch.object(attach.procinfo, "SUPPORTED", True), mock.patch.object(attach, "_sync_directory", sync):
+        with mock.patch.object(attach.procinfo, "SUPPORTED", True), mock.patch.object(attach, "_sync_directory", sync), \
+                mock.patch.object(state.fcntl, "flock", side_effect=observe_flock):
             first = threading.Thread(target=run_release)
             first.start()
             self.assertTrue(entered.wait(3))
-            second = threading.Thread(target=run_start)
+            second = threading.Thread(target=run_start, name="waiting-start")
             second.start()
-            proceed.set()
+            try:
+                self.assertTrue(contended.wait(3), "start never encountered the held scope lock")
+            finally:
+                proceed.set()
             first.join(5)
             second.join(5)
         self.assertEqual(releases, [0])

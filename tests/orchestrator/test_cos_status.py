@@ -130,9 +130,15 @@ class StatusTest(unittest.TestCase):
         self.assertIn("全体  前回起動 起動記録なし", text)
         self.assertIn(f"beta  {self.tmp / 'beta'}  前回起動 稼働中（pid={os.getpid()} agent=claude、情報は参考） 起動記録なし", text)
         self.assertNotIn("alpha  " + str(self.repo) + "  前回起動 範囲ロック使用中", text)
+        self.assertNotIn("alpha  " + str(self.repo) + "  前回起動 稼働中", text)
         with state.ScopeLock(self.home, scope="global", agent="pi"):
             self.assertIn("全体  前回起動 稼働中（pid=", self.show(port_open=lambda host, port: True))
-        self.assertNotIn("範囲ロック使用中", self.show(port_open=lambda host, port: True))
+        unlocked = self.show(port_open=lambda host, port: True)
+        self.assertNotIn("範囲ロック使用中", unlocked)
+        self.assertNotIn("稼働中（pid=", unlocked)
+        for mode in ("attach", "release"):
+            with state.ScopeLock(self.home, scope="global", agent="orca", mode=mode):
+                self.assertIn("範囲ロック使用中（起動または登録操作）", self.show(port_open=lambda host, port: True))
 
     def test_registration_and_corruption_through_status_main(self):
         with patch.object(attach.procinfo, "SUPPORTED", True), contextlib.redirect_stdout(io.StringIO()):

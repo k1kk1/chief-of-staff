@@ -189,8 +189,9 @@ def _valid_timestamp(value) -> bool:
 def read_registration(home: Path, scope: str, project: str | None) -> dict | None:
     path = registration_path(home, scope, project)
     try:
+        state.check_private_home(home)
         state_dir = path.parent.parent.lstat()
-        if not stat.S_ISDIR(state_dir.st_mode) or state_dir.st_uid != os.getuid() or state_dir.st_mode & 0o077:
+        if not stat.S_ISDIR(state_dir.st_mode) or state_dir.st_uid != os.getuid() or state_dir.st_mode & 0o022:
             raise PermissionError(f"unsafe state directory: {path.parent.parent}")
         directory = path.parent.lstat()
     except FileNotFoundError:

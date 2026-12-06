@@ -139,6 +139,12 @@ def lock_path(home: Path, *, scope: str, project: str | None = None) -> Path:
     return Path(home) / "state" / "locks" / name
 
 
+def check_private_home(home: Path) -> None:
+    info = Path(home).lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise PermissionError(f"COS_HOME must be a private directory owned by this user: {home}")
+
+
 def _read_info(fd: int) -> dict:
     """What a lock file says; anything unreadable or malformed reads as nothing."""
     try:
@@ -177,10 +183,11 @@ class ScopeLock:
     def __enter__(self) -> "ScopeLock":
         home = self.path.parent.parent.parent
         home.mkdir(mode=0o700, parents=True, exist_ok=True)
+        check_private_home(home)
         (home / "state").mkdir(mode=0o700, exist_ok=True)
         parent = (home / "state").lstat()
-        if not stat.S_ISDIR(parent.st_mode) or parent.st_uid != os.getuid() or parent.st_mode & 0o077:
-            raise PermissionError("state directory must be private and owned by this user")
+        if not stat.S_ISDIR(parent.st_mode) or parent.st_uid != os.getuid() or parent.st_mode & 0o022:
+            raise PermissionError("state directory must be owned by this user and not group/world writable")
         self.path.parent.mkdir(mode=0o700, exist_ok=True)
         directory = self.path.parent.lstat()
         if not stat.S_ISDIR(directory.st_mode) or directory.st_uid != os.getuid() or directory.st_mode & 0o022:
