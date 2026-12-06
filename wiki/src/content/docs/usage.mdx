@@ -27,7 +27,7 @@ import { Aside, Steps } from '@astrojs/starlight/components';
 | オプション | 働き |
 | --- | --- |
 | `--global` / `--project <slug>` | 全体用（`~/COS/`）または指定プロジェクト用を起動（併用不可、省略時は現在のフォルダから自動選択） |
-| `--agent <id>` | 起動するエージェント ID を一時指定（設定ファイルより優先。`claude`・`codex`・`pi`。`hermes` は非対応、`antigravity` は委任先専用で、どちらも終了コード 2） |
+| `--agent <id>` | 起動するエージェント ID を一時指定（設定ファイルより優先。`claude`・`codex`・`pi`・`antigravity`。`hermes` は非対応で終了コード 2） |
 | `--model <id>` / `--effort <level>` | 使用モデルと推論強度を指定（`--effort` を使うにはモデル指定が必要） |
 | `--print` | 起動やファイル配置を行わず、コマンドとプロンプトを JSON で表示 |
 

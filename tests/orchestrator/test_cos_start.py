@@ -207,7 +207,7 @@ class RoutingAndDirectorySeparationTest(Base):
         ws_repos = self.workspace / "projects" / "alpha" / "repos"
         ws_repos.mkdir()
 
-        for agent in ("pi", "codex", "claude"):
+        for agent in ("pi", "codex", "claude", "antigravity"):
             for scope in ("global", "project"):
                 with self.subTest(agent=agent, scope=scope), \
                         mock.patch("cos_command.start.managed_memory_config", return_value=start.MemoryEntryStatus()), \
@@ -218,7 +218,7 @@ class RoutingAndDirectorySeparationTest(Base):
                     self.assertEqual(code, 0, err)
                     command, cwd = run.started[0]
                     workdir = self.workspace if scope == "global" else self.workspace / "projects" / "alpha"
-                    self.assertEqual((command[0], cwd), (agent, workdir))
+                    self.assertEqual((command[0], cwd), ({"antigravity": "agy"}.get(agent, agent), workdir))
                     prompt = command[-1]
                     self.assertEqual((workdir / "AGENTS.md").read_bytes(),
                                      (projects.HOME_TEMPLATE / f"AGENTS.{scope}.md").read_bytes())
@@ -320,29 +320,63 @@ class RoutingAndDirectorySeparationTest(Base):
                 start.main(["--global", *option], env=self.env, run=FakeRun())
             self.assertEqual(caught.exception.code, 2)
 
-    def test_antigravity_is_refused_before_anything_is_placed_or_recorded(self):
+    def test_antigravity_starts_like_other_agents_with_workspace_memory_plugin(self):
         self.register("alpha")
         gemini_home = self.root / ".gemini"
-        cases = [(["--agent", "antigravity", "--global"], None),
-                 (["--agent", "antigravity", "--project", "alpha", "--print"], None),
-                 (["--global"], '[default]\nagent = "antigravity"\n'),
-                 (["--project", "alpha"], '[functions.orchestrator]\nagent = "antigravity"\n'),
-                 (["--print"], '[functions.default]\nagent = "antigravity"\n')]
-        for argv, text in cases:
+        plugin = Path(".agents/plugins/cos-memory")
+        cases = [(["--agent", "antigravity", "--global"], None, self.workspace, "global"),
+                 (["--global"], '[default]\nagent = "antigravity"\n', self.workspace, "global"),
+                 (["--project", "alpha"], '[default]\nagent = "pi"\n[functions.orchestrator]\nagent = "antigravity"\n',
+                  self.workspace / "projects" / "alpha", "project"),
+                 (["--project", "alpha", "--model", "m", "--effort", "high"],
+                  '[default]\nagent = "pi"\n[functions.default]\nagent = "antigravity"\n',
+                  self.workspace / "projects" / "alpha", "project")]
+        for argv, text, workdir, scope in cases:
             with self.subTest(argv=argv, config=text), \
                     mock.patch("cos_orchestrator.start.memory_startup_fallback") as fallback:
                 if text:
                     (self.home / "config.toml").write_text(text, encoding="utf-8")
-                code, out, err, run = self.run_cos(argv)
-                self.assertEqual((code, out, run.started), (2, "", []))
-                self.assertIn("antigravity は cos start 非対応（委任先専用）", err)
-                self.assertNotIn("outcome unknown", err)
+                code, _, err, run = self.run_cos(argv)
+                self.assertEqual(code, 0, err)
+                command, cwd = run.started[-1]
+                self.assertEqual(cwd, workdir)
+                self.assertEqual(command[0], "agy")
+                self.assertEqual(command[-2], "--prompt-interactive")
+                if "--model" in argv:
+                    self.assertEqual(command[1:5], ["--model", "m", "--effort", "high"])
+                self.assertIn("Antigravity の workspace plugin", command[-1])
                 fallback.assert_not_called()
-                self.assertFalse((self.workspace / "AGENTS.md").exists())
-                self.assertFalse((self.workspace / "projects" / "alpha" / "AGENTS.md").exists())
-                self.assertFalse((self.workspace / "projects" / "alpha" / ".agents").exists())
-                self.assertFalse((self.home / "state").exists())
-                self.assertFalse(gemini_home.exists())
+                self.assertEqual((workdir / "AGENTS.md").read_bytes(),
+                                 (projects.HOME_TEMPLATE / f"AGENTS.{scope}.md").read_bytes())
+                mcp = json.loads((workdir / plugin / "mcp_config.json").read_text(encoding="utf-8"))
+                self.assertEqual(mcp["mcpServers"]["cos-memory"]["args"][3:],
+                                 ["full"] if scope == "global" else ["project", "--project", "alpha"])
+                hooks = json.loads((workdir / plugin / "hooks.json").read_text(encoding="utf-8"))["cos-memory-entry"]
+                self.assertEqual(set(hooks), {"SessionStart", "PreInvocation"})
+                self.assertIn("--agent antigravity", hooks["SessionStart"][0]["command"])
+                record = state.last(self.home, scope=scope, project="alpha" if scope == "project" else None)
+                self.assertEqual((record["agent"], record["result"]), ("antigravity", state.STARTED))
+                self.assertNotIn(command[-1], record["command"])
+                self.assertFalse(gemini_home.exists())  # the user's Antigravity settings are never touched
+
+    def test_antigravity_print_places_nothing(self):
+        self.register("alpha")
+        code, out, err, run = self.run_cos(["--agent", "antigravity", "--project", "alpha", "--print"])
+        self.assertEqual((code, run.started), (0, []), err)
+        payload = json.loads(out)
+        self.assertEqual(payload["argv"][:2], ["agy", "--prompt-interactive"])
+        self.assertFalse((self.workspace / "projects" / "alpha" / ".agents").exists())
+        self.assertFalse((self.home / "state").exists())
+
+    def test_antigravity_project_refuses_wider_plugin_inherited_from_git_ancestor(self):
+        self.register("alpha")
+        subprocess.run(["git", "-C", str(self.workspace), "init", "-q"], check=True, env=self.env, capture_output=True)
+        code, _, _, _ = self.run_cos(["--agent", "antigravity", "--global"])
+        self.assertEqual(code, 0)
+        code, _, err, run = self.run_cos(["--agent", "antigravity", "--project", "alpha"])
+        self.assertEqual((code, run.started), (1, []))
+        self.assertIn("project の範囲を保てない", err)
+        self.assertFalse((self.workspace / "projects" / "alpha" / ".agents").exists())
 
     def test_invalid_or_missing_project_exits_2(self):
         code, _, _, run = self.run_cos(["--project", "nowhere"])
@@ -367,11 +401,11 @@ class AgentArgvTest(unittest.TestCase):
                          ["pi", "--model", "m", "--thinking", "high", "--", "-x"])
         with self.assertRaises(agents.UnsupportedAgent):
             agents.interactive_argv("codex", None, None, "-leading-dash")
-        with self.assertRaisesRegex(agents.UnsupportedAgent, "委任先専用"):
-            agents.interactive_argv("antigravity", None, None, "hi")
-        with self.assertRaisesRegex(agents.UnsupportedAgent, "対応: codex, claude, pi"):
+        self.assertEqual(agents.interactive_argv("antigravity", "m", "high", "-x"),
+                         ["agy", "--model", "m", "--effort", "high", "--prompt-interactive", "-x"])
+        with self.assertRaisesRegex(agents.UnsupportedAgent, "対応: codex, claude, pi, antigravity"):
             agents.interactive_argv("unknown", None, None, "hi")
-        with self.assertRaisesRegex(agents.UnsupportedAgent, r"hermes は cos start 非対応（対応: codex, claude, pi）"):
+        with self.assertRaisesRegex(agents.UnsupportedAgent, r"hermes は cos start 非対応（対応: codex, claude, pi, antigravity）"):
             agents.spec("hermes")
 
 
@@ -557,7 +591,7 @@ class HermesRejectedTest(Base):
                 (self.home / "config.toml").write_text(config_text, encoding="utf-8")
                 code, _, err, run = self.run_cos(["--global", *args])
                 self.assertEqual((code, run.started), (2, []))
-                self.assertIn("hermes は cos start 非対応（対応: codex, claude, pi）", err)
+                self.assertIn("hermes は cos start 非対応（対応: codex, claude, pi, antigravity）", err)
                 self.assertFalse((self.home / "state").exists())
                 self.assertFalse((self.workspace / "AGENTS.md").exists())
 

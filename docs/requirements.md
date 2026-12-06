@@ -71,9 +71,8 @@
 
 ## 対象範囲と現状
 
-- 対応エージェント：Claude Code・Codex・Pi（`cos start` の起動先はこの 3 種）　Hermes は会話の入力元（`cos chat sync` の取込）としてだけ扱い、`cos start` の起動先・学習実行役には使わない
+- 対応エージェント：Claude Code・Codex・Pi・Antigravity（`cos start` の起動先はこの 4 種。Antigravity は学習実行役には使わない）　Hermes は会話の入力元（`cos chat sync` の取込）としてだけ扱い、`cos start` の起動先・学習実行役には使わない
 - 起動先：`cos start` を実行したターミナルのみ（Orca・herdr などはタブ・ペインを開いてその中で `cos start` を実行する。`cos` は Orca・herdr を制御しない）
-- Antigravity は委任先（Orca の Worker）専用で、`cos start` では起動しない
 - 同じ範囲（全体・各プロジェクト）の `cos start` は同時に 1 つだけ：OS の排他ロック（`~/.cos/state/locks/`）で二重起動を配置・記録の前に拒否する（終了コード 3）
 - 対象外として整理した旧機能：`cos setup`・`cos init`・`cos restart`・`cos project`・ルール配置の二択/退避/回復・起動先の選択（`--host`・設定の `host`）・Orca 起動（タブ名付け・Orca タブ単位の二重起動判定・`[orca] stale_tab`）・`herdr` / `background` ホスト・旧 `delegate`/`collect`/`verify`/`launch`/`hint`・Task Workspace・`.aidd` 読取・`cos ct`・旧 v1 経路（`discover`/`ingest`/`run`/`triage`/`replay`/`skills setup`/`start codex`/`migration_v2`/`~/.cos-memory` フォールバック）・`judge-reject`・`knowledge rollback/history`・`hook context`
 - 未検証事項：現行配置での実エージェントによるルール読込・実ログ取込・実環境 MCP/hook/launchd 動作は実機検証が必要

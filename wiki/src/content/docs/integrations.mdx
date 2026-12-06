@@ -5,7 +5,7 @@ description: 対応エージェント・起動のしかた（いまのターミ�
 
 import { Aside, TabItem, Tabs } from '@astrojs/starlight/components';
 
-**`cos start` が起動する正式対応エージェントは Claude Code・Codex・Pi で、いまのターミナルで起動する。Hermes は会話取り込み（`cos chat sync`）だけに対応する。Antigravity は Orca の委任先専用で、会話取り込み（`cos chat sync`）に対応する**
+**`cos start` が起動する正式対応エージェントは Claude Code・Codex・Pi・Antigravity で、いまのターミナルで起動する。Hermes は会話取り込み（`cos chat sync`）だけに対応する**
 
 ## サポート範囲
 
@@ -49,7 +49,7 @@ import { Aside, TabItem, Tabs } from '@astrojs/starlight/components';
 | --- | --- |
 | 会話の取り込み | `cos chat sync`（設定された Hermes DB。旧 `main` は対象外） |
 | 学習・要約実行役 | 非対応（実行時依存にしない） |
-| 起動 | 非対応。`cos start` で指定すると「hermes は cos start 非対応（対応: codex, claude, pi）」と表示して終了コード 2（何も配置・起動・記録しない） |
+| 起動 | 非対応。`cos start` で指定すると「hermes は cos start 非対応（対応: codex, claude, pi, antigravity）」と表示して終了コード 2（何も配置・起動・記録しない） |
 
 </TabItem>
 <TabItem label="Antigravity（部分対応）">
@@ -57,8 +57,9 @@ import { Aside, TabItem, Tabs } from '@astrojs/starlight/components';
 | 機能 | 内容 |
 | --- | --- |
 | 会話の取り込み | `cos chat sync`（既定有効の `[sources.antigravity]`、`~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript.jsonl`、`conversation_summaries.db` の `workspace_uris` から fail-closed で `cwd` 解決） |
-| 使い方 | Orca の委任先（Worker）専用。`cos start` で指定すると何も配置・起動せず終了コード 2 |
-| 非対応 | `cos start`、`cos learn` / `ct_summary` の実行役、`cos hook`、`.agents/` への自動 MCP/hook 配置 |
+| 起動 | `cos start --agent antigravity`（または設定の agent）で `agy --prompt-interactive <最初の指示>` を前面で起動 |
+| 記憶入口 | 作業場所の `.agents/plugins/cos-memory/`（`cos-memory` MCP と `SessionStart` / `PreInvocation` hook）を `cos start` が配置 |
+| 非対応 | `cos learn` / `ct_summary` の実行役、`cos hook` |
 
 </TabItem>
 </Tabs>
@@ -67,7 +68,7 @@ import { Aside, TabItem, Tabs } from '@astrojs/starlight/components';
 
 | 機能 | 内容 |
 | --- | --- |
-| 起動 | `cos` / `cos start` を実行したターミナルでエージェント CLI を前面で起動（`claude`・`codex`・`pi`）。同じ範囲の二重起動は OS 排他ロックで拒否（終了コード 3） |
+| 起動 | `cos` / `cos start` を実行したターミナルでエージェント CLI を前面で起動（`claude`・`codex`・`pi`・`antigravity`）。同じ範囲の二重起動は OS 排他ロックで拒否（終了コード 3） |
 | 作業場所 | `~/COS/` または `~/COS/projects/<slug>/` |
 | Orca・herdr | タブ・ペインを開いてその中で `cos start` を実行する。`cos` は Orca・herdr を制御しない |
 | タブ名 | `cos` は付けない。個別ルール（`AGENTS.cos.md`）やスクリプトで付ける |
@@ -77,17 +78,21 @@ import { Aside, TabItem, Tabs } from '@astrojs/starlight/components';
 
 ### 作業場所単位の MCP / hook と代替読込
 
-- **自動配置は作業場所だけ**：`cos start` は `~/COS/`（全体用）または `~/COS/projects/<slug>/`（プロジェクト用）にだけ agent の設定ファイルを配置し、個人のグローバル設定（`~/.claude/`・`~/.codex/`・`~/.pi/`）は書き換えません。
+- **自動配置は作業場所だけ**：`cos start` は `~/COS/`（全体用）または `~/COS/projects/<slug>/`（プロジェクト用）にだけ agent の設定ファイルを配置し、個人のグローバル設定（`~/.claude/`・`~/.codex/`・`~/.pi/`・`~/.gemini/`）は書き換えません。
 - **Codex の信頼確認**：`--print` 以外の起動では、`cos start` が `codex app-server` の読み取り専用 `hooks/list` で作業フォルダの hook 信頼状態を確認します（hook 自体は実行しません）。信頼済みならスナップショットと承認案内は付けません。未承認時は Codex 上での作業フォルダ信頼・`/hooks` 承認・`cos-memory` MCP 承認を促す案内をプロンプトへ添えます。
 - **Codex の代替読込（`memory_startup_fallback`）**：hook 未信頼の `codex` を起動する場合（プロジェクト用では `~/.cos/memory.toml` に該当 project ID があるとき）、`cos start` は同期後に `[memory_entry.*]` の `map` / `view` に従った一時スナップショットを起動プロンプトへ含めます（DB の会話やファイルは変更しません。`--print` 時は実 DB を読みません）。
 
 ### Antigravity の現状
 
-- **使い方**：Orca の委任先（Worker）専用です。`cos start` では起動しません。`--agent antigravity` や設定（`[default]`・`[projects.<slug>]`・`[functions.orchestrator]`・`[functions.default]`）で指定すると、何も配置・起動・記録せず「antigravity は cos start 非対応（委任先専用）」と表示して終了コード 2 で止まります（`--print` も同じ）。
+- **使い方**：`--agent antigravity` や設定（`[default]`・`[projects.<slug>]`・`[functions.orchestrator]`・`[functions.default]`）で指定すると、`cos start` が `agy [--model <m>] [--effort <e>] --prompt-interactive <最初の指示>` をいまのターミナルで起動します。起動の記録と同じ範囲の二重起動の拒否は他のエージェントと同じです。
 - **対応済み**：
+  - **記憶入口**：`cos start` が作業場所に workspace plugin `.agents/plugins/cos-memory/`（`plugin.json`・`mcp_config.json`・`hooks.json`）を置きます。`SessionStart` hook が新しい会話の開始時に view を、各ターン最初の `PreInvocation` hook が他セッションの delta を注入し、`cos-memory` MCP で `memory_*` ツールを使えます。`~/.gemini/` の個人設定は変更しません。
+  - **初回の確認**：Antigravity が作業フォルダの信頼（「Do you trust the contents of this project?」）と `cos-memory` MCP ツールの許可を利用者に確認します。
+  - **範囲の保護**：Antigravity は作業フォルダから Git ルートまでの上位 `.agents/` も読むため、プロジェクト用の起動で上位に COS Memory plugin がある場合は何も起動せず終了コード 1 で止まります。
   - **会話取り込み（`cos chat sync`）**：既定有効の `[sources.antigravity]` で `~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript.jsonl` を取り込み、`conversation_summaries.db` の `workspace_uris` から fail-closed で `cwd` を解決します。
 - **非対応のまま**：
-  - `cos start`、`cos learn` / `ct_summary` の実行役、`cos hook`、`.agents/` への自動 MCP/hook 配置は非対応です（`[functions.default]` に `antigravity` を指定した場合も、学習・要約実行時は読み飛ばされます）。
+  - `cos learn` / `ct_summary` の実行役と `cos hook` は非対応です（`[functions.default]` に `antigravity` を指定した場合も、学習・要約実行時は読み飛ばされます）。
+  - `--continue` / `--resume` で会話を再開したときは `SessionStart` が発火しないため、view は注入されません（delta と MCP は使えます）。
 
 ## Orca での動き
 

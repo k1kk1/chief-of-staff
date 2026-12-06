@@ -25,7 +25,7 @@ ORDER = ("orchestrator", "learn", "ct_summary")
 MEMORY_FUNCTIONS = ("learn", "ct_summary")
 FM_PATH = "/usr/bin/fm"
 FM_DEFAULT_URL = "http://127.0.0.1:1976/v1"
-CLI_COMMANDS = {"pi": "pi", "codex": "codex", "claude": "claude"}
+CLI_COMMANDS = {"pi": "pi", "codex": "codex", "claude": "claude", "antigravity": "agy"}
 SETUP_DOC = "docs/orchestrator/cos-orchestrator-setup.md"
 
 

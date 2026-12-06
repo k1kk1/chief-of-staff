@@ -21,7 +21,7 @@ read-only `python3 -m cos_memory judge-reject --help` で確認した既存契�
 ## 3. Agent解決
 1. agentの解決: CLI `--agent` > `[projects.<slug>] agent` > `[functions.orchestrator]` > `[functions.default]` > `[default] agent`。起動先（host）の解決は持たない。
 2. model/effortは CLI > `[functions.orchestrator]` > `[agents.<id>]` > エージェント CLI の既定。
-3. Agent CLI 仕様は agent registry（`src/cos_command/agents.py`）で管理する。対応は pi・codex・claude。hermes は「hermes は cos start 非対応（対応: codex, claude, pi）」で終了コード 2（会話ログの取込は Memory 側で維持）。antigravity は委任先専用で、指定されたら何も配置・起動・記録せず終了コード 2。registry に無い ID も同じく終了コード 2。
+3. Agent CLI 仕様は agent registry（`src/cos_command/agents.py`）で管理する。対応は pi・codex・claude・antigravity（`agy --prompt-interactive`）。hermes は「hermes は cos start 非対応（対応: codex, claude, pi, antigravity）」で終了コード 2（会話ログの取込は Memory 側で維持）。registry に無い ID も同じく終了コード 2。
 
 ## 4. 起動契約
 | 操作 | 入力 | 返却 | 副作用/再実行 |
@@ -48,7 +48,7 @@ Orca・herdr などの端末アプリの中で使うときは、利用者がタ�
 | 状況 | 終了/返却 | 回復 |
 |---|---|---|
 | 未知verb・廃止オプション（`--host`・`--worktree`・`--new`） | argparse相当の終了コード 2 | usage表示、外部作用なし |
-| `cos start` 非対応 agent（antigravity など） | 終了コード 2 | 配置・起動・記録なし。対応 agent を指定 |
+| `cos start` 非対応 agent（hermes など） | 終了コード 2 | 配置・起動・記録なし。対応 agent を指定 |
 | config不正/不足・削除済みキー | 終了コード 2 | パスと項目名（消すべきキー）を示し修正後再実行 |
 | エージェント CLI を起動できない | 終了コード 2・failed | 明確な失敗のみ利用者が再試行 |
 | エージェント CLI が 0 以外で終了 | 終了コード 1・unknown状態 | セッションを確認、自動で再起動しない |

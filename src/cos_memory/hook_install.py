@@ -677,3 +677,93 @@ def uninstall(agent: str, *, home: str | Path | None = None, project_dir: str | 
             return changed
     except FileNotFoundError:
         return False
+
+
+# Antigravity reads workspace customizations from `.agents/plugins/<name>/` in its working directory
+# (plugin.json + mcp_config.json + hooks.json). The `cos-memory` plugin directory is COS-owned.
+ANTIGRAVITY_PLUGIN = Path(".agents/plugins/cos-memory")
+ANTIGRAVITY_DOT_DIRS = (".agents", ".agent", "_agents", "_agent")
+ANTIGRAVITY_HOOK_EVENTS = ("SessionStart", "PreInvocation")
+ANTIGRAVITY_HOOK_NAME = "cos-memory-entry"
+
+
+def antigravity_plugin_files(*, command: str, args: list[str], env: dict[str, str] | None,
+                             hook_command: list[str]) -> dict[str, dict[str, Any]]:
+    server: dict[str, Any] = {"command": command, "args": list(args)}
+    if env:
+        server["env"] = dict(env)
+    handler = {"type": "command", "command": shlex.join(hook_command), "timeout": 30}
+    return {
+        "plugin.json": {"name": "cos-memory"},
+        "mcp_config.json": {"mcpServers": {"cos-memory": server}},
+        # Not "cos-memory": that key names the MCP server everywhere COS verifies existing settings.
+        "hooks.json": {ANTIGRAVITY_HOOK_NAME: {event: [dict(handler)] for event in ANTIGRAVITY_HOOK_EVENTS}},
+    }
+
+
+def _antigravity_owned(name: str, value: dict[str, Any]) -> bool:
+    if name == "plugin.json":
+        return value.get("name") == "cos-memory"
+    if name == "mcp_config.json":
+        servers = value.get("mcpServers")
+        return isinstance(servers, dict) and set(servers) == {"cos-memory"} and _is_scope_mcp(servers["cos-memory"])
+    return set(value) == {ANTIGRAVITY_HOOK_NAME} and ENTRY_MODULE in json.dumps(value)
+
+
+def install_antigravity(project_dir: str | Path, *, command: str, args: list[str],
+                        env: dict[str, str] | None = None, hook_command: list[str]) -> Path:
+    """Write the COS-owned Antigravity workspace plugin; refuse files that COS did not write."""
+    base = _scope_directory(project_dir)
+    files = antigravity_plugin_files(command=command, args=args, env=env, hook_command=hook_command)
+    loaded = {}
+    for name in files:  # check every file before writing any, so a foreign file changes nothing
+        path = base / ANTIGRAVITY_PLUGIN / name
+        try:
+            with _locked_target(path, base, create=False) as (parent_fd, filename):
+                current, _, _ = _load(path, parent_fd, filename)
+        except FileNotFoundError:
+            current = {}
+        if current and not _antigravity_owned(name, current):
+            raise InstallError(f"Antigravity plugin file is not managed by COS: {path}")
+        loaded[name] = current
+    for name, desired in files.items():
+        if loaded[name] == desired:
+            continue
+        path = base / ANTIGRAVITY_PLUGIN / name
+        with _locked_target(path, base, create=True) as (parent_fd, filename):
+            current, mode, snapshot = _load(path, parent_fd, filename)
+            if current and not _antigravity_owned(name, current):
+                raise ConcurrentUpdateError(f"settings changed during update; refusing to overwrite: {path}")
+            _atomic(path, parent_fd, filename, desired, mode, snapshot)
+    return base / ANTIGRAVITY_PLUGIN
+
+
+def status_antigravity(project_dir: str | Path, *, command: str, args: list[str],
+                       env: dict[str, str] | None = None, hook_command: list[str]) -> bool:
+    base = _scope_directory(project_dir)
+    files = antigravity_plugin_files(command=command, args=args, env=env, hook_command=hook_command)
+    for name, desired in files.items():
+        path = base / ANTIGRAVITY_PLUGIN / name
+        try:
+            with _locked_target(path, base, create=False) as (parent_fd, filename):
+                current, _, _ = _load(path, parent_fd, filename)
+        except (FileNotFoundError, InstallError):
+            return False
+        if current != desired:
+            return False
+    return True
+
+
+def antigravity_inherited_plugins(project_dir: str | Path) -> list[Path]:
+    """COS Memory plugins in ancestors that Antigravity would also load (it walks up to the Git root)."""
+    base = _scope_directory(project_dir)
+    root = next((parent for parent in (base, *base.parents) if (parent / ".git").exists()), None)
+    if root is None or root == base:
+        return []
+    found = []
+    for parent in base.parents:
+        found += [parent / dot / "plugins" / "cos-memory" for dot in ANTIGRAVITY_DOT_DIRS
+                  if (parent / dot / "plugins" / "cos-memory").exists()]
+        if parent == root:
+            break
+    return found
