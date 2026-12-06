@@ -60,7 +60,7 @@ cos [start] [--project SLUG | --global] \
 - **`--global` と `--project` の併用不可**：同時に指定すると引数エラー（終了コード `2`）になります。
 - **省略時の `cwd` 自動選択ルール**：`cwd` が `~/COS/projects/<slug>/...` 配下、登録済みプロジェクトの `root` 配下、またはその Git worktree 内にある場合は該当 `<slug>` のプロジェクト用を選択します。それ以外（`~/COS/`・`~/.cos/`・未登録フォルダ等）では全体用を選択します。
 - **起動先はいまのターミナルだけ**：エージェント CLI を `cos start` を実行したターミナルで前面実行します。起動先の選択（旧 `--host`）、Orca の制御（タブ名付け・Orca タブ単位の二重起動判定・古いタブの付け替え・旧 `--worktree` / `--new`）はありません。Orca・herdr ではタブ・ペインを開いてその中で `cos start` を実行し、タブ名は個別ルール（`AGENTS.cos.md`）側で付けます。
-- **対応エージェント**：`claude`・`codex`・`pi` の 3 種です。`hermes` は `--agent`・設定のどちらで指定しても何も配置・起動・記録せず「hermes は cos start 非対応（対応: codex, claude, pi）」と表示して終了コード `2` になります（Hermes の会話ログは `cos chat sync` で引き続き取り込めます）。`antigravity` は委任先専用で、`--agent`・設定のどちらで指定しても何も配置・起動・記録せず「antigravity は cos start 非対応（委任先専用）」と表示して終了コード `2` になります（`--print` も同じ）。
+- **対応エージェント**：`claude`・`codex`・`pi`・`antigravity` の 4 種です（`antigravity` は `agy --prompt-interactive` で起動し、記憶入口を作業場所の `.agents/plugins/cos-memory/` に置きます）。`hermes` は `--agent`・設定のどちらで指定しても何も配置・起動・記録せず「hermes は cos start 非対応（対応: codex, claude, pi, antigravity）」と表示して終了コード `2` になります（Hermes の会話ログは `cos chat sync` で引き続き取り込めます）。
 - **同じ範囲の二重起動は拒否（終了コード `3`）**：エージェントを確認した直後、ルール配置・Memory 設定配置・起動記録より前に、範囲ごとの OS 排他ロック（`~/.cos/state/locks/global.lock` または `project-<slug>.lock`、`flock`）を取ります。同じ範囲で `cos start` が起動中なら、何も配置・記録せず起動中の `pid`・`agent`・開始時刻を表示して終了コード `3` で止まります。全体用とプロジェクト用、別のプロジェクト同士は並行して起動できます。ロックはエージェント終了と起動記録の確定まで保持され、異常終了でも OS が解放するため手で消す必要はありません（起動したエージェントへロックは継承されません）。`--print` はロックを取りません。
 - **削除済みの設定キー**：`~/.cos/config.toml` に `host`（`[default]`・`[projects.<slug>]`）や `[orca]` テーブルが残っていると、消すべきキーを示して終了コード `2` になります。
 
@@ -96,7 +96,7 @@ cos status
 | `通常セッションの記憶入口` | `[memory_entry]` の役割別（`全体`・`project`・`作業エージェント`）の `view` / `map` / `delta` / `map_limit` |
 | `プロジェクトとオーケストレーター` | 全体用と各 `~/COS/projects/<slug>/project.md` のルート・前回の `cos start` の記録（`~/.cos/state/launches/`）・起動中なら `稼働中（pid=… agent=…）`（`~/.cos/state/locks/` のロック保持で判定）・現在フォルダ一致表示 |
 | `毎朝の定期実行（launchd）` | plist の有無・時刻・limit、`launchctl` 登録状態、前回の `learn` 結果、前回の自動 `schedule run` 結果 |
-| `足りないもの` | 未設定・PATH に無いエージェント CLI・`cos start` 非対応のオーケストレーター（`antigravity`）・`memory.toml` 未登録プロジェクト等の不足項目と直し方（問題がなければ `なし`） |
+| `足りないもの` | 未設定・PATH に無いエージェント CLI・`cos start` 非対応のオーケストレーター（`hermes` など）・`memory.toml` 未登録プロジェクト等の不足項目と直し方（問題がなければ `なし`） |
 
 ---
 
@@ -336,7 +336,7 @@ cos backup [--output PATH]
 | --- | --- | --- |
 | `0` | 成功 | 正常終了、`--help` / `cos help`、`cos status` の通常実行、`cos start` の `--print`、起動したエージェントが終了コード 0 で終わった場合 |
 | `1` | 想定外エラー・実行失敗 | `chat` / `learn`（`provider_error` 等） / `schedule run`（`backup` 失敗）の失敗、`SchemaError`、`BackupError`、`cos start` でのワークスペース準備失敗・Memory スコープ検証失敗・起動したエージェントの非 0 終了（結果不明として記録）など |
-| `2` | 設定誤り・未知コマンド・不正引数・不正 ID | 未知コマンド、引数パースエラー（`--global` と `--project` の併用等）、`config.toml` / `memory.toml` の欠落や検証エラー、未登録プロジェクト指定、削除済みの設定キー（`host`・`[orca]`）、廃止オプション（`--host`・`--worktree`・`--new`）、`cos start` 非対応エージェント（`hermes`・`antigravity` など）、`ConfigError`（非 macOS での `schedule` や `backup` の既存ファイル衝突を含む）、存在しない知識 ID 等。`cos start` でエージェント CLI 自体を起動できなかった場合（`OSError`）も `2` |
+| `2` | 設定誤り・未知コマンド・不正引数・不正 ID | 未知コマンド、引数パースエラー（`--global` と `--project` の併用等）、`config.toml` / `memory.toml` の欠落や検証エラー、未登録プロジェクト指定、削除済みの設定キー（`host`・`[orca]`）、廃止オプション（`--host`・`--worktree`・`--new`）、`cos start` 非対応エージェント（`hermes` など）、`ConfigError`（非 macOS での `schedule` や `backup` の既存ファイル衝突を含む）、存在しない知識 ID 等。`cos start` でエージェント CLI 自体を起動できなかった場合（`OSError`）も `2` |
 | `3` | ロック中 | Memory サブコマンドで他のプロセスが `WriterLock` を保持している場合（`LockBusy`）、`cos start` で同じ範囲（全体または同じプロジェクト）のオーケストレーターが起動中の場合 |
 | `4` | 予算・利用上限到達 | `cos learn` で日次トークン上限（`daily_token_budget`）またはプロバイダー利用上限（`usage_limit`）に達して停止した場合（`cos schedule run` が `learn` の終了コードを引き継ぐ場合を含む） |
 

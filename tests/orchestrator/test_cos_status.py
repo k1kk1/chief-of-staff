@@ -170,7 +170,7 @@ class StatusTest(unittest.TestCase):
             dispatcher.main(["status", "--ingest"])
         self.assertEqual(caught.exception.code, 2)
 
-    def test_antigravity_orchestrator_is_reported_as_delegate_only_and_keeps_memory_choices(self):
+    def test_antigravity_orchestrator_is_supported_and_keeps_memory_choices(self):
         (self.home / "config.toml").write_text('[functions.default]\nagent = "antigravity"\n', encoding="utf-8")
         (self.home / "memory.toml").write_text(
             f'[[projects]]\nid = "alpha"\npaths = ["{self.repo}"]\nscope = "project"\n'
@@ -180,7 +180,7 @@ class StatusTest(unittest.TestCase):
         text = self.show(memory=None, port_open=lambda host, port: True)
         self.assertIn("antigravity モデル既定 ← [functions.default]", text)
         self.assertNotIn("確認不能", text)
-        self.assertIn("オーケストレーターの antigravity は cos start 非対応（委任先専用）", text)
+        self.assertNotIn("cos start 非対応", text)
 
 
 if __name__ == "__main__":

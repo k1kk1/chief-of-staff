@@ -11,7 +11,7 @@
 
 - macOS（毎朝の自動実行は launchd を使用）
 - Python 3.11 以上（標準ライブラリだけで動作）
-- 使う AI エージェントのいずれか1つ以上：Claude Code・Codex・Pi（Hermes は会話ログの取り込みだけに対応し `cos start` では起動しない）
+- 使う AI エージェントのいずれか1つ以上：Claude Code・Codex・Pi・Antigravity（Hermes は会話ログの取り込みだけに対応し `cos start` では起動しない）
 - ターミナル（`cos start` はいまのターミナルでエージェントを起動する。Orca・herdr などではタブ・ペインを開いてその中で実行する）
 
 ## 導入

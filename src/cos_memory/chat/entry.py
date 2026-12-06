@@ -442,7 +442,32 @@ def get_context(event: dict, *, run: Callable[..., subprocess.CompletedProcess] 
     return output
 
 
+def antigravity_event(event: dict) -> dict | None:
+    """Map an Antigravity hook payload onto the common event; None when this invocation needs nothing.
+
+    SessionStart → full view. PreInvocation fires before every model call; only the first call of a
+    user turn (invocationNum 0) gets the other-session delta.
+    """
+    name = event.get("hookEventName")
+    conversation = event.get("conversationId")
+    if not isinstance(conversation, str) or not conversation:
+        raise ValueError("Antigravity hook payload requires conversationId")
+    if name == "SessionStart":
+        mapped = {"hook_event_name": "SessionStart", "source": "startup"}
+    elif name == "PreInvocation" and event.get("invocationNum") == 0:
+        mapped = {"hook_event_name": "UserPromptSubmit"}
+    elif name == "PreInvocation":
+        return None
+    else:
+        raise ValueError("unsupported Antigravity hook event")
+    keep = {key: event[key] for key in ("memory_scope", "memory_project", "entry_role", "entry_phase", "memory_home")
+            if key in event}
+    return {**keep, **mapped, "session_id": conversation, "agent": "antigravity"}
+
+
 def _hook_result(event: dict, view: str, limit: int = CLAUDE_LIMIT) -> dict | str:
+    if event.get("agent") == "antigravity":
+        return ({"injectSteps": [{"systemMessage": {"systemMessage": view[:limit]}}]} if view else {})
     if event.get("hook_event_name") == "PreCompact":
         instruction = ("圧縮要約には直近の memory_view の log と T を残してください。"
                        "圧縮後は memory_view を呼び、最新の全体 view を読み直してください。")
@@ -503,6 +528,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             event["entry_role"] = args.entry_role
         if args.entry_phase:
             event["entry_phase"] = args.entry_phase
+        if event.get("agent") == "antigravity" and "conversationId" in event:
+            event = antigravity_event(event)
+            if event is None:
+                print("{}")
+                return 0
 
         def deliver(view: str) -> None:
             nonlocal emitted
