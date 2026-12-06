@@ -572,6 +572,7 @@ class ScopeLockTest(Base):
 
     def test_broken_lock_file_is_handled(self):
         path = state.lock_path(self.home, scope="global")
+        path.parent.parent.mkdir(mode=0o700)
         path.parent.mkdir(parents=True)
         path.write_bytes(b"\xff not json")
         self.assertIsNone(state.active_lock(self.home, scope="global"))

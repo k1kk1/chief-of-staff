@@ -56,7 +56,9 @@ def begin(home: Path, *, agent: str, command: list[str], now: datetime | None = 
     """Create the record before launching; raises OSError when it cannot be saved."""
     now = now or datetime.now(timezone.utc)
     directory = launches_dir(home)
-    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    Path(home).mkdir(mode=0o700, parents=True, exist_ok=True)
+    (Path(home) / "state").mkdir(mode=0o700, exist_ok=True)
+    directory.mkdir(mode=0o700, exist_ok=True)
     path = directory / f"{now.strftime('%Y%m%dT%H%M%S%fZ')}-{uuid.uuid4().hex[:8]}.json"
     record: dict = {
         "schema_version": 1,
@@ -163,7 +165,7 @@ def write_lock_info(fd: int, info: dict) -> None:
 
 
 class ScopeLock:
-    """Exclusive, non-blocking lock for one orchestrator scope; raises ScopeLocked when it is held."""
+    """Exclusive scope lock, retrying up to timeout; raises ScopeLocked if still held."""
 
     def __init__(self, home: Path, *, scope: str, project: str | None = None, agent: str,
                  now: datetime | None = None, mode: str = "start", timeout: float = 0):
@@ -176,6 +178,9 @@ class ScopeLock:
         home = self.path.parent.parent.parent
         home.mkdir(mode=0o700, parents=True, exist_ok=True)
         (home / "state").mkdir(mode=0o700, exist_ok=True)
+        parent = (home / "state").lstat()
+        if not stat.S_ISDIR(parent.st_mode) or parent.st_uid != os.getuid() or parent.st_mode & 0o077:
+            raise PermissionError("state directory must be private and owned by this user")
         self.path.parent.mkdir(mode=0o700, exist_ok=True)
         directory = self.path.parent.lstat()
         if not stat.S_ISDIR(directory.st_mode) or directory.st_uid != os.getuid() or directory.st_mode & 0o022:

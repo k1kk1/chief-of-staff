@@ -131,7 +131,8 @@ def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
             return 1
         label = f"project {slug}" if slug else "全体"
         if live is not None and live["status"] == "active":
-            print(f"{parser.prog}: {label}: 登録済み {live['source']}:{live['session_id']}（明示解除が必要）; nothing was started",
+            release_hint = "明示解除が必要" if attach.procinfo.SUPPORTED else "明示解除が必要（この OS では解除未対応）"
+            print(f"{parser.prog}: {label}: 登録済み {live['source']}:{live['session_id']}（{release_hint}）; nothing was started",
                   file=sys.stderr)
             return EXIT_LOCKED
         # Advisory only: a resumed session that was never registered holds no lock, but neither can a scan tell

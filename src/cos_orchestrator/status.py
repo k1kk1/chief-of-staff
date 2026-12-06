@@ -239,7 +239,10 @@ def _last_launch(home: Path, scope: str, project: str | None, sessions=None,
     if held is not None:
         accounted |= {value for key, value in held.items() if key == "pid" and isinstance(value, int)}
     if held is not None:
-        line = "範囲ロック使用中（起動または登録操作） " + line
+        if held.get("mode") == "start":
+            line = f"稼働中（pid={held.get('pid', '?')} agent={held.get('agent', '?')}、情報は参考） " + line
+        else:
+            line = "範囲ロック使用中（起動または登録操作） " + line
     try:
         registration = attach.read_registration(home, scope, project)
         if registration and registration["status"] == "active":

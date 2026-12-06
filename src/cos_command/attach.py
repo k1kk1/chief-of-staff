@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import stat
 import sys
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Callable
 
 from cos_orchestrator import projects
@@ -25,7 +25,7 @@ def agent_kind(info: procinfo.ProcInfo) -> str | None:
     Exact names only: helpers such as codex-code-mode-host share the agent's cwd but not its lifetime.
     """
     comm = info.comm
-    if comm == "agy":
+    if comm in ("agy", "antigravity"):
         return "antigravity"
     if comm in ("claude", "codex", "pi"):
         return comm
@@ -158,7 +158,7 @@ def describe_unaccounted(seen: Unaccounted, label: str) -> str:
     if seen.found:
         listed = "・".join(f"pid={info.pid} agent={agent_kind(info)}" for info in seen.found)
         parts.append(f"{label} の作業場所でエージェントが稼働中（{listed}）。会話登録との対応は判別できない。"
-                     "同じ範囲の別のオーケストレーターか、作業エージェントかを確認する")
+                     "登録された会話自身、同じ範囲の別のオーケストレーター、作業エージェントのどれかを確認する")
     if seen.unchecked:
         listed = "・".join(f"pid={info.pid}" for info in seen.unchecked)
         parts.append(f"作業フォルダを読めない自分のエージェント（{listed}）は判定していない")
@@ -189,10 +189,13 @@ def _valid_timestamp(value) -> bool:
 def read_registration(home: Path, scope: str, project: str | None) -> dict | None:
     path = registration_path(home, scope, project)
     try:
+        state_dir = path.parent.parent.lstat()
+        if not stat.S_ISDIR(state_dir.st_mode) or state_dir.st_uid != os.getuid() or state_dir.st_mode & 0o077:
+            raise PermissionError(f"unsafe state directory: {path.parent.parent}")
         directory = path.parent.lstat()
     except FileNotFoundError:
         return None
-    if not stat.S_ISDIR(directory.st_mode) or directory.st_uid != os.getuid() or directory.st_mode & 0o022:
+    if not stat.S_ISDIR(directory.st_mode) or directory.st_uid != os.getuid() or directory.st_mode & 0o077:
         raise PermissionError(f"unsafe registration directory: {path.parent}")
     try:
         fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
@@ -217,6 +220,8 @@ def read_registration(home: Path, scope: str, project: str | None) -> dict | Non
                 or record.get("status") not in ("active", "released")
                 or not _valid_timestamp(record.get("registered_at"))
                 or (record.get("status") == "released" and not _valid_timestamp(record.get("released_at")))
+                or set(record) != ({"version", "scope", "project", "status", "source", "session_id", "registered_at", "checksum"}
+                                   | ({"released_at"} if record.get("status") == "released" else set()))
                 or record.get("checksum") != _checksum(record)
                 or not valid_identity(record.get("source"), record.get("session_id"))):
             raise ValueError("invalid registration fields")
@@ -244,6 +249,10 @@ def register(*, home: Path, workspace: Path, project: str | None, source: str, s
     if not valid_identity(source, session_id):
         print("cos start --attach: invalid source or session ID", file=sys.stderr)
         return 2
+    now = clock()
+    if not _valid_timestamp(now.isoformat()):
+        print("cos start --attach: タイムゾーン付き時刻が必要", file=sys.stderr)
+        return 2
     if project:
         try:
             projects.load(workspace, project)
@@ -254,7 +263,7 @@ def register(*, home: Path, workspace: Path, project: str | None, source: str, s
     written = False
     try:
         validate_home(home, create=True)
-        with state.ScopeLock(home, scope=scope, project=project, agent=source, now=clock(), mode="attach", timeout=2):
+        with state.ScopeLock(home, scope=scope, project=project, agent=source, now=now, mode="attach", timeout=2):
             old = read_registration(home, scope, project)
             if old and old["status"] == "active":
                 print(f"{label}: 登録済み {old['source']}:{old['session_id']}; 解除が必要", file=sys.stderr)
@@ -263,7 +272,7 @@ def register(*, home: Path, workspace: Path, project: str | None, source: str, s
             path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             _sync_directory(path.parent.parent)
             record = {"version": 1, "scope": scope, "project": project, "status": "active",
-                      "source": source, "session_id": session_id, "registered_at": clock().isoformat()}
+                      "source": source, "session_id": session_id, "registered_at": now.isoformat()}
             record["checksum"] = _checksum(record)
             state._write(path, record)
             written = True
@@ -295,6 +304,10 @@ def release(*, home: Path, workspace: Path, project: str | None, source: str, se
     if not valid_identity(source, session_id):
         print("cos start --release: invalid source or session ID", file=sys.stderr)
         return 2
+    now = clock()
+    if not _valid_timestamp(now.isoformat()):
+        print("cos start --release: タイムゾーン付き時刻が必要", file=sys.stderr)
+        return 2
     if project:
         try:
             projects.load(workspace, project)
@@ -310,8 +323,19 @@ def release(*, home: Path, workspace: Path, project: str | None, source: str, se
     scope, label = _scope(project)
     written = False
     try:
-        validate_home(home, create=True)
-        with state.ScopeLock(home, scope=scope, project=project, agent=source, now=clock(), mode="release", timeout=2):
+        try:
+            Path(home).lstat()
+        except FileNotFoundError:
+            print(f"{label} に登録は無い")
+            return 0
+        validate_home(home)
+        if read_registration(home, scope, project) is None:
+            try:
+                state.lock_path(home, scope=scope, project=project).lstat()
+            except FileNotFoundError:
+                print(f"{label} に登録は無い")
+                return 0
+        with state.ScopeLock(home, scope=scope, project=project, agent=source, now=now, mode="release", timeout=2):
             record = read_registration(home, scope, project)
             if not record or record["status"] != "active":
                 print(f"{label} に登録は無い")
@@ -319,7 +343,7 @@ def release(*, home: Path, workspace: Path, project: str | None, source: str, se
             if (record["source"], record["session_id"]) != (source, session_id):
                 print(f"{label}: 指定された会話 ID が登録と一致しない", file=sys.stderr)
                 return 2
-            record.update(status="released", released_at=clock().isoformat())
+            record.update(status="released", released_at=now.isoformat())
             record["checksum"] = _checksum(record)
             path = registration_path(home, scope, project)
             state._write(path, record)

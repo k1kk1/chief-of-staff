@@ -12,6 +12,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 from cos_command import attach, state, start, procinfo
@@ -48,7 +49,7 @@ class CliAndScanTests(unittest.TestCase):
 
     def test_agent_identification(self):
         for name, expected in (("claude", "claude"), ("pi", "pi"), ("codex", "codex"),
-                               ("agy", "antigravity"), ("codex-code-mode", None)):
+                               ("agy", "antigravity"), ("antigravity", "antigravity"), ("codex-code-mode", None)):
             self.assertEqual(attach.agent_kind(proc(comm=name)), expected)
         self.assertEqual(attach.agent_kind(proc(comm="node", argv=("node", "/bin/codex.js"))), "codex")
         self.assertEqual(attach.agent_kind(proc(comm="1.2", path="/x/claude/versions/1.2")), "claude")
@@ -77,6 +78,23 @@ class CliAndScanTests(unittest.TestCase):
         me = procinfo.inspect(os.getpid())
         self.assertEqual((me.uid, me.pid), (os.getuid(), os.getpid()))
         self.assertTrue(os.path.samefile(me.cwd, os.getcwd()))
+
+    def test_lock_info_rewrite_preserves_valid_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with state.ScopeLock(Path(tmp), scope="global", agent="x" * 300) as lock:
+                state.write_lock_info(lock.fd, {"mode": "start", "pid": 2, "agent": "pi"})
+                self.assertEqual(json.loads(lock.path.read_text())["pid"], 2)
+                self.assertNotIn("xxx", lock.path.read_text())
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS process listing")
+    def test_real_process_list_and_scan(self):
+        me = procinfo.inspect(os.getpid())
+        def inspect(pid):
+            if pid == me.pid:
+                return proc(pid=me.pid, comm="antigravity", cwd=me.cwd)
+            return procinfo.inspect(pid)
+        found = attach.running_agents(inspect=inspect)
+        self.assertIn(me.pid, [item.pid for item in found])
 
 class RegistrationTests(unittest.TestCase):
     def setUp(self):
@@ -158,6 +176,37 @@ class RegistrationTests(unittest.TestCase):
         for project in ("typo", "../bad"):
             self.assertEqual(self.call(attach.release, project=project), 2)
         self.assertFalse(self.home.exists())
+
+    def test_empty_global_release_creates_nothing(self):
+        self.assertEqual(self.call(attach.release), 0)
+        self.assertFalse(self.home.exists())
+
+    def test_private_directories_and_strict_schema(self):
+        self.assertEqual(self.call(attach.register), 0)
+        path = attach.registration_path(self.home, "global", None)
+        original = json.loads(path.read_text())
+        for changes in ({"released_at": "bad"}, {"extra": 123}):
+            changed = original | changes
+            changed["checksum"] = attach._checksum(changed)
+            path.write_text(json.dumps(changed))
+            self.assertEqual(self.call(attach.release), 1)
+        path.write_text(json.dumps(original))
+        for directory in (path.parent, path.parent.parent):
+            directory.chmod(0o755)
+            self.assertEqual(self.call(attach.release), 1)
+            directory.chmod(0o700)
+        self.assertEqual(self.call(attach.register, clock=lambda: datetime.now()), 2)
+
+    def test_release_write_failure_and_sync_failure(self):
+        self.assertEqual(self.call(attach.register), 0)
+        with mock.patch.object(state, "_write", side_effect=OSError("disk")):
+            self.assertEqual(self.call(attach.release), 1)
+        self.assertEqual(attach.read_registration(self.home, "global", None)["status"], "active")
+        with mock.patch.object(attach, "_sync_directory", side_effect=OSError("sync")), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(attach.release(**self.args), 1)
+        self.assertIn("書込済み", err.getvalue())
+        self.assertEqual(attach.read_registration(self.home, "global", None)["status"], "released")
 
     def test_schema_rejects_bad_version_timestamp_mode_and_fifo(self):
         self.assertEqual(self.call(attach.register), 0)
@@ -243,6 +292,107 @@ class RegistrationTests(unittest.TestCase):
 
 
 class StartIntegrationTests(Base):
+    def test_cli_attach_release_and_status(self):
+        identity = ["--global", "--source", "orca", "--session-id", "session-1"]
+        with mock.patch.object(attach.procinfo, "SUPPORTED", True):
+            self.assertEqual(self.run_cos(["--attach", *identity])[0], 0)
+            self.assertEqual(self.run_cos(["--global"])[0], 3)
+            self.assertIn("session-1", status._last_launch(self.home, "global", None))
+            self.assertEqual(self.run_cos(["--release", *identity])[0], 0)
+            self.assertEqual(self.run_cos(["--global"])[0], 0)
+
+    def test_antigravity_registration_blocks_before_install(self):
+        args = dict(home=self.home, workspace=self.workspace, project=None, source="test", session_id="id", clock=NOW)
+        with mock.patch.object(attach.procinfo, "SUPPORTED", True), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(attach.register(**args), 0)
+        path = attach.registration_path(self.home, "global", None)
+        for expected in (3, 1):
+            code, _, _, run = self.run_cos(["--global", "--agent", "antigravity"])
+            self.assertEqual(code, expected)
+            self.assertFalse(run.started)
+            self.assertFalse((self.workspace / ".agents").exists())
+            self.assertFalse((self.workspace / "AGENTS.md").exists())
+            path.write_text("{")
+
+    def test_non_macos_unregistered_start_and_corruption(self):
+        with mock.patch.object(attach.procinfo, "SUPPORTED", False):
+            self.assertEqual(self.run_cos(["--global"])[0], 0)
+            path = attach.registration_path(self.home, "global", None)
+            path.parent.mkdir(mode=0o700)
+            path.write_text("{")
+            path.chmod(0o600)
+            self.assertEqual(self.run_cos(["--global"])[0], 1)
+            self.assertIn("要確認", status._last_launch(self.home, "global", None))
+
+    def test_orphaned_project_release(self):
+        self.register("alpha")
+        args = dict(home=self.home, workspace=self.workspace, project="alpha", source="orca", session_id="id", clock=NOW)
+        with mock.patch.object(attach.procinfo, "SUPPORTED", True), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(attach.register(**args), 0)
+            (self.workspace / "projects" / "alpha" / "project.md").unlink()
+            self.assertEqual(attach.release(**(args | {"session_id": "wrong"})), 2)
+            path = attach.registration_path(self.home, "project", "alpha")
+            original = path.read_bytes()
+            path.write_text("{")
+            self.assertEqual(attach.release(**args), 1)
+            path.write_bytes(original)
+            self.assertEqual(attach.release(**args), 0)
+
+    def test_symlink_directory_and_other_scope_fail_closed(self):
+        self.register("alpha")
+        args = dict(home=self.home, workspace=self.workspace, project=None, source="orca", session_id="id", clock=NOW)
+        with mock.patch.object(attach.procinfo, "SUPPORTED", True), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(attach.register(**args), 0)
+        source = attach.registration_path(self.home, "global", None)
+        target = attach.registration_path(self.home, "project", "alpha")
+        target.write_bytes(source.read_bytes())
+        target.chmod(0o600)
+        self.assertEqual(self.run_cos(["--project", "alpha"])[0], 1)
+        target.unlink()
+        target.symlink_to(source)
+        self.assertEqual(self.run_cos(["--project", "alpha"])[0], 1)
+        target.unlink()
+        target.mkdir()
+        self.assertEqual(self.run_cos(["--project", "alpha"])[0], 1)
+
+    def test_start_advisory_scan_keeps_starting(self):
+        code, _, err, run = self.run_cos(["--global"], sessions=lambda: [proc(cwd=self.workspace)])
+        self.assertEqual(code, 0)
+        self.assertTrue(run.started)
+        self.assertIn("対応は判別できない", err)
+
+    def test_status_excludes_lock_holder_descendants(self):
+        child = proc(pid=900, ppid=os.getpid(), cwd=self.workspace)
+        with state.ScopeLock(self.home, scope="global", agent="pi"):
+            text = status._last_launch(self.home, "global", None, lambda: [child], self.workspace)
+        self.assertIn("pid=", text)
+        self.assertNotIn("pid=900", text)
+
+    def test_start_waits_for_concurrent_release(self):
+        args = dict(home=self.home, workspace=self.workspace, project=None, source="orca", session_id="id", clock=NOW)
+        with mock.patch.object(attach.procinfo, "SUPPORTED", True), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(attach.register(**args), 0)
+        entered, proceed = threading.Event(), threading.Event()
+        releases, starts = [], []
+        def sync(_path):
+            entered.set()
+            self.assertTrue(proceed.wait(3))
+        def run_release():
+            releases.append(attach.release(**args))
+        def run_start():
+            starts.append(self.run_cos(["--global"])[0])
+        with mock.patch.object(attach.procinfo, "SUPPORTED", True), mock.patch.object(attach, "_sync_directory", sync):
+            first = threading.Thread(target=run_release)
+            first.start()
+            self.assertTrue(entered.wait(3))
+            second = threading.Thread(target=run_start)
+            second.start()
+            proceed.set()
+            first.join(5)
+            second.join(5)
+        self.assertEqual(releases, [0])
+        self.assertEqual(starts, [0])
+
     def test_registration_is_scoped_and_does_not_configure_memory(self):
         self.register("alpha")
         before = (self.home / "memory.toml").read_bytes()
@@ -262,8 +412,9 @@ class StartIntegrationTests(Base):
         self.assertFalse(run.started)
         self.assertFalse((self.workspace / "AGENTS.md").exists())
         with mock.patch.object(attach.procinfo, "SUPPORTED", False):
-            code, _, _, run = self.run_cos(["--global"])
+            code, _, err, run = self.run_cos(["--global"])
             self.assertEqual(code, 3)
+            self.assertIn("この OS では解除未対応", err)
             self.assertFalse(run.started)
         attach.registration_path(self.home, "global", None).write_text("{", encoding="utf-8")
         code, _, _, run = self.run_cos(["--global"])
