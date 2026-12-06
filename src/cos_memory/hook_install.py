@@ -7,6 +7,7 @@ import os
 import re
 import secrets
 import shlex
+import shutil
 import stat
 import tomllib
 from contextlib import contextmanager
@@ -15,6 +16,9 @@ from typing import Any, Iterator
 
 MARKER = "cos-memory-managed-hook-v1"
 ENTRY_MODULE = "cos_memory.chat.entry"
+COS_PI_ASSET_SUFFIX = "/cos_memory/chat/cos-memory.ts"
+SUPPORTED_MCP_PATHS = (".mcp.json", ".claude.json", ".pi/mcp.json", ".pi/agent/mcp.json")
+_COS_ENV_KEYS = ("COS_HOME", "COS_MEMORY_HOME", "COS_WORKSPACE")
 _DIR_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0)
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 
@@ -278,7 +282,54 @@ def _is_ours(agent: str, item: Any, pi_asset: str | Path | None = None) -> bool:
             return False
         hooks = item.get("hooks")
         return isinstance(hooks, list) and any(isinstance(h, dict) and MARKER in str(h.get("command", "")) for h in hooks)
-    return pi_asset is not None and isinstance(item, str) and item == str(Path(pi_asset).expanduser().absolute())
+    if pi_asset is None or not isinstance(item, str):
+        return False
+    asset = str(Path(pi_asset).expanduser().absolute())
+    if item == asset:
+        return True
+    return asset.endswith(COS_PI_ASSET_SUFFIX) and item.endswith(COS_PI_ASSET_SUFFIX)
+
+
+def mcp_target(agent: str, *, home: str | Path | None = None,
+               project_dir: str | Path | None = None) -> tuple[Path, Path]:
+    root = Path(home or Path.home()).expanduser()
+    _, base = _target(agent, root, project_dir)
+    if agent == "codex":
+        return base / ".codex" / "config.toml", base
+    if agent == "claude":
+        return base / (".mcp.json" if project_dir is not None else ".claude.json"), base
+    return base / (".pi/mcp.json" if project_dir is not None else ".pi/agent/mcp.json"), base
+
+
+def validate_hooks(agent: str, *, home: str | Path | None = None,
+                   project_dir: str | Path | None = None,
+                   pi_asset: str | Path | None = None,
+                   hook_command: list[str] | None = None) -> None:
+    """Validate an existing hook settings file before another file is written."""
+    root = Path(home or Path.home()).expanduser()
+    if agent == "codex":
+        cmd = hook_command or ["python3", "-m", ENTRY_MODULE, "--hook", "--agent", "codex"]
+        validate_codex_hooks(project_dir, home=root, hook_command=cmd)
+        return
+    path, base = _target(agent, root, project_dir)
+    _registration(agent, pi_asset, hook_command)
+    try:
+        with _locked_target(path, base, create=False) as (parent_fd, name):
+            data, _, _ = _load(path, parent_fd, name)
+    except FileNotFoundError:
+        return
+    key = "hooks" if agent == "claude" else "extensions"
+    old = data.get(key, {} if agent == "claude" else [])
+    if agent == "claude":
+        if not isinstance(old, dict):
+            raise InstallError(f"unexpected hooks schema: {path}")
+        for event in ("SessionStart", "UserPromptSubmit", "PreCompact"):
+            existing = old.get(event, [])
+            if not isinstance(existing, list) or any(not isinstance(x, dict) for x in existing):
+                raise InstallError(f"unexpected {event} schema: {path}")
+    elif agent == "pi":
+        if not isinstance(old, list) or any(not isinstance(x, str) for x in old):
+            raise InstallError(f"unexpected extensions schema: {path}")
 
 
 def install(agent: str, *, home: str | Path | None = None, project_dir: str | Path | None = None,
@@ -326,26 +377,61 @@ def _is_scope_mcp(value: Any) -> bool:
             and "cos_memory.chat.scope_mcp" in value["args"])
 
 
+def _scope_from_mcp_args(args: Any) -> str | None:
+    if not isinstance(args, list):
+        return None
+    if args == ["-m", "cos_memory.chat.scope_mcp", "--scope", "full"]:
+        return "full"
+    if args == ["-m", "cos_memory.chat.scope_mcp", "--scope", "cwd"]:
+        return "cwd"
+    if (len(args) == 6
+            and args[:4] == ["-m", "cos_memory.chat.scope_mcp", "--scope", "project"]
+            and args[4] == "--project" and isinstance(args[5], str) and bool(args[5])):
+        return "project"
+    return None
+
+
 def _is_codex_scope_mcp(value: Any) -> bool:
     if not _is_scope_mcp(value) or not isinstance(value.get("command"), str) or not value["command"]:
         return False
-    args = value["args"]
-    valid_args = (args == ["-m", "cos_memory.chat.scope_mcp", "--scope", "full"]
-                  or (len(args) == 6
-                      and args[:4] == ["-m", "cos_memory.chat.scope_mcp", "--scope", "project"]
-                      and args[4] == "--project" and isinstance(args[5], str) and bool(args[5])))
+    valid_args = _scope_from_mcp_args(value["args"]) is not None
     env = value.get("env", {})
     return valid_args and isinstance(env, dict) and all(isinstance(k, str) and isinstance(v, str)
                                                         for k, v in env.items())
 
 
+def validate_mcp(project_dir: str | Path, *, command: str, args: list[str],
+                 env: dict[str, str] | None = None, name: str = "cos-memory",
+                 mcp_path: str = ".mcp.json") -> bool:
+    """Validate an existing JSON MCP document before writing any hook/MCP file."""
+    del env
+    base = _scope_directory(project_dir)
+    if mcp_path not in SUPPORTED_MCP_PATHS:
+        raise InstallError("unsupported MCP configuration path")
+    path = base / mcp_path
+    try:
+        with _locked_target(path, base, create=False) as (parent_fd, filename):
+            data, _, _ = _load(path, parent_fd, filename)
+    except FileNotFoundError:
+        return False
+    servers = data.get("mcpServers", {})
+    if not isinstance(servers, dict):
+        raise InstallError(f"unexpected mcpServers schema: {path}")
+    current = servers.get(name)
+    if current is not None and not _is_scope_mcp(current):
+        if not (isinstance(current, dict) and current.get("command") == command
+                and current.get("args") == list(args)):
+            raise InstallError(f"MCP server name is already in use: {name}")
+    return current is not None
+
+
 def install_mcp(project_dir: str | Path, *, command: str, args: list[str],
                 env: dict[str, str] | None = None, name: str = "cos-memory",
                 mcp_path: str = ".mcp.json") -> Path:
-    """Add/update the COS-owned stdio MCP entry in project `.mcp.json`, preserving other servers."""
+    """Add/update the COS-owned stdio MCP entry in a JSON MCP config, preserving other servers."""
     base = _scope_directory(project_dir)
-    if mcp_path not in (".mcp.json", ".pi/mcp.json"):
-        raise InstallError("unsupported project MCP configuration path")
+    if mcp_path not in SUPPORTED_MCP_PATHS:
+        raise InstallError("unsupported MCP configuration path")
     path = base / mcp_path
     desired = {"type": "stdio", "command": command, "args": list(args)}
     if env:
@@ -361,15 +447,23 @@ def install_mcp(project_dir: str | Path, *, command: str, args: list[str],
                     and current.get("args") == list(args)):
                 raise InstallError(f"MCP server name is already in use: {name}")
         updated = dict(servers)
-        if current == desired:
-            return path
         if current is not None:
             merged = {**current, **desired}
-            if env and isinstance(current.get("env"), dict):
-                merged["env"] = {**current["env"], **env}
-            updated[name] = merged
+            existing_env = current.get("env")
+            if isinstance(existing_env, dict):
+                kept_env = {k: v for k, v in existing_env.items() if k not in _COS_ENV_KEYS}
+                merged_env = {**kept_env, **(env or {})}
+                if merged_env:
+                    merged["env"] = merged_env
+                else:
+                    merged.pop("env", None)
+            elif not env:
+                merged.pop("env", None)
         else:
-            updated[name] = desired
+            merged = desired
+        if current == merged:
+            return path
+        updated[name] = merged
         data["mcpServers"] = updated
         _atomic(path, parent_fd, filename, data, mode, snapshot)
     return path
@@ -379,8 +473,8 @@ def status_mcp(project_dir: str | Path, *, command: str, args: list[str],
                env: dict[str, str] | None = None, name: str = "cos-memory",
                mcp_path: str = ".mcp.json") -> bool:
     base = _scope_directory(project_dir)
-    if mcp_path not in (".mcp.json", ".pi/mcp.json"):
-        raise InstallError("unsupported project MCP configuration path")
+    if mcp_path not in SUPPORTED_MCP_PATHS:
+        raise InstallError("unsupported MCP configuration path")
     path = base / mcp_path
     try:
         with _locked_target(path, base, create=False) as (parent_fd, filename):
@@ -393,6 +487,38 @@ def status_mcp(project_dir: str | Path, *, command: str, args: list[str],
     return (isinstance(server, dict) and isinstance(server_env, dict) and server.get("type") == "stdio"
             and server.get("command") == command and server.get("args") == list(args)
             and all(server_env.get(key) == value for key, value in (env or {}).items()))
+
+
+def uninstall_mcp(project_dir: str | Path, *, name: str = "cos-memory",
+                  mcp_path: str = ".mcp.json") -> bool:
+    """Remove only a COS-owned MCP entry from a JSON MCP config, preserving user servers."""
+    base = _scope_directory(project_dir)
+    if mcp_path not in SUPPORTED_MCP_PATHS:
+        raise InstallError("unsupported MCP configuration path")
+    path = base / mcp_path
+    try:
+        with _locked_target(path, base, create=False) as (parent_fd, filename):
+            data, mode, snapshot = _load(path, parent_fd, filename)
+            if snapshot[0] is None:
+                return False
+            servers = data.get("mcpServers")
+            if servers is None:
+                return False
+            if not isinstance(servers, dict):
+                raise InstallError(f"unexpected mcpServers schema: {path}")
+            current = servers.get(name)
+            if current is None or not _is_scope_mcp(current):
+                return False
+            updated = dict(servers)
+            del updated[name]
+            if updated:
+                data["mcpServers"] = updated
+            else:
+                data.pop("mcpServers", None)
+            _atomic(path, parent_fd, filename, data, mode, snapshot)
+            return True
+    except FileNotFoundError:
+        return False
 
 
 def _atomic_raw(path: Path, parent_fd: int, name: str, raw: bytes, mode: int,
@@ -468,10 +594,31 @@ def validate_codex_mcp(project_dir: str | Path | None = None, *, home: str | Pat
     return current == expected or _is_codex_scope_mcp(current)
 
 
+def _codex_table_block(name: str, command: str, args: list[str], env: dict[str, str],
+                       *, managed: bool) -> list[str]:
+    header = f"[mcp_servers.{_toml_string(name)}]" + (f" # {MARKER}" if managed else "")
+    lines = [header, f"command = {_toml_string(command)}"]
+    lines.append("args = [" + ", ".join(_toml_string(arg) for arg in args) + "]")
+    env_items = ", ".join(f"{_toml_string(key)} = {_toml_string(value)}"
+                          for key, value in sorted(env.items()))
+    lines.append(f"env = {{ {env_items} }}")
+    return lines
+
+
+def _codex_managed_range(lines: list[str], name: str) -> tuple[int, int] | None:
+    header = f"[mcp_servers.{_toml_string(name)}] # {MARKER}"
+    start = next((i for i, line in enumerate(lines) if line.rstrip("\r\n") == header), None)
+    if start is None:
+        return None
+    table_header = re.compile(r"^\s*\[\[?.+?\]\]?\s*(?:#.*)?(?:\r?\n)?$")
+    end = next((i for i in range(start + 1, len(lines)) if table_header.match(lines[i])), len(lines))
+    return start, end
+
+
 def install_codex_mcp(project_dir: str | Path | None = None, *, home: str | Path | None = None,
                       command: str, args: list[str], env: dict[str, str],
                       name: str = "cos-memory", managed: bool = False) -> Path:
-    """Install a Codex stdio MCP table by appending TOML; optionally mark it for reversible removal."""
+    """Install or update a Codex stdio MCP table; optionally mark it for reversible removal."""
     path, base = _codex_mcp_target(project_dir, home)
     expected = {"command": command, "args": list(args), "env": dict(env)}
     with _locked_target(path, base, create=True) as (parent_fd, filename):
@@ -486,20 +633,30 @@ def install_codex_mcp(project_dir: str | Path | None = None, *, home: str | Path
         if not isinstance(servers, dict):
             raise InstallError(f"unexpected Codex mcp_servers schema: {path}")
         current = servers.get(name)
-        if current == expected or _is_codex_scope_mcp(current):
+        if current == expected:
+            return path
+        lines = original.splitlines(keepends=True)
+        block_range = _codex_managed_range(lines, name) if managed else None
+        cleanly_managed = (block_range is not None and isinstance(current, dict)
+                           and _is_codex_scope_mcp(current)
+                           and set(current.keys()) <= {"command", "args", "env"})
+        if cleanly_managed and block_range is not None:
+            start, end = block_range
+            trailing_blank = ["\n"] if end > start and not lines[end - 1].strip() else []
+            replacement = [line + "\n" for line in _codex_table_block(name, command, args, env, managed=True)]
+            updated = "".join(lines[:start] + replacement + trailing_blank + lines[end:])
+            _atomic_raw(path, parent_fd, filename, updated.encode("utf-8"),
+                        info.st_mode & 0o7777 if info else 0o600, snapshot)
             return path
         if current is not None:
+            if _is_codex_scope_mcp(current):
+                return path
             raise InstallError(f"Codex MCP server name is already in use: {name}")
         if re.search(r"(?m)^\s*mcp_servers\s*=", original):
             raise InstallError(f"cannot safely merge inline Codex mcp_servers table: {path}")
-        header = f"[mcp_servers.{_toml_string(name)}]" + (f" # {MARKER}" if managed else "")
-        lines = [header, f"command = {_toml_string(command)}"]
-        lines.append("args = [" + ", ".join(_toml_string(arg) for arg in args) + "]")
-        env_items = ", ".join(f"{_toml_string(key)} = {_toml_string(value)}"
-                               for key, value in sorted(env.items()))
-        lines.append(f"env = {{ {env_items} }}")
+        block = _codex_table_block(name, command, args, env, managed=managed)
         appended = "\n" if original and not original.endswith("\n") else ""
-        appended += ("\n" if original.strip() else "") + "\n".join(lines) + "\n"
+        appended += ("\n" if original.strip() else "") + "\n".join(block) + "\n"
         _atomic_raw(path, parent_fd, filename, (original + appended).encode("utf-8"),
                     info.st_mode & 0o7777 if info else 0o600, snapshot)
     return path
@@ -527,12 +684,11 @@ def status_codex_mcp(project_dir: str | Path | None = None, *, home: str | Path 
 
 
 def uninstall_codex_mcp(project_dir: str | Path | None = None, *, home: str | Path | None = None,
-                        command: str, args: list[str], env: dict[str, str],
-                        name: str = "cos-memory") -> bool:
-    """Remove only an exact COS-marked MCP table; preserve user-owned or edited TOML sections."""
+                        command: str | None = None, args: list[str] | None = None,
+                        env: dict[str, str] | None = None, name: str = "cos-memory") -> bool:
+    """Remove only a cleanly COS-marked MCP table; preserve user-owned or edited TOML sections."""
+    del command, args, env
     path, base = _codex_mcp_target(project_dir, home)
-    header = f"[mcp_servers.{_toml_string(name)}] # {MARKER}"
-    expected = {"command": command, "args": list(args), "env": dict(env)}
     try:
         with _locked_target(path, base, create=False) as (parent_fd, filename):
             raw, info = _read_current(parent_fd, filename, path)
@@ -544,14 +700,18 @@ def uninstall_codex_mcp(project_dir: str | Path | None = None, *, home: str | Pa
             except (tomllib.TOMLDecodeError, UnicodeError) as exc:
                 raise InstallError(f"invalid Codex TOML settings: {path}") from exc
             servers = parsed.get("mcp_servers", {})
-            if not isinstance(servers, dict) or servers.get(name) != expected:
+            if not isinstance(servers, dict):
+                raise InstallError(f"unexpected Codex mcp_servers schema: {path}")
+            current = servers.get(name)
+            if not isinstance(current, dict) or not _is_codex_scope_mcp(current):
+                return False
+            if set(current.keys()) - {"command", "args", "env"}:
                 return False
             lines = original.splitlines(keepends=True)
-            start = next((i for i, line in enumerate(lines) if line.rstrip("\r\n") == header), None)
-            if start is None:
+            block_range = _codex_managed_range(lines, name)
+            if block_range is None:
                 return False
-            table_header = re.compile(r"^\s*\[\[?.+?\]\]?\s*(?:#.*)?(?:\r?\n)?$")
-            end = next((i for i in range(start + 1, len(lines)) if table_header.match(lines[i])), len(lines))
+            start, end = block_range
             mode = info.st_mode & 0o7777 if info else 0o600
             snapshot = (raw, _fingerprint(info) if info is not None else None)
             updated = "".join(lines[:start] + lines[end:])
@@ -559,6 +719,187 @@ def uninstall_codex_mcp(project_dir: str | Path | None = None, *, home: str | Pa
         return True
     except FileNotFoundError:
         return False
+
+
+def _executable_exists(exe: str) -> bool:
+    if not exe:
+        return False
+    if "/" in exe or os.path.isabs(exe):
+        return os.path.isfile(exe) and os.access(exe, os.X_OK)
+    return shutil.which(exe) is not None
+
+
+def _command_tokens(command_str: str) -> list[str]:
+    try:
+        return shlex.split(command_str, comments=True)
+    except ValueError:
+        return []
+
+
+def _command_executable(command_str: str) -> str | None:
+    tokens = _command_tokens(command_str)
+    idx = 0
+    if idx < len(tokens) and os.path.basename(tokens[idx]) == "env":
+        idx += 1
+        while idx < len(tokens) and "=" in tokens[idx] and not tokens[idx].startswith("-"):
+            idx += 1
+    elif idx < len(tokens) and "=" in tokens[idx] and not tokens[idx].startswith("/"):
+        while idx < len(tokens) and "=" in tokens[idx] and not tokens[idx].startswith("/"):
+            idx += 1
+    return tokens[idx] if idx < len(tokens) else None
+
+
+def _scope_from_hook_command(command_str: str) -> str | None:
+    tokens = _command_tokens(command_str)
+    for idx, tok in enumerate(tokens[:-1]):
+        if tok == "--memory-scope":
+            return tokens[idx + 1]
+    return None
+
+
+def _append_unique(items: list[str], value: str) -> None:
+    if value not in items:
+        items.append(value)
+
+
+def inspect_hook(agent: str, *, home: str | Path | None = None,
+                 project_dir: str | Path | None = None,
+                 pi_asset: str | Path | None = None) -> dict[str, Any]:
+    """Read-only inspection of COS-managed hook/extension registration, scope, and missing executables."""
+    root = Path(home or Path.home()).expanduser()
+    path, base = _target(agent, root, project_dir)
+    result: dict[str, Any] = {"installed": False, "path": path, "scope": None, "missing_executables": []}
+    try:
+        with _locked_target(path, base, create=False) as (parent_fd, name):
+            data, _, _ = _load(path, parent_fd, name)
+    except FileNotFoundError:
+        return result
+
+    scopes: set[str] = set()
+    missing: list[str] = []
+    if agent == "codex":
+        hooks = data.get("hooks", {})
+        if not isinstance(hooks, dict):
+            return result
+        required = [("SessionStart", matcher) for matcher in CODEX_SESSION_MATCHERS] + [("UserPromptSubmit", None)]
+        all_found = True
+        for event, matcher in required:
+            groups = hooks.get(event)
+            if not isinstance(groups, list):
+                all_found = False
+                continue
+            matched_handlers = []
+            for group in groups:
+                if (isinstance(group, dict) and group.get("matcher") == matcher
+                        and isinstance(group.get("hooks"), list)):
+                    for item in group["hooks"]:
+                        if (_codex_owned(item)
+                                and item.get("additionalContextLimit") == CODEX_CONTEXT_LIMIT
+                                and item.get("async") is False):
+                            matched_handlers.append(item["command"])
+            if not matched_handlers:
+                all_found = False
+            for cmd in matched_handlers:
+                sc = _scope_from_hook_command(cmd)
+                if sc:
+                    scopes.add(sc)
+                exe = _command_executable(cmd)
+                if exe and not _executable_exists(exe):
+                    _append_unique(missing, exe)
+        result["installed"] = all_found
+    elif agent == "claude":
+        hooks = data.get("hooks", {})
+        if not isinstance(hooks, dict):
+            return result
+        required_events = ("SessionStart", "UserPromptSubmit", "PreCompact")
+        all_found = True
+        for event in required_events:
+            groups = hooks.get(event)
+            if not isinstance(groups, list):
+                all_found = False
+                continue
+            matched_handlers = []
+            for group in groups:
+                if isinstance(group, dict) and isinstance(group.get("hooks"), list):
+                    for item in group["hooks"]:
+                        if isinstance(item, dict) and MARKER in str(item.get("command", "")):
+                            matched_handlers.append(item["command"])
+            if not matched_handlers:
+                all_found = False
+            for cmd in matched_handlers:
+                sc = _scope_from_hook_command(cmd)
+                if sc:
+                    scopes.add(sc)
+                exe = _command_executable(cmd)
+                if exe and not _executable_exists(exe):
+                    _append_unique(missing, exe)
+        result["installed"] = all_found
+    else:
+        extensions = data.get("extensions", [])
+        if not isinstance(extensions, list):
+            return result
+        matched = [item for item in extensions if _is_ours("pi", item, pi_asset)]
+        result["installed"] = bool(matched)
+        for item in matched:
+            if not os.path.isfile(item):
+                _append_unique(missing, item)
+
+    if len(scopes) == 1:
+        result["scope"] = next(iter(scopes))
+    elif len(scopes) > 1:
+        result["scope"] = "mixed"
+    result["missing_executables"] = missing
+    return result
+
+
+def inspect_mcp(agent: str, *, home: str | Path | None = None,
+                project_dir: str | Path | None = None,
+                name: str = "cos-memory") -> dict[str, Any]:
+    """Read-only inspection of COS-managed MCP entry, scope, and missing executable."""
+    path, base = mcp_target(agent, home=home, project_dir=project_dir)
+    result: dict[str, Any] = {"installed": False, "path": path, "scope": None, "missing_executables": []}
+    if agent == "codex":
+        try:
+            with _locked_target(path, base, create=False) as (parent_fd, filename):
+                raw, _ = _read_current(parent_fd, filename, path)
+        except FileNotFoundError:
+            return result
+        if raw is None:
+            return result
+        try:
+            parsed = tomllib.loads(raw.decode("utf-8"))
+        except (tomllib.TOMLDecodeError, UnicodeError) as exc:
+            raise InstallError(f"invalid Codex TOML settings: {path}") from exc
+        servers = parsed.get("mcp_servers", {})
+        if not isinstance(servers, dict):
+            raise InstallError(f"unexpected Codex mcp_servers schema: {path}")
+        current = servers.get(name)
+        if not _is_codex_scope_mcp(current):
+            return result
+        result["installed"] = True
+        result["scope"] = _scope_from_mcp_args(current["args"])
+        cmd = current["command"]
+        if not _executable_exists(cmd):
+            result["missing_executables"] = [cmd]
+        return result
+
+    try:
+        with _locked_target(path, base, create=False) as (parent_fd, filename):
+            data, _, _ = _load(path, parent_fd, filename)
+    except FileNotFoundError:
+        return result
+    servers = data.get("mcpServers", {})
+    if not isinstance(servers, dict):
+        raise InstallError(f"unexpected mcpServers schema: {path}")
+    current = servers.get(name)
+    if not _is_scope_mcp(current):
+        return result
+    result["installed"] = True
+    result["scope"] = _scope_from_mcp_args(current.get("args"))
+    cmd = current.get("command")
+    if not isinstance(cmd, str) or not _executable_exists(cmd):
+        result["missing_executables"] = [str(cmd or "<missing>")]
+    return result
 
 
 def status(agent: str, *, home: str | Path | None = None, project_dir: str | Path | None = None,

@@ -79,8 +79,9 @@
 **対象範囲と入口を分け 既存の利用者データとルールを保護**
 
 - project scope：同じ project のログを参照
+- cwd project scope（`scope_mcp --scope cwd`）：実行時 `cwd` から `memory.toml` の `[[projects]]`（path 最長一致 → git common-dir 一意一致）で一意に決まった project だけを参照し、未一致・曖昧時は `access.mode = "full"` でも広げず空範囲（fail-closed）とする
 - full scope：project 未確定を含む全ログを参照
-- scope はオーケストレーターの作業場所または `~/.cos/memory.toml` のアクセス設定で決まる
+- scope はオーケストレーターの作業場所、`cos hook` の `cwd` 解決、または `~/.cos/memory.toml` のアクセス設定で決まる
 - 秘匿化・project 分離・取り消しの実装は維持 安全境界やモデル品質の評価はオーナー方針で対象外
 - モデル利用はサブスクリプション内に限定 従量課金は不可 手動または毎日1回の自動実行を許可
 - Hermes は取込元として対応 learn の実行役としては未対応
@@ -91,7 +92,7 @@
 - 道具：`memory_view`・`memory_zoom`・`memory_date`・`memory_logs`・`memory_search`・`memory_origin`
 - MCP の view は要約 Provider を呼ばず 保存済みの行や暫定行を使用
 - MCP サーバーの起動・`initialize`・`tools/list` は書き手のロックを取らない（ロック外は WAL かつ現行 schema の確認だけ DB の作成・移行・WAL への切替時のみ取得） 道具の呼出しはロックを最大 10 秒待ち 取れなければ道具のエラーを返して接続を保つ（同時の `cos chat sync` やエージェントの再起動で切断しない）
-- `cos hook`：会話入口と MCP の最小フック導入・状態確認・削除（旧 `hook context` や `cos launch`・`cos start codex` は廃止）
+- `cos hook`：`claude`・`codex`・`pi` 向けに会話入口と `cos-memory` MCP（既定は `cwd` 解決 project scope・fail-closed・`worker` 役割）の最小フックを導入・状態確認・削除する（個人設定の変更は明示的な `cos hook install | uninstall` 実行時のみ。`cos start` 作業場所設定がある場合は二重注入を抑止し、`delta=off` の `UserPromptSubmit` では不要な `chat sync` を行わない。旧 `hook context` や `cos launch`・`cos start codex` は廃止）
 - 既存の `AGENTS.md`・`CLAUDE.md` や個人設定を無断で書き換えない
 
 ### 定期実行とバックアップ（`cos schedule`・`cos backup`）

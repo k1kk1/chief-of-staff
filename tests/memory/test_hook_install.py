@@ -7,9 +7,10 @@ from pathlib import Path
 
 from cos_memory import hook_install
 from cos_memory.hook_install import (CODEX_CONTEXT_LIMIT, CODEX_SESSION_MATCHERS,
-                                     ConcurrentUpdateError, InstallError, install, install_codex_mcp,
-                                     install_mcp, status, status_codex_mcp, status_mcp,
-                                     uninstall, uninstall_codex_mcp)
+                                     ConcurrentUpdateError, InstallError, inspect_hook, inspect_mcp,
+                                     install, install_codex_mcp, install_mcp, status,
+                                     status_codex_mcp, status_mcp, uninstall, uninstall_codex_mcp,
+                                     uninstall_mcp)
 
 
 class HookInstallTest(unittest.TestCase):
@@ -325,6 +326,108 @@ class HookInstallTest(unittest.TestCase):
         global_path.write_text('{"global": true}')
         install("claude", home=self.home, project_dir=self.project)
         self.assertEqual(global_path.read_text(), '{"global": true}')
+
+    def test_claude_global_mcp_roundtrip_preserves_user_fields_and_rejects_collisions_and_symlinks(self):
+        path = self.home / ".claude.json"
+        path.write_text(json.dumps({
+            "userID": "u-123",
+            "mcpServers": {"user-server": {"type": "stdio", "command": "keep", "args": []}},
+        }), encoding="utf-8")
+        command, args = "/synthetic/python", ["-m", "cos_memory.chat.scope_mcp", "--scope", "cwd"]
+        env = {"COS_MEMORY_HOME": "/synthetic/cos"}
+        install_mcp(self.home, command=command, args=args, env=env, mcp_path=".claude.json")
+        self.assertTrue(status_mcp(self.home, command=command, args=args, env=env, mcp_path=".claude.json"))
+        installed = json.loads(path.read_text())
+        self.assertEqual(installed["userID"], "u-123")
+        self.assertEqual(installed["mcpServers"]["user-server"]["command"], "keep")
+        self.assertEqual(installed["mcpServers"]["cos-memory"]["args"], args)
+
+        # Updating env strips stale COS_HOME if omitted while preserving user env keys.
+        install_mcp(self.home, command=command, args=args, env={"COS_MEMORY_HOME": "/new/cos"}, mcp_path=".claude.json")
+        self.assertTrue(uninstall_mcp(self.home, mcp_path=".claude.json"))
+        after = json.loads(path.read_text())
+        self.assertEqual(after["userID"], "u-123")
+        self.assertEqual(list(after["mcpServers"]), ["user-server"])
+
+        # Foreign cos-memory collision and symlinked ~/.claude.json are refused non-destructively.
+        collision = self.root_collision = Path(self.tmp.name) / "home-collision"
+        collision.mkdir()
+        (collision / ".claude.json").write_text('{"mcpServers":{"cos-memory":{"command":"user","args":[]}}}')
+        with self.assertRaises(InstallError):
+            install_mcp(collision, command=command, args=args, mcp_path=".claude.json")
+        self.assertFalse(uninstall_mcp(collision, mcp_path=".claude.json"))
+
+        sym_home = Path(self.tmp.name) / "home-symlink"
+        sym_home.mkdir()
+        outside = Path(self.tmp.name) / "outside-claude.json"
+        outside.write_text("{}")
+        (sym_home / ".claude.json").symlink_to(outside)
+        with self.assertRaises(InstallError):
+            install_mcp(sym_home, command=command, args=args, mcp_path=".claude.json")
+        self.assertEqual(outside.read_text(), "{}")
+
+    def test_pi_global_mcp_and_stale_extension_path_upgrade_and_uninstall(self):
+        old_ext = Path(self.tmp.name) / "old-venv/lib/cos_memory/chat/cos-memory.ts"
+        old_ext.parent.mkdir(parents=True)
+        old_ext.touch()
+        new_ext = Path(self.tmp.name) / "new-venv/lib/cos_memory/chat/cos-memory.ts"
+        new_ext.parent.mkdir(parents=True)
+        new_ext.touch()
+        user_ext = Path(self.tmp.name) / "user-ext.ts"
+        user_ext.touch()
+
+        settings_path = self.home / ".pi/agent/settings.json"
+        settings_path.parent.mkdir(parents=True)
+        settings_path.write_text(json.dumps({"extensions": [str(user_ext), str(old_ext)]}))
+        install("pi", home=self.home, pi_asset=new_ext)
+        self.assertEqual(json.loads(settings_path.read_text())["extensions"], [str(user_ext), str(new_ext)])
+
+        command, args = "/synthetic/python", ["-m", "cos_memory.chat.scope_mcp", "--scope", "cwd"]
+        install_mcp(self.home, command=command, args=args, env={"COS_MEMORY_HOME": "/mem"}, mcp_path=".pi/agent/mcp.json")
+        self.assertTrue(status_mcp(self.home, command=command, args=args, env={"COS_MEMORY_HOME": "/mem"},
+                                   mcp_path=".pi/agent/mcp.json"))
+        self.assertTrue(uninstall_mcp(self.home, mcp_path=".pi/agent/mcp.json"))
+        self.assertTrue(uninstall("pi", home=self.home, pi_asset=new_ext))
+        self.assertEqual(json.loads(settings_path.read_text())["extensions"], [str(user_ext)])
+
+    def test_codex_managed_mcp_upgrades_and_uninstalls_across_exe_change(self):
+        cfg = self.home / ".codex/config.toml"
+        cfg.parent.mkdir(parents=True)
+        cfg.write_text('model = "keep"\n', encoding="utf-8")
+        install_codex_mcp(home=self.home, command="/old/python",
+                          args=["-m", "cos_memory.chat.scope_mcp", "--scope", "full"],
+                          env={"COS_MEMORY_HOME": "/old"}, managed=True)
+        with cfg.open("a", encoding="utf-8") as fh:
+            fh.write('\n[after]\nkeep = 1\n')
+        install_codex_mcp(home=self.home, command="/new/python",
+                          args=["-m", "cos_memory.chat.scope_mcp", "--scope", "cwd"],
+                          env={"COS_MEMORY_HOME": "/new"}, managed=True)
+        text = cfg.read_text(encoding="utf-8")
+        self.assertIn("--scope\", \"cwd\"", text)
+        self.assertIn("/new/python", text)
+        self.assertIn("[after]\nkeep = 1", text)
+        self.assertTrue(uninstall_codex_mcp(home=self.home))
+        restored = cfg.read_text(encoding="utf-8")
+        self.assertIn('model = "keep"', restored)
+        self.assertIn('[after]\nkeep = 1', restored)
+        self.assertNotIn("cos-memory", restored)
+
+    def test_inspect_hook_and_mcp_detect_broken_executables_and_scope(self):
+        hook_cmd = ["env", "COS_MEMORY_HOME=/mem", "/nonexistent/python", "-m",
+                    "cos_memory.chat.entry", "--hook", "--agent", "claude_code",
+                    "--entry-role", "worker", "--memory-scope", "cwd", "--global-hook"]
+        install("claude", home=self.home, hook_command=hook_cmd)
+        install_mcp(self.home, command="/nonexistent/python",
+                    args=["-m", "cos_memory.chat.scope_mcp", "--scope", "cwd"],
+                    env={"COS_MEMORY_HOME": "/mem"}, mcp_path=".claude.json")
+        h_info = inspect_hook("claude", home=self.home)
+        m_info = inspect_mcp("claude", home=self.home)
+        self.assertTrue(h_info["installed"])
+        self.assertEqual(h_info["scope"], "cwd")
+        self.assertEqual(h_info["missing_executables"], ["/nonexistent/python"])
+        self.assertTrue(m_info["installed"])
+        self.assertEqual(m_info["scope"], "cwd")
+        self.assertEqual(m_info["missing_executables"], ["/nonexistent/python"])
 
 
 if __name__ == "__main__":

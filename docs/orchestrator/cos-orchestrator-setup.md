@@ -35,7 +35,7 @@ cos --help
 
 以下の設定例の `[review] provider = "pi"` を使う場合は、Pi CLI の導入とサブスクリプション認証が必要です。
 
-`cos hook install claude` は `~/.claude/settings.json` に書き込み、`cos schedule install` は `~/Library/LaunchAgents/` に書き込み launchd に登録します。
+`cos hook install claude|codex|pi` は利用者が明示的に実行したときだけ個人設定（`claude`: `~/.claude/settings.json` と `~/.claude.json`、`codex`: `~/.codex/hooks.json` と `~/.codex/config.toml`、`pi`: `~/.pi/agent/settings.json` と `~/.pi/agent/mcp.json`）へ書き込みます（`cos start` からは個人設定を変更しません）。`cos schedule install` は `~/Library/LaunchAgents/` に書き込み launchd に登録します。
 
 ## 2. 設定ファイルの作成（原本主義）
 
@@ -173,10 +173,15 @@ cos knowledge list                                   # 公開中の知識と id 
 cos knowledge search <語>                            # 知識を検索
 cos knowledge add "文" --project <slug>              # 手動で知識を追加
 cos knowledge revoke <id> --reason "理由"            # オーナー指示で知識を取り消し
-cos hook install claude                              # 最小フックの導入（status / uninstall も可）
+cos hook install claude                              # claude / codex / pi の最小入口と MCP を導入（status / uninstall も可）
 cos schedule install --hour 7 --minute 0 --limit 30  # 毎朝 backup → chat sync → learn を自動実行
 cos backup                                           # SQLite DB を ~/.cos/backups/ へ退避
 ```
 
+- **通常セッション・Worker 向けの `cos hook`**：
+  - `cos hook install {claude,codex,pi}`（`--project-dir` 省略）を一度実行すると、個人設定に `worker` 入口フックと `cos-memory` MCP（`--scope cwd`）が登録されます。Orca Worker や通常セッションでは実行時 `cwd` から `memory.toml` の `[[projects]]`（path 最長一致 → git common-dir 一意一致）を解決してその project 範囲だけを参照し、未登録ディレクトリや複数 project に跨がる曖昧な位置では空範囲（fail-closed）になります。
+  - `worker` 既定ポリシー（`delta = false`）では `UserPromptSubmit` ごとに `cos chat sync` を走らせません。また `cos start` が配置した作業場所設定があるフォルダでは global hook 側が自動で重複注入を抑止します。
+  - `cos hook status {claude,codex,pi}` で hook と MCP の登録状態・scope・実行パス切れ（`uv tool` 再インストール後など）を確認でき、`cos hook uninstall {claude,codex,pi}` で利用者の既存設定を残したまま COS 管理分だけを外せます。
+  - 注意：セッション開始直後は自セッションのログが未取込のため `view` が空になることがあり、Worker では主に `memory_search` / `memory_logs` / `memory_zoom` での過去参照が有効です。また秘匿化後の過去会話が対象エージェントのモデル入力へ流れる点に留意してください。Antigravity は現在 `cos hook` 未実装のため、`cos start --agent antigravity` の作業場所 plugin（`.agents/plugins/cos-memory/`）または依頼文でのコンテキスト受け渡しを利用してください。
 - 取り消された知識は以後の起動に含まれず、次の `learn` でも再提案されません。
 - 自動学習は許可プロジェクトの会話内容をサブスクリプション内の実行役へ送ります。日次上限（`daily_token_budget`、既定 200,000 トークン）に達すると停止し、翌日に再開します。

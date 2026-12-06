@@ -65,7 +65,7 @@ flowchart TB
 | view | ログ全体を欠落・重複なく覆う行の列（古いほど粗い） |
 
 - `cos chat view <log>` で予算内（既定 65,536 UTF-8 bytes）の view を表示します。
-- エージェントからは `cos chat mcp` が提供する MCP の道具（`memory_view`・`memory_zoom`・`memory_search`・`memory_logs`・`memory_date`・`memory_origin`）を使って会話と知識の出所をたどります（旧 `cos ct` と `index.md` は廃止）。
+- エージェントからは `cos chat mcp` または `scope_mcp`（`--scope full | project | cwd`）が提供する MCP の道具（`memory_view`・`memory_zoom`・`memory_search`・`memory_logs`・`memory_date`・`memory_origin`）を使って会話と知識の出所をたどります（旧 `cos ct` と `index.md` は廃止）。`--scope cwd` は起動時 `cwd` から `[[projects]]`（path 最長一致 → git common-dir 一意一致）で対象 project を解決し、一致しない場合は `[access] mode = "full"` でも広げず空範囲（fail-closed）になります。
 
 ## 畳むときだけの要約
 
@@ -95,7 +95,7 @@ flowchart TB
 		- `view = true`
 		- `map = false`
 		- `delta = false`
-		- `map_limit = 20`（起動時以外は同期だけで出力なし）
+		- `map_limit = 20`（既定 `delta = false` のため `UserPromptSubmit` では同期せず無出力）
 	</Card>
 </CardGrid>
 
@@ -106,7 +106,7 @@ flowchart TB
 | `delta`（`true` / `false`） | プロンプト送信時に、可視範囲内の他セッションで増えた発言だけを差分注入する |
 | `map_limit`（`0`〜`20`） | `map` に含めるログ件数の上限（`0` を指定すると map を出力しない） |
 
-- 上記 3 ロール以外のロールが渡された場合は `worker` の設定が適用されます。
+- 上記 3 ロール以外のロールが渡された場合は `worker` の設定が適用されます。global `cos hook install` で入れた `worker` 入口（`--global-hook`）は、`cwd` に `cos start` の作業場所設定がある場合は二重注入を抑止します。
 
 ## 知識化（`cos learn`）
 

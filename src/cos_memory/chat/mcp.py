@@ -56,21 +56,30 @@ def _zoom(conn: sqlite3.Connection, log: str, ident: int, n: int, page: int):
 
 
 class MemoryMCP:
-    def __init__(self, conn: sqlite3.Connection, *, own_log: str, scope: str = "full", project: str | None = None,
+    def __init__(self, conn: sqlite3.Connection | None, *, own_log: str, scope: str = "full", project: str | None = None,
                  view_provider: Callable | None = None, zoom_provider: Callable | None = None):
         self.conn, self.own_log, self.scope, self.project = conn, own_log, scope, project
         self.view_provider, self.zoom_provider = view_provider, zoom_provider
-        self.conn.row_factory = sqlite3.Row
+        if self.conn is not None:
+            self.conn.row_factory = sqlite3.Row
 
     def _visible(self, log: str) -> bool:
+        if self.scope == "empty" or self.conn is None:
+            return False
         row = self.conn.execute("SELECT project FROM logs WHERE log_id=?", (log,)).fetchone()
         if not row: return False
-        if log == self.own_log: return True
+        if self.own_log and log == self.own_log: return True
         if self.scope == "full": return True
         return self.project is not None and row["project"] == self.project
 
     def call(self, name: str, args: dict):
         if name not in {t["name"] for t in TOOLS}: raise ValueError("unknown tool")
+        if self.scope == "empty" or self.conn is None:
+            if name == "memory_logs":
+                return []
+            if name == "memory_search":
+                return {"error": "範囲外"} if args.get("log") else []
+            return {"error": "範囲外"}
         log = args.get("log", self.own_log)
         if name in ("memory_view", "memory_zoom", "memory_date") and not self._visible(log):
             return {"error": "範囲外"}
@@ -107,7 +116,7 @@ class MemoryMCP:
             ensure_schema(self.conn)
             sql = "SELECT l.log_id,l.agent,l.project,l.title,l.created_at,l.updated_at,l.total, (SELECT n.text FROM chat_nodes n WHERE n.log_id=l.log_id AND n.level=0 ORDER BY n.node_index DESC LIMIT 1) latest FROM logs l WHERE 1=1"
             params = []
-            if self.scope != "full": sql += " AND (l.log_id=? OR (? IS NOT NULL AND l.project=?))"; params += [self.own_log, self.project, self.project]
+            if self.scope != "full": sql += " AND ((? != '' AND l.log_id=?) OR (? IS NOT NULL AND l.project=?))"; params += [self.own_log, self.own_log, self.project, self.project]
             for key, column in (("project", "project"), ("agent", "agent")):
                 if args.get(key): sql += f" AND l.{column}=?"; params.append(args[key])
             if args.get("since"): sql += " AND l.updated_at>=?"; params.append(args["since"])
@@ -123,7 +132,7 @@ class MemoryMCP:
         if name == "memory_search":
             sql = "SELECT m.log_id,m.seq id,m.occurred_at date,substr(b.body,1,300) excerpt FROM messages m JOIN message_bodies b USING(body_id) JOIN logs l USING(log_id) WHERE b.body LIKE ?"
             params = [f"%{args['query']}%"]
-            if self.scope != "full": sql += " AND (m.log_id=? OR (? IS NOT NULL AND l.project=?))"; params += [self.own_log, self.project, self.project]
+            if self.scope != "full": sql += " AND ((? != '' AND m.log_id=?) OR (? IS NOT NULL AND l.project=?))"; params += [self.own_log, self.own_log, self.project, self.project]
             if args.get("log"):
                 if not self._visible(args["log"]): return {"error": "範囲外"}
                 sql += " AND m.log_id=?"; params.append(args["log"])

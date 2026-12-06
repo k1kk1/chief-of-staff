@@ -86,6 +86,11 @@ Orca・herdr などの端末アプリの中で使うときは、利用者がタ�
 - `cos start` は Orca を呼ばず、いまのターミナルでエージェント CLI を前面で実行する（2026-12-02）。
 - `cos_orchestrator.config` は agent/model/effort を扱い、host 設定・`[orca]` は持たない。
 - Memory CLIの既存verbはトップレベル `judge-reject ID`（read-only helpで確認）。新入口 `cos knowledge reject ID` はこのトップレベルverbに転送し、Python module入口 `python3 -m cos_memory judge-reject ID` は維持する。
+- **`cos hook` 拡張と `--scope cwd`（2026-12-06）**：
+  - `cos_memory.chat.scope_mcp --scope cwd` は実行時 `cwd`（または `--cwd`）から `memory.toml` の `[[projects]]` を `ingest._project_for_cwd`（path 最長一致 → git common-dir 一意一致）で解決し、未一致・曖昧一致・`memory.toml` 不在時は `access.mode = "full"` でも広げず、DB を開かず `WriterLock` も取らずに `MemoryMCP(..., scope="empty")` で空範囲として応答する（fail-closed）。
+  - `cos_memory.chat.entry` は `--memory-scope cwd` と `--global-hook` を受け取り、`--global-hook` 時は `cwd` に `cos start` 由来の作業場所設定（`.claude/settings.local.json` / `.mcp.json` / `.codex/hooks.json` / `.codex/config.toml` / `.pi/settings.json` / `.pi/mcp.json` 等。ただし `$HOME` の個人設定自身を除く）があれば `cos chat sync` や `PreCompact` 文面を含め無出力で抑止する。また `worker` 等の `delta = false` ポリシーでは `UserPromptSubmit` 時に `cos chat sync` をスキップする。
+  - `cos hook install | status | uninstall` は `claude`（`~/.claude/settings.json` + `~/.claude.json`、project 時は `.claude/settings.local.json` + `.mcp.json`）・`codex`（`.codex/hooks.json` + `.codex/config.toml`）・`pi`（`~/.pi/agent/settings.json` + `~/.pi/agent/mcp.json`、project 時は `.pi/settings.json` + `.pi/mcp.json`）で hook と MCP の双方を事前検証のうえ原子的・可逆的に管理する。`cos hook status` は hook / MCP / scope / 実行パス切れを報告する。Antigravity は現在 `cos hook` 未実装（禁止ではない）。
+  - stdio MCP 起動時 `cwd` 検証（2026-12-06 実機コマンド確認）：隔離 `HOME` 上で `claude mcp get`・`pi mcp list`・`codex exec` が呼び出し元 `cwd` で stdio MCP を起動することを確認済み。一方 `codex app-server` の `mcpServerStatus/list` は `CODEX_HOME` で起動するため `--scope cwd` では安全に空範囲として動作する。
 
 ## 12. Assumptions / Open Questions
 - ASSUMPTION: `cos_memory.cli.main(argv)`にargvを渡せる。異なる場合dispatcher adapterを既存契約に合わせて変更し、旧入口を維持する。

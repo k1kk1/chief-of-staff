@@ -13,7 +13,7 @@
 3. **`cos chat sync | view | mcp`**：許可プロジェクトの会話ログを取り込み、二分木で秘匿化保存し、view 表示と stdio MCP サーバーを提供する
 4. **`cos learn`**：会話木から事実・判断・手順を学習し、プロジェクト知識を自動公開する（日次 200,000 トークン上限）
 5. **`cos knowledge list | search | add | revoke`**：公開済み知識の一覧・検索・手動追加・本人指示による理由付き取り消しを行う
-6. **`cos hook`**：会話入口と MCP 設定の最小フック導入・状態確認・削除を行う
+6. **`cos hook`**：`claude`・`codex`・`pi` の通常セッション（Orca Worker を含む）向けに会話入口フックと `cos-memory` MCP 設定の導入・状態確認・解除を行う（global 指定時は `cwd` 解決の project scope・未一致時 fail-closed で配置し、`cos start` 作業場所入口との重複注入を抑止する。個人設定の変更は明示的な `cos hook install | uninstall` 実行時に限る。Antigravity は現在 `cos hook` 未実装であり禁止ではない）
 7. **`cos schedule`**：macOS launchd による毎日の DB バックアップ + `chat sync` + `learn` を登録・確認・解除する
 8. **`cos backup`**：SQLite DB の安全なバックアップを作成する
 

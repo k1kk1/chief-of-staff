@@ -481,6 +481,256 @@ if (runs.length < 2 || runs.some((python) => python !== expected) || servers[0].
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_pi_extension_global_worker_uses_cwd_scope_skips_delta_and_yields_to_workspace_copy(self):
+        script = f'''
+import extension from "{EXTENSION}";
+const handlers = new Map();
+const events = [];
+const execs = [];
+const servers = [];
+extension({{
+  on: (name, handler) => handlers.set(name, handler),
+  exec: async (command, args) => {{
+    execs.push([command, ...args]);
+    if (args.includes("--policy")) {{
+      return {{ code: 0, stdout: JSON.stringify({{ view: true, map: false, delta: false, map_limit: 20 }}) }};
+    }}
+    if (args.includes("--event")) {{
+      events.push(JSON.parse(args[args.indexOf("--event") + 1]));
+      return {{ code: 0, stdout: JSON.stringify({{ context: "WORKER-VIEW" }}) }};
+    }}
+    return {{ code: 0, stdout: "", stderr: "" }};
+  }},
+  registerMcpServer: (_name, server) => servers.push(server),
+}});
+const ctx = {{ sessionManager: {{ getSessionId: () => "pi-worker" }} }};
+await handlers.get("session_start")({{ reason: "startup" }}, ctx);
+await handlers.get("before_agent_start")({{ systemPrompt: "base" }}, ctx);
+await handlers.get("before_agent_start")({{ systemPrompt: "base" }}, ctx);
+if (events.length !== 1) throw new Error("delta=false must skip second prompt readEntry: " + JSON.stringify(events));
+if (events[0].entry_role !== "worker" || events[0].memory_scope !== "cwd" || !events[0].cwd) {{
+  throw new Error("worker event mismatch: " + JSON.stringify(events[0]));
+}}
+if (servers[0].command !== "/global/python" ||
+    JSON.stringify(servers[0].args) !== JSON.stringify(["-m", "cos_memory.chat.scope_mcp", "--scope", "cwd"])) {{
+  throw new Error("global MCP config mismatch: " + JSON.stringify(servers[0]));
+}}
+'''
+        with TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / ".pi" / "agent").mkdir(parents=True)
+            (root / ".pi" / "agent" / "mcp.json").write_text(json.dumps({"mcpServers": {"cos-memory": {
+                "type": "stdio",
+                "command": "/global/python",
+                "args": ["-m", "cos_memory.chat.scope_mcp", "--scope", "cwd"],
+                "env": {"COS_MEMORY_HOME": str(root / ".cos")},
+            }}}), encoding="utf-8")
+            worktree = root / "worktree"
+            worktree.mkdir()
+            env = {**os.environ, "HOME": str(root), "COS_HOME": str(root / ".cos"), "COS_WORKSPACE": str(root / "COS")}
+            result = subprocess.run(
+                ["node", "--experimental-strip-types", "--input-type=module", "-e", script],
+                cwd=worktree, env=env, text=True, capture_output=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+            # When cwd/.pi/settings.json has a different cos-memory.ts path, global extension yields cleanly.
+            ws = root / "ws-with-other-copy"
+            (ws / ".pi").mkdir(parents=True)
+            (ws / ".pi" / "settings.json").write_text(json.dumps({
+                "extensions": ["/other/install/cos_memory/chat/cos-memory.ts"],
+            }), encoding="utf-8")
+            yield_script = f'''
+import extension from "{EXTENSION}";
+const registered = [];
+extension({{ on: (n) => registered.push(n), exec: async () => ({{ code: 0, stdout: "" }}), registerMcpServer: () => {{}} }});
+if (registered.length !== 0) throw new Error("stale global extension should yield");
+'''
+            yield_res = subprocess.run(
+                ["node", "--experimental-strip-types", "--input-type=module", "-e", yield_script],
+                cwd=ws, env=env, text=True, capture_output=True,
+            )
+            self.assertEqual(yield_res.returncode, 0, yield_res.stderr)
+
+
+class WorkerCwdEntryTest(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.home = self.root / "home"
+        self.cos_home = self.root / "cos"
+        self.cos_home.mkdir(mode=0o700)
+        self.home.mkdir(mode=0o700)
+        self.alpha = self.root / "repos" / "alpha"
+        self.alpha_wt = self.root / "worktrees" / "alpha-wt"
+        self.unregistered = self.root / "unregistered"
+        self.alpha.mkdir(parents=True)
+        self.alpha_wt.parent.mkdir(parents=True)
+        self.unregistered.mkdir()
+        subprocess.run(["git", "init", "-q", str(self.alpha)], check=True)
+        subprocess.run(["git", "-C", str(self.alpha), "config", "user.email", "test@example.com"], check=True)
+        subprocess.run(["git", "-C", str(self.alpha), "config", "user.name", "Test"], check=True)
+        (self.alpha / "README.md").write_text("alpha\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(self.alpha), "add", "README.md"], check=True)
+        subprocess.run(["git", "-C", str(self.alpha), "commit", "-q", "-m", "init"], check=True)
+        subprocess.run(["git", "-C", str(self.alpha), "worktree", "add", "-q", "-b", "wt", str(self.alpha_wt)], check=True)
+        (self.cos_home / "memory.toml").write_text(
+            f'[[projects]]\nid = "alpha"\npaths = ["{self.alpha}"]\nscope = "project"\n\n[access]\nmode = "full"\n',
+            encoding="utf-8",
+        )
+        self._env = patch.dict(os.environ, {
+            "HOME": str(self.home),
+            "COS_HOME": str(self.cos_home),
+            "COS_WORKSPACE": str(self.root / "COS"),
+            "COS_MEMORY_HOME": str(self.cos_home),
+        })
+        self._env.start()
+        self.addCleanup(self._env.stop)
+
+    def test_cwd_scope_resolves_worktree_and_fails_closed_without_sync(self):
+        calls = []
+
+        def run(argv, **kwargs):
+            calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, stdout="<memory>VIEW</memory>" if "view" in argv else "", stderr="")
+
+        seen_scopes = []
+
+        def mcp_call(own, name, args):
+            return []
+
+        with patch("cos_memory.chat.entry._mcp_call", side_effect=lambda *a, **kw: (seen_scopes.append(kw), [])[1]):
+            # Worker UserPromptSubmit with default delta=off never runs chat sync.
+            res_prompt = hook_output({
+                "agent": "claude_code",
+                "session_id": "s1",
+                "hook_event_name": "UserPromptSubmit",
+                "entry_role": "worker",
+                "memory_scope": "cwd",
+                "global_hook": True,
+                "cwd": str(self.alpha_wt),
+            }, run=run)
+            self.assertEqual(res_prompt, {})
+            self.assertEqual(calls, [])
+
+            # SessionStart in registered worktree resolves project=alpha and injects view.
+            res_start = hook_output({
+                "agent": "claude_code",
+                "session_id": "s1",
+                "hook_event_name": "SessionStart",
+                "source": "startup",
+                "entry_role": "worker",
+                "memory_scope": "cwd",
+                "global_hook": True,
+                "cwd": str(self.alpha_wt),
+            }, run=run)
+            self.assertEqual(res_start, {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "<memory>VIEW</memory>"}})
+            self.assertEqual(calls[0][3:5], ["chat", "sync"])
+            self.assertEqual(calls[1][3:5], ["chat", "view"])
+
+            # Unregistered cwd fails closed with ZERO syncs even on SessionStart and PreCompact.
+            calls.clear()
+            for ev in (
+                {"hook_event_name": "SessionStart", "source": "startup"},
+                {"hook_event_name": "PreCompact"},
+            ):
+                out = hook_output({
+                    "agent": "claude_code",
+                    "session_id": "s2",
+                    "entry_role": "worker",
+                    "memory_scope": "cwd",
+                    "global_hook": True,
+                    "cwd": str(self.unregistered),
+                    **ev,
+                }, run=run)
+                self.assertEqual(out, "" if ev["hook_event_name"] == "PreCompact" else {})
+            self.assertEqual(calls, [])
+
+            # Explicit delta=on for worker runs sync and queries resolved project scope only.
+            (self.cos_home / "config.toml").write_text("[memory_entry.worker]\nview = true\nmap = false\ndelta = true\n",
+                                                     encoding="utf-8")
+            db_path = self.root / "delta.sqlite"
+            MemoryEntryUnitTest._make_db(db_path, [("other", 0, "2026-01-01T00:00:00Z", "src", "uid-1")])
+            with patch("cos_memory.chat.entry._mcp_call", side_effect=lambda *a, **kw: (seen_scopes.append(kw), [{"log_id": "other", "total": 1}] if a[1] == "memory_logs" else {"content": {"text": "d"}})[1]):
+                delta = get_context({
+                    "agent": "claude_code",
+                    "session_id": "s3",
+                    "hook_event_name": "UserPromptSubmit",
+                    "entry_role": "worker",
+                    "memory_scope": "cwd",
+                    "cwd": str(self.alpha_wt),
+                }, run=run, state_home=self.root / "state", database=db_path)
+            self.assertIn("other 0|d", delta)
+            self.assertEqual(seen_scopes[-1]["memory_scope"], "project")
+            self.assertEqual(seen_scopes[-1]["memory_project"], "alpha")
+
+    def test_global_hook_suppresses_only_cos_workspace_entries_not_home_or_unrelated_configs(self):
+        calls = []
+
+        def run(argv, **kwargs):
+            calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, stdout="<memory>VIEW</memory>", stderr="")
+
+        # Unrelated .mcp.json in registered worktree does NOT suppress global hook.
+        (self.alpha_wt / ".mcp.json").write_text(json.dumps({"mcpServers": {"other": {"command": "x", "args": []}}}))
+        res = hook_output({
+            "agent": "claude_code",
+            "session_id": "s1",
+            "hook_event_name": "SessionStart",
+            "source": "startup",
+            "entry_role": "worker",
+            "memory_scope": "cwd",
+            "global_hook": True,
+            "cwd": str(self.alpha_wt),
+        }, run=run)
+        self.assertIn("hookSpecificOutput", res)
+        self.assertTrue(calls)
+
+        # $HOME global settings do NOT cause self-suppression when cwd == $HOME.
+        (self.home / ".claude").mkdir()
+        (self.home / ".claude" / "settings.json").write_text(json.dumps({
+            "hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "cos_memory.chat.entry # cos-memory-managed-hook-v1"}]}]},
+        }))
+        self.assertFalse(entry.has_workspace_entry(str(self.home), "claude_code", home=self.home))
+
+        # Workspace COS settings across all 3 agents suppress global hook (with 0 syncs and empty PreCompact).
+        cases = (
+            ("claude_code", ".mcp.json", json.dumps({"mcpServers": {"cos-memory": {"args": ["-m", "cos_memory.chat.scope_mcp", "--scope", "project", "--project", "alpha"]}}})),
+            ("claude_code", ".claude/settings.local.json", json.dumps({"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "python3 -m cos_memory.chat.entry"}]}]}})),
+            ("codex", ".codex/hooks.json", json.dumps({"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "python3 -m cos_memory.chat.entry # cos-memory-managed-hook-v1"}]}]}})),
+            ("codex", ".codex/config.toml", '[mcp_servers."cos-memory"]\ncommand = "python3"\nargs = ["-m", "cos_memory.chat.scope_mcp", "--scope", "project", "--project", "alpha"]\n'),
+            ("pi", ".pi/mcp.json", json.dumps({"mcpServers": {"cos-memory": {"args": ["-m", "cos_memory.chat.scope_mcp", "--scope", "project", "--project", "alpha"]}}})),
+            ("pi", ".pi/settings.json", json.dumps({"extensions": ["/app/cos_memory/chat/cos-memory.ts"]})),
+        )
+        for idx, (agent, rel, content) in enumerate(cases):
+            ws = self.root / f"ws-{idx}"
+            target = ws / rel
+            target.parent.mkdir(parents=True)
+            target.write_text(content, encoding="utf-8")
+            with self.subTest(agent=agent, rel=rel):
+                calls.clear()
+                self.assertEqual(hook_output({
+                    "agent": agent,
+                    "session_id": f"ws-{idx}",
+                    "hook_event_name": "SessionStart",
+                    "source": "startup",
+                    "entry_role": "worker",
+                    "memory_scope": "cwd",
+                    "global_hook": True,
+                    "cwd": str(ws),
+                }, run=run), {})
+                self.assertEqual(hook_output({
+                    "agent": agent,
+                    "session_id": f"ws-{idx}",
+                    "hook_event_name": "PreCompact",
+                    "entry_role": "worker",
+                    "memory_scope": "cwd",
+                    "global_hook": True,
+                    "cwd": str(ws),
+                }, run=run), "")
+                self.assertEqual(calls, [])
+
 
 if __name__ == "__main__":
     unittest.main()

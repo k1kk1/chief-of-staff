@@ -256,7 +256,7 @@ cos knowledge revoke --reason <理由> <ID>
 
 ## `cos hook`
 
-**通常セッション向けの最小記憶入口フックと MCP 設定を登録・確認・解除する**
+**通常セッション（Orca Worker を含む）向けの最小記憶入口フックと `cos-memory` MCP 設定を登録・確認・解除する**
 
 ```sh
 cos hook install [--project-dir PATH] {claude,codex,pi}
@@ -266,12 +266,17 @@ cos hook uninstall [--project-dir PATH] {claude,codex,pi}
 
 | 対象エージェント | `--project-dir PATH` 省略時（global 設定） | `--project-dir PATH` 指定時（project 設定） |
 | --- | --- | --- |
-| `claude` | `~/.claude/settings.json` | `<PATH>/.claude/settings.local.json` |
+| `claude` | `~/.claude/settings.json`（hook）と `~/.claude.json`（user MCP） | `<PATH>/.claude/settings.local.json` と `<PATH>/.mcp.json` |
 | `codex` | `~/.codex/hooks.json` と `~/.codex/config.toml` | `<PATH>/.codex/hooks.json` と `<PATH>/.codex/config.toml` |
-| `pi` | `~/.pi/agent/settings.json` | `<PATH>/.pi/settings.json` |
+| `pi` | `~/.pi/agent/settings.json` と `~/.pi/agent/mcp.json` | `<PATH>/.pi/settings.json` と `<PATH>/.pi/mcp.json` |
 
-- **対象外エージェント**：`hermes` および `antigravity` は非対応です（`{claude,codex,pi}` 以外は引数エラーになります）。
-- **Codex の扱い**：`codex` では `hooks.json` のフック登録・解除に加え、`config.toml` の `[mcp_servers."cos-memory"]`（`--scope full`）も合わせて管理します（`cos hook status codex` は `installed=yes|no mcp=yes|no` を出力）。
+- **3 種すべてで hook + MCP を管理**：`claude`・`codex`・`pi` のいずれでも、入口フックと `cos-memory` stdio MCP の双方を事前検証のうえ登録・解除します。`cos hook uninstall` は利用者の既存設定を保ったまま COS 管理エントリだけを取り除きます。
+- **`cwd` 解決の project scope（fail-closed）**：`cos hook install` は `scope_mcp --scope cwd` と `entry --entry-role worker --memory-scope cwd`（global 時は `--global-hook` 付与）を登録します。実行時 `cwd` から `~/.cos/memory.toml` の `[[projects]]` を「path 最長一致 → git common-dir 一意一致」で解決し、未登録ディレクトリ・`/tmp`・複数 project に跨がる曖昧な位置では `[access] mode = "full"` でも広げず空範囲（DB・ロックを開かず空結果 / 無出力）になります。
+- **stdio MCP の `cwd` 前提**：`--scope cwd` はクライアントがセッションの `cwd` で stdio MCP を起動することを前提としています。Claude Code（user MCP）・Pi（global MCP）・Codex のセッション実行（`codex exec` 等）はセッションの `cwd` を引き継ぐ一方、Codex のセッション外プローブ（`codex app-server` の `mcpServerStatus/list`）は `CODEX_HOME` で起動するため安全に空範囲として応答します。
+- **重複抑止と不要な同期の回避**：`--global-hook` 時は `cwd` に `cos start` が配置した作業場所設定が存在すると二重注入を抑止します（Pi 拡張も別パスの作業場所拡張が存在すれば global 側を停止し、`mcp.json` は作業場所を優先）。また `worker` 既定の `delta = false` では `UserPromptSubmit` で不要な `cos chat sync` を実行しません。
+- **状態確認（`status`）**：`hook status: agent=<agent> installed=yes|no mcp=yes|no [scope=...] [broken=hook,mcp]` を表示し、`uv tool` 再導入などで登録済み実行パスが切れている場合は再登録の案内を出します（読み取り専用）。
+- **個人設定の境界**：個人設定（`~/.claude*`・`~/.codex/`・`~/.pi/`）を書き換えるのは利用者が明示的に `cos hook install | uninstall` を実行したときだけです（`cos start` からは変更しません）。
+- **未実装エージェント**：`antigravity` は現在 `cos hook` 未実装です（禁止ではなく未対応。`cos start` では作業場所の `.agents/plugins/cos-memory/` を利用します）。`hermes` も `cos hook` の対象外です。
 - **オーケストレーター用途では手動実行不要**：`cos start` が作業場所（`~/COS/` または `~/COS/projects/<slug>/`）単位で project 用の MCP・フックを自動配置するため、オーケストレーター用の設定に `cos hook` を手動実行する必要はありません。
 
 ---
