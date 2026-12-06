@@ -232,7 +232,7 @@ def collect(home: Path, workspace: Path, env: Mapping[str, str], probes: Probes 
 def _last_launch(home: Path, scope: str, project: str | None, alive=None, sessions=None,
                  workspace: Path | None = None) -> str:
     """The newest `cos start` record for this scope, plus 稼働中 while its scope lock is held, or 要確認 when a
-    registered (--attach) agent may still run but its guard no longer holds the lock. Never writes."""
+    registered session remains active until explicitly released. Never writes."""
     from cos_command import attach
     record = state.last(home, scope=scope, project=project)
     line = state.describe(record).removeprefix("前回起動: ") if record else "起動記録なし"
@@ -240,17 +240,14 @@ def _last_launch(home: Path, scope: str, project: str | None, alive=None, sessio
     accounted: set[int] = set()  # cos start (and its agent), the registered agent, a guard-lost agent
     if held is not None:
         accounted |= {value for key, value in held.items() if key in ("pid", "agent_pid") and isinstance(value, int)}
-    if held is not None and held.get("mode") == state.ATTACH_MODE:
-        line = (f"稼働中（登録 agent={held.get('agent', '?')} agent_pid={held.get('agent_pid', '?')} "
-                f"guard={held.get('pid', '?')}） " + line)
-    elif held is not None:
+    if held is not None:
         line = f"稼働中（pid={held.get('pid', '?')} agent={held.get('agent', '?')}） " + line
-    else:
-        live = attach.live_attachment(home, scope=scope, project=project, alive=alive or attach.procinfo.alive)
-        if live is not None:
-            line = f"要確認: {attach.describe_live(*live, project)}。cos start は拒否する " + line
-            if isinstance(live[0].get("agent_pid"), int):
-                accounted.add(live[0]["agent_pid"])
+    try:
+        registration = attach.read_registration(home, scope, project)
+        if registration and registration["status"] == "active":
+            line = f"登録中 {registration['source']}:{registration['session_id']}（利用終了時に明示解除が必要） " + line
+    except (OSError, ValueError) as exc:
+        line = f"要確認: 登録記録を読めない（{exc}）。cos start は拒否する " + line
     if sessions is not None and workspace is not None:
         seen = attach.unaccounted(sessions, workspace, project, exclude=accounted, with_unchecked=scope == "global")
         if seen.found or seen.unchecked or seen.error:

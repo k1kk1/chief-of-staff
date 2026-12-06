@@ -78,7 +78,7 @@ daily_token_budget = 200000
 
 | コマンド | 役割 |
 | --- | --- |
-| `cos` / `cos start` | 全体用（`~/COS/`）またはプロジェクト用（`~/COS/projects/<slug>/`）オーケストレーターを、ルールと記憶入口を配置していまのターミナルで起動（同じ範囲の二重起動は終了コード 3 で拒否）。`cos start` を経ずに再開したセッションは `--attach --pid <pid> --global\|--project <slug>` で登録、`--release` で解除（macOS のみ） |
+| `cos` / `cos start` | 全体用（`~/COS/`）またはプロジェクト用（`~/COS/projects/<slug>/`）オーケストレーターを、ルールと記憶入口を配置していまのターミナルで起動（同じ範囲の二重起動は終了コード 3 で拒否）。`cos start` を経ずに再開したセッションは `--attach --source <source> --session-id <id> --global\|--project <slug>` で登録、`--release` で解除（macOS のみ） |
 | `cos status` | 設定・プロジェクト・セッション・定期実行・不足項目を読み取り専用で表示 |
 | `cos chat sync \| view \| mcp` | 会話ログの取り込み・二分木 view 表示・stdio MCP サーバー |
 | `cos learn` | 会話木から学習しプロジェクト知識を公開（日次 200,000 トークン上限） |
@@ -90,7 +90,8 @@ daily_token_budget = 200000
 ```sh
 cos                                                  # 今の場所に応じてオーケストレーターを起動
 cos start --global                                   # 全体用（~/COS/）を起動
-cos start --attach --pid <pid> --project <slug>     # 再開したセッションを登録（macOS。cos start --attach --print で確認）
+cos start --attach --source orca --session-id <id> --project <slug>  # 会話の明示登録（macOS）
+cos start --release --source orca --session-id <id> --project <slug> # 利用終了時に明示解除
 cos status                                           # 設定と状態を確認
 cos chat sync                                        # 会話を取り込み
 cos learn --limit 5                                  # 会話木から学習し知識を作る

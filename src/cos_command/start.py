@@ -1,6 +1,6 @@
 """`cos start` / `cos`: start the global (~/COS) or project (~/COS/projects/<slug>) orchestrator in this terminal.
 
-`--attach --pid` / `--release` register or unregister an already running (resumed) session instead (attach.py).
+`--attach` / `--release` explicitly register or unregister a conversation (attach.py).
 """
 from __future__ import annotations
 
@@ -27,25 +27,17 @@ EXIT_LOCKED = 3  # same code as cos_memory's EXIT_LOCKED: the scope is already r
 
 
 def argument_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="cos start", allow_abbrev=False,
-                                     description="Start the global (~/COS) or project (~/COS/projects/<slug>) "
-                                                 "orchestrator in the current terminal")
-    parser.add_argument("--project", help="registered project slug (~/COS/projects/<slug>/project.md); "
-                                           "omitted: chosen from the current directory")
-    parser.add_argument("--global", dest="global_", action="store_true", help="start the 全体 orchestrator")
-    parser.add_argument("--agent", help="agent ID (default: config [default])")
+    parser = argparse.ArgumentParser(prog="cos start", allow_abbrev=False, description="会話 ID は利用者の明示的宣言であり本人認証ではない。同一 OS ユーザーの偽装や登録記録の完全削除は防げない。")
+    parser.add_argument("--project")
+    parser.add_argument("--global", dest="global_", action="store_true")
+    parser.add_argument("--agent")
     parser.add_argument("--model")
     parser.add_argument("--effort")
-    parser.add_argument("--print", action="store_true", help="print the launch command; do not start "
-                                                               "(with --attach: show the candidate process, read only)")
-    parser.add_argument("--attach", action="store_true",
-                        help="register an already running (resumed) orchestrator session named by --pid for the "
-                             "--global or --project scope, instead of starting one (macOS only)")
-    parser.add_argument("--pid", type=int, help="with --attach: process ID of the agent CLI (claude, codex, pi) "
-                                                "running in the scope's COS workspace")
-    parser.add_argument("--release", action="store_true",
-                        help="end the --attach registration of the --global or --project scope "
-                             "(the agent keeps running)")
+    parser.add_argument("--print", action="store_true")
+    parser.add_argument("--attach", action="store_true", help="会話を明示登録し解除まで保持する（macOS）")
+    parser.add_argument("--release", action="store_true", help="登録と一致する会話 ID を明示解除する")
+    parser.add_argument("--source", help="会話 ID の名前空間")
+    parser.add_argument("--session-id", help="利用者が指定する会話 ID")
     return parser
 
 
@@ -56,17 +48,13 @@ def parse_arguments(argv: list[str] | None):
         parser.error("--global cannot be combined with --project")
     if args.attach and args.release:
         parser.error("--attach cannot be combined with --release")
-    if args.pid is not None and not args.attach:
-        parser.error("--pid needs --attach")
-    if (args.attach or args.release) and (args.model or args.effort):
-        parser.error("--model/--effort cannot be combined with --attach/--release")
-    if args.release and (args.agent or args.print):
-        parser.error("--release takes only --global or --project")
-    if (args.attach and not args.print) or args.release:
-        if not (args.global_ or args.project):
-            parser.error("--attach/--release need an explicit --global or --project <slug>")
-        if args.attach and args.pid is None:
-            parser.error("--attach needs --pid <agent pid> (find it with: cos start --attach --print)")
+    if (args.source or args.session_id) and not (args.attach or args.release):
+        parser.error("--source/--session-id need --attach or --release")
+    if args.attach or args.release:
+        if not (args.global_ or args.project) or not args.source or not args.session_id:
+            parser.error("--attach/--release need scope, --source and --session-id")
+        if args.model or args.effort or args.agent or args.print:
+            parser.error("--attach/--release cannot use --agent, --model, --effort or --print")
     return parser, args
 
 
@@ -83,13 +71,12 @@ def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
     parser, args = parse_arguments(argv)
     home = agent_config.cos_home(environ)
     workspace = agent_config.cos_workspace(environ)
-    if args.attach and args.print:
-        return attach.print_candidate(workspace=workspace, pid=args.pid, project=args.project, global_=args.global_)
     if args.attach:
-        return attach.attach(home=home, workspace=workspace, pid=args.pid, project=args.project, agent=args.agent,
-                             clock=clock, sessions=sessions)
+        return attach.register(home=home, workspace=workspace, project=args.project, source=args.source,
+                               session_id=args.session_id, clock=clock)
     if args.release:
-        return attach.release(home=home, workspace=workspace, project=args.project, clock=clock)
+        return attach.release(home=home, workspace=workspace, project=args.project, source=args.source,
+                              session_id=args.session_id, clock=clock)
 
     cfg_path = home / "config.toml"
     if not cfg_path.is_file():
@@ -136,16 +123,15 @@ def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
         print(f"{parser.prog}: could not take the scope lock ({exc}); nothing was started", file=sys.stderr)
         return 1
     try:
-        # A registered session whose guard died no longer holds the flock: refuse while its agent may be alive.
+        # The durable registration remains active until explicitly released.
         try:
-            live = attach.live_attachment(home, scope=launch_scope, project=slug, alive=alive,
-                                          mark_stale=True, now=clock())
+            live = attach.read_registration(home, scope=launch_scope, project=slug)
         except (OSError, ValueError) as exc:
             print(f"{parser.prog}: launch records could not be checked ({exc}); nothing was started", file=sys.stderr)
             return 1
         label = f"project {slug}" if slug else "全体"
-        if live is not None:
-            print(f"{parser.prog}: {label}: {attach.describe_live(*live, slug)}; 二重起動のため nothing was started",
+        if live is not None and live["status"] == "active":
+            print(f"{parser.prog}: {label}: 登録済み {live['source']}:{live['session_id']}（明示解除が必要）; nothing was started",
                   file=sys.stderr)
             return EXIT_LOCKED
         # Advisory only: a resumed session that was never registered holds no lock, but neither can a scan tell

@@ -6,8 +6,7 @@ record has its own file, so concurrent runs never share a file and none is rotat
 
 One orchestrator per scope: `ScopeLock` holds an OS lock (flock) on COS_HOME/state/locks/<scope>.lock while
 the agent runs; the OS releases it when the process ends, so a crash never leaves a stale lock.
-A `cos start --attach` registration holds the same lock from a detached guard (see attach.py); because a dead
-guard also frees the flock, its attach record is what keeps the scope closed while the registered agent lives.
+Persistent session registrations use the same scope lock while reading or updating their separate records.
 """
 from __future__ import annotations
 
@@ -15,6 +14,7 @@ from datetime import datetime, timezone
 import fcntl
 import json
 import os
+import stat
 from pathlib import Path
 import tempfile
 import uuid
@@ -24,10 +24,7 @@ from cos_orchestrator.projects import SLUG
 STARTING, STARTED, FAILED, UNKNOWN = "starting", "started", "failed", "unknown"
 # starting means the final write never happened, so it is reported like unknown.
 UNCERTAIN = frozenset({STARTING, UNKNOWN})
-# `cos start --attach` registrations (mode "attach"): attaching -> attached -> ended / released, or failed.
 ATTACH_MODE = "attach"
-ATTACHING, ATTACHED, ENDED, RELEASED = "attaching", "attached", "ended", "released"
-ATTACH_ACTIVE = frozenset({ATTACHING, ATTACHED})
 LOCK_INFO_KEYS = ("mode", "pid", "agent", "started_at", "agent_pid", "agent_started_us", "guard_started_us", "record")
 
 
@@ -185,8 +182,14 @@ class ScopeLock:
 
     def __enter__(self) -> "ScopeLock":
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        fd = os.open(self.path, os.O_CREAT | os.O_RDWR | getattr(os, "O_CLOEXEC", 0), 0o600)
+        directory = self.path.parent.lstat()
+        if not stat.S_ISDIR(directory.st_mode) or directory.st_uid != os.getuid() or directory.st_mode & 0o022:
+            raise PermissionError("scope lock directory must be owned by this user and not group/world writable")
+        fd = os.open(self.path, os.O_CREAT | os.O_RDWR | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0), 0o600)
         try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
+                raise PermissionError("unsafe scope lock file")
             os.set_inheritable(fd, False)  # the agent CLI must not keep the lock after cos exits
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -200,12 +203,6 @@ class ScopeLock:
             raise
         self.fd = fd
         return self
-
-    def handoff(self) -> None:
-        """Close this fd without unlocking: a guard that inherited the same open file keeps the lock."""
-        if self.fd is not None:
-            os.close(self.fd)
-            self.fd = None
 
     def __exit__(self, *exc) -> None:
         if self.fd is not None:

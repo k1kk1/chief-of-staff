@@ -27,12 +27,9 @@ read-only `python3 -m cos_memory judge-reject --help` で確認した既存契�
 | 操作 | 入力 | 返却 | 副作用/再実行 |
 |---|---|---|---|
 | 範囲ロックの取得 | COS_HOME, scope（global / project）, slug, agent | `ScopeLock`（取得失敗は `ScopeLocked`） | `state/locks/{global,project-<slug>}.lock`（0600・ディレクトリ 0700）へ `flock(LOCK_EX\|LOCK_NB)`。取得後に `schema_version`・pid・scope・project・agent・started_at の JSON を書く。fd は `O_CLOEXEC` で子プロセス非継承。失敗時は `cos start` が終了コード 3・無副作用 |
-| 登録（`--attach`） | COS_HOME, COS_WORKSPACE, pid, scope, slug, agent? | 終了コード 0/1/2/3 | `src/cos_command/attach.py`。`procinfo.inspect`（libproc `PROC_PIDTBSDINFO`・`PROC_PIDVNODEPATHINFO`、sysctl `KERN_PROCARGS2`）で uid・名前・開始時刻 µs・cwd を確認 → `ScopeLock(mode=attach)` → `live_attachment(mark_stale=True)` → `state.begin(mode=attach, result=attaching)` → guard（`python -m cos_command.attach`、`start_new_session`・stdio は `/dev/null`・ロック fd と ready パイプだけ継承）→ ready で `ScopeLock.handoff()`（解除せず閉じる） |
-| 見張り（guard） | 記録・ロック fd・agent pid と開始時刻 | 記録 attached → ended / released | kqueue `EVFILT_PROC`/`NOTE_EXIT` 登録後に `procinfo.alive` で開始時刻を再照合。ロック情報を `{mode: attach, pid: guard, guard_started_us, agent, agent_pid, agent_started_us, record}` に置換。SIGHUP・SIGINT は無視、SIGTERM で `released`。終了でロック解放 |
-| 見張り停止の確認 | COS_HOME, scope, slug | (記録, 生存 True / 確認不能 None) または None | `attach.live_attachment()`：同じ範囲の `mode=attach` かつ `attaching`/`attached` の記録を新しい順に確認。`procinfo.alive`：ESRCH・ゾンビ・開始時刻不一致は終了、EPERM・未対応 OS・想定外エラーは確認不能（拒否側）。ロック保持中だけ終了済みを `ended(guard_lost)` に更新。`cos status` は更新しない |
-| ロック外セッション（注意） | COS_WORKSPACE, scope, slug, 除外 pid・除外する祖先 | `Unaccounted(found, unchecked, error)` | `attach.running_agents()`（`procinfo.list_pids` + `inspect`、同じ uid の対応エージェントだけ。argv は node のときだけ読む）→ `attach.unaccounted()`：cwd が範囲の作業場所と同一、除外 pid とその子孫・対象の祖先を除き、木の最上位だけ。cwd を読めない自分のエージェントと一覧の失敗も返す。`cos start`・`--attach`・`cos status` は表示だけで止めない |
-| 登録の確定 | guard と親のパイプ 2 本（親は spawn 直後に guard 側の端を閉じる） | `armed <pid> <start_us>` → `commit` → `watching` | 親は `armed` 受信から hand-off までシグナルを保留して `commit`、`watching` を受けて初めて成功。guard は `watching` 前は `failed` しか書かず、`commit` 無し（EPIPE・EOF・時間切れ）や SIGTERM で `failed`・終了。親は確定までロック fd を保持するので記録の書き手は常に 1 つ |
-| 解除（`--release`） | COS_HOME, scope, slug | 終了コード 0/1/2/3 | 保持者が guard なら pid の uid・開始時刻をロック情報と照合してから SIGTERM、最大 5 秒でロック取得。保持者が `cos start` なら 2、別の解除中なら 3。ロック保持下で残る登録記録を `released` に |
+| 登録（`--attach`） | scope, source, session ID | 0/1/2/3 | ScopeLock 下で記録を検証し atomic replace と fsync で永続化。 |
+| ロック外セッション（注意） | COS_WORKSPACE, scope, slug, 除外 pid・除外する祖先 | `Unaccounted(found, unchecked, error)` | `attach.running_agents()`（`procinfo.list_pids` + `inspect`、同じ uid の対応エージェントだけ。argv は node のときだけ読む）→ `attach.unaccounted()`：cwd が範囲の作業場所と同一、除外 pid とその子孫・対象の祖先を除き、木の最上位だけ。cwd を読めない自分のエージェントと一覧の失敗も返す。`cos start`・`cos status` は表示だけで止めない |
+| 解除（`--release`） | scope, source, session ID | 0/1/2/3 | ScopeLock 下で登録 ID と一致した場合だけ明示解除。 |
 | 稼働中の確認 | COS_HOME, scope, slug | 保持中のメタ情報 dict または None | `state.active_lock()`：ロックファイルを読み取り専用で開き `flock(LOCK_SH\|LOCK_NB)` を試す。取れれば即解除して None。ファイルを作らない（`cos status` が使う） |
 | エージェント CLI の前面実行 | agent, model, effort, prompt, 作業フォルダ | CLI の終了コード | 非冪等。0 以外は結果不明として再起動しない。範囲ロックは配置前から記録確定まで保持 |
 
