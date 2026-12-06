@@ -93,7 +93,8 @@ cos schedule uninstall                               # 定期実行の解除
 cos backup                                           # ~/.cos/cos.sqlite3 を安全にバックアップ
 ```
 
-- `cos hook` の対象エージェントは `claude`・`codex`・`pi` です（`hermes` / `antigravity` は非対応。`--project-dir` を省略すると個人設定、指定するとその作業場所を設定します。なお `cos start` は作業場所単位で自動配置するため、オーケストレーター用途では手動実行は不要です）。
+- `cos hook` の対象エージェントは `claude`・`codex`・`pi` です（`antigravity` は現在 `cos hook` 未実装であり禁止ではなく未対応、`cos start` では `.agents/plugins/cos-memory/` を利用します。`hermes` も対象外）。
+- `--project-dir` を省略すると個人設定へフックと `cos-memory` MCP（`cwd` 解決の project scope・fail-closed・`worker` 入口）を登録し、Orca Worker や通常セッションでも登録済みリポジトリ/worktree 内から同じ project の記憶を使えます（未登録フォルダでは空を返し、`cos start` の作業場所では重複注入を抑止します）。`uv tool` 再導入後は `cos hook status <agent>` でパス切れを確認し、必要なら `cos hook install <agent>` を再実行してください。なお `cos start` は作業場所単位で自動配置するため、オーケストレーター用途では手動実行は不要です。
 
 <Aside type="caution">
 自動学習（`cos learn` / `cos schedule`）は許可プロジェクトの会話の要約を、確認なしにサブスクリプション内の実行役（Pi・Codex・Claude Code・Apple FM）へ送ります。日次上限（既定 200,000 トークン）に達すると停止し翌日に再開します。

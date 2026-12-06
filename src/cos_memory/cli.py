@@ -838,78 +838,114 @@ def _hook_asset() -> Path:
     return Path(__file__).resolve().parent / "chat" / "cos-memory.ts"
 
 
-def _hook_install_command(agent: str = "claude_code") -> list[str]:
-    return [sys.executable, "-m", "cos_memory.chat.entry", "--hook", "--agent", agent,
-            "--entry-role", "worker"]
-
-
-def _codex_mcp_spec() -> tuple[str, list[str], dict[str, str]]:
+def _hook_env() -> dict[str, str]:
     paths = resolve_paths()
     env = {"COS_MEMORY_HOME": str(paths.home)}
     if os.environ.get("COS_HOME"):
         env["COS_HOME"] = os.environ["COS_HOME"]
     if os.environ.get("COS_WORKSPACE"):
         env["COS_WORKSPACE"] = os.environ["COS_WORKSPACE"]
-    return sys.executable, ["-m", "cos_memory.chat.scope_mcp", "--scope", "full"], env
+    return env
+
+
+def _hook_install_command(agent: str = "claude_code", *, project_dir: str | None = None) -> list[str]:
+    env_pairs = [f"{k}={v}" for k, v in sorted(_hook_env().items())]
+    command = ["env", *env_pairs, sys.executable, "-m", "cos_memory.chat.entry",
+               "--hook", "--agent", agent, "--entry-role", "worker", "--memory-scope", "cwd"]
+    if project_dir is None:
+        command.append("--global-hook")
+    return command
+
+
+def _hook_mcp_spec() -> tuple[str, list[str], dict[str, str]]:
+    return sys.executable, ["-m", "cos_memory.chat.scope_mcp", "--scope", "cwd"], _hook_env()
 
 
 def cmd_hook_install(args: argparse.Namespace) -> int:
     from . import hook_install
     try:
         entry_agent = "codex" if args.agent == "codex" else "claude_code"
-        command = _hook_install_command(entry_agent)
+        command = _hook_install_command(entry_agent, project_dir=args.project_dir)
+        mcp_command, mcp_args, mcp_env = _hook_mcp_spec()
+        hook_install.validate_hooks(args.agent, home=Path.home(), project_dir=args.project_dir,
+                                    pi_asset=_hook_asset(), hook_command=command)
+        mcp_file, mcp_base = hook_install.mcp_target(args.agent, home=Path.home(), project_dir=args.project_dir)
         if args.agent == "codex":
-            mcp_command, mcp_args, mcp_env = _codex_mcp_spec()
-            hook_install.validate_codex_hooks(args.project_dir, home=Path.home(), hook_command=command)
             hook_install.validate_codex_mcp(args.project_dir, home=Path.home(), command=mcp_command,
                                             args=mcp_args, env=mcp_env)
             hook_install.install_codex_mcp(args.project_dir, home=Path.home(), command=mcp_command,
                                            args=mcp_args, env=mcp_env, managed=True)
+        else:
+            mcp_rel = mcp_file.relative_to(mcp_base).as_posix()
+            hook_install.validate_mcp(mcp_base, command=mcp_command, args=mcp_args,
+                                      env=mcp_env, mcp_path=mcp_rel)
+            hook_install.install_mcp(mcp_base, command=mcp_command, args=mcp_args,
+                                     env=mcp_env, mcp_path=mcp_rel)
         path = hook_install.install(args.agent, home=Path.home(), project_dir=args.project_dir,
                                     pi_asset=_hook_asset(), hook_command=command)
     except hook_install.InstallError as exc:
         raise ConfigError(str(exc)) from None
-    print(f"hook install: agent={args.agent} path={path}")
+    print(f"hook install: agent={args.agent} path={path} mcp_path={mcp_file} scope=cwd")
     return EXIT_OK
 
 
 def cmd_hook_status(args: argparse.Namespace) -> int:
     from . import hook_install
     try:
-        entry_agent = "codex" if args.agent == "codex" else "claude_code"
-        installed = hook_install.status(args.agent, project_dir=args.project_dir, pi_asset=_hook_asset(),
-                                        hook_command=_hook_install_command(entry_agent) if args.agent in ("claude", "codex") else None)
-        mcp_available = False
-        if args.agent == "codex":
-            mcp_command, mcp_args, mcp_env = _codex_mcp_spec()
-            mcp_available = hook_install.status_codex_mcp(args.project_dir, home=Path.home(),
-                                                          command=mcp_command, args=mcp_args, env=mcp_env)
+        hook_info = hook_install.inspect_hook(args.agent, home=Path.home(),
+                                              project_dir=args.project_dir, pi_asset=_hook_asset())
+        mcp_info = hook_install.inspect_mcp(args.agent, home=Path.home(),
+                                            project_dir=args.project_dir)
     except hook_install.InstallError as exc:
         raise ConfigError(str(exc)) from None
-    if args.agent == "codex":
-        print(f"hook status: agent=codex installed={'yes' if installed else 'no'} mcp={'yes' if mcp_available else 'no'}")
-    else:
-        print(f"hook status: agent={args.agent} installed={'yes' if installed else 'no'}")
+    installed = bool(hook_info["installed"])
+    mcp_available = bool(mcp_info["installed"])
+    scopes = {s for s in (hook_info.get("scope"), mcp_info.get("scope")) if s}
+    scope = None if not scopes else (next(iter(scopes)) if len(scopes) == 1 else "mixed")
+    broken_parts = []
+    if hook_info.get("missing_executables"):
+        broken_parts.append("hook")
+    if mcp_info.get("missing_executables"):
+        broken_parts.append("mcp")
+    parts = [
+        f"hook status: agent={args.agent}",
+        f"installed={'yes' if installed else 'no'}",
+        f"mcp={'yes' if mcp_available else 'no'}",
+    ]
+    if scope:
+        parts.append(f"scope={scope}")
+    if broken_parts:
+        parts.append(f"broken={','.join(broken_parts)}")
+    print(" ".join(parts))
+    missing_paths: list[str] = []
+    for item in [*hook_info.get("missing_executables", []), *mcp_info.get("missing_executables", [])]:
+        if item not in missing_paths:
+            missing_paths.append(item)
+    if missing_paths:
+        print(f"hook status: 実行パス切れ: {', '.join(missing_paths)}（cos hook install {args.agent} で再登録）")
     return EXIT_OK
 
 
 def cmd_hook_uninstall(args: argparse.Namespace) -> int:
     from . import hook_install
     try:
-        removed_mcp = False
+        entry_agent = "codex" if args.agent == "codex" else "claude_code"
+        hook_command = _hook_install_command(entry_agent, project_dir=args.project_dir)
+        hook_install.validate_hooks(args.agent, home=Path.home(), project_dir=args.project_dir,
+                                    pi_asset=_hook_asset(), hook_command=hook_command)
+        hook_install.inspect_mcp(args.agent, home=Path.home(), project_dir=args.project_dir)
         if args.agent == "codex":
-            mcp_command, mcp_args, mcp_env = _codex_mcp_spec()
-            hook_command = _hook_install_command("codex")
-            hook_install.status("codex", home=Path.home(), project_dir=args.project_dir, hook_command=hook_command)
-            hook_install.status_codex_mcp(args.project_dir, home=Path.home(), command=mcp_command, args=mcp_args, env=mcp_env)
-            removed_mcp = hook_install.uninstall_codex_mcp(args.project_dir, home=Path.home(),
-                                                           command=mcp_command, args=mcp_args, env=mcp_env)
+            removed_mcp = hook_install.uninstall_codex_mcp(args.project_dir, home=Path.home())
+        else:
+            mcp_file, mcp_base = hook_install.mcp_target(args.agent, home=Path.home(), project_dir=args.project_dir)
+            removed_mcp = hook_install.uninstall_mcp(mcp_base, mcp_path=mcp_file.relative_to(mcp_base).as_posix())
         removed_hook = hook_install.uninstall(args.agent, home=Path.home(), project_dir=args.project_dir,
                                               pi_asset=_hook_asset())
         removed = removed_mcp or removed_hook
     except hook_install.InstallError as exc:
         raise ConfigError(str(exc)) from None
-    print(f"hook uninstall: agent={args.agent} removed={'yes' if removed else 'no'}")
+    print(f"hook uninstall: agent={args.agent} removed={'yes' if removed else 'no'} "
+          f"hook={'yes' if removed_hook else 'no'} mcp={'yes' if removed_mcp else 'no'}")
     return EXIT_OK
 
 
@@ -1052,12 +1088,24 @@ def build_parser(*, prog: str = "cos_memory") -> argparse.ArgumentParser:
     kp.add_argument("--reason", required=True, metavar="理由", help="取り消す理由")
     kp.set_defaults(func=cmd_knowledge_revoke)
 
-    p = sub.add_parser("hook", help="最小入口・MCP フックを設定・確認・解除する (install | status | uninstall)")
+    p = sub.add_parser(
+        "hook",
+        help="最小入口・MCP フックを設定・確認・解除する (install | status | uninstall)",
+        description=(
+            "claude・codex・pi の通常セッション用入口フックと cos-memory MCP を管理する"
+            "（Antigravity は現在未対応で、cos start では .agents/plugins/cos-memory/ を利用）。"
+            "省略時は個人設定へ cwd 解決 project scope（--scope cwd、未一致・曖昧時は空で fail-closed）"
+            "と worker 入口を登録し、cos start の作業場所設定がある cwd では重複注入を抑止する。"
+            "stdio MCP の cwd 解決は起動時 cwd がセッションの cwd と一致することを前提とする"
+            "（Codex のセッション外プローブ等は CODEX_HOME で起動するため安全に空を返す）。"
+            "個人設定は明示的に実行したときだけ変更する。"
+        ),
+    )
     hsub = p.add_subparsers(dest="hook_action", required=True, metavar="<action>")
     for name, fn, text in (
-        ("install", cmd_hook_install, "通常セッションフックを設定する"),
-        ("status", cmd_hook_status, "通常セッションフックの状態を表示する（読み取りのみ）"),
-        ("uninstall", cmd_hook_uninstall, "通常セッションフックを解除する"),
+        ("install", cmd_hook_install, "通常セッションフックと MCP を設定する"),
+        ("status", cmd_hook_status, "通常セッションフックと MCP の状態を表示する（読み取りのみ）"),
+        ("uninstall", cmd_hook_uninstall, "通常セッションフックと MCP を解除する"),
     ):
         hp = hsub.add_parser(name, help=text)
         hp.add_argument("agent", choices=("claude", "codex", "pi"))

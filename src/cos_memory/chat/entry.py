@@ -17,9 +17,13 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import tomllib
 from typing import Callable, Iterator, Sequence
 
 from .. import entry_policy as memory_entry_policy
+from ..config import ConfigError, resolve_paths
+from ..hook_install import MARKER
+from .scope_mcp import resolve_cwd_project
 
 CLAUDE_LIMIT = 9_000
 # Per-prompt deltas are reference excerpts of other sessions; keep them small so the active
@@ -58,9 +62,167 @@ def entry_role(event: dict) -> str:
     scope = event.get("memory_scope")
     if scope == "project":
         return "project"
+    if scope == "cwd":
+        return "worker"
     if scope == "full":
         return "global"
     return "global"
+
+
+def _same_path(a: Path, b: Path) -> bool:
+    try:
+        return a.resolve() == b.resolve()
+    except (OSError, RuntimeError):
+        return False
+
+
+def _json_has_cos_hook(path: Path) -> bool:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeDecodeError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    hooks = data.get("hooks")
+    if not isinstance(hooks, dict):
+        return False
+    for groups in hooks.values():
+        if not isinstance(groups, list):
+            continue
+        for group in groups:
+            if not isinstance(group, dict):
+                continue
+            handlers = group.get("hooks")
+            if not isinstance(handlers, list):
+                continue
+            for handler in handlers:
+                if not isinstance(handler, dict):
+                    continue
+                cmd = handler.get("command")
+                if isinstance(cmd, str) and (MARKER in cmd or "cos_memory.chat.entry" in cmd):
+                    return True
+    return False
+
+
+def _json_has_cos_mcp(path: Path) -> bool:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeDecodeError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    servers = data.get("mcpServers")
+    if not isinstance(servers, dict):
+        return False
+    server = servers.get("cos-memory")
+    return (isinstance(server, dict) and isinstance(server.get("args"), list)
+            and "cos_memory.chat.scope_mcp" in server["args"])
+
+
+def _toml_has_cos_mcp(path: Path) -> bool:
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    servers = data.get("mcp_servers")
+    if not isinstance(servers, dict):
+        return False
+    server = servers.get("cos-memory")
+    return (isinstance(server, dict) and isinstance(server.get("args"), list)
+            and "cos_memory.chat.scope_mcp" in server["args"])
+
+
+def _json_has_cos_pi_extension(path: Path) -> bool:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeDecodeError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    extensions = data.get("extensions")
+    return (isinstance(extensions, list)
+            and any(isinstance(item, str) and item.endswith("/cos_memory/chat/cos-memory.ts")
+                    for item in extensions))
+
+
+def has_workspace_entry(cwd: str | None, agent: str, *, home: Path | None = None) -> bool:
+    """Return True when cwd already has a cos-start / project-level COS Memory entry for agent."""
+    if not cwd or not os.path.isabs(cwd):
+        return False
+    try:
+        cwd_path = Path(cwd).resolve()
+        home_path = (home or Path(os.environ.get("HOME", str(Path.home())))).resolve()
+    except (OSError, RuntimeError):
+        return False
+
+    if agent in ("claude", "claude_code"):
+        globals_set = (home_path / ".claude" / "settings.json", home_path / ".claude.json")
+        checks = (
+            (cwd_path / ".claude" / "settings.local.json", _json_has_cos_hook),
+            (cwd_path / ".claude" / "settings.json", _json_has_cos_hook),
+            (cwd_path / ".mcp.json", _json_has_cos_mcp),
+        )
+    elif agent == "codex":
+        globals_set = (home_path / ".codex" / "hooks.json", home_path / ".codex" / "config.toml")
+        checks = (
+            (cwd_path / ".codex" / "hooks.json", _json_has_cos_hook),
+            (cwd_path / ".codex" / "config.toml", _toml_has_cos_mcp),
+        )
+    elif agent == "pi":
+        globals_set = (home_path / ".pi" / "agent" / "settings.json", home_path / ".pi" / "agent" / "mcp.json")
+        checks = (
+            (cwd_path / ".pi" / "settings.json", _json_has_cos_pi_extension),
+            (cwd_path / ".pi" / "mcp.json", _json_has_cos_mcp),
+        )
+    else:
+        return False
+
+    for candidate, detector in checks:
+        if any(_same_path(candidate, global_path) for global_path in globals_set):
+            continue
+        if detector(candidate):
+            return True
+    return False
+
+
+def _resolve_event_scope(event: dict, agent: str) -> tuple[bool, str | None, str | None]:
+    memory_scope = event.get("memory_scope")
+    memory_project = event.get("memory_project")
+    if memory_scope is not None and memory_scope not in ("full", "project", "cwd"):
+        raise ValueError("memory_scope must be full, project, or cwd")
+    if memory_scope == "project" and (not isinstance(memory_project, str) or not memory_project):
+        raise ValueError("project memory_scope requires memory_project")
+    memory_home = event.get("memory_home")
+    if memory_home is not None and (not isinstance(memory_home, str) or not memory_home):
+        raise ValueError("memory_home must be a nonempty path")
+
+    raw_cwd = event.get("cwd")
+    if raw_cwd is None:
+        try:
+            effective_cwd: str | None = os.getcwd()
+        except OSError:
+            effective_cwd = None
+    elif isinstance(raw_cwd, str) and raw_cwd:
+        effective_cwd = raw_cwd
+    else:
+        effective_cwd = None
+
+    if event.get("global_hook") and has_workspace_entry(effective_cwd, agent):
+        return True, None, None
+
+    if memory_scope == "cwd":
+        paths = resolve_paths({"COS_MEMORY_HOME": memory_home} if memory_home else None)
+        try:
+            resolved = resolve_cwd_project(effective_cwd, paths=paths)
+        except (ConfigError, OSError):
+            return True, None, None
+        if resolved is None:
+            return True, None, None
+        return False, "project", resolved
+
+    return False, memory_scope, memory_project
 
 
 def entry_policy(event: dict) -> dict[str, bool | int]:
@@ -344,24 +506,20 @@ def get_context(event: dict, *, run: Callable[..., subprocess.CompletedProcess] 
                 budget: int = CLAUDE_LIMIT, mcp_call=None,
                 state_home: Path | None = None, database: Path | None = None,
                 deliver: Callable[[str], None] | None = None) -> str:
-    """Sync all sessions, then provide a full view or only unseen other-session messages."""
+    """Sync sessions when needed, then provide a full view or unseen other-session deltas."""
     session, agent, mode = _validate(event)
     if isinstance(budget, bool) or not isinstance(budget, int) or budget <= 0:
         raise ValueError("budget must be a positive integer")
+    skip, memory_scope, memory_project = _resolve_event_scope(event, agent)
+    if skip:
+        return ""
     policy = entry_policy(event)
-    memory_scope = event.get("memory_scope")
-    memory_project = event.get("memory_project")
-    if memory_scope is not None and memory_scope not in ("full", "project"):
-        raise ValueError("memory_scope must be full or project")
-    if memory_scope == "project" and (not isinstance(memory_project, str) or not memory_project):
-        raise ValueError("project memory_scope requires memory_project")
+    if mode == "delta" and not policy["delta"]:
+        return ""
     memory_home = event.get("memory_home")
-    if memory_home is not None and (not isinstance(memory_home, str) or not memory_home):
-        raise ValueError("memory_home must be a nonempty path")
     cli_env = {**os.environ, "COS_MEMORY_HOME": memory_home} if memory_home else None
     identity_db = database
     if identity_db is None and memory_home:
-        from ..config import resolve_paths
         identity_db = resolve_paths({"COS_MEMORY_HOME": memory_home}).db
 
     def run_cli(command, **kwargs):
@@ -370,13 +528,13 @@ def get_context(event: dict, *, run: Callable[..., subprocess.CompletedProcess] 
         return run(command, **kwargs)
     call_mcp = mcp_call or (lambda own, name, args: _mcp_call(
         own, name, args, memory_scope=memory_scope, memory_project=memory_project, memory_home=memory_home))
-    run_cli([sys.executable, "-m", "cos_memory", "chat", "sync"], check=True,
-            text=True, capture_output=True)
-    if mode == "delta" and not policy["delta"]:
-        return ""
+    include_map = bool(mode in ("full", "refresh") and policy["map"] and policy["map_limit"] and _map_event(event, mode))
+    needs_sync = True if mode == "delta" else bool(policy["view"] or include_map or policy["delta"])
+    if needs_sync:
+        run_cli([sys.executable, "-m", "cos_memory", "chat", "sync"], check=True,
+                text=True, capture_output=True)
     log = log_id(agent, session)
     if mode in ("full", "refresh"):
-        include_map = bool(policy["map"] and policy["map_limit"] and _map_event(event, mode))
         view = ""
         if policy["view"]:
             result = run_cli([sys.executable, "-m", "cos_memory", "chat", "view", log,
@@ -387,6 +545,13 @@ def get_context(event: dict, *, run: Callable[..., subprocess.CompletedProcess] 
                 return ""
             if not result.returncode:
                 view = result.stdout[:budget]
+        if not include_map and not policy["delta"]:
+            output = view
+            if mode == "refresh" and event.get("hook_event_name") == "PreCompact":
+                output = (output + "\n" if output else "") + MEMORY_VIEW_REMINDER
+            if deliver is not None:
+                deliver(output)
+            return output
         # Save the baseline of other visible sessions represented at startup.
         path = cursor_path(session, home=state_home)
         with _cursor_lock(path):
@@ -460,7 +625,8 @@ def antigravity_event(event: dict) -> dict | None:
         return None
     else:
         raise ValueError("unsupported Antigravity hook event")
-    keep = {key: event[key] for key in ("memory_scope", "memory_project", "entry_role", "entry_phase", "memory_home")
+    keep = {key: event[key] for key in ("memory_scope", "memory_project", "entry_role", "entry_phase",
+                                      "memory_home", "global_hook", "cwd")
             if key in event}
     return {**keep, **mapped, "session_id": conversation, "agent": "antigravity"}
 
@@ -472,6 +638,8 @@ def _hook_result(event: dict, view: str, limit: int = CLAUDE_LIMIT) -> dict | st
         instruction = ("圧縮要約には直近の memory_view の log と T を残してください。"
                        "圧縮後は memory_view を呼び、最新の全体 view を読み直してください。")
         return (view + "\n" if view else "") + instruction
+    if not view:
+        return {}
     return {"hookSpecificOutput": {"hookEventName": event.get("hook_event_name", "UserPromptSubmit"),
                                    "additionalContext": view[:limit]}}
 
@@ -479,6 +647,10 @@ def _hook_result(event: dict, view: str, limit: int = CLAUDE_LIMIT) -> dict | st
 def hook_output(event: dict, *, run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
                 limit: int = CLAUDE_LIMIT, mcp_call=None, state_home: Path | None = None,
                 deliver: Callable[[str], None] | None = None) -> dict | str:
+    _, agent, _ = _validate(event)
+    skip, _, _ = _resolve_event_scope(event, agent)
+    if skip:
+        return "" if event.get("hook_event_name") == "PreCompact" else {}
     view = get_context(event, run=run, budget=limit, mcp_call=mcp_call,
                        state_home=state_home, deliver=deliver)
     return _hook_result(event, view, limit)
@@ -504,12 +676,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--hook", action="store_true", help="emit Claude Code hook JSON")
     parser.add_argument("--event", help="synthetic event JSON (otherwise read stdin)")
     parser.add_argument("--agent", help="agent identifier supplied by configured hook")
-    parser.add_argument("--memory-scope", choices=("full", "project"))
+    parser.add_argument("--memory-scope", choices=("full", "project", "cwd"))
     parser.add_argument("--memory-project", help="project slug for project-scoped memory")
     parser.add_argument("--entry-role", choices=("global", "project", "worker"),
                         help="role used to select ~/.cos/config.toml [memory_entry.*]")
     parser.add_argument("--entry-phase", choices=("startup", "resume", "compact"),
                         help="lifecycle phase for an integration without native hook event names")
+    parser.add_argument("--global-hook", action="store_true",
+                        help="suppress hook output when cwd already has workspace COS Memory settings")
     parser.add_argument("--policy", action="store_true", help="print resolved role policy as JSON without syncing")
     args = parser.parse_args(argv)
     if args.policy:
@@ -528,6 +702,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             event["entry_role"] = args.entry_role
         if args.entry_phase:
             event["entry_phase"] = args.entry_phase
+        if args.global_hook:
+            event["global_hook"] = True
         if event.get("agent") == "antigravity" and "conversationId" in event:
             event = antigravity_event(event)
             if event is None:
@@ -547,7 +723,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (ValueError, OSError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as exc:
         print(f"cos memory entry: {type(exc).__name__}", file=sys.stderr)
         return 1
-    if not emitted:
+    if not emitted and result != "":
         print(result if isinstance(result, str) else json.dumps(result, ensure_ascii=False))
     return 0
 

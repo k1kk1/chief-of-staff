@@ -2,15 +2,18 @@
 from __future__ import annotations
 
 import argparse
+import os
+from pathlib import Path
 import re
 import sqlite3
 import sys
 from typing import Any
 
 from ..cli import BackupError, _open_db, _require_home
-from ..config import ConfigError, Paths, resolve_paths
+from ..config import ConfigError, Paths, load_config, resolve_paths
 from ..store.db import PRAGMAS, LockBusy, WriterLock
 from ..store.migrate import SCHEMA_VERSION, SchemaError, current_version
+from .ingest import _project_for_cwd
 from .mcp import MemoryMCP, serve
 
 _PROJECT = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}\Z")
@@ -81,22 +84,70 @@ def open_mcp_db(paths: Paths, *, wait: float | None = None) -> sqlite3.Connectio
         return _open_db(paths)
 
 
+def resolve_cwd_project(cwd: str | Path | None = None, *, paths: Paths | None = None) -> str | None:
+    """Resolve a unique registered project ID from cwd using ingest._project_for_cwd (fail-closed)."""
+    if cwd is None:
+        try:
+            target_cwd = os.getcwd()
+        except OSError:
+            return None
+    else:
+        target_cwd = str(cwd)
+    if not target_cwd or not os.path.isabs(target_cwd):
+        return None
+    target_paths = paths or resolve_paths()
+    if not target_paths.config.is_file():
+        return None
+    cfg = load_config(target_paths.config, require_projects=False)
+    return _project_for_cwd(target_cwd, cfg.projects)
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Serve scoped COS Memory MCP tools over stdio")
-    parser.add_argument("--scope", choices=("full", "project"), required=True)
+    parser = argparse.ArgumentParser(
+        description=(
+            "Serve scoped COS Memory MCP tools over stdio. "
+            "With --scope cwd, resolves the project from runtime cwd via memory.toml [[projects]] "
+            "(fail-closed empty scope when unmatched or ambiguous; stdio MCP inherits session cwd in "
+            "Claude Code, Pi, and Codex sessions, while Codex out-of-session probes use CODEX_HOME "
+            "and safely receive empty results)."
+        )
+    )
+    parser.add_argument(
+        "--scope",
+        choices=("full", "project", "cwd"),
+        required=True,
+        help="full, explicit project, or runtime cwd project resolution (fail-closed)",
+    )
     parser.add_argument("--project", help="registered project slug (required for project scope)")
+    parser.add_argument("--cwd", help="working directory override for cwd scope (defaults to runtime cwd)")
     args = parser.parse_args(argv)
     if args.scope == "project" and (not args.project or not _PROJECT.fullmatch(args.project)):
         parser.error("project scope requires a valid --project slug")
-    if args.scope == "full" and args.project is not None:
+    if args.scope != "project" and args.project is not None:
         parser.error("--project is only valid with project scope")
+    if args.scope != "cwd" and args.cwd is not None:
+        parser.error("--cwd is only valid with cwd scope")
 
     paths = resolve_paths()
     try:
         _require_home(paths)
-        conn = open_mcp_db(paths)
-        server = _LockedServer(MemoryMCP(conn, own_log="", scope=args.scope,
-                                         project=args.project if args.scope == "project" else None), paths.lock)
+        if args.scope == "cwd":
+            resolved_project = resolve_cwd_project(args.cwd, paths=paths)
+            if resolved_project is None:
+                serve(MemoryMCP(None, own_log="", scope="empty", project=None))  # type: ignore[arg-type]
+                return 0
+            conn = open_mcp_db(paths)
+            server = _LockedServer(
+                MemoryMCP(conn, own_log="", scope="project", project=resolved_project),
+                paths.lock,
+            )
+        else:
+            conn = open_mcp_db(paths)
+            server = _LockedServer(
+                MemoryMCP(conn, own_log="", scope=args.scope,
+                          project=args.project if args.scope == "project" else None),
+                paths.lock,
+            )
         try:
             serve(server)  # type: ignore[arg-type]
         finally:

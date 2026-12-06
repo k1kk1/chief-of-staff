@@ -74,7 +74,9 @@
 5. **`cos knowledge list | search | add | revoke`**：
    - 公開済み知識の一覧・検索・手動追加・オーナー指示による理由付き取り消しを提供する。
 6. **`cos hook`**：
-   - エージェントの会話入口および MCP 設定の最小フックを導入・確認・削除する。
+   - `claude`・`codex`・`pi` について、通常セッション（Orca Worker 等）の会話入口フックおよび `cos-memory` stdio MCP 設定の登録・状態確認・解除を行う（`--project-dir PATH` 省略時は個人設定へ配置：`claude` は `~/.claude/settings.json` と `~/.claude.json`、`codex` は `~/.codex/hooks.json` と `~/.codex/config.toml`、`pi` は `~/.pi/agent/settings.json` と `~/.pi/agent/mcp.json`。`--project-dir PATH` 指定時はそれぞれ `<PATH>/.claude/settings.local.json`＋`<PATH>/.mcp.json`、`<PATH>/.codex/{hooks.json,config.toml}`、`<PATH>/.pi/{settings.json,mcp.json}`）。個人設定へ書き込むのは利用者が明示的に `cos hook install | uninstall` を実行したときに限り、`cos start` からは変更しない。Antigravity は現在 `cos hook` 未実装（禁止ではなく未対応、`cos start` では `.agents/plugins/cos-memory/` を利用）。
+   - scope と入口ポリシー：`cos hook install` は `scope_mcp --scope cwd` と `entry --entry-role worker --memory-scope cwd`（global 導入時は `--global-hook` 付与）を登録する。`--scope cwd` は起動時 `cwd` から `memory.toml` の `[[projects]]` を「正規化 path 最長一致 → git common-dir の一意一致」で解決し、未登録フォルダや複数候補の曖昧一致時は `access.mode = "full"` でも広げず空範囲（DB・ロックを開かず空結果 / 無出力）として fail-closed に振る舞う。`worker` 役割で既定の `delta = false` のときは `UserPromptSubmit` で不要な `cos chat sync` を実行せず無出力とする。
+   - 重複抑止と前提：`--global-hook` 付き入口は、実行時 `cwd` に `cos start` が配置した作業場所設定が存在する場合は view / delta の二重注入を抑止する（Pi 拡張でも別パスの作業場所拡張が登録済みなら global 側を停止し、`mcp.json` は作業場所を優先する）。stdio MCP の `cwd` 解決はクライアント起動時 `cwd` がセッションの `cwd` と一致することを前提とし、Claude Code・Pi・Codex のセッション起動時はセッション `cwd` で起動される（Codex のセッション外プローブ等 `CODEX_HOME` で起動するケースは安全に空範囲となる）。`cos hook status` は hook と MCP の登録状態・scope・実行パス切れ（`uv tool` 再導入後など）を読み取り専用で報告し、`cos hook uninstall` は利用者の既存設定を保ったまま COS 管理分だけを削除する。
 7. **`cos schedule`**：
    - macOS launchd に日次ジョブ（`backup` → `chat sync` → `learn`）を登録・確認・解除する。
 8. **`cos backup`**：

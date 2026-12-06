@@ -3,6 +3,7 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const MEMORY_RULES = "記憶：[COS Memory view] は記憶の参考情報。直前までの会話を優先し、足りないときだけ memory_zoom で原文を開き、他の会話は memory_search / memory_logs で探す。";
 const MEMORY_MARKER = "[COS Memory view]";
@@ -30,41 +31,95 @@ function resolveDir(pathStr: string): string {
   try { return realpathSync(abs); } catch { return abs; }
 }
 
-function memoryScope(): MemoryScope {
-  const cwd = resolveDir(process.cwd());
-  let memoryHome: string | undefined;
-  let cosHome: string | undefined;
-  let cosWorkspace: string | undefined;
-  let memoryProject: string | undefined;
-  let python: string | undefined;
+type McpEntryInfo = {
+  memoryHome?: string;
+  cosHome?: string;
+  cosWorkspace?: string;
+  memoryProject?: string;
+  memoryScope?: string;
+  python?: string;
+};
+
+function readMcpEntry(filePath: string): McpEntryInfo | undefined {
   try {
-    const mcp = JSON.parse(readFileSync(join(cwd, ".pi", "mcp.json"), "utf8")) as {
+    const mcp = JSON.parse(readFileSync(filePath, "utf8")) as {
       mcpServers?: { [name: string]: { command?: unknown; args?: unknown; env?: { COS_MEMORY_HOME?: unknown; COS_HOME?: unknown; COS_WORKSPACE?: unknown } } };
     };
-    const settings = mcp.mcpServers?.["cos-memory"]?.env;
-    const configured = settings?.COS_MEMORY_HOME;
-    const configuredCosHome = settings?.COS_HOME;
-    const configuredWorkspace = settings?.COS_WORKSPACE;
-    const serverArgs = mcp.mcpServers?.["cos-memory"]?.args;
-    const serverCommand = mcp.mcpServers?.["cos-memory"]?.command;
-    if (typeof configured === "string" && configured) memoryHome = configured;
-    if (typeof configuredCosHome === "string" && configuredCosHome) cosHome = configuredCosHome;
-    if (typeof configuredWorkspace === "string" && configuredWorkspace) cosWorkspace = configuredWorkspace;
-    if (typeof serverCommand === "string" && serverCommand) python = serverCommand;
-    if (Array.isArray(serverArgs)) {
-      const projectOption = serverArgs.indexOf("--project");
-      const candidate = projectOption >= 0 ? serverArgs[projectOption + 1] : undefined;
-      if (typeof candidate === "string" && candidate) memoryProject = candidate;
+    const entry = mcp.mcpServers?.["cos-memory"];
+    if (!entry) return undefined;
+    const info: McpEntryInfo = {};
+    const settings = entry.env;
+    if (typeof settings?.COS_MEMORY_HOME === "string" && settings.COS_MEMORY_HOME) info.memoryHome = settings.COS_MEMORY_HOME;
+    if (typeof settings?.COS_HOME === "string" && settings.COS_HOME) info.cosHome = settings.COS_HOME;
+    if (typeof settings?.COS_WORKSPACE === "string" && settings.COS_WORKSPACE) info.cosWorkspace = settings.COS_WORKSPACE;
+    if (typeof entry.command === "string" && entry.command) info.python = entry.command;
+    if (Array.isArray(entry.args)) {
+      const scopeOption = entry.args.indexOf("--scope");
+      const scopeCandidate = scopeOption >= 0 ? entry.args[scopeOption + 1] : undefined;
+      if (typeof scopeCandidate === "string" && scopeCandidate) info.memoryScope = scopeCandidate;
+      const projectOption = entry.args.indexOf("--project");
+      const projectCandidate = projectOption >= 0 ? entry.args[projectOption + 1] : undefined;
+      if (typeof projectCandidate === "string" && projectCandidate) info.memoryProject = projectCandidate;
     }
-  } catch { /* a trusted project without a COS MCP entry uses the normal CLI default */ }
-  const home = resolveDir(process.env.COS_HOME || cosHome || join(homedir(), ".cos"));
-  const workspace = resolveDir(process.env.COS_WORKSPACE || cosWorkspace || join(homedir(), "COS"));
-  const extra = { ...(memoryHome ? { memory_home: memoryHome } : {}), ...(python ? { python } : {}),
-    cos_home: home, cos_workspace: workspace };
-  if (cwd === workspace) return { memory_scope: "full", entry_role: "global", ...extra };
+    return info;
+  } catch {
+    return undefined;
+  }
+}
+
+function hasOtherWorkspaceExtension(cwd: string): boolean {
+  let selfPath: string;
+  try {
+    selfPath = resolveDir(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+  let settingsRaw: string;
+  try {
+    settingsRaw = readFileSync(join(cwd, ".pi", "settings.json"), "utf8");
+  } catch {
+    return false;
+  }
+  try {
+    const settings = JSON.parse(settingsRaw) as { extensions?: unknown };
+    if (!Array.isArray(settings.extensions)) return false;
+    return settings.extensions.some((entry) => {
+      if (typeof entry !== "string" || !entry.endsWith("/cos_memory/chat/cos-memory.ts")) return false;
+      return resolveDir(entry) !== selfPath;
+    });
+  } catch {
+    return false;
+  }
+}
+
+function memoryScope(): MemoryScope {
+  const cwd = resolveDir(process.cwd());
+  const localInfo = readMcpEntry(join(cwd, ".pi", "mcp.json"));
+  const globalInfo = localInfo ? undefined : readMcpEntry(join(homedir(), ".pi", "agent", "mcp.json"));
+  const info = localInfo ?? globalInfo ?? {};
+  const home = resolveDir(process.env.COS_HOME || info.cosHome || join(homedir(), ".cos"));
+  const workspace = resolveDir(process.env.COS_WORKSPACE || info.cosWorkspace || join(homedir(), "COS"));
+  const extra = {
+    ...(info.memoryHome ? { memory_home: info.memoryHome } : {}),
+    ...(info.python ? { python: info.python } : {}),
+    cos_home: home,
+    cos_workspace: workspace,
+  };
+  if (cwd === workspace) return { memory_scope: info.memoryScope || "full", entry_role: "global", ...extra };
   if (dirname(cwd) === resolve(workspace, "projects"))
-    return { memory_scope: "project", memory_project: memoryProject || basename(cwd), entry_role: "project", ...extra };
-  return { entry_role: "worker", ...extra };
+    return {
+      memory_scope: info.memoryScope || "project",
+      memory_project: info.memoryProject || basename(cwd),
+      entry_role: "project",
+      ...extra,
+    };
+  const scopeName = info.memoryScope || "cwd";
+  return {
+    memory_scope: scopeName,
+    ...(scopeName === "project" && info.memoryProject ? { memory_project: info.memoryProject } : {}),
+    entry_role: "worker",
+    ...extra,
+  };
 }
 
 /** Replace only a prior ephemeral COS message and place the new one just before the latest user message.
@@ -84,6 +139,7 @@ export function projectContext(messages: AgentMessage[], view: string): AgentMes
 function fallbackPolicy(role: EntryRole): EntryPolicy { return { ...DEFAULTS[role] }; }
 
 export default function (pi: ExtensionAPI) {
+  if (hasOtherWorkspaceExtension(resolveDir(process.cwd()))) return;
   let mcpRegistered = false;
   let lifecycle: "startup" | "resume" | "compact" | undefined = "startup";
   // Memory text for the current prompt; reused by every LLM request of that run.
@@ -107,14 +163,13 @@ export default function (pi: ExtensionAPI) {
       : pi.exec(python, args, options);
   };
 
-  const registerMcp = (ctx: { sessionManager: { getSessionId(): string } }) => {
+  const registerMcp = (_ctx: { sessionManager: { getSessionId(): string } }) => {
     if (mcpRegistered) return;
-    const log = `session:pi:${ctx.sessionManager.getSessionId()}`;
     const args = scope.memory_scope === "project" && scope.memory_project
       ? ["-m", "cos_memory.chat.scope_mcp", "--scope", "project", "--project", scope.memory_project]
       : scope.memory_scope === "full"
         ? ["-m", "cos_memory.chat.scope_mcp", "--scope", "full"]
-        : ["-m", "cos_memory", "chat", "mcp", "--log", log];
+        : ["-m", "cos_memory.chat.scope_mcp", "--scope", "cwd"];
     pi.registerMcpServer("cos-memory", {
       command: pythonCommand(), args, cwd: process.cwd(),
       env: { ...(scope.cos_home ? { COS_HOME: scope.cos_home } : {}),
@@ -144,7 +199,7 @@ export default function (pi: ExtensionAPI) {
                           phase?: "startup" | "resume" | "compact"): Promise<string> => {
     const session = ctx.sessionManager.getSessionId();
     const { python: _python, ...eventScope } = scope;
-    const event = JSON.stringify({ session_id: session, agent: "pi", mode, ...eventScope,
+    const event = JSON.stringify({ session_id: session, agent: "pi", mode, cwd: process.cwd(), ...eventScope,
       ...(phase ? { entry_phase: phase } : {}) });
     const result = await execPython(["-m", "cos_memory.chat.entry", "--event", event], {
       cwd: process.cwd(), timeout: 10_000, maxBuffer: 256 * 1024,
