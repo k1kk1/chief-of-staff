@@ -130,7 +130,8 @@ def list_pids() -> list[int]:
 
 
 def _argv(pid: int) -> tuple[str, ...] | None:
-    """argv from sysctl KERN_PROCARGS2 ([argc][exec path][padding][argv...][env...]); None when unreadable."""
+    """argv from sysctl KERN_PROCARGS2 ([argc][exec path][padding][argv...][env...]); None when unreadable.
+    The environment part is never decoded or kept."""
     _, libc = _load()
     mib = (ctypes.c_int * 3)(_CTL_KERN, _KERN_PROCARGS2, pid)
     size = ctypes.c_size_t(0)
@@ -146,7 +147,8 @@ def _argv(pid: int) -> tuple[str, ...] | None:
     if end < 0:
         return None
     rest = rest[end:].lstrip(b"\0")
-    parts = rest.split(b"\0")[:argc]
+    parts = rest.split(b"\0", argc)[:argc]
+    del raw, rest, buffer
     if len(parts) < argc:
         return None
     return tuple(part.decode("utf-8", "surrogateescape") for part in parts)
@@ -157,7 +159,10 @@ def inspect(pid: int) -> ProcInfo:
     info = _bsdinfo(pid)
     start_us = info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec
     comm = info.pbi_comm.decode("utf-8", "replace")
-    cwd, argv, path = _cwd(pid), _argv(pid), _path(pid)
+    # KERN_PROCARGS2 also returns the environment (possibly secrets), so argv is read only where the name alone
+    # cannot tell the agent (node scripts such as Pi); it is parsed for argv and the buffer is discarded.
+    cwd, path = _cwd(pid), _path(pid)
+    argv = _argv(pid) if comm == "node" else None
     again = _bsdinfo(pid)  # the cwd/argv reads raced nothing: same process before and after
     if again.pbi_start_tvsec * 1_000_000 + again.pbi_start_tvusec != start_us:
         raise ProcessGone(pid)

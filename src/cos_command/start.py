@@ -148,16 +148,11 @@ def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
             print(f"{parser.prog}: {label}: {attach.describe_live(*live, slug)}; 二重起動のため nothing was started",
                   file=sys.stderr)
             return EXIT_LOCKED
-        # A resumed session that was never registered (or whose process was re-created) holds no lock either.
-        try:
-            others = attach.unregistered((sessions or attach.default_sessions())(), workspace, slug)
-        except attach.procinfo.Unverifiable as exc:
-            print(f"{parser.prog}: 稼働中のセッションを確認できない（{exc}）; nothing was started", file=sys.stderr)
-            return 1
-        if others:
-            print(f"{parser.prog}: {label}: {attach.describe_unregistered(others, slug)}; 二重起動のため nothing was started",
-                  file=sys.stderr)
-            return EXIT_LOCKED
+        # Advisory only: a resumed session that was never registered holds no lock, but neither can a scan tell
+        # it from a worker agent in the same folder, nor see a session whose process is gone for now.
+        seen = attach.unaccounted(sessions or attach.default_sessions(), workspace, slug)
+        if seen and not args.print:
+            print(f"{parser.prog}: {attach.describe_unaccounted(seen, label)}", file=sys.stderr)
         return launch()
     finally:
         lock.__exit__(None, None, None)

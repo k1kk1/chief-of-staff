@@ -175,18 +175,15 @@ def collect(home: Path, workspace: Path, env: Mapping[str, str], probes: Probes 
     rows = [orchestrator_row(cfg, "orchestrator", path)]
     rows += [memory_row(name, memory.get(name, UNKNOWN), memory.get("_memory_config"), path) for name in MEMORY_FUNCTIONS]
 
-    from cos_command import attach, procinfo
-    try:
-        agents = (probes.sessions or attach.default_sessions())()
-    except procinfo.Unverifiable:
-        agents = None  # 確認不能
+    from cos_command import attach
+    sessions = attach.memoized(probes.sessions or attach.default_sessions())
 
     here = probes.cwd
     current = projects.find_for_path(home, workspace, here) if here else (None, None)
     listed = []
     all_projects = projects.registered(workspace)
     for project in all_projects:
-        listed.append((project, _last_launch(home, "project", project.slug, probes.alive, agents, workspace),
+        listed.append((project, _last_launch(home, "project", project.slug, probes.alive, sessions, workspace),
                        current[0] == "project" and current[1].slug == project.slug))
     schedule = (probes.schedule or _schedule_lines)(env)
 
@@ -226,13 +223,13 @@ def collect(home: Path, workspace: Path, env: Mapping[str, str], probes: Probes 
     return {"rows": rows, "config": str(path), "memory_config": str(mem_paths.config),
             "cos_home": str(home), "cos_workspace": str(workspace),
             "memory_entry": entry_policy,
-            "global": _last_launch(home, "global", None, probes.alive, agents, workspace),
+            "global": _last_launch(home, "global", None, probes.alive, sessions, workspace),
             "global_here": current[0] == "global", "projects": listed,
             "registry": str(projects.registry(workspace)),
             "schedule": schedule, "missing": missing}
 
 
-def _last_launch(home: Path, scope: str, project: str | None, alive=None, agents=None,
+def _last_launch(home: Path, scope: str, project: str | None, alive=None, sessions=None,
                  workspace: Path | None = None) -> str:
     """The newest `cos start` record for this scope, plus 稼働中 while its scope lock is held, or 要確認 when a
     registered (--attach) agent may still run but its guard no longer holds the lock. Never writes."""
@@ -254,12 +251,11 @@ def _last_launch(home: Path, scope: str, project: str | None, alive=None, agents
             line = f"要確認: {attach.describe_live(*live, project)}。cos start は拒否する " + line
             if isinstance(live[0].get("agent_pid"), int):
                 accounted.add(live[0]["agent_pid"])
-    if agents is None:
-        line += "（未登録セッションの有無: 確認不能）"
-    elif workspace is not None:
-        found = attach.unregistered(agents, workspace, project, exclude=accounted)
-        if found:
-            line = f"要確認: {attach.describe_unregistered(found, project)}。cos start は拒否する " + line
+    if sessions is not None and workspace is not None:
+        seen = attach.unaccounted(sessions, workspace, project, exclude=accounted, with_unchecked=scope == "global")
+        if seen.found or seen.unchecked or seen.error:
+            label = f"project {project}" if project else "全体"
+            line += "\n      " + attach.describe_unaccounted(seen, label)
     return line
 
 
