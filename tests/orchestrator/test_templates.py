@@ -13,7 +13,7 @@ TEMPLATE = ROOT / "template"
 
 class TemplateCopyTests(unittest.TestCase):
     def test_standalone_copy_matches_packaged_source(self):
-        expected = {Path(f"AGENTS.{scope}.md") for scope in ("global", "project")}
+        expected = {Path(f"AGENTS.{scope}.md") for scope in ("global", "project", "cos")}
         entries = list(TEMPLATE.rglob("*"))
         self.assertFalse([p for p in entries if p.is_symlink()])
         self.assertFalse([p for p in entries if p.name.startswith(".")])
@@ -22,8 +22,6 @@ class TemplateCopyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             copy = Path(tmp) / "template"
             shutil.copytree(TEMPLATE, copy, symlinks=True)
-            self.assertFalse((copy / "AGENTS.cos.md").exists())
-            self.assertFalse((SOURCE / "AGENTS.cos.md").exists())
             for relative in expected:
                 with self.subTest(path=str(relative)):
                     original = SOURCE / relative
