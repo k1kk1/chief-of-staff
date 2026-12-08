@@ -3,7 +3,7 @@
 > **版**：v0.4（COS-020 2026-11-29〜30 のオーナー確定事項を反映：入口の付け方・役割ごとの中身・範囲・移行の結果・定期実行の同期・tool と return の取込・開発中の検証）
 > **更新日**：2026-11-30
 > **作成日**：2026-11-29
-> **置き換える資料**：`docs/memory/conversation-tree-requirements.md`・`conversation-tree-basic-design.md`・`conversation-tree-detailed-design.md`（会話木 v0.x） 旧資料は経緯として残し 実装は本書に従う
+> **置き換える資料**：会話木 v0.x の要件・設計資料（削除済み） 実装は本書に従う
 > **上位資料**：`docs/memory/requirements-v1.3.md`（本書と食い違う項目は §10 で扱う）
 > **決定区分**
 > - 確定方針：オーナーが承認した骨格 1〜6（2026-11-29）・主語の変更・ログ間の参照・要約の統合と learn の入力・DB を1つ・要約の日次上限・Hermes を取り込まない（いずれも 2026-11-29 COS オーケストレーター経由）
@@ -327,7 +327,7 @@ tool と return の取込は必須（2026-11-29 オーナー指示 AIDD-126）
 
 道具を1ターン1件にまとめる理由
 
-- Hermes の計測（`conversation-tree-requirements.md` §8）で tool は 1,989 件 8,076KB user 125 件の約16倍
+- Hermes の計測（会話木 v0.x 要件の §8）で tool は 1,989 件 8,076KB user 125 件の約16倍
 - 呼び出しごとに葉にすると件数と畳みの回数が約16倍になる
 - Pi は毎回の入力が view だけになるので ターン内の道具の結果は view から失われる 1件にまとめて残す
 
@@ -801,7 +801,7 @@ M2-6
 - Pi 1.6.0：`@earendil-works/pi-coding-agent/docs/extensions.md`・`docs/mcp.md`・`dist/core/extensions/types.d.ts`
 - Codex hooks：https://learn.chatgpt.com/docs/hooks（codex-cli 0.170.0）
 - Claude Code hooks：https://code.claude.com/docs/en/hooks（2.1.311）
-- 旧資料：`docs/memory/conversation-tree-{requirements,basic-design,detailed-design}.md`
+- 旧資料：会話木 v0.x の要件・設計資料は削除済み
 
 ## 15. 未検証
 

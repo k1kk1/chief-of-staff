@@ -5,8 +5,7 @@
 - 対象：`~/.cos` の COS オーケストレーターによる COS Memory の利用
 - 状態：接続要件  実装済みの機能を示す文書ではない
 - 基準日：2026-11-25
-- 正本：`docs/memory/conversation-tree-requirements.md` §4 の CT-FR-01〜10  確定方針・推奨案・要検証の区分も同文書に従う
-- 後続設計：`docs/memory/conversation-tree-basic-design.md`・`docs/memory/conversation-tree-detailed-design.md`  いずれも設計提案であり 全体をオーナー決定とは扱わない
+- 正本：`docs/orchestrator/memory-v2.md`  確定方針・推奨案・要検証の区分も同文書に従う
 
 ## 確定方針
 
@@ -41,7 +40,7 @@
 
 - COS-001：委任・返却の一巡と本接続は別の成果  COS-001 の完了を本設計の着手条件にしない
 - 返却：管理役が Done when と根拠を照合する  会話木の返却記録や Workspace の Overview だけで完了を断定しない
-- Workspace：`docs/orchestrator/workspace-context-contract.md` の Project・Task Workspace の境界と鮮度の扱いを共用する
+- Workspace：Project・Task Workspace の境界と鮮度の扱いは本書の実状態の照合方針に従う（旧契約文書は削除済み）
 - 実状態：再開・横断参照の前に作業セッションとリポジトリを照合する  確認できない場合は最終確認時点の状態として示す
 - 委任先：必要な知識の要点と出所を brief に渡す  会話木そのものは作業セッションへ配布しない
 
