@@ -131,15 +131,7 @@ cos status
 - 対象プロジェクトの `<project_root>/AGENTS.md`・`CLAUDE.md` は `cos` が作成・改変しません。
 - 旧方式（`AGENTS.md` が製品ルールのコピー、個別ルールは `AGENTS.cos.md`）からの移行はコマンド側では行いません。移行スキル `cos-rules-migration` の手順に従います。
 
-`AGENTS.md` の個別ルールの例（内容は自由です）：
-
-```markdown
-# 個別ルール（共通）
-
-- 着手前に対象・成果・完了条件を確認し、判断を変える曖昧さだけを尋ねる。
-- 委任時は Goal・Context・Constraints・Done when を伝え、返却を完了条件と照合する。
-- 返答は日本語で簡潔に、結論から書く。
-```
+- 個別ルールの内容は利用者が自由に書きます。製品側では運用ルールを定めません。
 
 ## 4. 起動：`cos` / `cos start`
 
