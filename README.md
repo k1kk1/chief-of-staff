@@ -107,12 +107,11 @@ cos backup                                           # DB バックアップ
 
 ## 保存先とルール境界
 
-- **`~/.cos/`（`COS_HOME`）**：内部設定・DB 専用（`config.toml`、`memory.toml`、`cos.sqlite3`、`redact.key`、`lock`、`backups/`、`logs/`、`state/`）
+- **`~/.cos/`（`COS_HOME`）**：内部設定・DB（`config.toml`、`memory.toml`、`cos.sqlite3`、`redact.key`、`lock`、`backups/`、`logs/`、`state/`）と製品ルールの原本（`AGENTS.global.md`・`AGENTS.project.md`・`AGENTS.common.md`）
 - **`~/COS/`（`COS_WORKSPACE`）**：人間向け作業場所とルール
-  - 全体用：`~/COS/AGENTS.md`（製品ルール・編集不可）・任意の `~/COS/AGENTS.cos.md`（共通個別ルール・利用者が作成）
-  - プロジェクト用：`~/COS/projects/<slug>/AGENTS.md`（製品ルール）・任意の `AGENTS.cos.md`（プロジェクト固有個別ルール・利用者が作成）・`project.md`・任意の `repos/`
-  - その他：`~/COS/tasks/`（タスク・返却ファイル）・任意の `~/COS/local/`（ローカルスタイル・スキル）
-- 個別ルール `AGENTS.cos.md` は利用者の作業場所だけに置くユーザーカスタムファイルです（優先順はプロジェクト固有 > 共通）。`cos` は自動生成・上書き・Git 管理せず、あれば読みます。
+  - 全体用：`~/COS/AGENTS.md`（個別ルール）・`~/COS/AGENTS.global.md`（製品ルールへのリンク・編集不可）
+  - プロジェクト用：`~/COS/projects/<slug>/AGENTS.md`（個別ルール）・`AGENTS.project.md`・`AGENTS.common.md`（製品ルールへのリンク・編集不可）・`project.md`・任意の `repos/`
+- 個別ルールは各作業場所の `AGENTS.md` です。無ければ雛形が置かれ、製品ルールへの参照行が自動で追加されます。`cos` は利用者の内容を上書きしません。
 
 対象プロジェクトの `<project_root>/AGENTS.md`・`CLAUDE.md` は作成・改変しません。
 

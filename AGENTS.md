@@ -14,18 +14,17 @@
 
 | 場所 | 変数（既定） | 役割 | 置くもの |
 | --- | --- | --- | --- |
-| `~/.cos/` | `COS_HOME` | 設定・DB・内部データ専用 | `config.toml`、`memory.toml`、`cos.sqlite3`、`redact.key`、`lock`、`backups/`、`logs/`、`state/` |
-| `~/COS/` | `COS_WORKSPACE` | 人間向けの作業場所とルール | 全体用 `AGENTS.md`、任意の `AGENTS.cos.md`、`projects/<slug>/`、任意の `tasks/` / `local/` |
+| `~/.cos/` | `COS_HOME` | 設定・DB・内部データと製品ルールの原本 | `config.toml`、`memory.toml`、`cos.sqlite3`、`redact.key`、`lock`、`backups/`、`logs/`、`state/`、`AGENTS.global.md`、`AGENTS.project.md`、`AGENTS.common.md` |
+| `~/COS/` | `COS_WORKSPACE` | 人間向けの作業場所とルール | 全体用 `AGENTS.md`（個別ルール）、`AGENTS.global.md`（製品ルールへのリンク）、`projects/<slug>/` |
 
-- `~/.cos/` にはプロジェクトフォルダ・`AGENTS.md`・`AGENTS.cos.md`・`tasks/`・`local/` を置かない。旧 `~/.cos-memory` / `AI_COMPANION_HOME` へのフォールバックは廃止する。
-- プロジェクト用作業場所は `~/COS/projects/<slug>/` とし、`AGENTS.md`（製品ルール）、任意の `AGENTS.cos.md`（プロジェクト固有の個別ルール）、`project.md`（登録・概要）、任意の利用者管理 `repos/` を置く。
+- `~/.cos/` にはプロジェクトフォルダ・個別ルール（`AGENTS.md`）・`tasks/` を置かない。旧 `~/.cos-memory` / `AI_COMPANION_HOME` へのフォールバックは廃止する。
+- プロジェクト用作業場所は `~/COS/projects/<slug>/` とし、`AGENTS.md`（個別ルール）、`AGENTS.project.md`・`AGENTS.common.md`（製品ルールへのリンク）、`project.md`（登録・概要）、任意の利用者管理 `repos/` を置く。
 
-### 製品ルール（`AGENTS.md`）と個別ルール（`AGENTS.cos.md`）の境界
+### 製品ルールと個別ルールの境界
 
-- **製品ルール（`AGENTS.md`・編集不可・`cos` が配置）**: 仕組みと安全境界を定める（全体用とプロジェクト用の範囲分離、読込順、COS Memory の二分木と `memory_view` / `memory_logs` / `memory_search` / `memory_zoom` / `memory_origin` の利用規則、未確認事項の断定禁止、対象リポジトリの `AGENTS.md` / `CLAUDE.md`・既存変更の保護、同時編集の回避、不可逆操作の事前承認）。
-- **個別ルール（`AGENTS.cos.md`・利用者が任意に作成・編集）**: 利用者の作業場所だけに置くユーザーカスタムファイルで、共通は `~/COS/AGENTS.cos.md`、プロジェクト固有は `~/COS/projects/<slug>/AGENTS.cos.md` に置く。確認粒度・返答方針・委任先エージェント/ツール・作業場所内の独自構成や `repos/` の運用・担当範囲外確認などの進め方を定める。
-- `AGENTS.cos.md` は `chief-of-staff` リポジトリ内にも対象プロジェクトのリポジトリ内（`project root` 直下など）にも置かず、`cos` は雛形の配置・配布・自動生成・上書き・Git 管理を行わない。存在すれば読むだけとする。
-- 個別ルールの優先順は「プロジェクト固有（`~/COS/projects/<slug>/AGENTS.cos.md`） > 共通（`~/COS/AGENTS.cos.md`）」の 2 層とする。安全境界や対象プロジェクトのルールと競合する場合は実行を止めて利用者に確認する。
+- **製品ルール（`AGENTS.global.md`・`AGENTS.project.md`・`AGENTS.common.md`・編集不可）**: 原本を `~/.cos` に置き、`cos` が各作業場所へ同名でシンボリックリンクを張る。書くのは COS の機能とルールの読み込みに関することだけとする。
+- **個別ルール（`AGENTS.md`・利用者が作成・編集）**: 各作業場所に置く利用者のルールで、進め方やプロジェクトの構成を定める。無ければ `cos` が雛形を置き、製品ルールへの参照行が無ければ追加する。利用者の内容は上書きしない。
+- `AGENTS.cos.md` は廃止した。旧方式からの移行はコマンド側では行わず、移行スキル `cos-rules-migration` の手順に従う。
 
 ## 3. 設計原則
 

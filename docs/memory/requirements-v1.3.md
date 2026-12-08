@@ -25,7 +25,7 @@
 
 ## 共通制約
 
-- 保存済み DB・会話・知識・由来・利用者の設定（`~/.cos/config.toml`、`~/.cos/memory.toml`）と個別ルール（`AGENTS.cos.md`）の無断消去・上書き禁止
+- 保存済み DB・会話・知識・由来・利用者の設定（`~/.cos/config.toml`、`~/.cos/memory.toml`）と個別ルール（`AGENTS.md`）の無断消去・上書き禁止
 - 対象プロジェクトの開発ルールの尊重とルートの `AGENTS.md`・`CLAUDE.md` の無断書き換え禁止
 - 既存の秘匿化・project 分離・取り消しの維持
 - モデル利用はサブスクリプション内に限定 従量課金なし
@@ -37,8 +37,8 @@
 
 ## 配置と設定ファイル原本主義
 
-- **`~/.cos/`（`COS_HOME`）**：設定・DB・内部データ専用（`config.toml`、`memory.toml`、`cos.sqlite3`、`redact.key`、`lock`、`backups/`、`logs/`、`state/`）。旧 `~/.cos-memory` と `AI_COMPANION_HOME` へのフォールバックは廃止する
-- **`~/COS/`（`COS_WORKSPACE`）**：人間向けのオーケストレーター作業場所とルール（`AGENTS.md`、任意の `AGENTS.cos.md`、`projects/<slug>/`、`tasks/`、`local/`）
+- **`~/.cos/`（`COS_HOME`）**：設定・DB・内部データ（`config.toml`、`memory.toml`、`cos.sqlite3`、`redact.key`、`lock`、`backups/`、`logs/`、`state/`）と製品ルールの原本（`AGENTS.global.md`・`AGENTS.project.md`・`AGENTS.common.md`）。旧 `~/.cos-memory` と `AI_COMPANION_HOME` へのフォールバックは廃止する
+- **`~/COS/`（`COS_WORKSPACE`）**：人間向けのオーケストレーター作業場所とルール（`AGENTS.md`＝個別ルール、`AGENTS.global.md` 等＝製品ルールへのリンク、`projects/<slug>/`）
 - `~/.cos/memory.toml` は利用者が原本を直接編集する（`cos init`・`cos setup`・`cos project` は廃止）
 - DB（`~/.cos/cos.sqlite3`）と `redact.key`（`~/.cos/redact.key`）は Memory コマンドの初回実行時に欠落していれば自動初期化する
 
