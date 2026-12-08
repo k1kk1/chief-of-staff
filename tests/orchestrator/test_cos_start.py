@@ -86,88 +86,95 @@ class Base(unittest.TestCase):
         return code, out.getvalue(), err.getvalue(), run
 
     def assert_cos_home_pure(self):
-        for forbidden in ("AGENTS.md", "AGENTS.cos.md", "projects", "tasks", "local"):
+        for forbidden in ("AGENTS.md", "projects", "tasks", "local"):
             self.assertFalse((self.home / forbidden).exists(), f"COS_HOME must not contain {forbidden}")
 
 
 class SingleSpecRulePlacementTest(Base):
-    def test_global_places_only_agents_md_and_never_touches_cos_md(self):
-        placed = projects.place_rules(self.workspace)
-        self.assertEqual(placed, ["AGENTS.md"])
-        self.assertEqual((self.workspace / "AGENTS.md").read_bytes(),
-                         (projects.HOME_TEMPLATE / "AGENTS.global.md").read_bytes())
-        self.assertFalse(os.path.lexists(self.workspace / "AGENTS.cos.md"))
-        self.assertFalse((projects.HOME_TEMPLATE / "AGENTS.cos.md").exists())
-        personal = self.workspace / "AGENTS.cos.md"
-        personal.write_text("# owner custom\n", encoding="utf-8")
-        # Updating AGENTS.md never overwrites AGENTS.cos.md.
-        (self.workspace / "AGENTS.md").write_text("tampered", encoding="utf-8")
-        placed_again = projects.place_rules(self.workspace)
-        self.assertEqual(placed_again, ["AGENTS.md"])
-        self.assertEqual(personal.read_text(encoding="utf-8"), "# owner custom\n")
+    def test_global_places_product_symlink_and_user_rules(self):
+        placed = projects.place_rules(self.workspace, self.home)
+        self.assertEqual(placed, ["AGENTS.global.md", "AGENTS.md"])
+        product = self.workspace / "AGENTS.global.md"
+        self.assertTrue(product.is_symlink())
+        self.assertEqual(product.resolve(), (self.home / "AGENTS.global.md").resolve())
+        self.assertEqual(product.read_bytes(), (projects.HOME_TEMPLATE / "AGENTS.global.md").read_bytes())
+        self.assertTrue((self.home / "AGENTS.project.md").is_file())
+        self.assertTrue((self.home / "AGENTS.common.md").is_file())
+        user_file = self.workspace / "AGENTS.md"
+        self.assertEqual(user_file.read_bytes(), (projects.HOME_TEMPLATE / "AGENTS.md").read_bytes())
+        # Nothing changes on a second run, and user edits survive; a missing
+        # product reference is added once, without touching the rest.
+        self.assertEqual(projects.place_rules(self.workspace, self.home), [])
+        user_file.write_text("# owner custom\n", encoding="utf-8")
+        self.assertEqual(projects.place_rules(self.workspace, self.home), ["AGENTS.md"])
+        updated = user_file.read_text(encoding="utf-8")
+        self.assertTrue(updated.startswith("# owner custom\n"))
+        self.assertIn("AGENTS.global.md", updated)
+        self.assertEqual(projects.place_rules(self.workspace, self.home), [])
         self.assert_cos_home_pure()
 
-    def test_project_launch_never_creates_or_overwrites_cos_md(self):
+    def test_project_first_launch_places_product_symlink_and_user_rules(self):
         repo = self.register("alpha")
         proj = projects.load(self.workspace, "alpha")
         proj_dir = projects.workspace_dir(self.workspace, "alpha")
+        self.assertFalse((proj_dir / "AGENTS.project.md").exists())
+        self.assertFalse((proj_dir / "AGENTS.md").exists())
 
-        prepared = projects.prepare_workspace(self.workspace, proj)
+        prepared = projects.prepare_workspace(self.workspace, proj, self.home)
         self.assertEqual(prepared, proj_dir)
+        product = proj_dir / "AGENTS.project.md"
+        self.assertTrue(product.is_symlink())
+        self.assertEqual(product.resolve(), (self.home / "AGENTS.project.md").resolve())
+        self.assertEqual(product.read_bytes(), (projects.HOME_TEMPLATE / "AGENTS.project.md").read_bytes())
+        common_link = proj_dir / "AGENTS.common.md"
+        self.assertTrue(common_link.is_symlink())
+        self.assertEqual(common_link.resolve(), (self.home / "AGENTS.common.md").resolve())
         self.assertEqual((proj_dir / "AGENTS.md").read_bytes(),
-                         (projects.HOME_TEMPLATE / "AGENTS.project.md").read_bytes())
-        for location in (self.workspace, proj_dir, repo):
-            with self.subTest(location=str(location)):
-                self.assertFalse(os.path.lexists(location / "AGENTS.cos.md"))
+                         (projects.HOME_TEMPLATE / "AGENTS.md").read_bytes())
+        self.assertEqual((self.workspace / "AGENTS.md").read_bytes(),
+                         (projects.HOME_TEMPLATE / "AGENTS.md").read_bytes())
+        self.assertFalse((repo / "AGENTS.project.md").exists())
+        self.assertFalse((repo / "AGENTS.global.md").exists())
+        self.assertFalse((repo / "AGENTS.md").exists())
 
-        common = self.workspace / "AGENTS.cos.md"
-        proj_cos = proj_dir / "AGENTS.cos.md"
-        common.write_text("# user customized common\n", encoding="utf-8")
-        proj_cos.write_text("# user customized project\n", encoding="utf-8")
-        (proj_dir / "AGENTS.md").write_text("tampered", encoding="utf-8")
-        self.assertEqual(projects.place_scope_rules(proj_dir, "project"), ["AGENTS.md"])
-        projects.prepare_workspace(self.workspace, proj)
-        self.assertEqual((proj_dir / "AGENTS.md").read_bytes(),
-                         (projects.HOME_TEMPLATE / "AGENTS.project.md").read_bytes())
-        self.assertEqual(common.read_text(encoding="utf-8"), "# user customized common\n")
-        self.assertEqual(proj_cos.read_text(encoding="utf-8"), "# user customized project\n")
-        self.assertFalse(os.path.lexists(repo / "AGENTS.cos.md"))
+        (proj_dir / "AGENTS.md").write_text("# user customized project\n", encoding="utf-8")
+        (self.workspace / "AGENTS.md").write_text("# user customized common\n", encoding="utf-8")
+        product.unlink()
+        product.write_text("tampered", encoding="utf-8")
+        self.assertEqual(projects.place_scope_rules(proj_dir, "project", self.home), ["AGENTS.project.md", "AGENTS.md"])
+        self.assertTrue(product.is_symlink())
+        self.assertIn("AGENTS.project.md", (proj_dir / "AGENTS.md").read_text(encoding="utf-8"))
+        projects.prepare_workspace(self.workspace, proj, self.home)
+        self.assertIn("AGENTS.global.md", (self.workspace / "AGENTS.md").read_text(encoding="utf-8"))
+        self.assertFalse((repo / "AGENTS.md").exists())
         self.assert_cos_home_pure()
 
-    def test_symlinked_cos_md_is_never_touched(self):
-        outside = self.root / "outside-cos.md"
-        outside.write_text("# linked cos\n", encoding="utf-8")
+    def test_symlinked_user_agents_md_is_never_touched(self):
+        outside = self.root / "outside-agents.md"
+        outside.write_text("# linked user rules\n", encoding="utf-8")
         self.register("alpha")
-        proj = projects.load(self.workspace, "alpha")
         proj_dir = projects.workspace_dir(self.workspace, "alpha")
-        (self.workspace / "AGENTS.cos.md").symlink_to(outside)
-        (proj_dir / "AGENTS.cos.md").symlink_to(self.root / "dangling-cos.md")
+        (self.workspace / "AGENTS.md").symlink_to(outside)
+        (proj_dir / "AGENTS.md").symlink_to(self.root / "dangling-agents.md")
 
-        self.assertEqual(projects.place_scope_rules(self.workspace, "global"), ["AGENTS.md"])
-        self.assertEqual(projects.place_scope_rules(proj_dir, "project"), ["AGENTS.md"])
-        projects.prepare_workspace(self.workspace, proj)
-        self.assertEqual(outside.read_text(encoding="utf-8"), "# linked cos\n")
-        self.assertTrue((self.workspace / "AGENTS.cos.md").is_symlink())
-        self.assertTrue((proj_dir / "AGENTS.cos.md").is_symlink())
-        self.assertEqual(os.readlink(proj_dir / "AGENTS.cos.md"), str(self.root / "dangling-cos.md"))
-        self.assertFalse((self.root / "dangling-cos.md").exists())
+        self.assertEqual(projects.place_scope_rules(self.workspace, "global", self.home), ["AGENTS.global.md"])
+        self.assertEqual(projects.place_scope_rules(proj_dir, "project", self.home),
+                         ["AGENTS.project.md", "AGENTS.common.md"])
+        self.assertEqual(outside.read_text(encoding="utf-8"), "# linked user rules\n")
+        self.assertTrue((proj_dir / "AGENTS.md").is_symlink())
+        self.assertFalse((self.root / "dangling-agents.md").exists())
 
-    def test_symlink_agents_md_is_refused_in_global_and_project(self):
+    def test_symlinked_user_agents_md_does_not_block_start(self):
         target = self.root / "outside.md"
         target.write_text("do not touch", encoding="utf-8")
         (self.workspace / "AGENTS.md").symlink_to(target)
-        with self.assertRaisesRegex(ValueError, "symlink"):
-            projects.place_rules(self.workspace)
-        self.assertEqual(target.read_text(encoding="utf-8"), "do not touch")
-
         repo = self.register("alpha")
         (repo / "AGENTS.md").write_text("owner repo rules", encoding="utf-8")
         proj_dir = self.workspace / "projects" / "alpha"
         (proj_dir / "AGENTS.md").symlink_to(target)
         code, _, err, run = self.run_cos(["--project", "alpha"])
-        self.assertEqual(code, 1)
-        self.assertIn("symlink", err)
-        self.assertEqual(run.started, [])
+        self.assertEqual(code, 0, err)
+        self.assertNotEqual(run.started, [])
         self.assertEqual(target.read_text(encoding="utf-8"), "do not touch")
         self.assertEqual((repo / "AGENTS.md").read_text(encoding="utf-8"), "owner repo rules")
 
@@ -223,19 +230,22 @@ class RoutingAndDirectorySeparationTest(Base):
                     workdir = self.workspace if scope == "global" else self.workspace / "projects" / "alpha"
                     self.assertEqual((command[0], cwd), ({"antigravity": "agy"}.get(agent, agent), workdir))
                     prompt = command[-1]
-                    self.assertEqual((workdir / "AGENTS.md").read_bytes(),
+                    product = workdir / f"AGENTS.{scope}.md"
+                    self.assertTrue(product.is_symlink())
+                    self.assertEqual(product.read_bytes(),
                                      (projects.HOME_TEMPLATE / f"AGENTS.{scope}.md").read_bytes())
+                    self.assertTrue((workdir / "AGENTS.md").is_file())
                     self.assertIn(str(workdir / "AGENTS.md"), prompt)
-                    self.assertIn(str(self.workspace / "AGENTS.cos.md"), prompt)
+                    self.assertIn(str(self.workspace / "AGENTS.md"), prompt)
                     if scope == "project":
                         self.assertIn(str(self.workspace / "projects" / "alpha" / "project.md"), prompt)
-                        self.assertIn(str(self.workspace / "projects" / "alpha" / "AGENTS.cos.md"), prompt)
+                        self.assertIn(str(self.workspace / "projects" / "alpha" / "AGENTS.md"), prompt)
+                        self.assertIn(str(repo / "AGENTS.md"), prompt)
                         self.assertIn(str(ws_repos), prompt)
                         self.assertIn(str(self.workspace / "tasks"), prompt)
                     else:
-                        self.assertIn(str(self.workspace / "projects" / "<slug>" / "AGENTS.cos.md"), prompt)
-                    self.assertNotIn(str(repo / "AGENTS.cos.md"), prompt)
-                    self.assertNotIn("project root の AGENTS.cos.md", prompt)
+                        self.assertIn(str(self.workspace / "projects" / "<slug>" / "AGENTS.md"), prompt)
+                    self.assertNotIn("AGENTS.cos.md", prompt)
                     self.assertNotIn("RECOMMENDED.md", prompt)
                     self.assertNotIn("index.md", prompt)
                     self.assertIn("読込と確認を終えたら、未確認の作業を勝手に開始せず、簡潔に準備完了を伝えて利用者の依頼を待つ。", prompt)
@@ -352,7 +362,9 @@ class RoutingAndDirectorySeparationTest(Base):
                     self.assertEqual(command[1:5], ["--model", "m", "--effort", "high"])
                 self.assertIn("Antigravity の workspace plugin", command[-1])
                 fallback.assert_not_called()
-                self.assertEqual((workdir / "AGENTS.md").read_bytes(),
+                product = workdir / f"AGENTS.{scope}.md"
+                self.assertTrue(product.is_symlink())
+                self.assertEqual(product.read_bytes(),
                                  (projects.HOME_TEMPLATE / f"AGENTS.{scope}.md").read_bytes())
                 mcp = json.loads((workdir / plugin / "mcp_config.json").read_text(encoding="utf-8"))
                 self.assertEqual(mcp["mcpServers"]["cos-memory"]["args"][3:],

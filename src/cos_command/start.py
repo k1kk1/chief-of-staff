@@ -165,9 +165,9 @@ def _launch(parser, args, environ, clock, run, trust_probe, home: Path, workspac
     if not args.print:
         try:
             if project:
-                projects.prepare_workspace(workspace, project)
+                projects.prepare_workspace(workspace, project, home)
             else:
-                projects.place_rules(workspace)
+                projects.place_rules(workspace, home)
         except (OSError, ValueError) as exc:
             print(f"start: {exc}; nothing was started", file=sys.stderr)
             return 1

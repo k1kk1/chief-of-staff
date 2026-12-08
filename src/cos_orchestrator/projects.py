@@ -122,29 +122,111 @@ def find_for_path(home: Path, workspace: Path, cwd: Path) -> tuple[str, Project 
     return "global", None
 
 
-def place_scope_rules(directory: Path, scope: str) -> list[str]:
-    """Single-spec rule placement: write only AGENTS.md; never create or touch the user's AGENTS.cos.md."""
+def _product_name(scope: str) -> str:
+    return f"AGENTS.{scope}.md"
+
+
+PRODUCT_FILES = ("AGENTS.global.md", "AGENTS.project.md", "AGENTS.common.md")
+
+
+def deploy_product_rules(home: Path) -> list[str]:
+    """Copy the packaged product rules into COS_HOME (~/.cos); the copies are the symlink sources.
+
+    Product rules are COS-owned and non-editable, so a copy that differs from the
+    packaged template is refreshed. Returns the names actually copied.
+    """
+    home = Path(home)
+    home.mkdir(parents=True, exist_ok=True)
+    copied: list[str] = []
+    for name in PRODUCT_FILES:
+        content = (HOME_TEMPLATE / name).read_bytes()
+        target = home / name
+        existing = None if target.is_symlink() or not target.exists() else target.read_bytes()
+        if existing != content:
+            if target.is_symlink():
+                target.unlink()
+            target.write_bytes(content)
+            copied.append(name)
+    return copied
+
+
+def _reference_line(scope: str) -> str:
+    if scope == "project":
+        return "- COS固有の製品ルールは `./AGENTS.project.md` と共通の `../../AGENTS.global.md` に従う（編集不可）。"
+    return "- COS固有の製品ルールは `./AGENTS.global.md` に従う（編集不可）。"
+
+
+def _link_product_rules(directory: Path, home: Path, name: str) -> bool:
+    """Link a product rule from its COS_HOME copy into directory, under its own name.
+
+    Never a copy and never renamed to AGENTS.md, so the file stays uneditable and
+    current. Returns True when the link was (re)made.
+    """
+    target = directory / name
+    source = Path(os.path.abspath(home)) / name
+    if target.is_symlink():
+        if Path(os.readlink(target)) == source:
+            return False
+        target.unlink()
+    elif target.exists():
+        target.unlink()
+    target.symlink_to(source)
+    return True
+
+
+def _ensure_user_rules(directory: Path, scope: str) -> bool:
+    """Ensure the user's own AGENTS.md: seed it once if missing, add the product reference if absent.
+
+    User content is never overwritten, and a symlinked AGENTS.md is left completely alone.
+    Returns True when the file was created or the reference line was added.
+    """
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
+    user_file = directory / "AGENTS.md"
+    changed = False
+    if not os.path.lexists(user_file):
+        try:
+            with user_file.open("xb") as output:
+                output.write((HOME_TEMPLATE / "AGENTS.md").read_bytes())
+            changed = True
+        except FileExistsError:
+            pass
+    if user_file.is_symlink() or not user_file.is_file():
+        return changed
+    text = user_file.read_text(encoding="utf-8")
+    if _product_name(scope) in text:
+        return changed
+    lines = text.splitlines()
+    insert_at = 1 if lines and lines[0].startswith("#") else 0
+    lines.insert(insert_at, _reference_line(scope))
+    user_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return True
+
+
+def place_scope_rules(directory: Path, scope: str, home: Path) -> list[str]:
+    """Deploy product rules to COS_HOME, link AGENTS.<scope>.md (plus AGENTS.common.md
+    for projects) into directory, and ensure the user's AGENTS.md there."""
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    deploy_product_rules(home)
     placed: list[str] = []
-    target = directory / "AGENTS.md"
-    if target.is_symlink():
-        raise ValueError(f"refusing to overwrite symlinked rules file: {target}")
-    content = (HOME_TEMPLATE / f"AGENTS.{scope}.md").read_bytes()
-    existing = target.read_bytes() if target.exists() else None
-    if existing != content:
-        target.write_bytes(content)
+    if _link_product_rules(directory, home, _product_name(scope)):
+        placed.append(_product_name(scope))
+    if scope == "project" and _link_product_rules(directory, home, "AGENTS.common.md"):
+        placed.append("AGENTS.common.md")
+    if _ensure_user_rules(directory, scope):
         placed.append("AGENTS.md")
     return placed
 
 
-def place_rules(workspace: Path) -> list[str]:
-    return place_scope_rules(workspace, "global")
+def place_rules(workspace: Path, home: Path) -> list[str]:
+    return place_scope_rules(workspace, "global", home)
 
 
-def prepare_workspace(workspace: Path, project: Project) -> Path:
+def prepare_workspace(workspace: Path, project: Project, home: Path) -> Path:
     directory = workspace_dir(workspace, project.slug)
-    place_scope_rules(directory, "project")
+    place_scope_rules(directory, "project", home)
+    _ensure_user_rules(workspace, "global")
     return directory
 
 
@@ -205,8 +287,8 @@ def scope_prompt(home: Path, workspace: Path, project: Project) -> str:
         f"このセッションは {project.name}（{project.slug}）用の COS Orchestrator。",
         f"COS_HOME は {home}、COS_WORKSPACE は {workspace}。作業ディレクトリは {proj_dir}、登録 project root は {project.root}。",
         f"最初に {proj_dir / 'AGENTS.md'} を読み、その指示に従う。",
-        f"次に {Path(os.path.abspath(project.registration))}、{workspace / 'AGENTS.cos.md'}、"
-        f"{proj_dir / 'AGENTS.cos.md'} があれば順に読む。",
+        f"次に {Path(os.path.abspath(project.registration))}、{workspace / 'AGENTS.md'}、"
+        f"{project.root / 'AGENTS.md'} があれば順に読む。",
         "欠落や設定外の内容を推測して補わない。対象プロジェクトの AGENTS.md・CLAUDE.md は改変しない。",
         "",
         "担当範囲:",
