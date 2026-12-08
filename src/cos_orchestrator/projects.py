@@ -122,8 +122,23 @@ def find_for_path(home: Path, workspace: Path, cwd: Path) -> tuple[str, Project 
     return "global", None
 
 
+def _ensure_personal_rules(directory: Path) -> bool:
+    """Create the AGENTS.cos.md template in directory once if missing; never overwrite."""
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    personal = directory / "AGENTS.cos.md"
+    if os.path.lexists(personal):
+        return False
+    try:
+        with personal.open("xb") as output:
+            output.write((HOME_TEMPLATE / "AGENTS.cos.md").read_bytes())
+        return True
+    except FileExistsError:
+        return False
+
+
 def place_scope_rules(directory: Path, scope: str) -> list[str]:
-    """Single-spec rule placement: write only AGENTS.md; never create or touch the user's AGENTS.cos.md."""
+    """Single-spec rule placement: write AGENTS.md directly; create AGENTS.cos.md only if missing."""
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     placed: list[str] = []
@@ -135,6 +150,8 @@ def place_scope_rules(directory: Path, scope: str) -> list[str]:
     if existing != content:
         target.write_bytes(content)
         placed.append("AGENTS.md")
+    if _ensure_personal_rules(directory):
+        placed.append("AGENTS.cos.md")
     return placed
 
 
@@ -145,6 +162,7 @@ def place_rules(workspace: Path) -> list[str]:
 def prepare_workspace(workspace: Path, project: Project) -> Path:
     directory = workspace_dir(workspace, project.slug)
     place_scope_rules(directory, "project")
+    _ensure_personal_rules(workspace)
     return directory
 
 
@@ -206,7 +224,7 @@ def scope_prompt(home: Path, workspace: Path, project: Project) -> str:
         f"COS_HOME は {home}、COS_WORKSPACE は {workspace}。作業ディレクトリは {proj_dir}、登録 project root は {project.root}。",
         f"最初に {proj_dir / 'AGENTS.md'} を読み、その指示に従う。",
         f"次に {Path(os.path.abspath(project.registration))}、{workspace / 'AGENTS.cos.md'}、"
-        f"{proj_dir / 'AGENTS.cos.md'} があれば順に読む。",
+        f"{proj_dir / 'AGENTS.cos.md'}、{project.root / 'AGENTS.cos.md'} があれば順に読む。",
         "欠落や設定外の内容を推測して補わない。対象プロジェクトの AGENTS.md・CLAUDE.md は改変しない。",
         "",
         "担当範囲:",
