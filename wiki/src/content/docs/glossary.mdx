@@ -13,12 +13,12 @@ description: 用語とよくある疑問
 | COS Orchestrator | 依頼を整理して委任し、返却を照合する自律エージェント |
 | COS Memory | 全セッションの会話を二分木と知識にして保存・参照する層 |
 | `COS_HOME`（`~/.cos/`） | 設定（`config.toml`・`memory.toml`）・DB（`cos.sqlite3`）・`redact.key` 等の内部格納先 |
-| `COS_WORKSPACE`（`~/COS/`） | 人間向けの作業場所・ルール（`AGENTS.md`・任意の `AGENTS.cos.md`・`projects/`・`tasks/`・`local/`） |
+| `COS_WORKSPACE`（`~/COS/`） | 人間向けの作業場所・ルール（`AGENTS.md`＝個別ルール、`AGENTS.global.md` 等＝製品ルールへのリンク、`projects/`） |
 | 全体用 | 登録済みプロジェクトを横断して扱うオーケストレーター（`~/COS/`、`COS Orchestrator \| 全体`） |
 | プロジェクト用 | 指定プロジェクトを担当するオーケストレーター（`~/COS/projects/<slug>/`、`COS Orchestrator \| <slug>`） |
 | `project.md` | `~/COS/projects/<slug>/project.md` に置くプロジェクト登録と概要 |
-| `AGENTS.md`（COS 配置） | `cos` が `~/COS/` と `~/COS/projects/<slug>/` に配置する編集不可の製品ルール |
-| `AGENTS.cos.md` | 利用者が作業場所に任意で作る個別ルール（共通 `~/COS/AGENTS.cos.md`・プロジェクト固有 `~/COS/projects/<slug>/AGENTS.cos.md`。`cos` は自動生成・Git 管理しない） |
+| `AGENTS.global.md`・`AGENTS.project.md`・`AGENTS.common.md` | 製品ルール。原本は `~/.cos` にあり、`cos` が各作業場所へ同名でシンボリックリンクを張る（編集不可） |
+| `AGENTS.md` | 各作業場所に置く利用者の個別ルール。無ければ雛形が置かれ、製品ルールへの参照行が自動で追加される |
 | 4要素 | Goal・Context・Constraints・Done when（依頼文の型の一例） |
 | Done when | 達成を確かめられる完了条件 |
 | 秘匿化 | 秘密情報を `[REDACTED:<種類>:<HMAC8文字>]` へ置き換える不可逆処理 |

@@ -72,7 +72,7 @@ daily_token_budget = 200000
 
 4. `cos status` で設定・登録プロジェクト・セッション（稼働中の範囲を含む）・不足項目を確認（読み取り専用）
 
-詳しい設定例と読込順は [セットアップと利用](docs/orchestrator/cos-orchestrator-setup.md) を参照してください。
+詳しい設定例とルールの配置は [セットアップと利用](docs/orchestrator/cos-orchestrator-setup.md) を参照してください。
 
 ## 8つのコアコマンド
 
