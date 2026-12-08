@@ -86,28 +86,31 @@ class Base(unittest.TestCase):
         return code, out.getvalue(), err.getvalue(), run
 
     def assert_cos_home_pure(self):
-        for forbidden in ("AGENTS.md", "AGENTS.global.md", "AGENTS.project.md", "projects", "tasks", "local"):
+        for forbidden in ("AGENTS.md", "projects", "tasks", "local"):
             self.assertFalse((self.home / forbidden).exists(), f"COS_HOME must not contain {forbidden}")
 
 
 class SingleSpecRulePlacementTest(Base):
     def test_global_places_product_symlink_and_user_rules(self):
-        placed = projects.place_rules(self.workspace)
+        placed = projects.place_rules(self.workspace, self.home)
         self.assertEqual(placed, ["AGENTS.global.md", "AGENTS.md"])
         product = self.workspace / "AGENTS.global.md"
         self.assertTrue(product.is_symlink())
+        self.assertEqual(product.resolve(), (self.home / "AGENTS.global.md").resolve())
         self.assertEqual(product.read_bytes(), (projects.HOME_TEMPLATE / "AGENTS.global.md").read_bytes())
+        self.assertTrue((self.home / "AGENTS.project.md").is_file())
+        self.assertTrue((self.home / "AGENTS.common.md").is_file())
         user_file = self.workspace / "AGENTS.md"
         self.assertEqual(user_file.read_bytes(), (projects.HOME_TEMPLATE / "AGENTS.md").read_bytes())
         # Nothing changes on a second run, and user edits survive; a missing
         # product reference is added once, without touching the rest.
-        self.assertEqual(projects.place_rules(self.workspace), [])
+        self.assertEqual(projects.place_rules(self.workspace, self.home), [])
         user_file.write_text("# owner custom\n", encoding="utf-8")
-        self.assertEqual(projects.place_rules(self.workspace), ["AGENTS.md"])
+        self.assertEqual(projects.place_rules(self.workspace, self.home), ["AGENTS.md"])
         updated = user_file.read_text(encoding="utf-8")
         self.assertTrue(updated.startswith("# owner custom\n"))
         self.assertIn("AGENTS.global.md", updated)
-        self.assertEqual(projects.place_rules(self.workspace), [])
+        self.assertEqual(projects.place_rules(self.workspace, self.home), [])
         self.assert_cos_home_pure()
 
     def test_project_first_launch_places_product_symlink_and_user_rules(self):
@@ -117,11 +120,15 @@ class SingleSpecRulePlacementTest(Base):
         self.assertFalse((proj_dir / "AGENTS.project.md").exists())
         self.assertFalse((proj_dir / "AGENTS.md").exists())
 
-        prepared = projects.prepare_workspace(self.workspace, proj)
+        prepared = projects.prepare_workspace(self.workspace, proj, self.home)
         self.assertEqual(prepared, proj_dir)
         product = proj_dir / "AGENTS.project.md"
         self.assertTrue(product.is_symlink())
+        self.assertEqual(product.resolve(), (self.home / "AGENTS.project.md").resolve())
         self.assertEqual(product.read_bytes(), (projects.HOME_TEMPLATE / "AGENTS.project.md").read_bytes())
+        common_link = proj_dir / "AGENTS.common.md"
+        self.assertTrue(common_link.is_symlink())
+        self.assertEqual(common_link.resolve(), (self.home / "AGENTS.common.md").resolve())
         self.assertEqual((proj_dir / "AGENTS.md").read_bytes(),
                          (projects.HOME_TEMPLATE / "AGENTS.md").read_bytes())
         self.assertEqual((self.workspace / "AGENTS.md").read_bytes(),
@@ -134,10 +141,10 @@ class SingleSpecRulePlacementTest(Base):
         (self.workspace / "AGENTS.md").write_text("# user customized common\n", encoding="utf-8")
         product.unlink()
         product.write_text("tampered", encoding="utf-8")
-        self.assertEqual(projects.place_scope_rules(proj_dir, "project"), ["AGENTS.project.md", "AGENTS.md"])
+        self.assertEqual(projects.place_scope_rules(proj_dir, "project", self.home), ["AGENTS.project.md", "AGENTS.md"])
         self.assertTrue(product.is_symlink())
         self.assertIn("AGENTS.project.md", (proj_dir / "AGENTS.md").read_text(encoding="utf-8"))
-        projects.prepare_workspace(self.workspace, proj)
+        projects.prepare_workspace(self.workspace, proj, self.home)
         self.assertIn("AGENTS.global.md", (self.workspace / "AGENTS.md").read_text(encoding="utf-8"))
         self.assertFalse((repo / "AGENTS.md").exists())
         self.assert_cos_home_pure()
@@ -150,8 +157,9 @@ class SingleSpecRulePlacementTest(Base):
         (self.workspace / "AGENTS.md").symlink_to(outside)
         (proj_dir / "AGENTS.md").symlink_to(self.root / "dangling-agents.md")
 
-        self.assertEqual(projects.place_scope_rules(self.workspace, "global"), ["AGENTS.global.md"])
-        self.assertEqual(projects.place_scope_rules(proj_dir, "project"), ["AGENTS.project.md"])
+        self.assertEqual(projects.place_scope_rules(self.workspace, "global", self.home), ["AGENTS.global.md"])
+        self.assertEqual(projects.place_scope_rules(proj_dir, "project", self.home),
+                         ["AGENTS.project.md", "AGENTS.common.md"])
         self.assertEqual(outside.read_text(encoding="utf-8"), "# linked user rules\n")
         self.assertTrue((proj_dir / "AGENTS.md").is_symlink())
         self.assertFalse((self.root / "dangling-agents.md").exists())

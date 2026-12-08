@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "src" / "cos_orchestrator" / "home"
 TEMPLATE = ROOT / "template"
-PRODUCT = ("global", "project")
+PRODUCT = ("global", "project", "common")
 
 
 class TemplateCopyTests(unittest.TestCase):
@@ -35,17 +35,19 @@ class TemplateCopyTests(unittest.TestCase):
                 self.assertLessEqual(len(text.splitlines()), 10)
                 self.assertIn("編集不可", text)
                 self.assertIn("シンボリックリンク", text)
-                self.assertIn("AGENTS.md", text)
-                self.assertIn("memory_*", text)
-                self.assertIn("cos_memory.chat.scope_mcp", text)
-                self.assertIn("cos --help", text)
-                self.assertIn("仕様書", text)
-                self.assertIn("競合したら止めて確認する", text)
+                self.assertIn("~/.cos", text)
                 self.assertNotIn("AGENTS.cos.md", text)
         global_text = (SOURCE / "AGENTS.global.md").read_text(encoding="utf-8")
         project_text = (SOURCE / "AGENTS.project.md").read_text(encoding="utf-8")
-        self.assertIn("--scope full", global_text)
-        self.assertIn("--scope project --project <slug>", project_text)
+        common_text = (SOURCE / "AGENTS.common.md").read_text(encoding="utf-8")
+        self.assertIn("AGENTS.md", global_text)
+        self.assertIn("cos_memory.chat.scope_mcp --scope full", global_text)
+        self.assertIn("AGENTS.common.md", project_text)
+        self.assertIn("AGENTS.md", project_text)
+        self.assertIn("cos_memory.chat.scope_mcp --scope project --project <slug>", project_text)
+        self.assertIn("memory_*", common_text)
+        self.assertIn("cos --help", common_text)
+        self.assertIn("仕様書", common_text)
 
     def test_user_rule_seed_invariants(self):
         text = (SOURCE / "AGENTS.md").read_text(encoding="utf-8")
