@@ -12,10 +12,10 @@ import { Aside } from '@astrojs/starlight/components';
 ## 現在の基本構成
 
 - **起動先**：`cos start` を実行したターミナル（Orca・herdr ではタブ・ペインを開いてその中で実行する。タブ名を付けるなら個別ルールやスクリプトで任意に付ける）
-- **ルール配置**：`cos` / `cos start` が `~/COS/AGENTS.md`（全体用）または `~/COS/projects/<slug>/AGENTS.md`（プロジェクト用）に製品ルールを単一仕様で配置
-- **ローカルのカスタム**：返答形式・委任先・手順の好みは任意の `~/COS/AGENTS.cos.md`・`~/COS/projects/<slug>/AGENTS.cos.md` や `~/COS/local/` に利用者が配置（`cos` は自動生成・Git 管理しない）
+- **ルール配置**：`cos` / `cos start` が製品ルールの原本を `~/.cos` にコピーし、`~/COS/` または `~/COS/projects/<slug>/` へ同名でシンボリックリンクを張る
+- **ローカルのカスタム**：返答形式・委任先・手順の好みは `~/COS/AGENTS.md`・`~/COS/projects/<slug>/AGENTS.md`（個別ルール）に利用者が書く
 
 ## 返却ファイルの置き場所
 
-- 作業エージェントからの通知（Orca の `orca orchestration send` 等）に加えて、タスクごとの成果物や返却メモを残す場合は `~/COS/tasks/` を使用します。
+- 作業エージェントからの通知（Orca の `orca orchestration send` 等）に加えて、タスクごとの成果物や返却メモの置き場所は個別ルールで定めます。
 - 通知やファイルがあるだけで完了とはみなさず、完了条件（例：Done when）と照合して完了を報告します。
