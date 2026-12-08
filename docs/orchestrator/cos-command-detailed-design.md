@@ -33,7 +33,7 @@ read-only `python3 -m cos_memory judge-reject --help` で確認した既存契�
 | 稼働中の確認 | COS_HOME, scope, slug | 保持中のメタ情報 dict または None | `state.active_lock()`：ロックファイルを読み取り専用で開き `flock(LOCK_SH\|LOCK_NB)` を試す。取れれば即解除して None。ファイルを作らない（`cos status` が使う） |
 | エージェント CLI の前面実行 | agent, model, effort, prompt, 作業フォルダ | CLI の終了コード | 非冪等。0 以外は結果不明として再起動しない。範囲ロックは配置前から記録確定まで保持 |
 
-Orca・herdr などの端末アプリの中で使うときは、利用者がタブ・ペインを開いてその中で `cos start` を実行する。タブ名の付与や二重起動の注意が必要なら、利用者が任意で作業場所の個別ルール（`~/COS/AGENTS.cos.md` 等）やスクリプトで扱い、`cos` は端末アプリを制御しない（2026-12-02 確認：Orca のターミナルタブで直接起動した `claude` は `orca agent list` にターミナルエージェントとして表示される）。
+Orca・herdr などの端末アプリの中で使うときは、利用者がタブ・ペインを開いてその中で `cos start` を実行する。タブ名の付与や二重起動の注意が必要なら、利用者が任意で作業場所の個別ルール（`~/COS/AGENTS.md` 等）やスクリプトで扱い、`cos` は端末アプリを制御しない（2026-12-02 確認：Orca のターミナルタブで直接起動した `claude` は `orca agent list` にターミナルエージェントとして表示される）。
 
 ## 5. 設定と状態
 - Config正本: `COS_HOME/config.toml`。厳密schema検証。削除済みの `host`（`[default]`・`[projects.<slug>]`）と `[orca]` テーブルは消すべきキーを示す設定誤り（終了コード 2）とし、読み替えない。

@@ -21,19 +21,17 @@
 
 ### ディレクトリ分離
 
-- **`~/.cos/`（`COS_HOME`）**：設定・DB・内部データ専用（`config.toml`、`memory.toml`、`cos.sqlite3`、`redact.key`、`lock`、`backups/`、`logs/`、`state/`）。プロジェクトフォルダ・`AGENTS.md`・`AGENTS.cos.md`・`tasks/`・`local/` は置かない。旧 `~/.cos-memory` / `AI_COMPANION_HOME` フォールバックは廃止する
+- **`~/.cos/`（`COS_HOME`）**：設定・DB・内部データ（`config.toml`、`memory.toml`、`cos.sqlite3`、`redact.key`、`lock`、`backups/`、`logs/`、`state/`）と、製品ルールの原本（`AGENTS.global.md`・`AGENTS.project.md`・`AGENTS.common.md`）。プロジェクトフォルダ・`tasks/`・利用者の個別ルール（`AGENTS.md`）は置かない。旧 `~/.cos-memory` / `AI_COMPANION_HOME` フォールバックは廃止する
 - **`~/COS/`（`COS_WORKSPACE`）**：人間向けのオーケストレーター作業場所とルール
-  - 全体用作業場所：`~/COS/`（`AGENTS.md` 全体用製品ルール、任意の `AGENTS.cos.md` 共通個別ルール）
-  - プロジェクト用作業場所：`~/COS/projects/<slug>/`（`AGENTS.md` プロジェクト用製品ルール、任意の `AGENTS.cos.md` プロジェクト固有個別ルール、`project.md` プロジェクト登録/概要、任意の利用者管理 `repos/`）
-  - タスク・返却ファイル：`~/COS/tasks/`
-  - 任意のローカルスタイル・スキル：`~/COS/local/`
+  - 全体用作業場所：`~/COS/`（`AGENTS.md` 個別ルール、`AGENTS.global.md` 製品ルールへのリンク）
+  - プロジェクト用作業場所：`~/COS/projects/<slug>/`（`AGENTS.md` 個別ルール、`AGENTS.project.md`・`AGENTS.common.md` 製品ルールへのリンク、`project.md` プロジェクト登録/概要、任意の利用者管理 `repos/`）
 
 ### ルール境界
 
-- **製品ルール（`AGENTS.md`・編集不可・`cos` が配置）**：仕組みと安全境界（全体用とプロジェクト用の範囲分離、読込順、COS Memory の二分木と `memory_view` / `memory_logs` / `memory_search` / `memory_zoom` / `memory_origin` の利用規則、未確認事項の断定禁止、対象リポジトリの `AGENTS.md` / `CLAUDE.md` と既存変更の保護、同時編集の回避、不可逆操作の事前承認）
-- **個別ルール（`AGENTS.cos.md`・利用者が任意に作成・編集）**：利用者の作業場所だけに置くユーザーカスタムファイル（共通 `~/COS/AGENTS.cos.md`、プロジェクト固有 `~/COS/projects/<slug>/AGENTS.cos.md`）。確認粒度・返答形式・委任先エージェント/ツール・`repos/` 運用・担当範囲外確認などの進め方を定める。`cos` は雛形の配置・自動生成・上書き・Git 管理を行わず、存在すれば読むだけとする（製品リポジトリや対象プロジェクトのリポジトリには置かない）
-- 進め方は個別ルール（プロジェクト固有 > 共通 の 2 層）に従い、安全境界や対象プロジェクトのルールと競合する場合は停止して利用者に確認する
+- **製品ルール（`AGENTS.global.md`・`AGENTS.project.md`・`AGENTS.common.md`・編集不可）**：原本を `~/.cos` に置き、各作業場所へ同名でシンボリックリンクを張る。書くのは COS の機能とルールの読み込みに関することだけ（個別ルールを読むこと、COS Memory の読み込み方法、`cos` コマンドの参照先）
+- **個別ルール（`AGENTS.md`・利用者が作成・編集）**：各作業場所に置く利用者のルール。確認粒度・返答形式・委任先エージェント/ツール・`repos/` 運用・担当範囲外確認などの進め方や、プロジェクトの構成を定める。無ければ雛形が置かれ、製品ルールへの参照行が自動で追加される。`cos` は利用者の内容を上書きしない
 - 製品ルール・コード・仕様は中立を保ち、特定のエージェントやツールの用途を制限・禁止するルールや特定ワークフローへの強制を持ち込まない。未実装の連携は「禁止」ではなく「未対応（手動設定または将来の対応対象）」として扱う
+- 旧方式（`AGENTS.md` が製品ルールのコピー、個別ルールは `AGENTS.cos.md`）からの移行はコマンド側では行わず、移行スキル `cos-rules-migration` の手順に従う
 
 ### 設定ファイル原本主義
 
@@ -66,7 +64,7 @@
 
 ### オーケストレーターと依頼
 
-- 全体用とプロジェクト用の選択・起動とプロジェクト用の対象範囲（登録ルート・worktree・`~/COS/tasks/`・任意の `repos/`）の明示
+- 全体用とプロジェクト用の選択・起動とプロジェクト用の対象範囲（登録ルート・worktree・任意の `repos/`）の明示
 - 依頼を整理して担当へ受け渡し 返却・未確認事項を照合して報告（整理の形式は個別ルールで選ぶ。例：Goal・Context・Constraints・Done when の4要素）
 - 委任・返却・照合の手順はルールとスキルで実施し `cos` の専用コマンドには持たない
 

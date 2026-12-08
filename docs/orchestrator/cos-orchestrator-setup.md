@@ -8,13 +8,11 @@
 
 | 場所 | 変数（既定） | 内容 |
 | --- | --- | --- |
-| `~/.cos/` | `COS_HOME` | 設定・DB・内部データ専用（`config.toml`、`memory.toml`、`cos.sqlite3`、`redact.key`、`lock`、`backups/`、`logs/`、`state/`） |
-| `~/COS/` | `COS_WORKSPACE` | 全体用作業場所（`AGENTS.md`、任意の `AGENTS.cos.md`） |
-| `~/COS/projects/<slug>/` | — | プロジェクト用作業場所（`AGENTS.md`、任意の `AGENTS.cos.md`、`project.md`、任意の `repos/`） |
-| `~/COS/tasks/` | — | タスク・返却ファイル |
-| `~/COS/local/` | — | 任意のローカルスタイル・スキル |
+| `~/.cos/` | `COS_HOME` | 設定・DB・内部データ（`config.toml`、`memory.toml`、`cos.sqlite3`、`redact.key`、`lock`、`backups/`、`logs/`、`state/`）と、製品ルールの原本（`AGENTS.global.md`・`AGENTS.project.md`・`AGENTS.common.md`）。製品ルールはここから各作業場所へシンボリックリンクで配置される |
+| `~/COS/` | `COS_WORKSPACE` | 全体用作業場所（`AGENTS.md`＝個別ルール、`AGENTS.global.md`＝製品ルールへのリンク） |
+| `~/COS/projects/<slug>/` | — | プロジェクト用作業場所（`project.md`、`AGENTS.md`＝個別ルール、`AGENTS.project.md`・`AGENTS.common.md`＝製品ルールへのリンク、任意の `repos/`） |
 
-- `~/.cos/` にはプロジェクトフォルダ・`AGENTS.md`・`AGENTS.cos.md`・`tasks/`・`local/` を置きません。旧 `~/.cos-memory` / `AI_COMPANION_HOME` フォールバックは使用しません。
+- `~/.cos/` にはプロジェクトフォルダ・`tasks/`・利用者の個別ルール（`AGENTS.md`）は置きません。置くのは製品ルールの原本だけです。旧 `~/.cos-memory` / `AI_COMPANION_HOME` フォールバックは使用しません。
 
 ## 1. 導入：`cos`
 
@@ -108,7 +106,7 @@ daily_token_budget = 200000     # 1日の上限（200,000 トークン）
 - 説明: プロジェクトの概要・前提・対象範囲
 ```
 
-- 必要に応じて同じフォルダに `~/COS/projects/<slug>/AGENTS.cos.md`（プロジェクト固有の個別ルール）や `repos/`（ワークスペース管理下のチェックアウト）を置けます。
+- 個別ルールは同じフォルダの `AGENTS.md` に書きます（初回起動時に雛形が置かれます）。必要に応じて `repos/`（ワークスペース管理下のチェックアウト）を置けます。
 - 対象リポジトリの `<project_root>/AGENTS.md`・`CLAUDE.md` は `cos` が作成・改変しません。
 
 ### 2.4 状態確認：`cos status`
@@ -119,30 +117,21 @@ daily_token_budget = 200000     # 1日の上限（200,000 トークン）
 cos status
 ```
 
-## 3. ルール境界と読込順
+## 3. ルールファイルと配置
 
-| ファイル | 区分 | 編集可否 | 役割 |
+| ファイル | 区分 | 編集可否 | 置き場所 |
 | --- | --- | --- | --- |
-| `~/COS/AGENTS.md` | 製品ルール（全体用） | 不可（`cos` が配置） | スコープ分離・安全境界・COS Memory 規則 |
-| `~/COS/projects/<slug>/AGENTS.md` | 製品ルール（プロジェクト用） | 不可（`cos` が配置） | スコープ分離・安全境界・COS Memory 規則 |
-| `~/COS/AGENTS.cos.md` | 個別ルール（共通・任意） | 可（利用者が作成） | 確認粒度・返答形式・委任先等の作業スタイル |
-| `~/COS/projects/<slug>/AGENTS.cos.md` | 個別ルール（固有・任意） | 可（利用者が作成） | プロジェクト固有の作業スタイル（共通より優先） |
+| `AGENTS.global.md` | 製品ルール（全体用） | 不可 | 原本は `~/.cos`、全体用作業場所へリンク |
+| `AGENTS.project.md` | 製品ルール（プロジェクト用） | 不可 | 原本は `~/.cos`、プロジェクト用作業場所へリンク |
+| `AGENTS.common.md` | 製品ルール（プロジェクト共通） | 不可 | 原本は `~/.cos`、プロジェクト用作業場所へリンク |
+| `AGENTS.md` | 個別ルール | 可 | 各作業場所 |
 
-- 読込順：製品ルール `AGENTS.md` →（プロジェクト用なら `project.md`）→ `~/COS/AGENTS.cos.md` → `~/COS/projects/<slug>/AGENTS.cos.md`（個別ルールはあれば読む）。
-- 個別ルールの優先順は「プロジェクト固有 > 共通」の 2 層です。安全境界（製品ルール）や対象プロジェクト自身の `AGENTS.md` / `CLAUDE.md` と競合する場合は、実行を止めて利用者に確認します。
-- `cos` は対象作業場所に製品ルール `AGENTS.md` だけを単一仕様で配置します（置換/追記の確認ダイアログや退避ファイル `AGENTS.bak.md` は作りません）。
-- `AGENTS.cos.md` は利用者が作業場所に任意で置くユーザーカスタムファイルです。`cos` は雛形の配置・自動生成・上書き・削除・Git 管理を行いません。製品リポジトリや対象プロジェクトのリポジトリには置きません。
-- 製品ルールは仕組みと安全境界だけを定め、特定のエージェントやツールの用途や特定の進め方を強制しません。進め方は個別ルールで自由に決めます。
+- 配置は `cos start` が行います。製品ルールの原本を `~/.cos` にコピーし（差分があれば更新）、各作業場所へ同名でシンボリックリンクを張ります。個別ルール `AGENTS.md` が無ければ雛形を作成し（上書きしません）、製品ルールへの参照行が無ければ追加します。`AGENTS.md` がシンボリックリンクの場合は触りません。
+- 製品ルールに書くのは COS の機能とルールの読み込みに関することだけです。プロジェクトの構成や進め方は個別ルールに書きます。
+- 対象プロジェクトの `<project_root>/AGENTS.md`・`CLAUDE.md` は `cos` が作成・改変しません。
+- 旧方式（`AGENTS.md` が製品ルールのコピー、個別ルールは `AGENTS.cos.md`）からの移行はコマンド側では行いません。移行スキル `cos-rules-migration` の手順に従います。
 
-`AGENTS.cos.md` の任意例（内容は自由です）：
-
-```markdown
-# 個別ルール（共通）
-
-- 着手前に対象・成果・完了条件を確認し、判断を変える曖昧さだけを尋ねる。
-- 委任時は Goal・Context・Constraints・Done when を伝え、返却を完了条件と照合する。
-- 返答は日本語で簡潔に、結論から書く。
-```
+- 個別ルールの内容は利用者が自由に書きます。製品側では運用ルールを定めません。
 
 ## 4. 起動：`cos` / `cos start`
 
@@ -155,7 +144,7 @@ cos start --print           # 起動や配置を行わず、起動コマンド�
 ```
 
 - `cos start` はルールと記憶入口（hook・MCP）を配置し、最初の指示を作り、**いまのターミナル**でエージェントを起動します。起動先を選ぶ設定やオプション（旧 `--host`・`--worktree`・`--new`）はありません。
-- Orca・herdr などで使うときは、タブ・ペインを開いてその中で `cos start` を実行します。`cos` は Orca・herdr を制御しません。タブ名を付けたい場合は、任意で個別ルール（`AGENTS.cos.md`）や利用者のスクリプトで行います。
+- Orca・herdr などで使うときは、タブ・ペインを開いてその中で `cos start` を実行します。`cos` は Orca・herdr を制御しません。タブ名を付けたい場合は、任意で個別ルール（`AGENTS.md`）や利用者のスクリプトで行います。
 - herdr の操作条件と Orca との委任方法の違いは [herdr での COS 利用](herdr-operation.md) を参照してください。
 - 同じ範囲（全体、または同じプロジェクト）の `cos start` は同時に 1 つだけです。起動中にもう一度実行すると、何も配置・記録せずに範囲ロック使用中と表示して終了コード 3 で止まります（全体と各プロジェクト、別のプロジェクト同士は並行して起動できます）。ロックは `~/.cos/state/locks/` にあり、エージェントが終了すれば（異常終了でも）自動で解放されるため手で消す必要はありません。`cos status` では起動中の範囲が通常起動時は「稼働中（pid=… agent=…、情報は参考）」、その他のロック保持中は「範囲ロック使用中（起動または登録操作）」と表示されます。
 - `cos start` が起動できるエージェントは `claude`・`codex`・`pi`・`antigravity` です。`hermes` を指定すると「hermes は cos start 非対応（対応: codex, claude, pi, antigravity）」と表示して終了コード 2 で止まります（Hermes の会話ログは `cos chat sync` で引き続き取り込めます）。

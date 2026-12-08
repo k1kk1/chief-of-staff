@@ -242,7 +242,6 @@ class RoutingAndDirectorySeparationTest(Base):
                         self.assertIn(str(self.workspace / "projects" / "alpha" / "AGENTS.md"), prompt)
                         self.assertIn(str(repo / "AGENTS.md"), prompt)
                         self.assertIn(str(ws_repos), prompt)
-                        self.assertIn(str(self.workspace / "tasks"), prompt)
                     else:
                         self.assertIn(str(self.workspace / "projects" / "<slug>" / "AGENTS.md"), prompt)
                     self.assertNotIn("AGENTS.cos.md", prompt)

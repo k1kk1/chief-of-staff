@@ -17,15 +17,15 @@ import { Card, CardGrid } from '@astrojs/starlight/components';
 | 場所 | 変数（既定） | 置くもの |
 | --- | --- | --- |
 | `~/.cos/` | `COS_HOME` | `config.toml`、`memory.toml`、`cos.sqlite3`、`redact.key`、`lock`、`backups/`、`logs/`、`state/` のみ |
-| `~/COS/` | `COS_WORKSPACE` | 全体用 `AGENTS.md`、任意の `AGENTS.cos.md`、`projects/<slug>/`、`tasks/`、任意の `local/` |
+| `~/COS/` | `COS_WORKSPACE` | 全体用 `AGENTS.md`（個別ルール）、`AGENTS.global.md`（製品ルールへのリンク）、`projects/<slug>/` |
 
-- `~/.cos/` にはプロジェクトフォルダ、`AGENTS.md`、`AGENTS.cos.md`、`tasks/`、`local/` を置きません。旧 `~/.cos-memory` と `AI_COMPANION_HOME` フォールバックは使いません。
-- プロジェクト用作業場所 `~/COS/projects/<slug>/` には `AGENTS.md`（製品ルール）、任意の `AGENTS.cos.md`（プロジェクト固有個別ルール）、`project.md`（プロジェクト登録・概要）、任意の利用者管理 `repos/` を置きます。
+- `~/.cos/` にはプロジェクトフォルダ、個別ルール（`AGENTS.md`）、`tasks/` を置きません。置くのは製品ルールの原本だけです。旧 `~/.cos-memory` と `AI_COMPANION_HOME` フォールバックは使いません。
+- プロジェクト用作業場所 `~/COS/projects/<slug>/` には `AGENTS.md`（個別ルール）、`AGENTS.project.md`・`AGENTS.common.md`（製品ルールへのリンク）、`project.md`（プロジェクト登録・概要）、任意の利用者管理 `repos/` を置きます。
 
 ## ルール境界
 
-- **製品ルール（`AGENTS.md`・編集不可・`cos` が配置）**：スコープ分離、読込順、COS Memory の二分木と `memory_*` ツール規則、未確認事項の断定禁止、対象プロジェクトの `AGENTS.md` / `CLAUDE.md` と既存変更の保護、同時編集の回避、不可逆操作の事前承認を定めます。COS Memory の参照範囲（`full scope` vs `project scope`）と相対パス規則（`./...` vs `../../...`・`./repos/`）の違いから `global` 用と `project` 用を別ファイルに分け、Codex など `AGENTS.md` のみを自動読込する仕組みに合わせて `./AGENTS.cos.md` や他ファイルを具体的な相対パスで明示参照します。また、利用者の独自拡張ルールと合わせて 150〜200 行以内に余裕をもって収まるよう極力簡潔に保ち、コマンド仕様は `cos --help` や仕様書を参照する方針です。
-- **個別ルール（`AGENTS.cos.md`・利用者が任意に作成・編集）**：共通 `~/COS/AGENTS.cos.md`、プロジェクト固有 `~/COS/projects/<slug>/AGENTS.cos.md` に作業スタイル・確認粒度・返答形式・委任先等を記述します。利用者の作業場所だけに置くユーザーカスタムファイルで、`cos` は雛形の配置・自動生成・上書き・Git 管理を行わず（製品リポジトリや対象プロジェクトのリポジトリにも置かない）、あれば読みます。
+- **製品ルール（`AGENTS.global.md`・`AGENTS.project.md`・`AGENTS.common.md`・編集不可）**：原本を `~/.cos` に置き、各作業場所へ同名でシンボリックリンクを張ります。書くのは COS の機能とルールの読み込みに関することだけです。global と project を分けているのは COS Memory の読み込み方法が異なるためで、プロジェクト共通の内容は `AGENTS.common.md` にまとめます。コマンド仕様は `cos --help` や仕様書を参照する方針です。
+- **個別ルール（`AGENTS.md`・利用者が作成・編集）**：各作業場所に置く利用者のルールで、進め方やプロジェクトの構成を定めます。無ければ `cos` が雛形を置き、製品ルールへの参照行が無ければ追加します。利用者の内容は上書きしません。
 - 個別ルールの優先順は **「プロジェクト固有 > 共通」** の 2 層とし、安全境界や対象プロジェクトのルールと競合する場合は停止して利用者に確認します。
 - 製品は中立で、特定のエージェントやツールの用途制限・禁止や特定ワークフローの強制を製品ルール・コード・仕様へ持ち込みません。未実装の連携は「禁止」ではなく「未対応」として扱います。
 
