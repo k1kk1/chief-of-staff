@@ -12,9 +12,8 @@
 | `~/COS/` | `COS_WORKSPACE` | 全体用作業場所（`AGENTS.md`、任意の `AGENTS.cos.md`） |
 | `~/COS/projects/<slug>/` | — | プロジェクト用作業場所（`AGENTS.md`、任意の `AGENTS.cos.md`、`project.md`、任意の `repos/`） |
 | `~/COS/tasks/` | — | タスク・返却ファイル |
-| `~/COS/local/` | — | 任意のローカルスタイル・スキル |
 
-- `~/.cos/` にはプロジェクトフォルダ・`AGENTS.md`・`AGENTS.cos.md`・`tasks/`・`local/` を置きません。旧 `~/.cos-memory` / `AI_COMPANION_HOME` フォールバックは使用しません。
+- `~/.cos/` にはプロジェクトフォルダ・`AGENTS.md`・`AGENTS.cos.md`・`tasks/` を置きません。旧 `~/.cos-memory` / `AI_COMPANION_HOME` フォールバックは使用しません。
 
 ## 1. 導入：`cos`
 
