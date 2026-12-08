@@ -8,12 +8,12 @@
 
 | 場所 | 変数（既定） | 内容 |
 | --- | --- | --- |
-| `~/.cos/` | `COS_HOME` | 設定・DB・内部データ専用（`config.toml`、`memory.toml`、`cos.sqlite3`、`redact.key`、`lock`、`backups/`、`logs/`、`state/`） |
+| `~/.cos/` | `COS_HOME` | 設定・DB・内部データ（`config.toml`、`memory.toml`、`cos.sqlite3`、`redact.key`、`lock`、`backups/`、`logs/`、`state/`）と、製品ルールの原本（`AGENTS.global.md`・`AGENTS.project.md`・`AGENTS.common.md`）。製品ルールはここから各作業場所へシンボリックリンクで配置される |
 | `~/COS/` | `COS_WORKSPACE` | 全体用作業場所（`AGENTS.md`、任意の `AGENTS.cos.md`） |
 | `~/COS/projects/<slug>/` | — | プロジェクト用作業場所（`AGENTS.md`、任意の `AGENTS.cos.md`、`project.md`、任意の `repos/`） |
 | `~/COS/tasks/` | — | タスク・返却ファイル |
 
-- `~/.cos/` にはプロジェクトフォルダ・`AGENTS.md`・`AGENTS.cos.md`・`tasks/` を置きません。旧 `~/.cos-memory` / `AI_COMPANION_HOME` フォールバックは使用しません。
+- `~/.cos/` にはプロジェクトフォルダ・`tasks/`・利用者の個別ルール（`AGENTS.md`）は置きません。置くのは製品ルールの原本だけです。旧 `~/.cos-memory` / `AI_COMPANION_HOME` フォールバックは使用しません。
 
 ## 1. 導入：`cos`
 
