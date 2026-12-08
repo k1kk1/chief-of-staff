@@ -294,7 +294,6 @@ def scope_prompt(home: Path, workspace: Path, project: Project) -> str:
         "担当範囲:",
         f"- ルート: {project.root}",
         *_listing("worktree", worktrees(project.root), "なし"),
-        f"- タスク作業場所: {workspace / 'tasks'}",
     ]
     repos_dir = proj_dir / "repos"
     if repos_dir.is_dir():
