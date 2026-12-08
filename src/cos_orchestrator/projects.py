@@ -122,36 +122,73 @@ def find_for_path(home: Path, workspace: Path, cwd: Path) -> tuple[str, Project 
     return "global", None
 
 
-def _ensure_personal_rules(directory: Path) -> bool:
-    """Create the AGENTS.cos.md template in directory once if missing; never overwrite."""
+def _product_name(scope: str) -> str:
+    return f"AGENTS.{scope}.md"
+
+
+def _reference_line(scope: str) -> str:
+    if scope == "project":
+        return "- COS固有の製品ルールは `./AGENTS.project.md` と共通の `../../AGENTS.global.md` に従う（編集不可）。"
+    return "- COS固有の製品ルールは `./AGENTS.global.md` に従う（編集不可）。"
+
+
+def _place_product_rules(directory: Path, scope: str) -> bool:
+    """Link the product rules into directory under their own name (AGENTS.<scope>.md).
+
+    A symlink to the packaged template, never a copy and never renamed to AGENTS.md,
+    so the file stays uneditable and current. Returns True when the link was (re)made.
+    """
+    name = _product_name(scope)
+    target = directory / name
+    source = (HOME_TEMPLATE / name).resolve()
+    if target.is_symlink():
+        if target.resolve() == source:
+            return False
+        target.unlink()
+    elif target.exists():
+        target.unlink()
+    target.symlink_to(source)
+    return True
+
+
+def _ensure_user_rules(directory: Path, scope: str) -> bool:
+    """Ensure the user's own AGENTS.md: seed it once if missing, add the product reference if absent.
+
+    User content is never overwritten, and a symlinked AGENTS.md is left completely alone.
+    Returns True when the file was created or the reference line was added.
+    """
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
-    personal = directory / "AGENTS.cos.md"
-    if os.path.lexists(personal):
-        return False
-    try:
-        with personal.open("xb") as output:
-            output.write((HOME_TEMPLATE / "AGENTS.cos.md").read_bytes())
-        return True
-    except FileExistsError:
-        return False
+    user_file = directory / "AGENTS.md"
+    changed = False
+    if not os.path.lexists(user_file):
+        try:
+            with user_file.open("xb") as output:
+                output.write((HOME_TEMPLATE / "AGENTS.md").read_bytes())
+            changed = True
+        except FileExistsError:
+            pass
+    if user_file.is_symlink() or not user_file.is_file():
+        return changed
+    text = user_file.read_text(encoding="utf-8")
+    if _product_name(scope) in text:
+        return changed
+    lines = text.splitlines()
+    insert_at = 1 if lines and lines[0].startswith("#") else 0
+    lines.insert(insert_at, _reference_line(scope))
+    user_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return True
 
 
 def place_scope_rules(directory: Path, scope: str) -> list[str]:
-    """Single-spec rule placement: write AGENTS.md directly; create AGENTS.cos.md only if missing."""
+    """Place product rules as AGENTS.<scope>.md (symlink) and ensure the user's AGENTS.md."""
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     placed: list[str] = []
-    target = directory / "AGENTS.md"
-    if target.is_symlink():
-        raise ValueError(f"refusing to overwrite symlinked rules file: {target}")
-    content = (HOME_TEMPLATE / f"AGENTS.{scope}.md").read_bytes()
-    existing = target.read_bytes() if target.exists() else None
-    if existing != content:
-        target.write_bytes(content)
+    if _place_product_rules(directory, scope):
+        placed.append(_product_name(scope))
+    if _ensure_user_rules(directory, scope):
         placed.append("AGENTS.md")
-    if _ensure_personal_rules(directory):
-        placed.append("AGENTS.cos.md")
     return placed
 
 
@@ -162,7 +199,7 @@ def place_rules(workspace: Path) -> list[str]:
 def prepare_workspace(workspace: Path, project: Project) -> Path:
     directory = workspace_dir(workspace, project.slug)
     place_scope_rules(directory, "project")
-    _ensure_personal_rules(workspace)
+    _ensure_user_rules(workspace, "global")
     return directory
 
 
@@ -223,8 +260,8 @@ def scope_prompt(home: Path, workspace: Path, project: Project) -> str:
         f"このセッションは {project.name}（{project.slug}）用の COS Orchestrator。",
         f"COS_HOME は {home}、COS_WORKSPACE は {workspace}。作業ディレクトリは {proj_dir}、登録 project root は {project.root}。",
         f"最初に {proj_dir / 'AGENTS.md'} を読み、その指示に従う。",
-        f"次に {Path(os.path.abspath(project.registration))}、{workspace / 'AGENTS.cos.md'}、"
-        f"{proj_dir / 'AGENTS.cos.md'}、{project.root / 'AGENTS.cos.md'} があれば順に読む。",
+        f"次に {Path(os.path.abspath(project.registration))}、{workspace / 'AGENTS.md'}、"
+        f"{project.root / 'AGENTS.md'} があれば順に読む。",
         "欠落や設定外の内容を推測して補わない。対象プロジェクトの AGENTS.md・CLAUDE.md は改変しない。",
         "",
         "担当範囲:",

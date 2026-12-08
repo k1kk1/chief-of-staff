@@ -450,9 +450,9 @@ def target(home: Path, workspace: Path, project: projects.Project | None,
         "このセッションは全体用の COS Orchestrator。",
         f"COS_HOME は {home}、COS_WORKSPACE（作業ディレクトリ）は {workspace}。",
         f"最初に {workspace / 'AGENTS.md'} を読み、その指示に従う。",
-        f"次に {workspace / 'AGENTS.cos.md'} があれば読む。特定の登録プロジェクトに取り組むときは "
-        f"{workspace / 'projects' / '<slug>' / 'project.md'}、{workspace / 'projects' / '<slug>' / 'AGENTS.cos.md'}、"
-        "登録 project root の AGENTS.cos.md があれば順に読む。",
+        f"特定の登録プロジェクトに取り組むときは "
+        f"{workspace / 'projects' / '<slug>' / 'project.md'}、{workspace / 'projects' / '<slug>' / 'AGENTS.md'}、"
+        "登録 project root の AGENTS.md があれば順に読む。",
         "欠落や設定外の内容を推測して補わない。対象プロジェクトの AGENTS.md・CLAUDE.md は改変しない。",
     ])
     prompt = rules + "\n\n" + entry + "\n\n" + projects.overview(workspace) + "\n\n" + WAIT_INSTRUCTION
