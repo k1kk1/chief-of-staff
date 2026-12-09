@@ -91,7 +91,7 @@ cos project new <slug> --clone <URL> --memory
 | `cos schedule` | macOS launchd による毎日の DB バックアップ + `chat sync` + `learn` |
 | `cos backup` | SQLite DB の安全なバックアップを作成 |
 | `cos project new \| list \| show` | プロジェクト用作業場所と `project.md` を無いときだけ作成し、登録内容を表示 |
-| `cos task new \| list \| show \| start \| resume \| update \| done \| clean` | タスク記録と worktree の作成・タスクのセッションの起動と記録・承認後の片付け（実装済みは `new`・`list`・`show`・`start --role lead`。`resume`・`update`・`done`・`clean` と `lead` 以外の役割は Phase 2・3 で実装予定。仕様：[`cos project`・`cos task` 基本設計](docs/orchestrator/cos-project-task-design.md)） |
+| `cos task new \| list \| show \| start \| resume \| update \| done \| clean` | タスク記録と worktree の作成・タスクのセッションの起動と記録・承認後の片付け（`start` は `--role` でリードとワーカーを起動し、作業場所のオーケストレーター用ルールを読ませない。`resume` は会話の続きから再開する。`clean` は Phase 3 で実装予定。仕様：[`cos project`・`cos task` 基本設計](docs/orchestrator/cos-project-task-design.md)） |
 
 ```sh
 cos                                                  # 今の場所に応じてオーケストレーターを起動

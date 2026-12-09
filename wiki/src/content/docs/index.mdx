@@ -10,7 +10,7 @@ import { Aside, Card, CardGrid, Steps } from '@astrojs/starlight/components';
 <Aside title="設計方針">
 - 内部設定・DB（`~/.cos/`）と人間向け作業場所・ルール（`~/COS/`）を明確に分離
 - 対話ウィザードを持たず、設定ファイル原本（`config.toml`・`memory.toml`・`project.md`）を正とする（`cos project new` は `project.md` が無いときだけ作り、既存は上書きしない）
-- 機能は 10 のコアコマンドに絞り、単一仕様でシンプルに保つ（`cos task` の `resume`・`update`・`done`・`clean` は実装予定）
+- 機能は 10 のコアコマンドに絞り、単一仕様でシンプルに保つ（`cos task clean` は実装予定）
 </Aside>
 
 ## 2つの機能
