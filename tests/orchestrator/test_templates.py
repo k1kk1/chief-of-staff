@@ -59,3 +59,16 @@ class TemplateCopyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MigrationSkillTests(unittest.TestCase):
+    def test_migration_skill_exists_where_the_docs_point(self):
+        skill = ROOT / "skills" / "cos-rules-migration" / "SKILL.md"
+        text = skill.read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("---\nname: cos-rules-migration\n"))
+        for must in ("絶対にコピーしない", "ln -sfn", "cos status", "ls -l", "backups/rules-migration-",
+                     "本ファイルは編集不可の製品ルール", "AGENTS.cos.md"):
+            self.assertIn(must, text)
+        for doc in ("docs/requirements.md", "docs/orchestrator/cos-orchestrator-setup.md"):
+            with self.subTest(doc=doc):
+                self.assertIn("skills/cos-rules-migration/SKILL.md", (ROOT / doc).read_text(encoding="utf-8"))

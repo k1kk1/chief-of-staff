@@ -42,7 +42,8 @@ class StatusTest(unittest.TestCase):
         (self.workspace / "projects" / "beta" / "project.md").write_text(
             f"# Beta\n- ルート: {self.tmp / 'beta'}\n", encoding="utf-8")
         self.env = {"HOME": str(self.tmp), "COS_HOME": str(self.home), "COS_WORKSPACE": str(self.workspace)}
-        projects.place_rules(self.workspace)
+        projects.place_rules(self.workspace, self.home)
+        projects.relink_all(self.workspace, self.home)
         self.allowed = [("alpha", (str(self.repo),)), ("beta", (str(self.tmp / "beta"),))]
         self.memory = {
             "learn": Selection("learn", "pi", "provider/small", None, "review"),
@@ -103,9 +104,45 @@ class StatusTest(unittest.TestCase):
         text = self.show(port_open=lambda host, port: True, memory_projects=lambda env: None)
         self.assertIn("config.toml が無い", text)
         self.assertIn("docs/orchestrator/cos-orchestrator-setup.md", text)
-        self.assertIn("製品ルール", text)
+        self.assertIn(f"個別ルール {self.workspace / 'AGENTS.md'} が無い", text)
         self.assertIn("COS Memory の設定", text)
         self.assertNotIn("cos setup", text)
+
+    def test_product_rule_links_are_checked_for_global_and_every_project(self):
+        missing_section = lambda text: text.split("足りないもの\n", 1)[1]
+        self.assertNotIn("製品ルール", missing_section(self.show()))
+        alpha = self.workspace / "projects" / "alpha"
+        beta = self.workspace / "projects" / "beta"
+        glob = self.workspace / "AGENTS.global.md"
+        # Copy with the original's content, an edited copy, a dangling link, a link elsewhere, a gap.
+        glob.unlink()
+        glob.write_bytes((self.home / "AGENTS.global.md").read_bytes())
+        (alpha / "AGENTS.project.md").unlink()
+        (alpha / "AGENTS.project.md").write_text("# old product rules\n", encoding="utf-8")
+        (alpha / "AGENTS.common.md").unlink()
+        (alpha / "AGENTS.common.md").symlink_to(self.tmp / "gone.md")
+        other = self.tmp / "other.md"
+        other.write_text("x", encoding="utf-8")
+        (beta / "AGENTS.project.md").unlink()
+        (beta / "AGENTS.project.md").symlink_to(other)
+        (beta / "AGENTS.common.md").unlink()
+        text = missing_section(self.show())
+        self.assertIn(f"製品ルール {glob} がリンクでなく実ファイルのコピー（内容は原本と同じ）", text)
+        self.assertIn(f"製品ルール {alpha / 'AGENTS.project.md'} がリンクでなく原本と内容が異なる実ファイル", text)
+        self.assertIn("AGENTS.project.md.bak に控えてから", text)
+        self.assertIn(f"製品ルール {alpha / 'AGENTS.common.md'} がリンク切れ", text)
+        self.assertIn(f"製品ルール {beta / 'AGENTS.project.md'} が原本でない場所を指すリンク（→ {other}）", text)
+        self.assertIn(f"製品ルール {beta / 'AGENTS.common.md'} が無い", text)
+        self.assertIn(f"cos start で {self.home / 'AGENTS.global.md'} へのリンクに張り直される", text)
+        self.assertNotIn("製品ルールの原本", text)
+
+        (self.home / "AGENTS.common.md").unlink()
+        text = missing_section(self.show())
+        self.assertIn(f"製品ルールの原本 {self.home / 'AGENTS.common.md'} が無い", text)
+        # Status itself repaired nothing (show() also asserts no file changed).
+        self.assertTrue((alpha / "AGENTS.common.md").is_symlink())
+        projects.relink_all(self.workspace, self.home)
+        self.assertNotIn("製品ルール", missing_section(self.show()))
 
     def test_layout_projects_last_launch_schedule_and_missing_memory_project(self):
         record = state.begin(self.home, agent="pi", command=["pi"], scope="project", project="alpha",

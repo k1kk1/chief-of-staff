@@ -9,6 +9,7 @@ from dataclasses import dataclass
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 from typing import Mapping
 
@@ -156,22 +157,76 @@ def _reference_line(scope: str) -> str:
     return "- COS固有の製品ルールは `./AGENTS.global.md` に従う（編集不可）。"
 
 
-def _link_product_rules(directory: Path, home: Path, name: str) -> bool:
+def _source(home: Path, name: str) -> Path:
+    return Path(os.path.abspath(home)) / name
+
+
+def rule_state(directory: Path, home: Path, name: str) -> str:
+    """State of one product rule in a workspace, read only.
+
+    "ok" (a link to the COS_HOME original), "missing" (nothing there), "copy" (a real
+    file: same content as the original), "edited" (a real file whose content differs),
+    "broken" (a link whose target is gone), "elsewhere" (a link to another place) or
+    "other" (a directory or anything else that is not a file or a link).
+    """
+    target = Path(directory) / name
+    source = _source(home, name)
+    if target.is_symlink():
+        if Path(os.readlink(target)) == source:
+            return "ok"
+        return "elsewhere" if target.exists() else "broken"
+    if not target.exists():
+        return "missing"
+    if not target.is_file():
+        return "other"
+    try:
+        same = source.is_file() and target.read_bytes() == source.read_bytes()
+    except OSError:
+        same = False
+    return "copy" if same else "edited"
+
+
+def source_state(home: Path, name: str) -> bool:
+    """True when the COS_HOME original of a product rule is a real file."""
+    source = _source(home, name)
+    return source.is_file() and not source.is_symlink()
+
+
+def _backup_path(target: Path) -> Path:
+    candidate = target.with_name(target.name + ".bak")
+    number = 2
+    while os.path.lexists(candidate):
+        candidate = target.with_name(f"{target.name}.bak.{number}")
+        number += 1
+    return candidate
+
+
+def _link_product_rules(directory: Path, home: Path, name: str) -> tuple[str, Path | None] | None:
     """Link a product rule from its COS_HOME copy into directory, under its own name.
 
     Never a copy and never renamed to AGENTS.md, so the file stays uneditable and
-    current. Returns True when the link was (re)made.
+    current. A real file whose content differs from the original is first copied to
+    <name>.bak (or .bak.N) so an edit is never lost silently. The link replaces the
+    old entry atomically, so a session reading the rules never sees it missing.
+    Returns None when the link was already right, else (previous state, backup or None).
     """
+    directory = Path(directory)
+    state = rule_state(directory, home, name)
+    if state == "ok":
+        return None
+    if state == "other":
+        raise OSError(f"{directory / name} is neither a file nor a link; remove it and run cos start again")
     target = directory / name
-    source = Path(os.path.abspath(home)) / name
-    if target.is_symlink():
-        if Path(os.readlink(target)) == source:
-            return False
-        target.unlink()
-    elif target.exists():
-        target.unlink()
-    target.symlink_to(source)
-    return True
+    backup = None
+    if state == "edited":
+        backup = _backup_path(target)
+        shutil.copy2(target, backup)
+    temporary = directory / f".{name}.{os.getpid()}.tmp"
+    if os.path.lexists(temporary):
+        temporary.unlink()
+    temporary.symlink_to(_source(home, name))
+    os.replace(temporary, target)
+    return state, backup
 
 
 def _ensure_user_rules(directory: Path, scope: str) -> bool:
@@ -203,17 +258,17 @@ def _ensure_user_rules(directory: Path, scope: str) -> bool:
     return True
 
 
+def _scope_names(scope: str) -> tuple[str, ...]:
+    return (_product_name(scope), "AGENTS.common.md") if scope == "project" else (_product_name(scope),)
+
+
 def place_scope_rules(directory: Path, scope: str, home: Path) -> list[str]:
     """Deploy product rules to COS_HOME, link AGENTS.<scope>.md (plus AGENTS.common.md
     for projects) into directory, and ensure the user's AGENTS.md there."""
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     deploy_product_rules(home)
-    placed: list[str] = []
-    if _link_product_rules(directory, home, _product_name(scope)):
-        placed.append(_product_name(scope))
-    if scope == "project" and _link_product_rules(directory, home, "AGENTS.common.md"):
-        placed.append("AGENTS.common.md")
+    placed = [name for name in _scope_names(scope) if _link_product_rules(directory, home, name)]
     if _ensure_user_rules(directory, scope):
         placed.append("AGENTS.md")
     return placed
@@ -228,6 +283,71 @@ def prepare_workspace(workspace: Path, project: Project, home: Path) -> Path:
     place_scope_rules(directory, "project", home)
     _ensure_user_rules(workspace, "global")
     return directory
+
+
+def rule_places(workspace: Path) -> list[tuple[str, Path, tuple[str, ...]]]:
+    """(label, directory, product rule names) for the global workspace and every registered project."""
+    places = [("全体", Path(workspace), _scope_names("global"))]
+    places += [(project.slug, workspace_dir(workspace, project.slug), _scope_names("project"))
+               for project in registered(workspace)]
+    return places
+
+
+@dataclass(frozen=True)
+class Relinked:
+    path: Path
+    previous: str  # rule_state before the relink
+    backup: Path | None
+
+
+def relink_all(workspace: Path, home: Path) -> list[Relinked]:
+    """Make every product rule in COS_WORKSPACE (global and each registered project) a link
+    to its COS_HOME original, whichever scope was started. User AGENTS.md files are not touched."""
+    deploy_product_rules(home)
+    done = []
+    for _label, directory, names in rule_places(workspace):
+        directory.mkdir(parents=True, exist_ok=True)
+        for name in names:
+            result = _link_product_rules(directory, home, name)
+            if result:
+                done.append(Relinked(directory / name, result[0], result[1]))
+    return done
+
+
+PROBLEMS = {
+    "missing": "が無い",
+    "copy": "がリンクでなく実ファイルのコピー（内容は原本と同じ）",
+    "edited": "がリンクでなく原本と内容が異なる実ファイル",
+    "broken": "がリンク切れ",
+    "elsewhere": "が原本でない場所を指すリンク",
+    "other": "がファイルでもリンクでもない",
+}
+
+
+def rule_problems(workspace: Path, home: Path) -> list[tuple[str, str]]:
+    """(what, fix) for every product rule that is not a link to its COS_HOME original. Read only."""
+    found: list[tuple[str, str]] = []
+    for name in PRODUCT_FILES:
+        if not source_state(home, name):
+            found.append((f"製品ルールの原本 {_source(home, name)} が無い（実ファイルでない）",
+                          "cos start で原本が配置され、各作業場所のリンクが張り直される"))
+    for _label, directory, names in rule_places(workspace):
+        for name in names:
+            state = rule_state(directory, home, name)
+            if state == "ok":
+                continue
+            target = directory / name
+            what = f"製品ルール {target} {PROBLEMS[state]}"
+            if state == "elsewhere":
+                what += f"（→ {os.readlink(target)}）"
+            if state == "edited":
+                fix = f"cos start で {name}.bak に控えてから {_source(home, name)} へのリンクに張り直される"
+            elif state == "other":
+                fix = f"{target} を退避・削除してから cos start を実行"
+            else:
+                fix = f"cos start で {_source(home, name)} へのリンクに張り直される"
+            found.append((what, fix))
+    return found
 
 
 def missing_rules(workspace: Path) -> list[str]:

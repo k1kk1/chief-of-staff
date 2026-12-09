@@ -155,8 +155,9 @@ def collect(home: Path, workspace: Path, env: Mapping[str, str], probes: Probes 
 
     rules = projects.missing_rules(workspace)
     if rules:
-        missing.append((f"製品ルール {'・'.join(str(workspace / name) for name in rules)} が無い",
-                        "cos start 実行時に自動配置される"))
+        missing.append((f"個別ルール {'・'.join(str(workspace / name) for name in rules)} が無い",
+                        "cos start 実行時に雛形が置かれる"))
+    missing += projects.rule_problems(workspace, home)
 
     from cos_memory.config import ConfigError, validate_home
     try:

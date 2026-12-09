@@ -127,9 +127,15 @@ cos status
 | `AGENTS.md` | 個別ルール | 可 | 各作業場所 |
 
 - 配置は `cos start` が行います。製品ルールの原本を `~/.cos` にコピーし（差分があれば更新）、各作業場所へ同名でシンボリックリンクを張ります。個別ルール `AGENTS.md` が無ければ雛形を作成し（上書きしません）、製品ルールへの参照行が無ければ追加します。`AGENTS.md` がシンボリックリンクの場合は触りません。
+- 製品ルールのリンクは、起動した範囲に関係なく全体用 `~/COS/` と登録済み全プロジェクトの `~/COS/projects/<slug>/` について毎回確認し、実ファイル・リンク切れ・別の場所を指すリンクを原本へのリンクに張り直します（個別ルール `AGENTS.md` を確認・作成するのは起動した範囲と全体用だけです）。原本と内容の異なる実ファイルは `AGENTS.<scope>.md.bak`（既にあれば `.bak.2` 以降）に控えてから張り直し、張り直した場所を起動時に表示します。
+- `cos status` は全体用と各登録プロジェクトの製品ルールごとに、リンクでない（コピー／内容が異なる）・リンク切れ・別の場所を指す・無い・`~/.cos` の原本が無い、を「足りないもの」に直し方とともに表示します。正常なら何も出ません。
+- 製品ルールは作業場所へコピーしません。`~/COS` を `cp -L`・`rsync -L`・同期ツールなどで別の Mac へ移すとリンクが実ファイルになることがあるため、移した後は `cos status` で確認し、出ていれば `cos start` を 1 回実行します。
 - 製品ルールに書くのは COS の機能とルールの読み込みに関することだけです。プロジェクトの構成や進め方は個別ルールに書きます。
 - 対象プロジェクトの `<project_root>/AGENTS.md`・`CLAUDE.md` は `cos` が作成・改変しません。
-- 旧方式（`AGENTS.md` が製品ルールのコピー、個別ルールは `AGENTS.cos.md`）からの移行はコマンド側では行いません。移行スキル `cos-rules-migration` の手順に従います。
+- 旧方式（`AGENTS.md` が製品ルールのコピー、個別ルールは `AGENTS.cos.md`）からの移行はコマンド側では行いません。移行スキル `cos-rules-migration`（リポジトリの `skills/cos-rules-migration/SKILL.md`）の手順に従います。
+  - Claude Code：`mkdir -p ~/.claude/skills && ln -s <chief-of-staff>/skills/cos-rules-migration ~/.claude/skills/` で個人スキルに入れ、「COS のルールを新方式に移行して」と頼みます。
+  - Codex・pi・Antigravity など：各ツールの個人スキル置き場へ同じ directory をリンクするか、エージェントに「`<chief-of-staff>/skills/cos-rules-migration/SKILL.md` を読んで、その手順で COS のルールを移行して」と頼みます（SKILL.md は通常の Markdown なので、どのエージェントでも読めます）。
+  - スキルは事前の控え（`~/.cos/backups/rules-migration-<日付>/`）、旧 `AGENTS.md` の判定、`AGENTS.cos.md` の引き継ぎ、旧製品ルールの安全境界の引き継ぎ確認、製品ルールのリンク化（コピーしない）、`cos status` と `ls -l` による事後確認を行います。
 
 - 個別ルールの内容は利用者が自由に書きます。製品側では運用ルールを定めません。
 

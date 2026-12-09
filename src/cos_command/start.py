@@ -164,6 +164,7 @@ def _launch(parser, args, environ, clock, run, trust_probe, home: Path, workspac
 
     if not args.print:
         try:
+            repaired = projects.relink_all(workspace, home)  # every workspace, whichever scope starts
             if project:
                 projects.prepare_workspace(workspace, project, home)
             else:
@@ -171,6 +172,10 @@ def _launch(parser, args, environ, clock, run, trust_probe, home: Path, workspac
         except (OSError, ValueError) as exc:
             print(f"start: {exc}; nothing was started", file=sys.stderr)
             return 1
+        for fixed in repaired:
+            if fixed.previous != "missing":
+                kept = f"（元の内容は {fixed.backup} に控えた）" if fixed.backup else ""
+                print(f"start: 製品ルール {fixed.path} をリンクに張り直した{kept}", file=sys.stderr)
     try:
         memory_status = managed_memory_config(
             workdir, choice["agent"], project=slug, memory_project=memory_project_id(project, environ),

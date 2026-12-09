@@ -179,6 +179,59 @@ class SingleSpecRulePlacementTest(Base):
         self.assertEqual((repo / "AGENTS.md").read_text(encoding="utf-8"), "owner repo rules")
 
 
+    def test_start_relinks_product_rules_of_every_workspace(self):
+        self.register("beta", "Beta")
+        self.register("alpha")  # memory.toml covers the started project
+        beta = projects.workspace_dir(self.workspace, "beta")
+        template = projects.HOME_TEMPLATE
+        # Leftovers of the old copy scheme outside the started project.
+        (self.workspace / "AGENTS.global.md").write_bytes((template / "AGENTS.global.md").read_bytes())
+        (beta / "AGENTS.project.md").write_bytes((template / "AGENTS.project.md").read_bytes())
+        (beta / "AGENTS.common.md").write_text("# owner edit\n", encoding="utf-8")
+        (beta / "AGENTS.common.md.bak").write_text("# earlier backup\n", encoding="utf-8")
+        (beta / "AGENTS.md").write_text("# beta rules\n", encoding="utf-8")
+        alpha = projects.workspace_dir(self.workspace, "alpha")
+        (alpha / "AGENTS.project.md").write_text("# started project's edited copy\n", encoding="utf-8")
+
+        code, _, err, _ = self.run_cos(["--project", "alpha"])
+        self.assertEqual(code, 0, err)
+        for directory, names in ((self.workspace, ("AGENTS.global.md",)),
+                                 (beta, ("AGENTS.project.md", "AGENTS.common.md")),
+                                 (projects.workspace_dir(self.workspace, "alpha"),
+                                  ("AGENTS.project.md", "AGENTS.common.md"))):
+            for name in names:
+                with self.subTest(path=str(directory / name)):
+                    link = directory / name
+                    self.assertTrue(link.is_symlink())
+                    self.assertEqual(Path(os.readlink(link)), self.home / name)
+        # The identical copy is replaced without a backup; the edited one is kept, never overwriting a backup.
+        self.assertFalse((beta / "AGENTS.project.md.bak").exists())
+        self.assertEqual((beta / "AGENTS.common.md.bak").read_text(encoding="utf-8"), "# earlier backup\n")
+        self.assertEqual((beta / "AGENTS.common.md.bak.2").read_text(encoding="utf-8"), "# owner edit\n")
+        self.assertIn(f"{beta / 'AGENTS.common.md'} をリンクに張り直した（元の内容は {beta / 'AGENTS.common.md.bak.2'}", err)
+        self.assertIn(f"{self.workspace / 'AGENTS.global.md'} をリンクに張り直した", err)
+        self.assertIn(f"{alpha / 'AGENTS.project.md'} をリンクに張り直した（元の内容は {alpha / 'AGENTS.project.md.bak'}", err)
+        self.assertEqual((alpha / "AGENTS.project.md.bak").read_text(encoding="utf-8"), "# started project's edited copy\n")
+        # Another project's own AGENTS.md is not touched, and the next start changes nothing.
+        self.assertEqual((beta / "AGENTS.md").read_text(encoding="utf-8"), "# beta rules\n")
+        self.assertEqual(projects.rule_problems(self.workspace, self.home), [])
+        before = sorted(p.name for p in beta.iterdir())
+        code, _, err, _ = self.run_cos(["--global"])
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("張り直した", err)
+        self.assertEqual(projects.relink_all(self.workspace, self.home), [])
+        self.assertEqual(sorted(p.name for p in beta.iterdir()), before)
+        self.assert_cos_home_pure()
+
+    def test_print_does_not_relink(self):
+        self.register("alpha")
+        copy = self.workspace / "AGENTS.global.md"
+        copy.write_text("old copy", encoding="utf-8")
+        code, _, err, _ = self.run_cos(["--global", "--print"])
+        self.assertEqual(code, 0, err)
+        self.assertFalse(copy.is_symlink())
+
+
 class RoutingAndDirectorySeparationTest(Base):
     def test_find_for_path_routes_repo_worktree_and_cos_workspace_repos(self):
         repo = self.register("alpha")
