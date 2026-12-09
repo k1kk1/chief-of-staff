@@ -307,7 +307,7 @@ def make_worktree(run, scope: Scope, entry: dict) -> str | None:
     base and is not checked out anywhere.
     """
     path, source = scope.abs(entry["path"]), scope.abs(entry["source"])
-    entry.pop("error", None)
+    entry["error"] = None  # stays null once present
 
     def failed(code: str, message: str) -> str:
         entry.update(state="failed", error=message)
@@ -474,7 +474,7 @@ def new(args, home: Path, scope: Scope, clock, run) -> int:
             if brief is not None:
                 _write_brief(task_dir, brief)
         else:
-            task = _existing(scope, task_id, task_dir, args, repos, branch, bases, brief, sources)
+            task = _existing(scope, task_id, task_dir, args, repos, branch, bases, brief)
         codes = []
         for entry in [entry for entry in task["worktrees"] if entry.get("state") == "failed"]:
             codes.append(make_worktree(run, scope, entry))
@@ -490,7 +490,7 @@ def new(args, home: Path, scope: Scope, clock, run) -> int:
                        human=("作成した\n" if created else "既にある（変更なし）\n") + _describe_human(task, scope))
 
 
-def _existing(scope: Scope, task_id: str, task_dir: Path, args, repos, branch, bases, brief, sources) -> dict:
+def _existing(scope: Scope, task_id: str, task_dir: Path, args, repos, branch, bases, brief) -> dict:
     """The recorded task when the request matches it; conflict (exit 4) when it does not."""
     path = task_dir / TASK_FILE
     scope.real_dir(task_dir)
@@ -505,8 +505,9 @@ def _existing(scope: Scope, task_id: str, task_dir: Path, args, repos, branch, b
     if args.title is not None and args.title != task.get("title"):
         differences.append(f"title {task.get('title')!r}")
     recorded = [entry["repo"] for entry in task.get("worktrees", [])]
-    # Recorded repos must all still be asked for; a task made without worktrees stays without them.
-    if [name for name in recorded if name not in repos] or (repos and not recorded):
+    # The requested repos must be exactly the recorded ones: fewer or more is a difference. Only worktrees
+    # recorded as failed are made again.
+    if sorted(recorded) != sorted(repos):
         differences.append(f"repo {recorded}")
     for entry in task.get("worktrees", []):
         if entry["branch"] != branch:  # an omitted --branch means the default task/<task>
@@ -522,12 +523,6 @@ def _existing(scope: Scope, task_id: str, task_dir: Path, args, repos, branch, b
                            hint="同じ引数で再実行するか 別のタスク ID を指定する")
     if brief is not None and not (task_dir / "brief.md").exists():
         _write_brief(task_dir, brief)
-    # Repos asked for but not recorded yet are added (as not yet created) and made by the caller.
-    for name in repos:
-        if name not in recorded:
-            task["worktrees"].append({"repo": name, "source": scope.rel(sources[name]),
-                                      "path": scope.rel(task_dir / "repos" / name), "branch": branch,
-                                      "base": bases.get(name), "state": "failed", "error": "未作成"})
     return task
 
 
@@ -697,6 +692,7 @@ def start(args, home: Path, scope: Scope, environ, clock, launch) -> int:
                 raise CommandError("conflict", f"タスク {args.task} は起動できる状態でなくなった")
             record = session(task)
             task.setdefault("sessions", []).append(record)
+            previous = task["status"]
             if task["status"] != "active":
                 event(task, clock, "status", "cos task start", **{"from": task["status"], "to": "active"})
                 task["status"] = "active"
@@ -708,10 +704,17 @@ def start(args, home: Path, scope: Scope, environ, clock, launch) -> int:
             code, note = None, str(exc)
         with meta_lock(home, scope, task["id"], clock):
             _, task = load_existing(scope, task["id"])
-            for entry in task.get("sessions", []):
-                if entry["id"] == record["id"]:
-                    entry.update(ended_at=now_text(clock), exit=code, **({"note": note} if note else {}))
-            event(task, clock, "session-end", "cos task start", session=record["id"], exit=code)
+            if note is None:
+                for entry in task.get("sessions", []):
+                    if entry["id"] == record["id"]:
+                        entry.update(ended_at=now_text(clock), exit=code)
+                event(task, clock, "session-end", "cos task start", session=record["id"], exit=code)
+            else:  # nothing ran: drop the session and put the status back; only the event log keeps the attempt
+                task["sessions"] = [entry for entry in task.get("sessions", []) if entry["id"] != record["id"]]
+                if task["status"] != previous:
+                    task["status"] = previous
+                event(task, clock, "launch-failed", "cos task start", session=record["id"], status=previous,
+                      error=note)
             save(scope, task, clock)
     finally:
         lead.__exit__(None, None, None)

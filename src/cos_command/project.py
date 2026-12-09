@@ -89,7 +89,7 @@ def memory_id(project: projects.Project, directory: Path, allowed) -> str | None
 def describe(project: projects.Project, home: Path, workspace: Path, allowed) -> dict:
     directory = projects.workspace_dir(workspace, project.slug)
     lock = state.active_lock(home, scope="project", project=project.slug)
-    counts: dict[str, int] = {}
+    counts: dict[str, int] = {status: 0 for status in (*tasks.STATUSES, "legacy")}
     for entry in tasks.scan(workspace, project.slug)[0]:
         key = "legacy" if entry.get("legacy") else str(entry.get("status"))
         counts[key] = counts.get(key, 0) + 1

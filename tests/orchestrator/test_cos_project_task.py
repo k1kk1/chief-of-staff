@@ -18,7 +18,7 @@ GIT_ENV = {"GIT_AUTHOR_NAME": "Synthetic", "GIT_AUTHOR_EMAIL": "synthetic@exampl
            "GIT_COMMITTER_NAME": "Synthetic", "GIT_COMMITTER_EMAIL": "synthetic@example.invalid"}
 TASK_KEYS = {"schema", "id", "scope", "project", "title", "status", "created_at", "updated_at", "progress",
              "worktrees", "sessions", "report", "events"}
-WORKTREE_KEYS = {"repo", "source", "path", "branch", "base", "state"}
+WORKTREE_KEYS = {"repo", "source", "path", "branch", "base", "state", "error"}
 SESSION_KEYS = {"id", "role", "parent", "agent", "model", "cwd", "started_at", "ended_at", "exit", "retry_of",
                 "conversation_id", "host_env"}
 
@@ -181,6 +181,8 @@ class ProjectTests(Base):
         self.assertEqual([p["slug"] for p in listing["problems"]], ["broken"])
         shown = self.json_call(project, ["show", "alpha"])
         self.assertEqual(shown["project"]["slug"], "alpha")
+        self.assertEqual(shown["project"]["tasks"], {"planned": 0, "active": 0, "waiting": 0, "done": 0,
+                                                     "abandoned": 0, "cleaned": 0, "legacy": 0})
         self.assertNotIn("created", shown)
         self.assertIsNone(shown["memory_snippet"])
         self.assertEqual(self.json_call(project, ["show", "missing"], expect=2)["error"]["code"], "not_found")
@@ -219,6 +221,7 @@ class TaskTests(Base):
         self.assertEqual((tree["repo"], tree["source"], tree["path"], tree["branch"], tree["state"]),
                          ("alpha", "repos/alpha", "tasks/t1/repos/alpha", "task/t1", "present"))
         self.assertEqual(tree["base"], before[1])
+        self.assertIsNone(tree["error"])
         path = self.directory / "tasks" / "t1" / "repos" / "alpha"
         self.assertEqual(git("rev-parse", "--abbrev-ref", "HEAD", cwd=path), "task/t1")
         self.assertEqual(Path(git("rev-parse", "--show-toplevel", cwd=path)).resolve(), path.resolve())
@@ -462,13 +465,21 @@ class ReviewRegressionTests(Base):
         result = self.json_call(task, ["new", "t5", "--project", "p"], expect=1, run=run)
         self.assertEqual(result["error"]["code"], "io")
 
-    def test_missing_worktrees_are_added_but_no_worktree_tasks_stay_without(self):
+    def test_repo_set_must_match_the_record_exactly(self):
         second = self.directory / "repos" / "q"
         git("clone", "-q", str(self.upstream("q")), str(second))
-        self.json_call(task, ["new", "t6", "--project", "p", "--repo", "p"])
-        added = self.json_call(task, ["new", "t6", "--project", "p", "--repo", "p", "--repo", "q"])
-        self.assertEqual([(w["repo"], w["state"]) for w in added["task"]["worktrees"]], [("p", "present"), ("q", "present")])
-        self.assertEqual(self.json_call(task, ["new", "t6", "--project", "p", "--repo", "q"], expect=4)["error"]["code"], "conflict")
+        self.json_call(task, ["new", "t6", "--project", "p"])  # the main repo p only
+        snap = snapshot(self.directory / "tasks")
+        for argv in (["--repo", "p", "--repo", "q"], ["--repo", "q"]):  # more, or a different one
+            with self.subTest(argv=argv):
+                self.assertEqual(self.json_call(task, ["new", "t6", "--project", "p", *argv], expect=4)["error"]["code"], "conflict")
+        self.assertEqual(snapshot(self.directory / "tasks"), snap)
+        self.assertNotIn("task/t6", git("branch", "--list", cwd=second))
+        self.json_call(task, ["new", "t9", "--project", "p", "--repo", "p", "--repo", "q"])
+        self.assertEqual(self.json_call(task, ["new", "t9", "--project", "p", "--repo", "p"], expect=4)["error"]["code"], "conflict")
+        same = self.json_call(task, ["new", "t9", "--project", "p", "--repo", "q", "--repo", "p"])  # order does not matter
+        self.assertEqual([(w["repo"], w["state"], w["error"]) for w in same["task"]["worktrees"]],
+                         [("p", "present", None), ("q", "present", None)])
         self.json_call(task, ["new", "t7", "--project", "p", "--no-worktree"])
         self.assertEqual(self.json_call(task, ["new", "t7", "--project", "p"], expect=4)["error"]["code"], "conflict")
 
@@ -480,9 +491,10 @@ class ReviewRegressionTests(Base):
 
         result = self.json_call(task, ["start", "t8", "--project", "p", "--agent", "claude"], expect=1, launch=launch)
         self.assertEqual(result["error"]["code"], "io")
-        shown = self.json_call(task, ["show", "t8", "--project", "p"])
-        self.assertIsNone(shown["task"]["sessions"][0]["exit"])
-        self.assertIsNotNone(shown["task"]["sessions"][0]["ended_at"])
+        shown = self.json_call(task, ["show", "t8", "--project", "p"])["task"]
+        self.assertEqual((shown["status"], shown["sessions"]), ("planned", []))  # nothing ran, nothing changed
+        self.assertEqual(shown["events"][-1]["kind"], "launch-failed")
+        self.assertIs(self.json_call(task, ["show", "t8", "--project", "p"])["lead_running"], False)
         self.assertEqual(self.json_call(task, ["start", "t8", "--project", "p", "--agent", "hermes"], expect=2)["error"]["code"],
                          "unsupported_agent")
 
