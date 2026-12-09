@@ -15,7 +15,7 @@
 | `cos`・`src/cos_command/` | 10 コアコマンドの引数振り分け・起動・状態確認・Memory 呼び出し |
 | `src/cos_orchestrator/` | スコープ解決・単一仕様のルール配置・起動文脈・状態の組み立て |
 | `src/cos_command/project.py`・`src/cos_command/task.py` | プロジェクト作業場所の作成・タスク記録（`task.json`）・worktree・タスクのセッションの起動とロック・JSON 出力 |
-| ホストの連携層（herdr-plugins の `herdr-cos`） | Herdr App のスペース・タブ・ペインの作成と命名・ライブ状態の突き合わせ（`cos` の `--json` だけを使う。コアの外） |
+| ホストの連携層（cos-herdr-app の `herdr-cos`） | Herdr App のスペース・タブ・ペインの作成と命名・ライブ状態の突き合わせ（`cos` の `--json` だけを使う。コアの外） |
 | 製品ルール・個別ルール・スキル | 依頼の整理（4要素）・作業担当への受け渡し・返却の照合 |
 | COS Memory (`src/cos_memory/`) | 会話の取込・秘匿化・二分木と view・MCP・学習と知識管理・hook/schedule/backup |
 | 起動先 | `cos start`・`cos task start` を実行したターミナル（エージェント CLI を前面で実行） |

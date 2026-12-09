@@ -46,4 +46,4 @@ import { Card, CardGrid } from '@astrojs/starlight/components';
 
 - `cos setup`・`cos init`・`cos restart`・旧 `cos project`（生成ウィザード）・起動先の選択（`--host`）と Orca 起動・`herdr`/`background`（起動先としての旧ホスト）・`cos ct`・旧 `delegate`/`collect`/`verify`/`launch`/`hint`・旧 v1 経路は削除・対象外です。
 - 各コマンドの構文・オプション・環境変数・終了コードは [コマンドリファレンス](commands.mdx) にまとめています。
-- `cos project`・`cos task` はプロジェクトとタスクの決まった処理だけを受け持ち、Herdr App の画面操作は herdr-plugins の連携層 `herdr-cos` が `--json` の契約を介して行います。仕様の正本は リポジトリの `docs/orchestrator/cos-project-task-design.md` です。
+- `cos project`・`cos task` はプロジェクトとタスクの決まった処理だけを受け持ち、Herdr App の画面操作は cos-herdr-app の連携層 `herdr-cos` が `--json` の契約を介して行います。仕様の正本は リポジトリの `docs/orchestrator/cos-project-task-design.md` です。

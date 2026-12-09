@@ -45,7 +45,7 @@
 - `cos setup`・`cos init`・`cos restart`（原本ファイルを直接編集し、`cos status` で確認する）
 - ルール配置の置換/追記選択（`--rules-choice`、`AGENTS.bak.md`、回復領域）
 - 起動先の選択（`--host`・設定の `host`）と Orca の制御（`orca agent launch`・タブ名付け・Orca タブ単位の二重起動判定・`[orca] stale_tab`・`--worktree`・`--new`）。設定に `host` や `[orca]` が残っていれば設定誤り（終了コード 2）とし、消すべきキーを示す。`cos start --worktree` は対象外のままで、`cos task new` による worktree の作成とは別物
-- `herdr`・`background` ホスト（`cos start` の起動先としての旧ホスト）。Herdr App のスペース・タブ・ペインの操作はコアに置かず、herdr-plugins の連携層 `herdr-cos` が受け持つ
+- `herdr`・`background` ホスト（`cos start` の起動先としての旧ホスト）。Herdr App のスペース・タブ・ペインの操作はコアに置かず、cos-herdr-app の連携層 `herdr-cos` が受け持つ
 - 廃止済みコマンド・旧機能：`delegate`・`collect`・`verify`・`launch`・`hint`・Task Workspace（旧機能。現行の `cos task` とは別物）・`.aidd` 読取・`cos ct`・旧 v1（`discover`/`ingest`/`run`/`triage`/`replay`/`skills setup`/`start codex`/`migration_v2`/`~/.cos-memory` フォールバック）・`judge-reject`・`knowledge rollback/history`・`hook context`
 
 ## 関連資料

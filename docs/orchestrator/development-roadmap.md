@@ -54,10 +54,10 @@
 
 - 増分収集・重複防止・再処理・形式差異の残件をコード上で解消
 - status・診断・停止・再開を仕上げる
-- Herdr App 連携は [`cos project`・`cos task` 基本設計](cos-project-task-design.md) の段階計画（9 章）に従う：Phase 1 プロジェクト作成とタスク作成 Phase 2 起動・状態・ワーカー Phase 3 片付けと切り替え（画面操作は herdr-plugins の `herdr-cos`）
+- Herdr App 連携は [`cos project`・`cos task` 基本設計](cos-project-task-design.md) の段階計画（9 章）に従う：Phase 1 プロジェクト作成とタスク作成 Phase 2 起動・状態・ワーカー Phase 3 片付けと切り替え（画面操作は cos-herdr-app の `herdr-cos`）
 - バックアップ・復元と保護対象の衝突処理を実装
 - 単体・Mock 自動テスト：cursor・再開・エラー処理・復元手順
-- 実機の Herdr App の動作（[Herdr App での COS 利用](herdr-operation.md) の未検証事項）・配布先・環境は未確認事項として保持
+- 実機の Herdr App の動作（cos-herdr-app の [Herdr App での COS 利用](https://github.com/k1kk1/cos-herdr-app/blob/main/docs/operation.md) の未検証事項）・配布先・環境は未確認事項として保持
 
 ### 6. 品質評価（機能は作らない）
 

@@ -76,15 +76,15 @@ Phase 1 で `cos project new | list | show`・`cos task new | list | show`・`co
 - 依頼を整理して担当へ受け渡し 返却・未確認事項を照合して報告（整理の形式は個別ルールで選ぶ。例：Goal・Context・Constraints・Done when の4要素）
 - タスクの作成・worktree・起動・状態と進捗の記録は決まった処理として `cos task` が行う
 - 委任の判断・返却の照合の手順はルールとスキルで実施し `cos` の専用コマンドには持たない
-- ホストに依存する委任の手順とモデルの選び方はホスト側の連携層（Herdr App では herdr-plugins の `herdr-cos` と `routing.toml`）に置く
+- ホストに依存する委任の手順とモデルの選び方はホスト側の連携層（Herdr App では cos-herdr-app の `herdr-cos` と `routing.toml`）に置く
 
 ## 対象範囲と現状
 
 - 対応エージェント：Claude Code・Codex・Pi・Antigravity（`cos start` の起動先はこの 4 種。Antigravity は学習実行役には使わない）　Hermes は会話の入力元（`cos chat sync` の取込）としてだけ扱い、`cos start` の起動先・学習実行役には使わない
-- 起動先：`cos start`・`cos task start` を実行したターミナルのみ。`cos` のコアは Orca・Herdr App などのホストを制御せず、問い合わせもしない。Herdr App のスペース・タブ・ペインの作成と命名は herdr-plugins の連携層 `herdr-cos` が行い、その中で `cos` を起動する。Orca などでは利用者がタブ・ペインを開いてその中で実行する
+- 起動先：`cos start`・`cos task start` を実行したターミナルのみ。`cos` のコアは Orca・Herdr App などのホストを制御せず、問い合わせもしない。Herdr App のスペース・タブ・ペインの作成と命名は cos-herdr-app の連携層 `herdr-cos` が行い、その中で `cos` を起動する。Orca などでは利用者がタブ・ペインを開いてその中で実行する
 - 同じ範囲（全体・各プロジェクト）の `cos start` は同時に 1 つだけ：OS の排他ロック（`~/.cos/state/locks/`）で二重起動を配置・記録の前に拒否する（終了コード 3）
 - 同じタスクのリード（`cos task start --role lead`）は同時に 1 つだけ：タスクごとのロックで記録の前に拒否する（終了コード 3）。リード以外の役割にロックはない
-- 対象外として整理した旧機能：`cos setup`・`cos init`・`cos restart`・ルール配置の二択/退避/回復・起動先の選択（`--host`・設定の `host`）・Orca 起動（タブ名付け・Orca タブ単位の二重起動判定・`[orca] stale_tab`）・`herdr` / `background` ホスト（`cos start` の起動先としての旧ホスト。Herdr App の画面操作は herdr-plugins の連携層が受け持つ）・旧 `delegate`/`collect`/`verify`/`launch`/`hint`・Task Workspace（旧機能。現行の `cos task` とは別物）・`.aidd` 読取・`cos ct`・旧 v1 経路（`discover`/`ingest`/`run`/`triage`/`replay`/`skills setup`/`start codex`/`migration_v2`/`~/.cos-memory` フォールバック）・`judge-reject`・`knowledge rollback/history`・`hook context`
+- 対象外として整理した旧機能：`cos setup`・`cos init`・`cos restart`・ルール配置の二択/退避/回復・起動先の選択（`--host`・設定の `host`）・Orca 起動（タブ名付け・Orca タブ単位の二重起動判定・`[orca] stale_tab`）・`herdr` / `background` ホスト（`cos start` の起動先としての旧ホスト。Herdr App の画面操作は cos-herdr-app の連携層が受け持つ）・旧 `delegate`/`collect`/`verify`/`launch`/`hint`・Task Workspace（旧機能。現行の `cos task` とは別物）・`.aidd` 読取・`cos ct`・旧 v1 経路（`discover`/`ingest`/`run`/`triage`/`replay`/`skills setup`/`start codex`/`migration_v2`/`~/.cos-memory` フォールバック）・`judge-reject`・`knowledge rollback/history`・`hook context`
 - 未検証事項：現行配置での実エージェントによるルール読込・実ログ取込・実環境 MCP/hook/launchd 動作は実機検証が必要
 
 ## 詳細の正本

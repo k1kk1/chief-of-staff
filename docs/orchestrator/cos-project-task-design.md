@@ -10,16 +10,23 @@
 - 要件の正本：[製品要件](../requirements.md)・[COS コマンド要件](cos-command-requirements.md)
 - `cos start` などの既存機能：[COS コマンド基本設計](cos-command-basic-design.md)
 - 利用手順：[セットアップと利用](cos-orchestrator-setup.md)
-- Herdr App での使い方：[Herdr App での COS 利用](herdr-operation.md)
+- Herdr App での使い方：cos-herdr-app の [Herdr App での COS 利用](https://github.com/k1kk1/cos-herdr-app/blob/main/docs/operation.md)・図解 [cos と Herdr App 連携](https://github.com/k1kk1/cos-herdr-app/blob/main/docs/guide.html)
 
 ## 1. 責務の分担
 
 **依存は連携層 → コアの一方向 コアはホストを知らない**
 
+リポジトリはコアと Herdr App 連携層で分ける
+
+- コア：chief-of-staff（このリポジトリ） `cos` 本体・本書を含む仕様の正本・JSON 契約
+- Herdr App 連携層：[cos-herdr-app](https://github.com/k1kk1/cos-herdr-app) CLI `herdr-cos`・Mod・Herdr App での運用文書（`docs/operation.md`）と図解（`docs/guide.html`）
+- 連携層は本書 4 章の JSON 契約だけに頼り 頼る項目の控えを cos-herdr-app の `docs/cos-json-contract.md` に置く
+- コマンド・JSON 契約・タスクの運用を変えたら cos-herdr-app の文書も合わせて更新する
+
 | 区分 | 置き場所 | 受け持つもの |
 | --- | --- | --- |
 | コア | chief-of-staff の `cos project`・`cos task`・`cos start` | 作業場所・`project.md`・タスク記録・worktree・起動・ロック・状態の記録・JSON 契約 |
-| 連携層 | herdr-plugins の `herdr-cos`（CLI と Mod） | Herdr App のスペース・タブ・ペインの作成と命名・ライブ状態の読み取り・コアの記録との突き合わせ・モデルの選び方（`routing.toml`）・委任の手順 |
+| 連携層 | cos-herdr-app の `herdr-cos`（CLI と Mod） | Herdr App のスペース・タブ・ペインの作成と命名・ライブ状態の読み取り・コアの記録との突き合わせ・モデルの選び方（`routing.toml`）・委任の手順 |
 | ルール・スキル | 個別ルール `AGENTS.md`・スキル | 依頼の整理・委任の判断・返却の照合（コードで強制しない） |
 
 コアの決まり
@@ -32,7 +39,7 @@
 
 ホストの対応状況
 
-- Herdr App：連携層 `herdr-cos` で対応（herdr-plugins）
+- Herdr App：連携層 `herdr-cos` で対応（cos-herdr-app）
 - Orca：連携層は未対応（本設計の対象外） `cos start` と `cos task` の `--no-worktree` は Orca のタブ・ペインの中でも使える
 - TUI の `herdr`・素の端末：連携層は未対応 `cos task` は端末から直接使える
 
@@ -607,7 +614,7 @@ Phase 1 の完了条件
    - 同じタスクの `cos task start --role lead` の二重起動が終了コード 3 で止まる
    - `repos/<repo>` の checkout とブランチが変わらない
    - `--json` の出力が 4 章の形に合う
-3. `herdr-cos` の単体テストが通る（herdr-plugins）
+3. `herdr-cos` の単体テストが通る（cos-herdr-app）
 4. Herdr App での実機確認（本番スペースに影響しない名前で）
 5. Pi が上位フォルダの `AGENTS.md` を読むかの確認結果の記録
 6. 本番 `~/.cos`・`memory.toml` が変わっていないことの確認

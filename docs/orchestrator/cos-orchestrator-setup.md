@@ -168,7 +168,7 @@ cos start --print           # 起動や配置を行わず、起動コマンド�
 
 - `cos start` はルールと記憶入口（hook・MCP）を配置し、最初の指示を作り、**いまのターミナル**でエージェントを起動します。起動先を選ぶ設定やオプション（旧 `--host`・`--worktree`・`--new`）はありません。
 - `cos` のコアは Orca・Herdr App などのホストを制御しません。Orca などでは、タブ・ペインを開いてその中で `cos start` を実行します。タブ名を付けたい場合は、任意で個別ルール（`AGENTS.md`）や利用者のスクリプトで行います。
-- Herdr App では herdr-plugins の連携層 `herdr-cos` を使います。`herdr-cos project open <slug>` がプロジェクトのスペースとオーケストレーターのタブ（中で `cos start --project <slug>`）を開き、名前も自動で付けます。手順と Orca との違いは [Herdr App での COS 利用](herdr-operation.md) を参照してください。
+- Herdr App では cos-herdr-app の連携層 `herdr-cos` を使います。`herdr-cos project open <slug>` がプロジェクトのスペースとオーケストレーターのタブ（中で `cos start --project <slug>`）を開き、名前も自動で付けます。`herdr-cos` の導入と使い方は [cos-herdr-app](https://github.com/k1kk1/cos-herdr-app) の README、手順と Orca との違いは [Herdr App での COS 利用](https://github.com/k1kk1/cos-herdr-app/blob/main/docs/operation.md)、依頼ごとの動きの図解は [cos と Herdr App 連携](https://github.com/k1kk1/cos-herdr-app/blob/main/docs/guide.html) を参照してください。
 - 同じ範囲（全体、または同じプロジェクト）の `cos start` は同時に 1 つだけです。起動中にもう一度実行すると、何も配置・記録せずに範囲ロック使用中と表示して終了コード 3 で止まります（全体と各プロジェクト、別のプロジェクト同士は並行して起動できます）。ロックは `~/.cos/state/locks/` にあり、エージェントが終了すれば（異常終了でも）自動で解放されるため手で消す必要はありません。`cos status` では起動中の範囲が通常起動時は「稼働中（pid=… agent=…、情報は参考）」、その他のロック保持中は「範囲ロック使用中（起動または登録操作）」と表示されます。
 - `cos start` が起動できるエージェントは `claude`・`codex`・`pi`・`antigravity` です。`hermes` を指定すると「hermes は cos start 非対応（対応: codex, claude, pi, antigravity）」と表示して終了コード 2 で止まります（Hermes の会話ログは `cos chat sync` で引き続き取り込めます）。
 - Antigravity は `cos start --agent antigravity`（または設定の agent）で `agy` を起動します。記憶入口は作業場所の `.agents/plugins/cos-memory/` に置かれ、`~/.gemini/` の個人設定は変更しません。初回は Antigravity が作業フォルダの信頼と `cos-memory` MCP ツールの許可を確認します。

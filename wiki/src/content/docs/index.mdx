@@ -41,7 +41,7 @@ import { Aside, Card, CardGrid, Steps } from '@astrojs/starlight/components';
 | 区分 | 内容 |
 | --- | --- |
 | 対応エージェント | Claude Code・Codex・Pi・Antigravity（`cos start` の起動先。Antigravity は学習実行役には非対応、[詳細](integrations.mdx#antigravity-の現状)）。Hermes は会話入力元（`cos chat sync`）だけに対応し、起動先・学習実行役は非対応 |
-| 起動先 | `cos start` を実行したターミナル（`cos` はホストを制御しない。Herdr App では herdr-plugins の連携層 `herdr-cos` がスペース・タブ・ペインを開いてその中で `cos` を実行。Orca などではタブ・ペインを開いてその中で実行） |
+| 起動先 | `cos start` を実行したターミナル（`cos` はホストを制御しない。Herdr App では cos-herdr-app の連携層 `herdr-cos` がスペース・タブ・ペインを開いてその中で `cos` を実行。Orca などではタブ・ペインを開いてその中で実行） |
 | コア機能 | `cos`/`start`・`status`・`chat sync\|view\|mcp`・`learn`・`knowledge list\|search\|add\|revoke`・`hook`・`schedule`・`backup`・`project`・`task`（一部実装予定） |
 
 - 機能ごとの詳細：[連携](integrations.mdx)

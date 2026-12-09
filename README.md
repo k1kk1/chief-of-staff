@@ -128,6 +128,7 @@ cos backup                                           # DB バックアップ
 - 開発規則：[`AGENTS.md`](AGENTS.md)
 - 要件・設計の入口：[製品要件](docs/requirements.md)・[COS コマンド要件](docs/orchestrator/cos-command-requirements.md)・[COS コマンド基本設計](docs/orchestrator/cos-command-basic-design.md)
 - 利用手順と原本例：[セットアップと利用](docs/orchestrator/cos-orchestrator-setup.md)
+- Herdr App 連携：別リポジトリ [cos-herdr-app](https://github.com/k1kk1/cos-herdr-app)（CLI `herdr-cos` と Mod・[Herdr App での COS 利用](https://github.com/k1kk1/cos-herdr-app/blob/main/docs/operation.md)・図解 [cos と Herdr App 連携](https://github.com/k1kk1/cos-herdr-app/blob/main/docs/guide.html)）
 - 統合確認：`./check.sh`
 - パッケージ：`cos_command`（公開入口 `cos`）・`cos_memory`（内部実装）・`cos_orchestrator`
 
