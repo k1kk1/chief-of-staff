@@ -370,6 +370,11 @@ def _checked_out(run, source: Path, branch: str) -> bool:
     return done.returncode != 0 or f"branch refs/heads/{branch}" in done.stdout.splitlines()
 
 
+def _branch_tip(run, source: Path, branch: str) -> str | None:
+    done = _git(run, "-C", str(source), "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}")
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
 def make_worktree(run, scope: Scope, entry: dict) -> str | None:
     """Create one worktree and set its state to present or failed (with error). Nothing is removed on failure.
 
@@ -407,6 +412,8 @@ def make_worktree(run, scope: Scope, entry: dict) -> str | None:
         done = _git(run, "-C", str(source), "worktree", "add", str(path), entry["branch"])
     else:
         done = _git(run, "-C", str(source), "worktree", "add", "-b", entry["branch"], str(path), entry["base"])
+        # Ours even when the add failed after making it; `clean` deletes only branches cos made.
+        entry["branch_created"] = _branch_tip(run, source, entry["branch"]) is not None
     if done.returncode:
         return failed("io", _tail(done))
     entry["state"] = "present"
@@ -586,7 +593,8 @@ def new(args, home: Path, scope: Scope, clock, run) -> int:
                 "progress": {"done": None, "total": None, "note": None},
                 "worktrees": [{"repo": name, "source": scope.rel(sources[name]),
                                "path": scope.rel(task_dir / "worktrees" / name), "branch": branch,
-                               "base": bases.get(name), "state": "failed", "error": "未作成"} for name in repos],
+                               "branch_created": False, "base": bases.get(name), "state": "failed",
+                               "error": "未作成"} for name in repos],
                 "sessions": [], "report": None, "events": [],
             }
             event(task, clock, "created", "cos task new")
@@ -899,6 +907,14 @@ def _unmerged(run, source: Path, revisions: list[str]) -> int:
     return int(_checked(run, "-C", str(source), "rev-list", "--count", *revisions, "--not", "HEAD", "--"))
 
 
+def _rescue_name(run, source: Path, branch: str) -> str:
+    """A free branch name for commits that only a detached worktree HEAD holds."""
+    name, number = f"{branch}-detached", 2
+    while _branch_tip(run, source, name) is not None:
+        name, number = f"{branch}-detached-{number}", number + 1
+    return name
+
+
 def clean_plan(run, home: Path, scope: Scope, task: dict, *, keep_branch: bool, force: bool) -> dict:
     """What `clean --yes` with the same options would do now. Reads only."""
     status = task.get("status")
@@ -922,12 +938,17 @@ def clean_plan(run, home: Path, scope: Scope, task: dict, *, keep_branch: bool, 
             raise CommandError("conflict", f"{path} は削除済みの記録なのに存在するため何も消さない")
         has_branch = _git(run, "-C", str(source), "rev-parse", "--verify", "--quiet", ref).returncode == 0
         ahead = _unmerged(run, source, [ref]) if has_branch else 0
-        dirty, unmerged = False, ahead
+        dirty, unmerged, rescue = False, ahead, None
         if exists:
             dirty = _is_dirty(run, scope, task, path)
             # The worktree may be on another branch or detached: its own HEAD counts too.
             head = _checked(run, "-C", str(path), "rev-parse", "--verify", "HEAD").strip()
             unmerged = _unmerged(run, source, [head, *([ref] if has_branch else [])])
+            # Commits no ref would hold once the worktree is gone get a branch, so --force loses no commit.
+            if int(_checked(run, "-C", str(source), "rev-list", "--count", head, "--not", "--branches", "--tags",
+                            "--remotes", "HEAD", "--")):
+                rescue = {"repo": repo, "branch": _rescue_name(run, source, entry["branch"]), "commit": head,
+                          "action": "create"}
             if dirty and not force:
                 blocked.append({"kind": "dirty", "repo": repo})
             if unmerged and not force:
@@ -938,8 +959,12 @@ def clean_plan(run, home: Path, scope: Scope, task: dict, *, keep_branch: bool, 
             elsewhere = any(branch == ref and not _same(where, path) and os.path.realpath(where) != os.path.realpath(path)
                             for where, branch in _registered(run, source))
             branches.append({"repo": repo, "branch": entry["branch"],
-                             "action": "keep" if keep_branch or ahead or elsewhere else "delete"})
+                             "action": "keep" if keep_branch or ahead or elsewhere or not entry.get("branch_created")
+                             else "delete"})
+        if rescue and not blocked:
+            branches.append(rescue)
     if blocked:
+        branches[:] = [item for item in branches if item["action"] != "create"]
         for item in worktrees:
             item["action"] = "keep" if item["action"] == "remove" else item["action"]
         for item in branches:
@@ -959,7 +984,8 @@ def _clean_human(plan: dict, executed: bool) -> str:
     if plan["status"] == "cleaned" and not executed:
         return f"{plan['task']}: 片付け済み（変更なし）"
     actions = {"remove": "削除した" if executed else "削除する", "delete": "削除した" if executed else "削除する",
-               "keep": "残す", "already_removed": "既に無い"}
+               "keep": "残す", "already_removed": "既に無い",
+               "create": "作った（どのブランチにもないコミットの退避）" if executed else "作る（どのブランチにもないコミットの退避）"}
     lines = [f"{plan['task']}: " + ("片付けた" if executed else "片付けの計画（まだ何も消していない）")]
     for item in plan["worktrees"]:
         notes = (["未コミットの変更あり"] if item["dirty"] else []) + (
@@ -1007,6 +1033,13 @@ def clean(args, home: Path, scope: Scope, environ, clock, run) -> int:
         by = _by("cos task clean", task, environ)
         mark_interrupted(home, task, clock, by)
         entries = {entry["repo"]: entry for entry in task.get("worktrees", [])}
+        for item in plan["branches"]:
+            if item["action"] == "create":
+                done = _git(run, "-C", str(scope.base / "repos" / item["repo"]), "branch", "--no-track", "--",
+                            item["branch"], item["commit"])
+                if done.returncode:
+                    raise CommandError("io", f"コミットを退避するブランチ {item['branch']} を作れないため何も消していない: {_tail(done)}")
+                event(task, clock, "branch", by, repo=item["repo"], branch=item["branch"], state="created")
         for item in plan["worktrees"]:
             entry, path, source = entries[item["repo"]], scope.abs(item["path"]), scope.base / "repos" / item["repo"]
             if any(os.path.realpath(where) == os.path.realpath(path) for where, _ in _registered(run, source)):
@@ -1036,8 +1069,11 @@ def clean(args, home: Path, scope: Scope, environ, clock, run) -> int:
 
 REPORT_USAGE = ("結果は {report} に書き、cos task update {waiting}--report {report} で記録する"
                 "（書き直さず、2 回目からは末尾の番号を 1 つずつ増やす）。")
-UPDATE_USAGE = ("進んだら cos task update --progress 2/5 --note \"…\"、"
-                "判断待ちなら cos task update --status waiting --note \"…\"。")
+PROGRESS_USAGE = "進んだら cos task update --progress 2/5 --note \"…\"、"
+# waiting means that the lead waits for the orchestrator, so only the lead is told about it.
+LEAD_USAGE = PROGRESS_USAGE + "判断待ちなら cos task update --status waiting --note \"…\"。"
+WORKER_USAGE = PROGRESS_USAGE + ("判断に困ったら、分かったことと聞きたいことを報告に書いて記録し、"
+                                 "cos task update --note \"判断待ち: …\" を実行して止まる（リードが読んで返事をする）。")
 
 
 def _workdir(scope: Scope, task: dict, recreate: list[dict] = ()) -> Path:
@@ -1095,7 +1131,7 @@ def session_prompt(scope: Scope, task: dict, role: str, workdir: Path, extra: st
     lines.append(rules_line(workspace, scope))
     if task_rules:
         lines.append(f"タスクのセッションの決まりとして {'・'.join(task_rules)} を読んで従う。")
-    lines.append(UPDATE_USAGE)
+    lines.append(LEAD_USAGE if role == "lead" else WORKER_USAGE)
     if previous is not None:
         lines += ["", f"これは再開（同じ役割の前のセッション {previous['id']}・会話は引き継いでいない）。", *remade]
         if note:
@@ -1148,12 +1184,12 @@ def _recreate_plan(run, scope: Scope, task: dict) -> list[dict]:
 
 
 def _undo_recreate(run, scope: Scope, made: list[dict]) -> None:
-    """Take back worktrees (and branches) this very command made, newest first."""
+    """Take back worktrees (and branches) this very command made, newest first; also one that Git left half made."""
     for item in reversed(made):
         source = str(scope.base / "repos" / item["repo"])
-        _git(run, "-C", source, "worktree", "remove", "--force", str(scope.abs(item["path"])))
-        if item["from"] == "HEAD":
-            _git(run, "-C", source, "branch", "-d", "--", item["branch"])
+        _git(run, "-C", source, "worktree", "remove", "--force", "--force", str(scope.abs(item["path"])))
+        if item["from"] == "HEAD" and _branch_tip(run, Path(source), item["branch"]) == item["base"]:
+            _git(run, "-C", source, "branch", "-D", "--", item["branch"])
 
 
 def _recreate(run, scope: Scope, plan: list[dict]) -> None:
@@ -1166,10 +1202,12 @@ def _recreate(run, scope: Scope, plan: list[dict]) -> None:
             source = str(scope.base / "repos" / item["repo"])
             target = [str(path), item["branch"]] if item["from"] == "branch" else \
                 ["-b", item["branch"], str(path), item["base"]]
+            if os.path.lexists(path):
+                raise CommandError("conflict", f"{path} が既にあるため worktree を作り直せない")
+            made.append(item)  # before the add: it can fail (a post-checkout hook) with the worktree in place
             done = _git(run, "-C", source, "worktree", "add", *target)
             if done.returncode:
                 raise CommandError("io", f"{item['path']} に worktree を作り直せない: {_tail(done)}")
-            made.append(item)
     except BaseException:
         _undo_recreate(run, scope, made)
         raise
@@ -1179,7 +1217,8 @@ def _as_recreated(task: dict, plan: list[dict]) -> dict:
     """task with the planned worktrees recorded as present."""
     by_repo = {item["repo"]: item for item in plan}
     return {**task, "worktrees": [
-        {**entry, "state": "present", "error": None, "base": by_repo[entry["repo"]]["base"]}
+        {**entry, "state": "present", "error": None, "base": by_repo[entry["repo"]]["base"],
+         "branch_created": entry.get("branch_created", False) or by_repo[entry["repo"]]["from"] == "HEAD"}
         if entry.get("state") == "removed" and entry.get("repo") in by_repo else entry
         for entry in task.get("worktrees", [])]}
 

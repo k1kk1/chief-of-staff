@@ -121,6 +121,26 @@ class CleanTests(Clean):
         self.assertEqual(self.clean("--yes", "--keep-branch")["branches"][0]["action"], "keep")
         self.assertTrue(self.branch_exists())
 
+    def test_force_keeps_commits_that_only_a_detached_head_holds(self):
+        git("checkout", "-q", "--detach", cwd=self.tree)
+        self.commit()
+        tip = git("rev-parse", "HEAD", cwd=self.tree)
+        git("branch", "task/t1-detached", cwd=self.source)  # taken: the next free name is used
+        result = self.clean("--yes", "--force")
+        self.assertEqual([(item["branch"], item["action"]) for item in result["branches"]],
+                         [("task/t1", "delete"), ("task/t1-detached-2", "create")])
+        self.assertFalse(self.tree.exists())
+        self.assertEqual(git("rev-parse", "task/t1-detached-2", cwd=self.source), tip)
+
+    def test_a_branch_that_cos_did_not_make_is_kept(self):
+        git("branch", "develop", cwd=self.source)
+        self.json_call(task, ["new", "t2", "--project", "alpha", "--branch", "develop"])
+        path = self.directory / "tasks" / "t2" / "task.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), "status": "done"}))
+        result = self.json_call(task, ["clean", "t2", "--project", "alpha", "--yes"])
+        self.assertEqual((result["status"], result["branches"][0]["action"]), ("cleaned", "keep"))
+        self.assertTrue(self.branch_exists("develop"))
+
     def test_a_worktree_recorded_or_linked_outside_its_place_is_never_deleted(self):
         outside = self.root / "outside"
         git("worktree", "add", "-q", "-b", "other", str(outside), cwd=self.source)
@@ -236,6 +256,19 @@ class ReopenTests(Clean):
         finally:
             task.save = original
         self.assertEqual((self.record(), self.tree.exists(), self.branch_exists()), (before, False, True))
+
+    def test_resume_takes_back_a_worktree_that_git_left_half_made(self):
+        self.clean("--yes")
+        before = self.record()
+        hook = self.source / ".git" / "hooks" / "post-checkout"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+        self.assertEqual(self.resume(expect=1)["error"]["code"], "io")
+        self.assertEqual((self.record(), self.tree.exists(), self.branch_exists()), (before, False, False))
+        self.assertNotIn("worktrees/alpha", git("worktree", "list", cwd=self.source))
+        hook.unlink()
+        self.assertEqual(self.resume()["task"]["status"], "active")
 
     def test_done_closed_by_is_kept_in_the_event_and_shown(self):
         self.set_status("active")

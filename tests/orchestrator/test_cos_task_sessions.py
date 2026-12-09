@@ -375,6 +375,9 @@ class ResumeTests(Sessions):
             self.assertIn(inside, prompts[name])
             self.assertNotIn(outside, prompts[name])
         self.assertIn(f"背景（必要なら読む。全体を進めるのはリードの役目）: {task_dir / 'brief.md'}", prompts["s2-impl-1.md"])
+        self.assertIn("--status waiting", prompts["s1-lead-1.md"])  # only the lead waits for the orchestrator
+        self.assertNotIn("--status", prompts["s2-impl-1.md"])
+        self.assertIn('--note "判断待ち: …"', prompts["s2-impl-1.md"])
         self.assertIn("WHOLE TASK", self.plan("--role", "review")["prompt"])  # no assignment: the task's brief
 
     def test_a_guide_file_is_added_to_the_prompt_only_when_given_and_is_no_brief(self):

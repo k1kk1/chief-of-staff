@@ -295,7 +295,7 @@ worktree の決まり
 - 次に書く報告のパス（`reports/<session>-<role>-<n>.md`）と 書いたあとに実行する `cos task update --report <パス>`（リードは `--status waiting` も付ける）
 - 上位フォルダの作業場所ルールはオーケストレーター用でこのセッションには当てはまらない旨の 1 行（8 章）
 - 作業場所の `AGENTS.task.md`（`~/COS/AGENTS.task.md`・`~/COS/projects/<slug>/AGENTS.task.md` のうちあるもの）を タスクのセッションの決まりとして読む旨
-- `cos task update` の使い方（進捗・判断待ち）
+- `cos task update` の使い方（進捗 リードは判断待ちの `--status waiting` `lead` 以外には `--status` を案内せず 困ったら報告と `--note` に書いて止まるよう伝える）
 - リード：`brief.md` の内容を「依頼」として入れ 続けて `--prompt-file` の内容
 - `lead` 以外：`--prompt-file` の内容を「担当の依頼」として入れ `brief.md` は背景としてパスだけを示す 担当の依頼がないときだけ `brief.md` の内容を入れる（`resume` で新しい会話になるときは 前のセッションの `brief` も「担当の依頼」に入れる）
 - `--guide-file` の内容（あれば末尾）
@@ -321,7 +321,7 @@ worktree の決まり
 
 - `planned`・`active`・`waiting`・`done`・`cleaned` から `active` に戻し `start` と同じ手順で起動する（`lead` はリードのロックを取り 使用中なら `locked`（3）） `abandoned` は `conflict`（4）
 - `state: removed` の worktree（片付け後）は 同じ場所 `tasks/<task>/worktrees/<repo>/` に作り直してから起動する（claude は作業フォルダの場所で会話を探すため） ブランチが残っていればそれを 消えていれば `repos/<repo>` の今の `HEAD` から同じ名前で作り `base` を書き換える
-- 作り直せない（場所がふさがっている・ブランチが他で checkout 中・Git の失敗）：途中まで作ったものも戻し 何も変えずに `conflict`（4）か `io`（1） `--print` でも作り直せるかを確かめる
+- 作り直せない（場所がふさがっている・ブランチが他で checkout 中・Git の失敗）：途中まで作ったもの（Git が失敗して残した worktree とブランチを含む）も戻し 何も変えずに `conflict`（4）か `io`（1） `--print` でも作り直せるかを確かめる
 - 作り直したことは最初の指示にも入れる 作り直したあとにエージェント CLI を起動できなければ 状態は `done` に戻す（worktree は残る）
 - 同じ役割の直前のセッションに `conversation_id` があり 同じエージェントなら その会話を再開する（claude `--resume <id>`・pi `--session-id <id>`・codex `codex resume <id>`） 新しいセッションの `conversation_id` は同じ値 最初の指示は再開の旨・進捗のメモ・次に書く報告・`--prompt-file`・`--guide-file` の内容（8 章の 1 行を含む）だけ
 - 再開の前に その会話がエージェント自身の保存先にあるかを確かめる（claude：`<CLAUDE_CONFIG_DIR または ~/.claude>/projects/*/<id>.jsonl` codex：`<CODEX_HOME または ~/.codex>/sessions`・`archived_sessions` の `rollout-*<id>.jsonl` pi：`<PI_CODING_AGENT_DIR または ~/.pi/agent>/sessions/*/*_<id>.jsonl`） 無ければ（起動直後に閉じて何も保存されなかったなど）新しい会話で起動し `warnings[]` に `{"code": "conversation_missing", "agent", "session", "conversation_id", "hint"}` を出す（stderr にも 1 行） 新しい会話の `conversation_source` は claude・pi では `assigned` codex では終了後の照合による
@@ -382,12 +382,12 @@ worktree の決まり
 
 - `--yes`：計画を実行する
 - `--keep-branch`：ブランチを消さない
-- `--force`：未コミット変更・未マージのコミットがある worktree も消す（未マージのブランチは残す）
+- `--force`：未コミット変更・未マージのコミットがある worktree も消す（コミットした内容は失わない 未マージのブランチは残し どのブランチにもないコミットは退避する）
 
 消すもの
 
 - `tasks/<task>/worktrees/<repo>/` の worktree（`git worktree remove`）
-- `repos/<repo>` の `HEAD` から全コミットに到達できる そのタスクのブランチ（`git branch -d`）
+- `repos/<repo>` の `HEAD` から全コミットに到達できる そのタスクのブランチ（`git branch -d` `cos` が作ったもの `worktrees[].branch_created` だけ）
 - 消さないもの：`repos/<repo>`・タスクフォルダ・`task.json`・`brief.md`・`briefs/`・`reports/`・会話ログと知識
 
 計画の判定
@@ -411,7 +411,8 @@ worktree の決まり
 - `--yes` で `blocked_by` がある：何も消さず `dirty`（`dirty`・`unmerged` だけのとき）または `conflict`（4） `cos.error/1` に `plan` を含める
 - `--yes`：メタデータロックを終わりまで持ち 判定し直してから消す（途中でセッションが始まらない）
 - worktree を消すごとに `state: removed` を記録する 途中で失敗したら `io`（1） 状態は `done` のままで 再実行すると残りを消す
-- ほかの worktree で checkout 中のブランチと `git branch -d` が断ったブランチは残す（後者は `branches[].error` に理由）
+- worktree の `HEAD` が どのブランチ・タグ・リモート追跡ブランチからも `repos/<repo>` の `HEAD` からも届かないコミットを指すとき（detached のコミット）：消す前にブランチ `<branch>-detached`（使用中なら `-2` から）を作って残す 作れなければ何も消さず `io`（1）
+- `--branch` で指定された既存のブランチ・ほかの worktree で checkout 中のブランチと `git branch -d` が断ったブランチは残す（後者は `branches[].error` に理由）
 - 消す worktree がなくなったら `cleaned` へ移す（worktree のないタスクと `state: failed` だけのタスクも同じ）
 - 片付け済み（`cleaned`）：何もせず 0（`executed: false`）
 
@@ -572,7 +573,7 @@ worktree の決まり
 - `status`：いまの状態 実行したあとは `cleaned`
 - `action`：同じ引数に `--yes` を付けたときに起きること（実行したあとは起きたこと） `blocked_by` があればすべて `keep`
 - `action`（worktree）：`remove`・`keep`・`already_removed`
-- `action`（ブランチ）：`delete`・`keep` 既にないブランチは載せない `git branch -d` が断ったときは `error` に理由
+- `action`（ブランチ）：`delete`・`keep`・`create`（コミットを退避するブランチを作る `commit` にそのコミット） 既にないブランチは載せない `git branch -d` が断ったときは `error` に理由
 - `blocked_by`：`{"kind": "dirty|unmerged", "repo": "…"}`・`{"kind": "running", "repo": null, "session": "s2", "role": "impl"}`・`{"kind": "status", "repo": null, "status": "active"}` の配列（`--force` で無視したものは入れない）
 - `executed`：`--yes` で実行したとき `true`
 
@@ -591,7 +592,7 @@ worktree の決まり
   "progress": {"done": 2, "total": 5, "note": "設計書の草案を作成中"},
   "worktrees": [
     {"repo": "chief-of-staff", "source": "repos/chief-of-staff", "path": "tasks/herdr-commands-20261209/worktrees/chief-of-staff",
-     "branch": "task/herdr-commands-20261209", "base": "959fdae", "state": "present", "error": null}
+     "branch": "task/herdr-commands-20261209", "branch_created": true, "base": "959fdae", "state": "present", "error": null}
   ],
   "sessions": [
     {"id": "s1", "role": "lead", "parent": null, "agent": "claude", "model": null,
@@ -612,6 +613,7 @@ worktree の決まり
 - `worktrees[].state`：`present`・`failed`（未作成または作成に失敗 再実行で作る）・`removed`（`cos task clean` 後）
 - `worktrees[].error`：`failed` の理由（作成前は `"未作成"`） それ以外は `null`
 - `worktrees[].base`：解決したコミット
+- `worktrees[].branch_created`：ブランチを `cos` が作ったか（`false` は既存のブランチを使った `clean` は消さない）
 - `sessions[].id`：`s1` からの連番
 - `sessions[].parent`：起動元のセッション ID（分かるときだけ）
 - `sessions[].exit`：エージェントの終了コード 終了前と不明は `null`
