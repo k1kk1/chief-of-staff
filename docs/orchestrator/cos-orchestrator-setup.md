@@ -100,7 +100,7 @@ daily_token_budget = 200000     # 1日の上限（200,000 トークン）
 
 プロジェクトごとに `~/COS/projects/<slug>/project.md` を用意します。`cos project new` で作るか、手で作ります。
 
-**`cos project new` で作る（Phase 1 で実装予定）**
+**`cos project new` で作る**
 
 ```sh
 cos project new my-project --clone <git-url>          # repos/<name> へ clone してルートにする
@@ -177,7 +177,7 @@ cos start --print           # 起動や配置を行わず、起動コマンド�
 
 ## 5. タスクの作成・起動・完了・片付け：`cos task`
 
-`cos task` はタスクの記録（`task.json`）と worktree を作り、タスクのセッションを起動して状態と進捗を記録します。委任の判断と返却の照合はこれまでどおりオーケストレーターが個別ルールとスキルで行います。Phase 1 から段階的に実装し、未実装のサブコマンドは使えません。仕様は [`cos project`・`cos task` 基本設計](cos-project-task-design.md) を正とします。
+`cos task` はタスクの記録（`task.json`）と worktree を作り、タスクのセッションを起動して状態と進捗を記録します。委任の判断と返却の照合はこれまでどおりオーケストレーターが個別ルールとスキルで行います。Phase 1 で `new`・`list`・`show`・`start --role lead`・`new --no-worktree` を実装済みです。`resume`・`update`・`done`・`lead` 以外の役割は Phase 2、`clean` は Phase 3 で実装予定で、それまでは使えません。仕様は [`cos project`・`cos task` 基本設計](cos-project-task-design.md) を正とします。
 
 ```sh
 cos task new fix-login-20261209 --project my-project --title "ログイン修正" --brief brief.md  # 記録と worktree を作る

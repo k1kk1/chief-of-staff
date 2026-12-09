@@ -2,7 +2,8 @@
 
 > **位置づけ**：`cos project`・`cos task` の仕様の正本（コア機能 9・10）と ホスト連携層へ渡す JSON 契約
 > 出典：2026-12-09 オーナー承認の設計「COS プロジェクト・タスク操作のコア化と Herdr App 連携」と未決事項 24 件の決定（すべて推奨どおり）
-> 実装の状態：未実装 Phase 1 から段階的に実装する（各コマンドの Phase は 3 章）
+> 実装の状態：Phase 1 で実装済み：`cos project new|list|show`・`cos task new|list|show`・`cos task start --role lead`・`cos task new --no-worktree`・`cos start --print --json`
+> Phase 2・3 で実装予定：`cos task start` の `lead` 以外の役割・`cos task resume|update|done|clean`・`--retry-of`・`cos task update --worktree`・`cos status --json`（各コマンドの Phase は 3 章）
 
 **プロジェクトとタスクの作成・worktree・起動・状態記録は `cos` のコアが決定的に行い Herdr App などの画面操作は連携層が コアの `--json` だけを使って行う**
 
@@ -32,7 +33,7 @@
 ホストの対応状況
 
 - Herdr App：連携層 `herdr-cos` で対応（herdr-plugins）
-- Orca：連携層は作らない 利用者の補助（`~/COS/local/`）と `cos task` の `--no-worktree` で併用できる
+- Orca：連携層は未対応（本設計の対象外） `cos start` と `cos task` の `--no-worktree` は Orca のタブ・ペインの中でも使える
 - TUI の `herdr`・素の端末：連携層は未対応 `cos task` は端末から直接使える
 
 ## 2. 配置
@@ -50,7 +51,7 @@
     report.md                返却（任意）
     repos/<repo>/            git worktree（cos task new が作る）
 ~/COS/tasks/<task>/          全体用タスク（worktree は作らない）
-~/.cos/state/locks/
+~/.cos/state/locks/            COS_MEMORY_HOME があればその下の state/locks/
   global.lock                既存（全体用オーケストレーター）
   project-<slug>.lock        既存（プロジェクト用オーケストレーター）
   task-<slug>--<task>.lock         リードのロック
@@ -146,7 +147,7 @@ worktree の決まり
 - 同じ `id` があれば何もしない
 - 別の `id` が同じ path を持つ：`conflict`（4）
 - `memory.toml` がない：`usage`（2）原本を作るよう `hint` に示す
-- 書く前に原本を `~/.cos/backups/memory.toml.<YYYYMMDDTHHMMSS>` へ控える
+- 書く前に原本を `<データディレクトリ>/backups/memory.toml.<YYYYMMDDTHHMMSS>` へ控える（データディレクトリは `COS_MEMORY_HOME` 無ければ `COS_HOME` 既定 `~/.cos`）
 - `memory-toml.lock` を取り 読み直してから一時ファイルからの `rename` で書く
 - `--memory` なし：追記すべき `[[projects]]` を人向け表示と `memory_snippet` に出す
 
@@ -264,7 +265,8 @@ worktree の決まり
 - タスク ID・役割・タスクフォルダの場所
 - `brief.md` の内容（あれば）
 - `--prompt-file` の内容（あれば）
-- 返却先 `report.md` と `cos task update` の使い方
+- 返却先 `report.md`
+- `cos task update` の使い方（Phase 2 `cos task update` の実装と合わせて入れる）
 
 配置しないもの
 
@@ -549,7 +551,7 @@ stateDiagram-v2
 | `task-<slug>--<task>.meta.lock` | `task.json` を書くすべてのコマンド | 読み直し → 書き込みの間だけ | 最大 2 秒待って `locked`（3） |
 | `memory-toml.lock` | `cos project new --memory` | 読み直し → 書き込みの間だけ | 最大 2 秒待って `locked`（3） |
 
-- すべて `~/.cos/state/locks/` の `flock` で 異常終了では OS が解放する
+- すべて `<データディレクトリ>/state/locks/`（`COS_MEMORY_HOME` 無ければ `COS_HOME` 既定 `~/.cos`）の `flock` で 異常終了では OS が解放する
 - ロックの fd は子プロセスへ継承させない（`O_CLOEXEC`）
 - `--print` と読み取りのコマンドはロックを取らず 稼働の判定はロックを待たずに試す
 - ワーカー（`lead` 以外）にロックはない

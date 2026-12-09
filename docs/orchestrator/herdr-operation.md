@@ -2,7 +2,7 @@
 
 > **位置づけ**：Herdr App（`herdr-app`・`hc`）で `cos` を使うときの構成と手順（2026-12-09 オーナー承認の設計に基づく）
 > 確認の範囲：`herdr-app` 0.1.20・herdr-core（`hc`）0.1.23 のヘルプ・同梱の手引き・型定義と読み取り専用コマンドだけ スペース・タブ・端末・worktree を作る実機確認は未実施
-> 実装の状態：`cos project`・`cos task` と連携層 `herdr-cos` は未実装 Phase 1 から段階的に実装する
+> 実装の状態：コアは Phase 1 分（`cos project new|list|show`・`cos task new|list|show`・`cos task start --role lead`）を実装済み Phase 2・3 分と連携層 `herdr-cos`（herdr-plugins）は段階的に実装する
 
 **Herdr App の画面操作は herdr-plugins の連携層 `herdr-cos` が行い プロジェクト・タスク・起動・記録は `cos` のコアが行う**
 

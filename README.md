@@ -36,7 +36,7 @@ cos --help
 
 ## はじめての設定（設定ファイル原本主義）
 
-`cos` は対話セットアップ（`cos setup` / `cos init`）を持たず、原本ファイルを直接編集して設定します（実装予定の `cos project new` は `project.md` が無いときだけ作り、既存は上書きしません）。DB（`~/.cos/cos.sqlite3`）と鍵（`~/.cos/redact.key`）は `cos chat sync` や `cos learn` などの Memory コマンド初回実行時に自動初期化されます。
+`cos` は対話セットアップ（`cos setup` / `cos init`）を持たず、原本ファイルを直接編集して設定します（`cos project new` は `project.md` が無いときだけ作り、既存は上書きしません）。DB（`~/.cos/cos.sqlite3`）と鍵（`~/.cos/redact.key`）は `cos chat sync` や `cos learn` などの Memory コマンド初回実行時に自動初期化されます。
 
 1. `~/.cos/config.toml` を作成（原本例：[`src/cos_orchestrator/home/config.example.toml`](src/cos_orchestrator/home/config.example.toml)）：
 
@@ -86,8 +86,8 @@ daily_token_budget = 200000
 | `cos hook` | 会話入口・MCP フックの導入・状態確認・削除 |
 | `cos schedule` | macOS launchd による毎日の DB バックアップ + `chat sync` + `learn` |
 | `cos backup` | SQLite DB の安全なバックアップを作成 |
-| `cos project new \| list \| show`（実装予定） | プロジェクト用作業場所と `project.md` を無いときだけ作成し、登録内容を表示 |
-| `cos task new \| list \| show \| start \| resume \| update \| done \| clean`（実装予定） | タスク記録と worktree の作成・タスクのセッションの起動と記録・承認後の片付け（仕様：[`cos project`・`cos task` 基本設計](docs/orchestrator/cos-project-task-design.md)） |
+| `cos project new \| list \| show` | プロジェクト用作業場所と `project.md` を無いときだけ作成し、登録内容を表示 |
+| `cos task new \| list \| show \| start \| resume \| update \| done \| clean` | タスク記録と worktree の作成・タスクのセッションの起動と記録・承認後の片付け（実装済みは `new`・`list`・`show`・`start --role lead`。`resume`・`update`・`done`・`clean` と `lead` 以外の役割は Phase 2・3 で実装予定。仕様：[`cos project`・`cos task` 基本設計](docs/orchestrator/cos-project-task-design.md)） |
 
 ```sh
 cos                                                  # 今の場所に応じてオーケストレーターを起動

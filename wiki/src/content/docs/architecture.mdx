@@ -41,8 +41,8 @@ import { Card, CardGrid } from '@astrojs/starlight/components';
 | `cos hook` | 会話入口・MCP 用最小フックの導入・状態確認・削除 |
 | `cos schedule` | macOS launchd による毎日の `backup` + `chat sync` + `learn` |
 | `cos backup` | `~/.cos/cos.sqlite3` の安全なバックアップを `~/.cos/backups/` へ作成 |
-| `cos project new \| list \| show`（実装予定） | プロジェクト用作業場所と `project.md` を無いときだけ作成し、登録内容・稼働・タスク件数を表示 |
-| `cos task new \| list \| show \| start \| resume \| update \| done \| clean`（実装予定） | タスク記録（`task.json`）と worktree の作成・タスクのセッションの起動と記録・状態と進捗の記録・承認後の片付け |
+| `cos project new \| list \| show` | プロジェクト用作業場所と `project.md` を無いときだけ作成し、登録内容・稼働・タスク件数を表示 |
+| `cos task new \| list \| show \| start \| resume \| update \| done \| clean`（`resume`・`update`・`done`・`clean` は実装予定） | タスク記録（`task.json`）と worktree の作成・タスクのセッションの起動と記録・状態と進捗の記録・承認後の片付け |
 
 - `cos setup`・`cos init`・`cos restart`・旧 `cos project`（生成ウィザード）・起動先の選択（`--host`）と Orca 起動・`herdr`/`background`（起動先としての旧ホスト）・`cos ct`・旧 `delegate`/`collect`/`verify`/`launch`/`hint`・旧 v1 経路は削除・対象外です。
 - 各コマンドの構文・オプション・環境変数・終了コードは [コマンドリファレンス](commands.mdx) にまとめています。

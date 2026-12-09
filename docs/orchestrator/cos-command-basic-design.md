@@ -14,7 +14,7 @@
 | --- | --- |
 | `cos`・`src/cos_command/` | 10 コアコマンドの引数振り分け・起動・状態確認・Memory 呼び出し |
 | `src/cos_orchestrator/` | スコープ解決・単一仕様のルール配置・起動文脈・状態の組み立て |
-| タスク用モジュール（`src/cos_orchestrator/` に追加・Phase 1） | プロジェクト作業場所の作成・タスク記録（`task.json`）・worktree・タスクのセッションの起動とロック・JSON 出力 |
+| `src/cos_command/project.py`・`src/cos_command/task.py` | プロジェクト作業場所の作成・タスク記録（`task.json`）・worktree・タスクのセッションの起動とロック・JSON 出力 |
 | ホストの連携層（herdr-plugins の `herdr-cos`） | Herdr App のスペース・タブ・ペインの作成と命名・ライブ状態の突き合わせ（`cos` の `--json` だけを使う。コアの外） |
 | 製品ルール・個別ルール・スキル | 依頼の整理（4要素）・作業担当への受け渡し・返却の照合 |
 | COS Memory (`src/cos_memory/`) | 会話の取込・秘匿化・二分木と view・MCP・学習と知識管理・hook/schedule/backup |
@@ -94,7 +94,7 @@
    - `update`・`done`：状態（`planned → active ⇄ waiting → done → cleaned`、任意の状態から `abandoned`）と進捗・報告の場所を記録する。`done` はリードの稼働中なら終了コード 4（`--force` で記録だけ完了）。何も削除しない。
    - `clean`：既定は削除の計画だけを示し、`--yes` で worktree を削除してマージ済みのブランチだけを消す。未コミット変更・未マージのコミット・稼働中のセッションがあれば何も消さずに終了コード 4。
    - すべて `--json`（`cos.project/1`・`cos.task/1`・`cos.task-list/1`・`cos.launch-plan/1`・`cos.clean-plan/1`・`cos.error/1`）を持つ。コアはホストに問い合わせず、ホストの識別子（`HC_TERMINAL_ID` など）は値のまま `host_env` に記録するだけで動作を変えない。
-   - 動作・JSON 契約・`task.json`・終了コード・ロックの詳細は [`cos project`・`cos task` 基本設計](cos-project-task-design.md) を正とする。Phase 1 から段階的に実装する。
+   - 動作・JSON 契約・`task.json`・終了コード・ロックの詳細は [`cos project`・`cos task` 基本設計](cos-project-task-design.md) を正とする。Phase 1 で `cos project new|list|show`・`cos task new|list|show`・`cos task start --role lead`・`--no-worktree`・`cos start --print --json` を実装済みで、`resume`・`update`・`done`・`clean` と `lead` 以外の役割は Phase 2・3 で実装する。
 
 ## 削除済み旧経路と未検証事項
 

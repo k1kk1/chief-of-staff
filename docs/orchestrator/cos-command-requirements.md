@@ -38,7 +38,7 @@
 - 書き込みは一時ファイルからの `rename` とし、`task.json` はタスク単位のメタデータロックのもとで更新する
 - 削除を伴うのは `cos task clean --yes` だけで、既定は計画の表示だけ。未コミット変更・未マージのコミット・稼働中のセッションがあれば何も消さずに終了コード 4。未マージのブランチは消さない
 - 旧タスク（`task.json` のないフォルダ）は移行せず `legacy` として表示だけする
-- 実装は Phase 1 から段階的に行う。動作・JSON 契約・`task.json`・ロックの詳細は [`cos project`・`cos task` 基本設計](cos-project-task-design.md) を正とする
+- Phase 1 で `cos project new | list | show`・`cos task new | list | show`・`cos task start --role lead`・`--no-worktree` を実装済み。`resume`・`update`・`done`・`clean` と `lead` 以外の役割は Phase 2・3 で実装する。動作・JSON 契約・`task.json`・ロックの詳細は [`cos project`・`cos task` 基本設計](cos-project-task-design.md) を正とする
 
 ## 対象外（削除・非サポート）
 

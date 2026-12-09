@@ -8,7 +8,7 @@ import { Aside, Steps } from '@astrojs/starlight/components';
 **`cos` を導入し、`~/.cos/` の設定ファイル原本と `~/COS/projects/<slug>/project.md` を作成すればすぐに使える**
 
 <Aside title="設定ファイル原本主義">
-`cos` には対話セットアップや設定生成コマンド（`cos setup` / `cos init`）はありません。`project.md` は手で作ります（実装予定の `cos project new` は無いときだけ作ります）。以下の原本例をコピーして編集し、`cos status` で状態を確認します。DB（`~/.cos/cos.sqlite3`）と鍵（`~/.cos/redact.key`）は `cos chat sync` や `cos learn` などの Memory コマンド初回実行時に自動初期化されます。
+`cos` には対話セットアップや設定生成コマンド（`cos setup` / `cos init`）はありません。`project.md` は手で作るか `cos project new` で作ります（`cos project new` は無いときだけ作ります）。以下の原本例をコピーして編集し、`cos status` で状態を確認します。DB（`~/.cos/cos.sqlite3`）と鍵（`~/.cos/redact.key`）は `cos chat sync` や `cos learn` などの Memory コマンド初回実行時に自動初期化されます。
 </Aside>
 
 ## 必要なもの
