@@ -309,7 +309,9 @@ worktree の決まり
 
 - `planned`・`active`・`waiting` から `active` に戻し `start` と同じ手順で起動する（`lead` はリードのロックを取り 使用中なら `locked`（3））
 - 同じ役割の直前のセッションに `conversation_id` があり 同じエージェントなら その会話を再開する（claude `--resume <id>`・pi `--session-id <id>`・codex `codex resume <id>`） 新しいセッションの `conversation_id` は同じ値 最初の指示は再開の旨と進捗のメモ（8 章の 1 行を含む）だけ
-- 会話を再開できないとき（`conversation_id` がない・エージェントが違う・antigravity）は新しく起動し 最初の指示に再開であること・前のセッション ID・`progress.note`・`report.md` の内容を入れる
+- 再開の前に その会話がエージェント自身の保存先にあるかを確かめる（claude：`<CLAUDE_CONFIG_DIR または ~/.claude>/projects/*/<id>.jsonl` codex：`<CODEX_HOME または ~/.codex>/sessions`・`archived_sessions` の `rollout-*<id>.jsonl` pi：`<PI_CODING_AGENT_DIR または ~/.pi/agent>/sessions/*/*_<id>.jsonl`） 無ければ（起動直後に閉じて何も保存されなかったなど）新しい会話で起動し `warnings[]` に `{"code": "conversation_missing", "agent", "session", "conversation_id", "hint"}` を出す（stderr にも 1 行） 新しい会話の `conversation_source` は claude・pi では `assigned` codex では終了後の照合による
+- 保存先を起動前に確かめられないときは 確かめずにその ID で再開する（pi で `PI_CODING_AGENT_SESSION_DIR` か 利用者・プロジェクトの設定の `sessionDir` があるとき pi は無い ID なら同じ ID で新しいセッションを作る）
+- 会話を再開できないとき（`conversation_id` がない・エージェントが違う・antigravity・会話が見つからない）は新しく起動し 最初の指示に再開であること・前のセッション ID・`progress.note`・`report.md` の内容を入れる
 - ルールの除外（8 章）は `resume` にも付ける（Claude Code は付けずに再開すると除いたルールを読み直す）
 - `events` の `session` に `resumed`（前のセッション ID）と `conversation`（会話を再開したか）を記録する
 
@@ -460,6 +462,7 @@ worktree の決まり
 
 - `created`：`task new` のときだけ
 - `lead_running`：`show`・`update`・`done`・`start`・`resume`（終了後）で返す
+- `warnings`：`start`・`resume`（終了後）で返す（`cos.launch-plan/1` と同じ形）
 - `task.lead`：`show` で返す 表示時に計算し `task.json` には書かない
 - `task.sessions[].running`・`task.sessions[].retry_chain`：`show` のときだけ計算して足す（3.4）
 
@@ -508,7 +511,7 @@ worktree の決まり
 - `rules.method`：`claudeMdExcludes`（claude）・`pi-extension`（pi）・`not_needed`（codex・antigravity 元から読まない）・`none`（除くファイルがない）
 - `rules.task_rules`：最初の指示で読ませる `AGENTS.task.md`（あるものだけ）
 - `resume`：`resume` のとき `{"from": "<前のセッション ID か null>", "conversation": <会話を再開するか>}` `start` では `null`
-- `warnings`：`hook_missing`（3.5） ないときは `[]`
+- `warnings`：`hook_missing`・`conversation_missing`（3.5） ないときは `[]` `start`・`resume` を実行したときの `cos.task/1` にも同じ `warnings` を入れる
 - `supported_agents`：起動に対応するエージェント ID の一覧（連携層が非対応を問い合わせずに判定できる）
 
 `cos.launch-plan/1`（`cos start --print --json`）

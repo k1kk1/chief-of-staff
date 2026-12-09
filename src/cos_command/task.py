@@ -884,6 +884,40 @@ def match_codex_session(environ, workdir: Path, since: datetime, until: datetime
     return min(found)[1] if found else None
 
 
+def conversation_exists(agent: str, conversation: str, environ, workdir: Path) -> bool | None:
+    """Whether the agent's own session store holds this conversation; None when that cannot be told beforehand.
+
+    claude: <CLAUDE_CONFIG_DIR or ~/.claude>/projects/*/<id>.jsonl. codex: rollout-*-<id>.jsonl under
+    <CODEX_HOME or ~/.codex>/sessions or archived_sessions. pi: <PI_CODING_AGENT_DIR or ~/.pi/agent>/sessions/*/*_<id>.jsonl,
+    but None when PI_CODING_AGENT_SESSION_DIR or a sessionDir setting (user or project) may put it elsewhere.
+    """
+    home = Path(environ.get("HOME") or Path.home())
+    if agent == "claude":
+        base = Path(environ.get("CLAUDE_CONFIG_DIR") or home / ".claude") / "projects"
+        return any(base.glob(f"*/{glob_escape(conversation)}.jsonl"))
+    if agent == "codex":
+        base = Path(environ.get("CODEX_HOME") or home / ".codex")
+        return any(path for folder in ("sessions", "archived_sessions")
+                   for path in (base / folder).rglob(f"rollout-*{glob_escape(conversation)}.jsonl"))
+    if agent == "pi":
+        agent_dir = Path(environ.get("PI_CODING_AGENT_DIR") or home / ".pi" / "agent")
+        if environ.get("PI_CODING_AGENT_SESSION_DIR"):
+            return None
+        for settings in (agent_dir / "settings.json", Path(workdir) / ".pi" / "settings.json"):
+            try:
+                data = json.loads(settings.read_text(encoding="utf-8")) if settings.is_file() else {}
+            except (OSError, ValueError):
+                return None
+            if not isinstance(data, dict) or "sessionDir" in data:
+                return None
+        return any((agent_dir / "sessions").glob(f"*/*_{glob_escape(conversation)}.jsonl"))
+    return None
+
+
+def glob_escape(text: str) -> str:
+    return re.sub(r"([*?\[])", r"[\1]", text)
+
+
 def _acquire(lock: state.ScopeLock, busy: str, hint: str | None = None) -> None:
     try:
         lock.__enter__()
@@ -932,6 +966,14 @@ def start(args, home: Path, scope: Scope, environ, clock, launch, workspace: Pat
     task_rules = rules.task_rules(workspace, scope.base if scope.project else None)
     continued = bool(previous and previous.get("conversation_id") and previous.get("agent") == agent
                      and agent in agents.RESUMABLE)
+    warnings = []
+    if continued and conversation_exists(agent, previous["conversation_id"], environ, workdir) is False:
+        continued = False  # e.g. the CLI was closed before it saved anything: start a new conversation instead
+        warnings.append({"code": "conversation_missing", "agent": agent, "session": previous["id"],
+                         "conversation_id": previous["conversation_id"],
+                         "hint": "記録した会話が見つからないため新しい会話で起動する"})
+        print(f"{PROG}: 注意: {previous['id']} の会話 {previous['conversation_id']} が見つからないため 新しい会話で起動する",
+              file=sys.stderr)
     if continued:
         conversation, source = previous["conversation_id"], previous.get("conversation_source")
     elif agent in agents.ASSIGNED_IDS:
@@ -946,7 +988,7 @@ def start(args, home: Path, scope: Scope, environ, clock, launch, workspace: Pat
     except agents.UnsupportedAgent as exc:
         raise CommandError("unsupported_agent", str(exc)) from None
     lead = args.role == "lead"
-    warnings = hook_warnings(agent, environ)
+    warnings += hook_warnings(agent, environ)
 
     def session_env(session_id: str) -> dict:
         return {"COS_TASK": task["id"], "COS_PROJECT": scope.slug or "", "COS_SESSION": session_id,
@@ -1036,5 +1078,6 @@ def start(args, home: Path, scope: Scope, environ, clock, launch, workspace: Pat
         raise CommandError("io", f"{plan.argv[0]} を起動できない: {note}")
     if code:
         raise CommandError("io", f"{plan.argv[0]} が終了コード {code} で終わった（記録済み: {record['id']}）")
-    return output.emit(SCHEMA, {"lead_running": lead_state(home, task)["running"], "task": task}, as_json=args.json,
+    return output.emit(SCHEMA, {"lead_running": lead_state(home, task)["running"], "task": task, "warnings": warnings},
+                       as_json=args.json,
                        human=f"{task['id']} の {record['id']} が終了した")

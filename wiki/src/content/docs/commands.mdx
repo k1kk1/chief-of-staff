@@ -366,6 +366,7 @@ cos task clean <task> [--yes] [--keep-branch] [--force] [--json]
 - `cos task resume` は `planned`・`active`・`waiting` から `active` に戻し、同じ役割の直前のセッションの会話を続きから開きます。
 - 会話 ID：claude・pi は起動前に `cos` が決めて `--session-id` で渡し（`assigned`）、codex は終了後にセッションログ（`~/.codex/sessions/`）から照合します（`matched`）。antigravity は未対応です。
 - 再開の引数：claude `--resume <id>`、pi `--session-id <id>`、codex `codex resume <id>`。ルールを外す引数も付け直します。
+- 記録した会話が各エージェントの保存先に見つからないとき（起動直後に閉じたなど）は新しい会話で起動し、`warnings` に `conversation_missing` を出します。保存先を前もって確かめられないとき（pi で保存先を設定で変えている場合）はその ID で再開します。
 - 会話 ID がないときは新しく起動し、最初の指示に再開であること・進捗のメモ・`report.md` の内容を入れます。`--agent` を省くと前のセッションのエージェントを使います。
 </TabItem>
 <TabItem label="記録">

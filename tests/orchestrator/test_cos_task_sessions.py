@@ -265,6 +265,9 @@ class ResumeTests(Sessions):
         conversation = session["conversation_id"]
         uuid.UUID(conversation)
         self.assertEqual(first["argv"][first["argv"].index("--session-id") + 1], conversation)
+        transcript = self.root / ".claude" / "projects" / "-encoded-cwd" / f"{conversation}.jsonl"
+        transcript.parent.mkdir(parents=True)
+        transcript.write_text("{}\n")  # what claude saves once the conversation has content
         again = self.finish("resume")
         argv = again["argv"]
         self.assertEqual(argv[argv.index("--resume") + 1], conversation)
@@ -274,6 +277,30 @@ class ResumeTests(Sessions):
         second = self.record()["sessions"][1]
         self.assertEqual((second["id"], second["conversation_id"], second["agent"]), ("s2", conversation, "claude"))
         self.assertEqual(self.record()["events"][-2]["resumed"], "s1")
+
+    def test_a_conversation_that_was_never_saved_starts_a_new_one(self):
+        self.finish("start", "--agent", "claude")
+        recorded = self.record()["sessions"][0]["conversation_id"]
+        plan = self.plan(action="resume")
+        self.assertEqual(plan["resume"], {"from": "s1", "conversation": False})
+        (missing,) = [w for w in plan["warnings"] if w["code"] == "conversation_missing"]
+        self.assertEqual((missing["session"], missing["conversation_id"]), ("s1", recorded))
+        self.assertEqual(plan["record"]["conversation_source"], "assigned")
+        self.assertNotEqual(plan["record"]["conversation_id"], recorded)
+        self.assertNotIn("--resume", plan["argv"])
+        self.assertIn("これは再開（同じ役割の前のセッション s1", plan["prompt"])
+        seen = {}
+
+        def launch(command, cwd=None, env=None):
+            seen["argv"] = command
+            return subprocess.CompletedProcess(command, 0)
+
+        result = self.json_call(task, ["resume", "t1", "--project", "alpha"], launch=launch)
+        self.assertEqual([w["code"] for w in result["warnings"] if w["code"] == "conversation_missing"],
+                         ["conversation_missing"])
+        second = self.record()["sessions"][1]
+        self.assertEqual(seen["argv"][seen["argv"].index("--session-id") + 1], second["conversation_id"])
+        self.assertNotEqual(second["conversation_id"], recorded)
 
     def test_codex_id_is_matched_from_its_session_log(self):
         codex = self.root / "codex-home"
