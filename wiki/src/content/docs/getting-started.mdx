@@ -5,10 +5,10 @@ description: cos の導入と設定ファイル原本主義による初期設定
 
 import { Aside, Steps } from '@astrojs/starlight/components';
 
-**`cos` を導入し、`~/.cos/` の設定ファイル原本と `~/COS/projects/<slug>/project.md` を作成すればすぐに使える**
+**`cos` を導入し、`~/.cos/` の設定ファイル原本を作って `cos project new` でプロジェクトを登録すればすぐに使える**
 
 <Aside title="設定ファイル原本主義">
-`cos` には対話セットアップや設定生成コマンド（`cos setup` / `cos init`）はありません。`project.md` は手で作るか `cos project new` で作ります（`cos project new` は無いときだけ作ります）。以下の原本例をコピーして編集し、`cos status` で状態を確認します。DB（`~/.cos/cos.sqlite3`）と鍵（`~/.cos/redact.key`）は `cos chat sync` や `cos learn` などの Memory コマンド初回実行時に自動初期化されます。
+`cos` には対話セットアップや設定生成コマンド（`cos setup` / `cos init`）はありません。プロジェクトの追加は `cos project new` で行います（`project.md` は無いときだけ作り、既存は上書きしません）。以下の原本例をコピーして編集し、`cos status` で状態を確認します。DB（`~/.cos/cos.sqlite3`）と鍵（`~/.cos/redact.key`）は `cos chat sync` や `cos learn` などの Memory コマンド初回実行時に自動初期化されます。
 </Aside>
 
 ## 必要なもの
@@ -20,11 +20,16 @@ import { Aside, Steps } from '@astrojs/starlight/components';
 
 ## 1. 導入
 
+`cos` がまだ無い段階なので、chief-of-staff だけは作業場所 `~/COS/projects/chief-of-staff/repos/chief-of-staff` へ手で clone して導入します。
+
 ```sh
-uv tool install /path/to/chief-of-staff              # 通常の導入
-uv tool install --editable /path/to/chief-of-staff   # 開発中
+git clone git@github.com:k1kk1/chief-of-staff.git ~/COS/projects/chief-of-staff/repos/chief-of-staff
+uv tool install ~/COS/projects/chief-of-staff/repos/chief-of-staff              # 通常の導入
+uv tool install --editable ~/COS/projects/chief-of-staff/repos/chief-of-staff   # 開発中
 cos --help
 ```
+
+- 2 の設定ファイルを作ったあと、この clone を `cos project new chief-of-staff --root ~/COS/projects/chief-of-staff/repos/chief-of-staff --memory` で登録します。既存の作業場所がある端末では `cos status` の一覧に `chief-of-staff` が出ることを確かめます。
 
 - `uv` がない場合は `pipx install [--editable] <パス>` または `python3 -m pip install --user [-e] <パス>` を使います。
 - 旧 `cos-memory` コマンドは廃止済みです。公開コマンドは `cos` です。
@@ -34,8 +39,8 @@ cos --help
 <Steps>
 1. `~/.cos/config.toml`（端末ごとの起動・実行役設定）を作成
 2. `~/.cos/memory.toml`（許可プロジェクト・取込・学習設定）を作成
-3. `~/COS/projects/<slug>/project.md`（プロジェクト登録）を作成
-4. `cos status` で足りないものが無いことを確認
+3. `cos project new <slug> --clone <URL> --memory` でプロジェクトを追加（clone・`project.md` の作成・`memory.toml` への登録を同時に行う）
+4. `cos status` で追加したプロジェクトが一覧に出て、「足りないもの」が「なし」であることを確認
 </Steps>
 
 ### `~/.cos/config.toml` の例
@@ -91,10 +96,10 @@ agent = "claude"  # cos start が起動するエージェント（claude / codex
 timezone = "Asia/Tokyo"
 nice = 10
 
-# 取り込みと学習を許可するプロジェクト
+# 取り込みと学習を許可するプロジェクト（cos project new <slug> --memory が追記する）
 [[projects]]
 id = "my-project"
-paths = ["~/src/my-project"]
+paths = ["~/COS/projects/my-project"]
 scope = "project"
 
 [sources.codex]
@@ -118,13 +123,28 @@ max_concurrent = 1
 daily_token_budget = 200000     # 1日の上限（200,000 トークン）
 ```
 
-### `~/COS/projects/<slug>/project.md` の例
+### プロジェクトの追加：`cos project new`
+
+リポジトリは `git clone` で手で取らず、`cos project new` で clone と登録を同時に行います。
+
+```sh
+cos project new my-project --clone <URL> --memory   # repos/<名前> へ clone してルートにし memory.toml へ追記
+cos status                                          # 一覧に出て「足りないもの」が「なし」であることを確認
+```
+
+手で clone してしまったリポジトリは `~/COS/projects/my-project/repos/` に置いてから、`--root` でルートに指定して登録します。
+
+```sh
+cos project new my-project --root ~/COS/projects/my-project/repos/my-project --memory
+cos status
+```
+
+作られる `project.md` は次の形です（ルートは絶対パスで書かれます）。
 
 ```markdown
-# My Project
+# my-project
 
-- ルート: ~/src/my-project
-- 説明: プロジェクトの概要と対象範囲
+- ルート: ~/COS/projects/my-project/repos/my-project
 ```
 
 - 進め方の好みを決めたいときは、`~/COS/AGENTS.md`（共通）や `~/COS/projects/<slug>/AGENTS.md`（プロジェクト固有）に書きます。無ければ初回起動時に雛形が置かれ、`cos` が利用者の内容を上書きすることはありません（[例](tips.mdx#返答と質問の形式を自分好みにする)）。

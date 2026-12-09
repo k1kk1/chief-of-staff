@@ -18,11 +18,16 @@
 
 1コマンドで公開コマンド `cos` が入り `PYTHONPATH` なしでどこからでも動く（uv がなければ `brew install uv`）。旧 `cos-memory` 実行スクリプトは廃止され、実行時互換性はありません。
 
+`cos` がまだ無い端末では、chief-of-staff を作業場所 `~/COS/projects/chief-of-staff/repos/chief-of-staff` に clone してから導入します。
+
 ```sh
-uv tool install /path/to/chief-of-staff              # 通常の導入
-uv tool install --editable /path/to/chief-of-staff   # 開発中 リポジトリの変更がそのまま反映
+git clone git@github.com:k1kk1/chief-of-staff.git ~/COS/projects/chief-of-staff/repos/chief-of-staff
+uv tool install ~/COS/projects/chief-of-staff/repos/chief-of-staff              # 通常の導入
+uv tool install --editable ~/COS/projects/chief-of-staff/repos/chief-of-staff   # 開発中 リポジトリの変更がそのまま反映
 cos --help
 ```
+
+導入して `~/.cos/memory.toml` を作ったら（[はじめての設定](#はじめての設定設定ファイル原本主義)）、この clone を `cos project new chief-of-staff --root ~/COS/projects/chief-of-staff/repos/chief-of-staff --memory` で COS のプロジェクトとして登録します。既存の作業場所がある端末では、`cos status` の一覧に `chief-of-staff` が出ることを確かめます。
 
 - uv がない場合：`pipx install [--editable] <パス>` または `python3 -m pip install --user [-e] <パス>`
 - 更新：`uv tool install --reinstall <同じパス>`（`--editable` なら不要）
@@ -45,7 +50,7 @@ cos --help
 agent = "claude"
 ```
 
-2. `~/.cos/memory.toml` を作成（許可プロジェクトを指定）：
+2. `~/.cos/memory.toml` を作成（許可プロジェクトの `[[projects]]` は手順 3 の `cos project new --memory` が追記する。下の `[[projects]]` はその形の例）：
 
 ```toml
 [general]
@@ -53,7 +58,7 @@ timezone = "Asia/Tokyo"
 
 [[projects]]
 id = "my-project"
-paths = ["~/src/my-project"]
+paths = ["~/COS/projects/my-project"]
 scope = "project"
 
 [review]
@@ -61,16 +66,15 @@ provider = "pi"
 daily_token_budget = 200000
 ```
 
-3. プロジェクト作業場所に `~/COS/projects/<slug>/project.md` を作成：
+3. プロジェクトを `cos project new` で追加する。リポジトリは `git clone` で手で取らず、clone と登録を同時に行う：
 
-```markdown
-# My Project
-
-- ルート: ~/src/my-project
-- 説明: プロジェクトの概要
+```sh
+cos project new <slug> --clone <URL> --memory
 ```
 
-4. `cos status` で設定・登録プロジェクト・セッション（稼働中の範囲を含む）・不足項目を確認（読み取り専用）
+`~/COS/projects/<slug>/` に作業場所と `project.md` を作り、`repos/<名前>` へ clone してルートにし、`--memory` で `memory.toml` に `[[projects]]` を追記します。手で clone してしまったリポジトリは `~/COS/projects/<slug>/repos/` に置いてから `cos project new <slug> --root ~/COS/projects/<slug>/repos/<名前> --memory` で登録します。
+
+4. `cos status` で設定・登録プロジェクト・セッション（稼働中の範囲を含む）・不足項目を確認する（読み取り専用）。追加したプロジェクトが一覧に出て、「足りないもの」が「なし」であれば完了です
 
 詳しい設定例とルールの配置は [セットアップと利用](docs/orchestrator/cos-orchestrator-setup.md) を参照してください。
 

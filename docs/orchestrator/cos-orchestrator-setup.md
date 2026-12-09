@@ -18,13 +18,16 @@
 ## 1. 導入：`cos`
 
 1. `uv` がない端末では `brew install uv`
-2. 導入を実行：
+2. chief-of-staff を作業場所 `~/COS/projects/chief-of-staff/repos/chief-of-staff` に clone して導入する（`cos` がまだ無い段階なので、ここだけ手で clone する）：
 
 ```sh
-uv tool install /path/to/chief-of-staff              # 通常の導入
-uv tool install --editable /path/to/chief-of-staff   # 開発中
+git clone git@github.com:k1kk1/chief-of-staff.git ~/COS/projects/chief-of-staff/repos/chief-of-staff
+uv tool install ~/COS/projects/chief-of-staff/repos/chief-of-staff              # 通常の導入
+uv tool install --editable ~/COS/projects/chief-of-staff/repos/chief-of-staff   # 開発中
 cos --help
 ```
+
+3. 2 章の `config.toml`・`memory.toml` を作ったあと、この clone を `cos project new chief-of-staff --root ~/COS/projects/chief-of-staff/repos/chief-of-staff --memory` で登録する（2.3）。既存の作業場所がある端末では、`cos status` の一覧に `chief-of-staff` が出ることを確かめる（2.4）
 
 - `uv` がない場合は `pipx install [--editable] <パス>` または `python3 -m pip install --user [-e] <パス>`
 - 更新：`uv tool install --reinstall <同じパス>`（`--editable` なら不要）
@@ -75,9 +78,10 @@ timezone = "Asia/Tokyo"
 nice = 10
 
 # 取り込みと学習を許可するプロジェクト（ここに記載した paths 配下の会話のみ対象）
+# cos project new <slug> --memory が作業場所の [[projects]] を追記する（2.3）
 [[projects]]
 id = "my-project"
-paths = ["~/src/my-project"]
+paths = ["~/COS/projects/my-project"]
 scope = "project"
 
 [sources.codex]
@@ -98,37 +102,34 @@ daily_token_budget = 200000     # 1日の上限（200,000 トークン）
 
 ### 2.3 `~/COS/projects/<slug>/project.md`（プロジェクト登録）
 
-プロジェクトごとに `~/COS/projects/<slug>/project.md` を用意します。`cos project new` で作るか、手で作ります。
-
-**`cos project new` で作る**
+プロジェクトの追加は `cos project new <slug> --clone <URL> --memory` を基本にします。リポジトリを `git clone` で手で取らず、clone・`project.md` の作成・`memory.toml` への登録を 1 回で行います。手で作業場所や `project.md` を作ると COS Memory に登録されないまま使われやすいため、手で clone した場合も `cos project new` で登録します。
 
 ```sh
-cos project new my-project --clone <git-url>          # repos/<name> へ clone してルートにする
-cos project new my-project --root ~/COS/projects/my-project/repos/my-project  # 既にある checkout をルートにする
-cos project new my-project --clone <git-url> --memory # memory.toml へ [[projects]] も追記する
-cos project show my-project                           # 登録内容・稼働・タスク件数を確認
+cos project new my-project --clone <git-url> --memory   # 基本：repos/<name> へ clone してルートにし memory.toml へ [[projects]] を追記する
+cos project show my-project                              # 登録内容・稼働・タスク件数を確認
+cos status                                               # 一覧に出て「足りないもの」が「なし」であることを確かめる
 ```
 
-- 作業場所・`repos/`・`tasks/`・個別ルールの雛形・製品ルールのリンクを作り、`project.md` は無いときだけ作ります。2 回目の実行では何も変わりません。
+**手で clone したリポジトリを登録する**
+
+clone 済みのリポジトリは作業場所の `repos/` 直下に置き、`--root` でルートに指定して登録します。
+
+```sh
+mkdir -p ~/COS/projects/my-project/repos
+mv <clone したフォルダ> ~/COS/projects/my-project/repos/my-project
+cos project new my-project --root ~/COS/projects/my-project/repos/my-project --memory
+cos status
+```
+
+- 作業場所・`repos/`・`tasks/`・個別ルールの雛形・製品ルールのリンクを作り、`project.md` は無いときだけ作ります。2 回目の実行では何も変わりません。すでに作業場所と `project.md` がある場合は `cos project new <slug> --memory` だけで `memory.toml` の登録が足されます（`cos project show <slug>` の `memory.toml:` が `未登録` かで確かめられます）。
 - 既存の `project.md` のルートと `--root` が異なると終了コード 4 で止まり、何も変えません。
-- `--memory` を付けたときだけ `memory.toml` に追記します（同じ `id` があれば何もせず、書く前に `~/.cos/backups/` へ控えます）。付けないときは追記すべき `[[projects]]` を表示するので、2.2 の原本に手で足します。
+- `--memory` を付けたときだけ `memory.toml` に追記します（同じ `id` があれば何もせず、書く前に `~/.cos/backups/` へ控えます。`memory.toml` が無いと止まるので 2.2 を先に作ります）。付けないときは追記すべき `[[projects]]` を表示するので、2.2 の原本に手で足します。
 - `cos task new` で worktree を作るには、ルートを作業場所の `repos/` 直下のリポジトリにします（`~/src` などの checkout からは worktree を作りません）。
-
-**手で作る**
-
-```markdown
-# My Project
-
-- ルート: ~/src/my-project
-- 説明: プロジェクトの概要・前提・対象範囲
-```
-
-- 個別ルールは同じフォルダの `AGENTS.md` に書きます（初回起動時に雛形が置かれます）。必要に応じて `repos/`（ワークスペース管理下のチェックアウト）を置けます。
-- 対象リポジトリの `<project_root>/AGENTS.md`・`CLAUDE.md` は `cos` が作成・改変しません。
+- 登録後の `project.md` は `# 名前` と `- ルート:` を先頭に持ち、個別ルールは同じフォルダの `AGENTS.md` に書きます。対象リポジトリの `<project_root>/AGENTS.md`・`CLAUDE.md` は `cos` が作成・改変しません。
 
 ### 2.4 状態確認：`cos status`
 
-設定が整ったら `cos status` を実行し、設定・登録プロジェクト・前回の `cos start` の記録と稼働中の範囲・スケジュール・不足項目を確認します（読み取り専用で設定や DB を変更しません）。
+設定が整ったら、またプロジェクトを追加したら `cos status` を実行し、設定・登録プロジェクト・前回の `cos start` の記録と稼働中の範囲・スケジュール・不足項目を確認します（読み取り専用で設定や DB を変更しません）。追加したプロジェクトが一覧に出て、末尾の「足りないもの」が「なし」であることを確かめます。
 
 ```sh
 cos status
