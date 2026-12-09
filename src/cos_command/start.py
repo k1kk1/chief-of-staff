@@ -20,20 +20,21 @@ from cos_orchestrator.function_launch import launch_choice
 from cos_orchestrator.start import (MemoryEntryStatus, codex_trust_guidance,
                                     managed_memory_config, memory_project_id)
 
-from . import agents, attach, state
+from . import agents, attach, output, state
 
 SETUP_DOC = "docs/orchestrator/cos-orchestrator-setup.md"
 EXIT_LOCKED = 3  # same code as cos_memory's EXIT_LOCKED: the scope is already running
 
 
-def argument_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="cos start", allow_abbrev=False, description="全体またはプロジェクトのオーケストレーターを現在のターミナルで起動する。会話 ID は利用者の明示的宣言であり本人認証ではない。同一 OS ユーザーの偽装や登録記録の完全削除は防げない。")
+def argument_parser(parser_class: type = argparse.ArgumentParser) -> argparse.ArgumentParser:
+    parser = parser_class(prog="cos start", allow_abbrev=False, description="全体またはプロジェクトのオーケストレーターを現在のターミナルで起動する。会話 ID は利用者の明示的宣言であり本人認証ではない。同一 OS ユーザーの偽装や登録記録の完全削除は防げない。")
     parser.add_argument("--project", help="対象プロジェクトの slug")
     parser.add_argument("--global", dest="global_", action="store_true", help="全体用を対象にする")
     parser.add_argument("--agent", help="起動するエージェント ID")
     parser.add_argument("--model")
     parser.add_argument("--effort")
     parser.add_argument("--print", action="store_true", help="起動せずコマンドと指示を表示する")
+    parser.add_argument("--json", action="store_true", help="--print の結果を起動計画（cos.launch-plan/1）の JSON で出す")
     parser.add_argument("--attach", action="store_true", help="会話を明示登録し解除まで保持する（macOS）")
     parser.add_argument("--release", action="store_true", help="登録と一致する会話 ID を明示解除する")
     parser.add_argument("--source", help="会話 ID の名前空間")
@@ -41,9 +42,11 @@ def argument_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def parse_arguments(argv: list[str] | None):
-    parser = argument_parser()
+def parse_arguments(argv: list[str] | None, parser_class: type = argparse.ArgumentParser):
+    parser = argument_parser(parser_class)
     args = parser.parse_args(argv)
+    if args.json and not args.print:
+        parser.error("--json needs --print")
     if args.global_ and args.project is not None:
         parser.error("--global cannot be combined with --project")
     if args.project is not None and not args.project:
@@ -60,15 +63,44 @@ def parse_arguments(argv: list[str] | None):
     return parser, args
 
 
-def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
-         clock: Callable[[], datetime] | None = None,
-         run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
-         cwd: Path | None = None,
-         trust_probe: Callable[[Path, str], bool] | None = None,
-         sessions: Callable[[], list] | None = None) -> int:
+def main(argv: list[str] | None = None, **kw) -> int:
+    if output.wants_json(argv):
+        return _main_json(list(argv), **kw)
+    return _main(argv, **kw)
+
+
+def _main_json(argv: list[str], **kw) -> int:
+    """`cos start --print --json`: one JSON object on stdout, a cos.error/1 one on failure.
+
+    Every failure on the --print path goes through `fail`, which raises a CommandError carrying its code here.
+    """
+    try:
+        return _main(argv, parser_class=output.Parser, **kw)
+    except output.CommandError as exc:
+        return output.fail(exc, as_json=True, prog="cos start")
+
+
+def _failer(json_mode: bool) -> Callable[[str, str, int], int]:
+    """fail(code, message, exit): a CommandError in JSON mode, else the message on stderr and the exit code."""
+    def fail(code: str, message: str, exit_code: int) -> int:
+        if json_mode:
+            raise output.CommandError(code, message)
+        print(message, file=sys.stderr)
+        return exit_code
+    return fail
+
+
+def _main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
+          clock: Callable[[], datetime] | None = None,
+          run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+          cwd: Path | None = None,
+          trust_probe: Callable[[Path, str], bool] | None = None,
+          sessions: Callable[[], list] | None = None,
+          parser_class: type = argparse.ArgumentParser) -> int:
     environ = os.environ if env is None else env
     clock = clock or (lambda: datetime.now(timezone.utc))
-    parser, args = parse_arguments(argv)
+    parser, args = parse_arguments(argv, parser_class)
+    fail = _failer(parser_class is output.Parser)
     home = agent_config.cos_home(environ)
     workspace = agent_config.cos_workspace(environ)
     if args.attach:
@@ -80,36 +112,35 @@ def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
 
     cfg_path = home / "config.toml"
     if not cfg_path.is_file():
-        print(f"{parser.prog}: config file {cfg_path} is missing; create it following {SETUP_DOC}",
-              file=sys.stderr)
-        return 2
+        return fail("usage", f"{parser.prog}: config file {cfg_path} is missing; create it following {SETUP_DOC}", 2)
 
     try:
         orchestrator_config = agent_config.load(cfg_path)
     except ValueError as exc:
-        print(f"{parser.prog}: {exc} (see {SETUP_DOC})", file=sys.stderr)
-        return 2
+        return fail("usage", f"{parser.prog}: {exc} (see {SETUP_DOC})", 2)
 
     if not (args.project or args.global_):
         args.project = orch_start.route(home, workspace, Path.cwd() if cwd is None else cwd, prog=parser.prog)
 
     try:
         project = projects.load(workspace, args.project) if args.project else None
+    except ValueError as exc:
+        registered = (projects.workspace_dir(workspace, args.project) / projects.PROJECT_FILE).exists()
+        return fail("usage" if registered else "not_found", f"{parser.prog}: {exc} (see {SETUP_DOC})", 2)
+    try:
         choice = launch_choice(orchestrator_config, "orchestrator", agent=args.agent,
                                model=args.model, effort=args.effort,
                                project_ids=[args.project] if args.project else [])
     except ValueError as exc:
-        print(f"{parser.prog}: {cfg_path}: {exc} (see {SETUP_DOC})", file=sys.stderr)
-        return 2
+        return fail("usage", f"{parser.prog}: {cfg_path}: {exc} (see {SETUP_DOC})", 2)
     try:
         agents.spec(choice["agent"])
     except agents.UnsupportedAgent as exc:
-        print(f"{parser.prog}: {exc}; nothing was started", file=sys.stderr)
-        return 2
+        return fail("unsupported_agent", f"{parser.prog}: {exc}; nothing was started", 2)
 
     slug = project.slug if project else None
     launch_scope = "project" if project else "global"
-    launch = lambda: _launch(parser, args, environ, clock, run, trust_probe, home, workspace, project, choice)
+    launch = lambda: _launch(parser, args, environ, clock, run, trust_probe, home, workspace, project, choice, fail)
     if args.print:  # --print changes nothing, so it never takes the lock
         return launch()
     # Held from before rule placement until the record is finished: a second start of this scope changes nothing.
@@ -146,7 +177,7 @@ def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
 
 
 def _launch(parser, args, environ, clock, run, trust_probe, home: Path, workspace: Path,
-            project, choice: dict) -> int:
+            project, choice: dict, fail) -> int:
     slug = project.slug if project else None
     launch_scope = "project" if project else "global"
     previous = state.last(home, scope=launch_scope, project=slug)
@@ -159,8 +190,7 @@ def _launch(parser, args, environ, clock, run, trust_probe, home: Path, workspac
         try:
             orch_start.verify_project_memory(workdir, choice["agent"], memory_project_id(project, environ), environ)
         except ValueError as exc:
-            print(f"{parser.prog}: {exc}; nothing was started", file=sys.stderr)
-            return 1
+            return fail("io", f"{parser.prog}: {exc}; nothing was started", 1)
 
     if not args.print:
         try:
@@ -183,12 +213,10 @@ def _launch(parser, args, environ, clock, run, trust_probe, home: Path, workspac
             workdir, choice["agent"], project=slug, memory_project=memory_project_id(project, environ),
             install=not args.print, env=environ, probe_trust=not args.print, trust_probe=trust_probe)
     except orch_start.MemoryScopeError as exc:
-        print(f"{parser.prog}: {exc}; nothing was started", file=sys.stderr)
-        return 1
+        return fail("io", f"{parser.prog}: {exc}; nothing was started", 1)
     except (OSError, ValueError) as exc:
         if project:
-            print(f"{parser.prog}: Memory 設定を確認できない ({exc}); nothing was started", file=sys.stderr)
-            return 1
+            return fail("io", f"{parser.prog}: Memory 設定を確認できない ({exc}); nothing was started", 1)
         memory_status = MemoryEntryStatus()
         if not args.print:
             print(f"start: project memory settings were not installed ({type(exc).__name__}); "
@@ -212,8 +240,16 @@ def _launch(parser, args, environ, clock, run, trust_probe, home: Path, workspac
     try:
         command = agents.interactive_argv(choice["agent"], choice["model"], choice["effort"], prompt)
     except agents.UnsupportedAgent as exc:
-        print(f"{parser.prog}: {exc}; nothing was started", file=sys.stderr)
-        return 2
+        return fail("unsupported_agent", f"{parser.prog}: {exc}; nothing was started", 2)
+    if args.print and args.json:
+        return output.emit("cos.launch-plan/1", {
+            "title": title, "argv": command, "cwd": str(workdir), "env": {}, "prompt": prompt,
+            "lock": state.lock_path(home, scope=launch_scope, project=slug).name,
+            # What state.begin would write to ~/.cos/state/launches/ (started_at is set at launch).
+            "record": {"schema_version": 1, "agent": choice["agent"],
+                       "command": [part for part in command if part != prompt], "result": state.STARTING,
+                       "scope": launch_scope, **({"project": slug} if slug else {})},
+        }, as_json=True)
     if args.print:
         print(json.dumps({"title": title, "workdir": str(workdir), "argv": command, "prompt": prompt},
                          ensure_ascii=False, indent=2))

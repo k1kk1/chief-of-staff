@@ -1,4 +1,4 @@
-"""Route ``cos`` commands strictly to the 8 core CLI commands."""
+"""Route ``cos`` commands strictly to the core CLI commands."""
 from __future__ import annotations
 
 from collections.abc import Sequence
@@ -11,6 +11,8 @@ USAGE = """usage: cos [command] [args...]
 commands:
   start      start the global (~/COS) or project (~/COS/projects/<slug>) orchestrator
   status     read-only overview of config, registered projects, sessions and schedule
+  project    project workspaces ~/COS/projects/<slug> (new | list | show)
+  task       task records, worktrees and the task lead (new | list | show | start)
   chat       session log sync, binary-tree view, and stdio MCP server (sync | view | mcp)
   learn      learn from conversation tree and publish project knowledge
   knowledge  manage published knowledge (list | search | add | revoke)
@@ -37,6 +39,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     if verb == "status":
         from cos_orchestrator import status
         return status.main(rest)
+    if verb == "project":
+        from . import project
+        return project.main(rest)
+    if verb == "task":
+        from . import task
+        return task.main(rest)
     if verb in MEMORY_VERBS:
         from cos_memory import cli as memory
         return memory.main([verb, *rest], prog="cos")

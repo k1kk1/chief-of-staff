@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 import fcntl
 import json
 import os
+import re
 import stat
 from pathlib import Path
 import tempfile
@@ -32,23 +33,54 @@ def launches_dir(home: Path) -> Path:
     return Path(home) / "state" / "launches"
 
 
-def _write(path: Path, record: dict) -> None:
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=".tmp-", delete=False) as out:
+def write_bytes_atomic(path: Path, data: bytes, mode: int = 0o600) -> None:
+    """Replace path with data: written to a temporary file beside it, synced, then renamed over it."""
+    path = Path(path)
+    with tempfile.NamedTemporaryFile("wb", dir=path.parent, prefix=".tmp-", delete=False) as out:
         staged = Path(out.name)
         try:
-            json.dump(record, out, ensure_ascii=False, indent=2)
-            out.write("\n")
+            out.write(data)
             out.flush()
             os.fsync(out.fileno())
         except BaseException:
             staged.unlink(missing_ok=True)
             raise
     try:
-        os.chmod(staged, 0o600)
+        os.chmod(staged, mode)
         os.replace(staged, path)
     except BaseException:
         staged.unlink(missing_ok=True)
         raise
+
+
+def create_exclusive(path: Path, data: bytes, mode: int = 0o644) -> bool:
+    """Create path with data only if nothing is there; False (and nothing written) when it exists.
+
+    The content is staged in a temporary file and hard-linked into place, so a reader never sees
+    a partial file and an existing file (or one created meanwhile) is never replaced.
+    """
+    path = Path(path)
+    with tempfile.NamedTemporaryFile("wb", dir=path.parent, prefix=".tmp-", delete=False) as out:
+        staged = Path(out.name)
+        try:
+            out.write(data)
+            out.flush()
+            os.fsync(out.fileno())
+        except BaseException:
+            staged.unlink(missing_ok=True)
+            raise
+    try:
+        os.chmod(staged, mode)
+        os.link(staged, path)
+        return True
+    except FileExistsError:
+        return False
+    finally:
+        staged.unlink(missing_ok=True)
+
+
+def _write(path: Path, record: dict) -> None:
+    write_bytes_atomic(path, (json.dumps(record, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
 
 
 def begin(home: Path, *, agent: str, command: list[str], now: datetime | None = None,
@@ -122,27 +154,50 @@ def describe(record: dict, now: datetime | None = None) -> str:
 class ScopeLocked(RuntimeError):
     """Another `cos start` or registration holds this scope; `info` is what its lock file says."""
 
-    def __init__(self, scope: str, project: str | None, info: dict):
-        self.scope, self.project, self.info = scope, project, info
+    def __init__(self, scope: str, project: str | None, info: dict, task: str | None = None):
+        self.scope, self.project, self.info, self.task = scope, project, info, task
         target = f"project {project}" if project else "全体"
+        if task:
+            target = f"タスク {project + '/' if project else '全体/'}{task}"
         details = " ".join(f"{key}={info[key]}" for key in ("pid", "agent", "started_at") if key in info)
         super().__init__(f"{target} の範囲ロックは使用中" + (f"（参考: {details}）" if details else ""))
 
 
-def lock_path(home: Path, *, scope: str, project: str | None = None) -> Path:
-    if scope == "global" and project is None:
+# No doubled hyphen, so "<slug>--<task>" splits at its rightmost "--"; "_global" cannot be a slug.
+TASK_ID = re.compile(r"(?=.{1,64}\Z)[a-z0-9]+(-[a-z0-9]+)*\Z")
+GLOBAL_TASKS = "_global"
+
+
+def lock_path(home: Path, *, scope: str, project: str | None = None, task: str | None = None) -> Path:
+    """global / project-<slug> (orchestrator), task-<slug>--<task> (lead), task-<slug>--<task>.meta (task.json),
+    memory-toml (appending to memory.toml). A global task uses _global in place of the slug."""
+    if scope == "global" and project is None and task is None:
         name = "global.lock"
-    elif scope == "project" and isinstance(project, str) and SLUG.fullmatch(project):
+    elif scope == "project" and _slug(project) and task is None:
         name = f"project-{project}.lock"
+    elif scope in ("task", "task-meta") and (project is None or _slug(project)) and _slug(task, TASK_ID):
+        name = f"task-{project or GLOBAL_TASKS}--{task}" + (".meta.lock" if scope == "task-meta" else ".lock")
+    elif scope == "memory-toml" and project is None and task is None:
+        name = "memory-toml.lock"
     else:
-        raise ValueError(f"invalid lock scope {scope!r} / project {project!r}")
+        raise ValueError(f"invalid lock scope {scope!r} / project {project!r} / task {task!r}")
     return Path(home) / "state" / "locks" / name
+
+
+def _slug(value, pattern=SLUG) -> bool:
+    return isinstance(value, str) and bool(pattern.fullmatch(value))
 
 
 def check_private_home(home: Path) -> None:
     info = Path(home).lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise PermissionError(f"COS_HOME must be a private directory owned by this user: {home}")
+
+
+def ensure_private_home(home: Path) -> None:
+    """Create COS_HOME (0700) when missing, then require it to be a private directory of this user."""
+    Path(home).mkdir(mode=0o700, parents=True, exist_ok=True)
+    check_private_home(home)
 
 
 def _read_info(fd: int) -> dict:
@@ -174,16 +229,17 @@ class ScopeLock:
     """Exclusive scope lock, retrying up to timeout; raises ScopeLocked if still held."""
 
     def __init__(self, home: Path, *, scope: str, project: str | None = None, agent: str,
-                 now: datetime | None = None, mode: str = "start", timeout: float = 0):
-        self.path = lock_path(home, scope=scope, project=project)
+                 now: datetime | None = None, mode: str = "start", timeout: float = 0,
+                 task: str | None = None):
+        self.path = lock_path(home, scope=scope, project=project, task=task)
         self.scope, self.project, self.agent, self.now, self.mode = scope, project, agent, now, mode
+        self.task = task
         self.fd: int | None = None
         self.timeout = timeout
 
     def __enter__(self) -> "ScopeLock":
         home = self.path.parent.parent.parent
-        home.mkdir(mode=0o700, parents=True, exist_ok=True)
-        check_private_home(home)
+        ensure_private_home(home)
         (home / "state").mkdir(mode=0o700, exist_ok=True)
         parent = (home / "state").lstat()
         if not stat.S_ISDIR(parent.st_mode) or parent.st_uid != os.getuid() or parent.st_mode & 0o022:
@@ -205,10 +261,10 @@ class ScopeLock:
                     break
                 except BlockingIOError:
                     if time.monotonic() >= deadline:
-                        raise ScopeLocked(self.scope, self.project, _read_info(fd)) from None
+                        raise ScopeLocked(self.scope, self.project, _read_info(fd), self.task) from None
                     time.sleep(min(0.02, max(0, deadline - time.monotonic())))
             write_lock_info(fd, {"mode": self.mode, "pid": os.getpid(), "scope": self.scope, "project": self.project,
-                                 "agent": self.agent,
+                                 **({"task": self.task} if self.task else {}), "agent": self.agent,
                                  "started_at": (self.now or datetime.now(timezone.utc)).isoformat()})
         except BaseException:
             os.close(fd)
@@ -225,10 +281,10 @@ class ScopeLock:
                 self.fd = None
 
 
-def active_lock(home: Path, *, scope: str, project: str | None = None) -> dict | None:
-    """Lock file info when a `cos start` holds this scope right now, else None. Never creates a file."""
+def active_lock(home: Path, *, scope: str, project: str | None = None, task: str | None = None) -> dict | None:
+    """Lock file info when a `cos start` (or a task lead) holds this lock right now, else None. Never creates a file."""
     try:
-        fd = os.open(lock_path(home, scope=scope, project=project), os.O_RDONLY | getattr(os, "O_CLOEXEC", 0))
+        fd = os.open(lock_path(home, scope=scope, project=project, task=task), os.O_RDONLY | getattr(os, "O_CLOEXEC", 0))
     except (OSError, ValueError):
         return None
     try:
