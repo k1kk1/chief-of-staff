@@ -5,7 +5,9 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 from datetime import datetime, timezone
+import io
 import json
 import os
 from pathlib import Path
@@ -20,20 +22,21 @@ from cos_orchestrator.function_launch import launch_choice
 from cos_orchestrator.start import (MemoryEntryStatus, codex_trust_guidance,
                                     managed_memory_config, memory_project_id)
 
-from . import agents, attach, state
+from . import agents, attach, output, state
 
 SETUP_DOC = "docs/orchestrator/cos-orchestrator-setup.md"
 EXIT_LOCKED = 3  # same code as cos_memory's EXIT_LOCKED: the scope is already running
 
 
-def argument_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="cos start", allow_abbrev=False, description="全体またはプロジェクトのオーケストレーターを現在のターミナルで起動する。会話 ID は利用者の明示的宣言であり本人認証ではない。同一 OS ユーザーの偽装や登録記録の完全削除は防げない。")
+def argument_parser(parser_class: type = argparse.ArgumentParser) -> argparse.ArgumentParser:
+    parser = parser_class(prog="cos start", allow_abbrev=False, description="全体またはプロジェクトのオーケストレーターを現在のターミナルで起動する。会話 ID は利用者の明示的宣言であり本人認証ではない。同一 OS ユーザーの偽装や登録記録の完全削除は防げない。")
     parser.add_argument("--project", help="対象プロジェクトの slug")
     parser.add_argument("--global", dest="global_", action="store_true", help="全体用を対象にする")
     parser.add_argument("--agent", help="起動するエージェント ID")
     parser.add_argument("--model")
     parser.add_argument("--effort")
     parser.add_argument("--print", action="store_true", help="起動せずコマンドと指示を表示する")
+    parser.add_argument("--json", action="store_true", help="--print の結果を起動計画（cos.launch-plan/1）の JSON で出す")
     parser.add_argument("--attach", action="store_true", help="会話を明示登録し解除まで保持する（macOS）")
     parser.add_argument("--release", action="store_true", help="登録と一致する会話 ID を明示解除する")
     parser.add_argument("--source", help="会話 ID の名前空間")
@@ -41,9 +44,11 @@ def argument_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def parse_arguments(argv: list[str] | None):
-    parser = argument_parser()
+def parse_arguments(argv: list[str] | None, parser_class: type = argparse.ArgumentParser):
+    parser = argument_parser(parser_class)
     args = parser.parse_args(argv)
+    if args.json and not args.print:
+        parser.error("--json needs --print")
     if args.global_ and args.project is not None:
         parser.error("--global cannot be combined with --project")
     if args.project is not None and not args.project:
@@ -60,15 +65,43 @@ def parse_arguments(argv: list[str] | None):
     return parser, args
 
 
-def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
-         clock: Callable[[], datetime] | None = None,
-         run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
-         cwd: Path | None = None,
-         trust_probe: Callable[[Path, str], bool] | None = None,
-         sessions: Callable[[], list] | None = None) -> int:
+def main(argv: list[str] | None = None, **kw) -> int:
+    if output.wants_json(argv):
+        return _main_json(list(argv), **kw)
+    return _main(argv, **kw)
+
+
+def _main_json(argv: list[str], **kw) -> int:
+    """`cos start --print --json`: one JSON object on stdout, a cos.error/1 one on failure."""
+    captured = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(captured):
+            code = _main(argv, parser_class=output.Parser, **kw)
+    except output.CommandError as exc:
+        return output.fail(exc, as_json=True, prog="cos start")
+    text = captured.getvalue().strip()
+    if code == 0:
+        if text:
+            print(text, file=sys.stderr)
+        return 0
+    kind = {1: "io", 3: "locked"}.get(code, "usage")
+    if "非対応" in text:
+        kind = "unsupported_agent"
+    elif "is not registered" in text:
+        kind = "not_found"
+    return output.fail(output.CommandError(kind, text or f"cos start exited {code}"), as_json=True, prog="cos start")
+
+
+def _main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
+          clock: Callable[[], datetime] | None = None,
+          run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+          cwd: Path | None = None,
+          trust_probe: Callable[[Path, str], bool] | None = None,
+          sessions: Callable[[], list] | None = None,
+          parser_class: type = argparse.ArgumentParser) -> int:
     environ = os.environ if env is None else env
     clock = clock or (lambda: datetime.now(timezone.utc))
-    parser, args = parse_arguments(argv)
+    parser, args = parse_arguments(argv, parser_class)
     home = agent_config.cos_home(environ)
     workspace = agent_config.cos_workspace(environ)
     if args.attach:
@@ -214,6 +247,15 @@ def _launch(parser, args, environ, clock, run, trust_probe, home: Path, workspac
     except agents.UnsupportedAgent as exc:
         print(f"{parser.prog}: {exc}; nothing was started", file=sys.stderr)
         return 2
+    if args.print and args.json:
+        return output.emit("cos.launch-plan/1", {
+            "title": title, "argv": command, "cwd": str(workdir), "env": {}, "prompt": prompt,
+            "lock": state.lock_path(home, scope=launch_scope, project=slug).name,
+            # What state.begin would write to ~/.cos/state/launches/ (started_at is set at launch).
+            "record": {"schema_version": 1, "agent": choice["agent"],
+                       "command": [part for part in command if part != prompt], "result": state.STARTING,
+                       "scope": launch_scope, **({"project": slug} if slug else {})},
+        }, as_json=True)
     if args.print:
         print(json.dumps({"title": title, "workdir": str(workdir), "argv": command, "prompt": prompt},
                          ensure_ascii=False, indent=2))
