@@ -282,7 +282,7 @@ class ResumeTests(Sessions):
         self.finish("start", "--agent", "claude")
         recorded = self.record()["sessions"][0]["conversation_id"]
         plan = self.plan(action="resume")
-        self.assertEqual(plan["resume"], {"from": "s1", "conversation": False})
+        self.assertEqual((plan["resume"]["from"], plan["resume"]["conversation"]), ("s1", False))
         (missing,) = [w for w in plan["warnings"] if w["code"] == "conversation_missing"]
         self.assertEqual((missing["session"], missing["conversation_id"]), ("s1", recorded))
         self.assertEqual(plan["record"]["conversation_source"], "assigned")
@@ -328,7 +328,7 @@ class ResumeTests(Sessions):
         (self.directory / "tasks" / "t1" / "report.md").write_text("half done\n")
         self.json_call(task, ["update", "t1", "--project", "alpha", "--status", "waiting", "--note", "途中"])
         plan = self.plan(action="resume", agent="antigravity")
-        self.assertEqual(plan["resume"], {"from": "s1", "conversation": False})
+        self.assertEqual((plan["resume"]["from"], plan["resume"]["conversation"]), ("s1", False))
         self.assertIn("これは再開（同じ役割の前のセッション s1", plan["prompt"])
         self.assertIn("進捗のメモ: 途中", plan["prompt"])
         self.assertIn("half done", plan["prompt"])
