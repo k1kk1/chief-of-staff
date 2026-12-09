@@ -148,7 +148,7 @@ Herdr App の外（Orca や素の端末）では `cos task list --json` だけ�
 | 二重起動 | なし | なし（名前の一意性のみ） | コアのロック |
 
 - Orca との併用は続ける Orca 用の連携層は作らず 利用者の補助（`~/COS/local/`）とルールで扱う
-- Orca でも `cos task` を `--no-worktree` と記録だけで使える（Phase 3）
+- Orca でも `cos task` を `--no-worktree` と記録だけで使える（`--no-worktree` は Phase 1 外部 worktree の記録は Phase 3）
 - TUI の `herdr` の連携層は作らない（未対応）
 
 ## 未検証事項

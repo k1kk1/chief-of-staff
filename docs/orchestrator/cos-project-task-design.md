@@ -95,13 +95,14 @@ worktree の決まり
 | `cos task list` | 1 | `cos.task-list/1` |
 | `cos task show <task>` | 1 | `cos.task/1` |
 | `cos task start <task> --role lead` | 1 | `--print --json` のとき `cos.launch-plan/1` |
-| `cos task start <task> --role <役割>` | 2 | 同上 |
+| `cos task start <task> --role <役割>` | 2（Phase 1 では `lead` 以外は `usage`（2）） | 同上 |
 | `cos task resume <task>` | 2 | 同上 |
 | `cos task update <task>` | 2 | `cos.task/1` |
 | `cos task done <task>` | 2 | `cos.task/1` |
 | `cos task clean <task>` | 3 | `cos.clean-plan/1` |
 | `cos task start --retry-of`・`retry_chain` | 3 | — |
-| `cos task new --no-worktree` と `cos task update --worktree` | 3 | — |
+| `cos task new --no-worktree` | 1 | `cos.task/1` |
+| `cos task update --worktree` | 3 | — |
 | `cos start --print --json` | 1 | `cos.launch-plan/1` |
 | `cos status --json` | 2 | 形は Phase 2 で本書に追記 |
 
@@ -141,7 +142,7 @@ worktree の決まり
 `memory.toml`
 
 - `--memory` のときだけ書く（原本主義を既定で守る）
-- 追記する内容：`id = "<slug>"`・`paths = ["~/COS/projects/<slug>"]`・`scope = "project"`
+- 追記する内容：`id = "<slug>"`・`paths = ["<作業場所の絶対パス>"]`（`~` を使わない）・`scope = "project"`
 - 同じ `id` があれば何もしない
 - 別の `id` が同じ path を持つ：`conflict`（4）
 - `memory.toml` がない：`usage`（2）原本を作るよう `hint` に示す
@@ -167,7 +168,7 @@ worktree の決まり
 - `--repo <name>`：worktree を作るリポジトリ（`repos/<name>` 複数可 省略時は主リポジトリ 1 つ）
 - `--base <ref>`：分岐元（省略時は `repos/<repo>` の `HEAD`）
 - `--branch <name>`：ブランチ名（省略時は `task/<task>`）
-- `--no-worktree`：worktree を作らない（Phase 3）
+- `--no-worktree`：worktree を作らない
 - `--brief <file>`：依頼ファイル
 
 タスク ID
@@ -182,8 +183,9 @@ worktree の決まり
 2. メタデータロックを取る
 3. `tasks/<task>/` と `task.json`（`status: planned`・`events` に `created`）を作る
 4. `--brief` のとき内容を `brief.md` へ複写する
-5. リポジトリごとに `git -C repos/<repo> worktree add -b <branch> <path> <base>` を実行し `base` は解決したコミットで記録する
-6. 結果を `task.json` に書き ロックを放す
+5. 作る予定の worktree を先に `state: failed`・`error: "未作成"` として `task.json` に記録する（途中で落ちても再実行で作る）
+6. リポジトリごとに `git -C repos/<repo> worktree add -b <branch> <path> <base>` を実行し 成功したものを `state: present` にして `error` を消し `base` は解決したコミットで記録する
+7. 結果を `task.json` に書き ロックを放す
 
 全体用タスク
 
@@ -197,24 +199,28 @@ worktree の決まり
 
 冪等性と競合
 
-- `task.json` があり 引数（対象・`--repo`・`--base`・`--branch`・`--no-worktree`・`--title`）が一致：既存を返し `created: false` `state` が `failed` または記録のない worktree だけ作る
+- `task.json` があり 引数（対象・`--repo`・`--base`・`--branch`・`--no-worktree`・`--title`）が一致：既存を返し `created: false` `state` が `failed` の worktree だけ作る
+- 再実行の `--repo` は記録済みのリポジトリの並びと完全に一致する必要がある（一部だけ・追加はどちらも食い違い）
 - 引数の食い違い：`conflict`（4）で何も変えない
 - `tasks/<task>/` があり `task.json` がない（旧タスク）：`conflict`（4）
 - 既存の `brief.md` と `--brief` の内容が異なる：`conflict`（4）
-- ブランチが既にあり worktree がない：記録した `base` を指していて他で checkout されていなければ使う それ以外は `conflict`（4）
+- worktree の場所にパスが既にある・ブランチが既にある（他で使われている）：`conflict`（4）
 - 連携層は競合のとき自動で番号を付けない
 
 途中の失敗
 
-- worktree 作成の失敗：作成済みの worktree とフォルダは残し 失敗分を `state: failed` と記録して `io`（1）
-- このときの `cos.error/1` は記録済みの `task` を含む
+- 作成済みの worktree とフォルダは残し 失敗分は `state: failed` のまま `error` に理由を記録する
+- パス・ブランチが既に使われている：`conflict`（4）
+- それ以外の Git の失敗：`io`（1）
+- どちらも `cos.error/1` に記録済みの `task` を含める
 
 ### 3.4 `cos task list`・`cos task show <task>`
 
 - 読み取りのみ
-- `list`：`--status <状態>` で絞り込める 旧タスクは `{"id", "path", "legacy": true}` だけを返す
+- `list`：`--status <状態>` で絞り込める 旧タスクは `{"id", "project", "path", "legacy": true}` だけを返す（`project` は全体用では `null` 全プロジェクトの一覧で区別するため）
 - `show`：未作成は `not_found`（2）旧タスクは `conflict`（4）
-- リードの稼働：リードのロックを待たずに試して `lead_running` に入れる（`task.json` には書かない）
+- リードの稼働：リードのロックを待たずに試して `lead_running` と `task.lead` に入れる（表示時に計算し `task.json` には書かない）
+- `task.lead`：`{"running", "pid", "agent", "started_at"}` 稼働していなければ `running: false` で他は `null`
 
 ### 3.5 `cos task start <task>`・`cos task resume <task>`
 
@@ -268,7 +274,8 @@ worktree の決まり
 
 - エージェントが 0 で終了：0
 - エージェントが 0 以外で終了：1（`exit` に元の値を記録）
-- エージェント CLI を起動できない：2（`cos start` と同じ）
+- 起動に対応しないエージェント：`unsupported_agent`（2）
+- エージェント CLI を起動できない（実行ファイルがないなど）：`io`（1）
 
 `resume`
 
@@ -347,7 +354,7 @@ worktree の決まり
 - `schema` の末尾の数字は互換性を壊す変更でだけ上げる
 - 連携層は知らない `schema` を受けたら止まる
 - 連携層は知らないフィールドを無視する（フィールドの追加は互換性を壊さない）
-- パスは `cos.project/1` の `workspace`・`root` と `repos[].path` だけ絶対パス `task.json` 由来のパスは作業場所からの相対
+- パスは `cos.project/1` の `project.workspace`・`root` と `repos[].path` だけ絶対パス `task.json` 由来のパスは作業場所からの相対
 - 日時は ISO 8601 のタイムゾーン付き
 - `--json` なしの人向け表示は契約に含めない
 
@@ -412,11 +419,13 @@ worktree の決まり
 `cos.task/1`
 
 ```json
-{"schema": "cos.task/1", "ok": true, "created": false, "lead_running": true, "task": {"...": "task.json 全体"}}
+{"schema": "cos.task/1", "ok": true, "created": false, "lead_running": true,
+ "task": {"...": "task.json 全体", "lead": {"running": true, "pid": 5151, "agent": "claude", "started_at": "…"}}}
 ```
 
 - `created`：`task new` のときだけ
 - `lead_running`：`show`・`update`・`done` で返す
+- `task.lead`：`show` で返す 表示時に計算し `task.json` には書かない
 - `task.sessions[].retry_chain`：`show` のときだけ計算して足す（Phase 3）
 
 `cos.task-list/1`
@@ -424,8 +433,9 @@ worktree の決まり
 ```json
 {"schema": "cos.task-list/1", "ok": true,
  "tasks": [{"id": "…", "scope": "project", "project": "…", "title": "…", "status": "active",
-   "progress": {"done": 2, "total": 5, "note": "…"}, "updated_at": "…", "lead_running": true, "legacy": false},
-   {"id": "old-task", "path": "tasks/old-task", "legacy": true}]}
+   "progress": {"done": 2, "total": 5, "note": "…"}, "updated_at": "…", "lead_running": true,
+   "lead": {"running": true, "pid": 5151, "agent": "claude", "started_at": "…"}, "legacy": false},
+   {"id": "old-task", "project": "chief-of-staff", "path": "tasks/old-task", "legacy": true}]}
 ```
 
 `cos.launch-plan/1`
@@ -471,7 +481,7 @@ worktree の決まり
   "progress": {"done": 2, "total": 5, "note": "設計書の草案を作成中"},
   "worktrees": [
     {"repo": "chief-of-staff", "source": "repos/chief-of-staff", "path": "tasks/herdr-commands-20261209/repos/chief-of-staff",
-     "branch": "task/herdr-commands-20261209", "base": "959fdae", "state": "present"}
+     "branch": "task/herdr-commands-20261209", "base": "959fdae", "state": "present", "error": null}
   ],
   "sessions": [
     {"id": "s1", "role": "lead", "parent": null, "agent": "claude", "model": null,
@@ -488,14 +498,15 @@ worktree の決まり
 
 - `scope`：`project`・`global`（`global` のとき `project` は `null` `worktrees` は空）
 - `progress`：`total` が未設定なら `done`・`total` は `null`
-- `worktrees[].state`：`present`・`failed`（作成に失敗 再実行で作り直す）・`removed`（`cos task clean` 後）
+- `worktrees[].state`：`present`・`failed`（未作成または作成に失敗 再実行で作る）・`removed`（`cos task clean` 後）
+- `worktrees[].error`：`failed` の理由（作成前は `"未作成"`） それ以外は `null`
 - `worktrees[].base`：解決したコミット
 - `sessions[].id`：`s1` からの連番
 - `sessions[].parent`：起動元のセッション ID（分かるときだけ）
 - `sessions[].exit`：エージェントの終了コード 終了前と不明は `null`
 - `sessions[].conversation_id`：取得できた場合だけ（取得方法は未検証）
 - `report`：未設定は `null`
-- `events`：追記だけ 上限件数を超えたら古いものから落とす（件数は実装で定めて本書に追記）
+- `events`：追記だけ 200 件を超えたら古いものから落とす
 - パス：作業場所（プロジェクト用は `~/COS/projects/<slug>/` 全体用は `~/COS/`）からの相対 作業場所の移動に耐える
 
 状態と遷移
@@ -543,6 +554,8 @@ stateDiagram-v2
 - `--print` と読み取りのコマンドはロックを取らず 稼働の判定はロックを待たずに試す
 - ワーカー（`lead` 以外）にロックはない
 - 書き込みはすべて同じフォルダの一時ファイルからの `rename`
+- `task.json` の権限は `0600`
+- 書き込む前に 作業場所 → `projects/<slug>` → `tasks` → `<task>` → `repos` の各段が実ディレクトリ（シンボリックリンクでない）で作業場所の中に収まることを確かめる 満たさなければ何も書かない
 - `project.md` は `O_EXCL` で作り 既存を上書きしない
 - オーケストレーターのロックとタスクのロックは互いに独立（オーケストレーターの稼働中にタスクを起動できる）
 
@@ -577,7 +590,7 @@ stateDiagram-v2
 
 Phase 1：プロジェクト作成とタスク作成
 
-- コア：`cos project new|list|show`・`cos task new|list|show`・最小の `cos task start --role lead`（作業フォルダへの移動・最初の指示・リードのロック・セッションの記録）・`cos start --print --json`
+- コア：`cos project new|list|show`・`cos task new|list|show`（`--no-worktree` を含む）・最小の `cos task start --role lead`（作業フォルダへの移動・最初の指示・リードのロック・セッションの記録）・`cos start --print --json`
 - 連携層：`herdr-cos project new|open`・`herdr-cos task new|open`（リードは `tab.new` で起動）・Mod のパレットに 4 操作
 
 Phase 1 の完了条件
@@ -609,7 +622,7 @@ Phase 3：片付けと切り替え
 
 - `cos task clean`
 - `--retry-of` の記録と `retry_chain`
-- `--no-worktree` と `cos task update --worktree`（Orca 併用）
+- `cos task update --worktree`（Orca 併用 `--no-worktree` は Phase 1 で提供済み）
 - 完了条件：未コミット変更・未マージのコミット・稼働中セッションがあると何も消さずに止まる 削除はオーナー承認後のみ
 
 ## 10. 未検証事項

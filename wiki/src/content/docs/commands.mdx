@@ -349,7 +349,8 @@ cos task clean <task> [--yes] [--keep-branch] [--force] [--json]
 
 - `cos project new` は作業場所・`repos/`・`tasks/`・個別ルールの雛形・製品ルールのリンクを作り、`project.md` は無いときだけ作ります。`memory.toml` への追記は `--memory` のときだけです。
 - `cos task new` は `tasks/<task>/task.json` と `tasks/<task>/repos/<repo>/` の git worktree（ブランチ `task/<task>`）を作ります。worktree の元は作業場所の `repos/` 直下のリポジトリだけです。
-- `cos task start --role lead` は同じタスクで 1 つだけ起動でき、二重起動は終了コード `3` です。
+- `cos task start --role lead` は同じタスクで 1 つだけ起動でき、二重起動は終了コード `3` です。対応しないエージェントは終了コード `2`、エージェント CLI を起動できないときは `1` です（`cos start` の `2` とは異なります）。`lead` 以外の役割は Phase 2 まで終了コード `2` です。
+- `cos task show` と `cos task list` はリードの稼働（`lead_running` と `lead`：`running`・`pid`・`agent`・`started_at`）を表示時に調べて返します。
 - `cos task clean` は既定で削除の計画を示すだけで、`--yes` のときに worktree とマージ済みのブランチを消します。未コミット変更・未マージのコミット・稼働中のセッションがあると何も消さずに終了コード `4` です。
 - 状態は `planned`・`active`・`waiting`・`done`・`abandoned`・`cleaned` です。
 - `cos start --print --json` も同じ時期に追加します（`cos.launch-plan/1`）。

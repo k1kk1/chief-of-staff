@@ -198,7 +198,7 @@ cos task clean fix-login-20261209 --yes                  # 計画を確認・承
 5. **片付け**：`cos task clean` は既定で削除の計画だけを表示します。確認して承認した後に `--yes` で worktree を消し、マージ済みのブランチだけを削除します。未コミット変更・未マージのコミット・稼働中のセッションがあると何も消さずに終了コード 4 で止まります。タスクの記録・`repos/`・会話ログと知識は消えません。
 
 - Herdr App では `herdr-cos task new|open|resume|done|clean` がタブとペインを開いて、その中で上の `cos task` を実行します。
-- Orca など別の場所に worktree を置く場合は `--no-worktree` で作り、`cos task update --worktree <path>` で記録だけを足します（Phase 3）。
+- Orca など別の場所に worktree を置く場合は `--no-worktree` で作ります（Phase 1）。外部の worktree を `cos task update --worktree <path>` で記録に足すのは Phase 3 です。
 - `task.json` のない既存のタスクフォルダは移行されず、`cos task list` に `legacy` として表示されるだけです。
 
 ## 6. 記憶の同期・学習・知識・定期実行
