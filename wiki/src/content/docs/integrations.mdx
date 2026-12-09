@@ -71,8 +71,8 @@ import { Aside, TabItem, Tabs } from '@astrojs/starlight/components';
 | 起動 | `cos` / `cos start` を実行したターミナルでエージェント CLI を前面で起動（`claude`・`codex`・`pi`・`antigravity`）。同じ範囲の二重起動は OS 排他ロックで拒否（終了コード 3） |
 | 作業場所 | `~/COS/` または `~/COS/projects/<slug>/` |
 | Orca | タブ・ペインを開いてその中で `cos start` を実行する。`cos` は Orca を制御しない |
-| Herdr App | herdr-plugins の連携層 `herdr-cos` がスペース・タブ・ペインを開き、その中で `cos start`・`cos task start` を実行する（実装予定）。`cos` のコアは Herdr App を制御・問い合わせしない |
-| タブ名 | `cos` は付けない。Herdr App では `herdr-cos` が自動で付ける（実装予定）。それ以外は任意で個別ルール（`AGENTS.md`）やスクリプトで付ける |
+| Herdr App | herdr-plugins の連携層 `herdr-cos` がスペース・タブ・ペインを開き、その中で `cos start`・`cos task start` を実行する（Phase 1 分（`project new|open`・`task new|open`・コマンドパレット 1 項目とダイアログ）は herdr-plugins で実装済み、`worker start`・`status` などは Phase 2 で実装予定）。`cos` のコアは Herdr App を制御・問い合わせしない |
+| タブ名 | `cos` は付けない。Herdr App では `herdr-cos` が自動で付ける。それ以外は任意で個別ルール（`AGENTS.md`）やスクリプトで付ける |
 
 - 起動先の選択（旧 `--host`）・Orca 起動・`herdr` および `background` ホスト（`cos start` の起動先としての旧ホスト）はコア機能の対象外です。TUI の `herdr` の連携層は未対応です。
 - 実ログでの取込や実エージェントでのフック・MCP 動作は実機環境での確認が必要です。

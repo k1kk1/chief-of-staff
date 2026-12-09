@@ -11,7 +11,7 @@ import { Aside } from '@astrojs/starlight/components';
 
 ## 現在の基本構成
 
-- **起動先**：`cos start` を実行したターミナル（Orca ではタブ・ペインを開いてその中で実行し、タブ名を付けるなら個別ルールやスクリプトで任意に付ける。Herdr App では `herdr-cos` が開いて名前を付ける〔実装予定〕）
+- **起動先**：`cos start` を実行したターミナル（Orca ではタブ・ペインを開いてその中で実行し、タブ名を付けるなら個別ルールやスクリプトで任意に付ける。Herdr App では `herdr-cos` が開いて名前を付ける〔Phase 1 分（`project new|open`・`task new|open`・コマンドパレット 1 項目とダイアログ）は herdr-plugins で実装済み、`worker start`・`status` などは Phase 2 で実装予定〕）
 - **ルール配置**：`cos` / `cos start` が製品ルールの原本を `~/.cos` にコピーし、`~/COS/` または `~/COS/projects/<slug>/` へ同名でシンボリックリンクを張る
 - **ローカルのカスタム**：返答形式・委任先・手順の好みは `~/COS/AGENTS.md`・`~/COS/projects/<slug>/AGENTS.md`（個別ルール）に利用者が書く
 
