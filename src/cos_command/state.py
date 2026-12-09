@@ -5,7 +5,8 @@ write leaves a visible unknown outcome instead of no trace. Retention is not dec
 record has its own file, so concurrent runs never share a file and none is rotated.
 
 One orchestrator per scope: `ScopeLock` holds an OS lock (flock) on COS_HOME/state/locks/<scope>.lock while
-the agent runs; the OS releases it when the process ends, so a crash never leaves a stale lock.
+the agent runs; the OS releases it when the process ends, so a crash never leaves a stale lock. Just before an
+orderly release the file is rewritten to say pid null and released_at; the file itself is never removed.
 Persistent session registrations use the same scope lock while reading or updating their separate records.
 """
 from __future__ import annotations
@@ -165,18 +166,26 @@ class ScopeLocked(RuntimeError):
 
 # No doubled hyphen, so "<slug>--<task>" splits at its rightmost "--"; "_global" cannot be a slug.
 TASK_ID = re.compile(r"(?=.{1,64}\Z)[a-z0-9]+(-[a-z0-9]+)*\Z")
+SESSION_ID = re.compile(r"s[1-9][0-9]{0,8}\Z")
 GLOBAL_TASKS = "_global"
 
 
-def lock_path(home: Path, *, scope: str, project: str | None = None, task: str | None = None) -> Path:
-    """global / project-<slug> (orchestrator), task-<slug>--<task> (lead), task-<slug>--<task>.meta (task.json),
-    memory-toml (appending to memory.toml). A global task uses _global in place of the slug."""
+def lock_path(home: Path, *, scope: str, project: str | None = None, task: str | None = None,
+              session: str | None = None) -> Path:
+    """global / project-<slug> (orchestrator), task-<slug>--<task> (lead), task-<slug>--<task>.s<N> (one task
+    session, any role), task-<slug>--<task>.meta (task.json), memory-toml (appending to memory.toml).
+    A global task uses _global in place of the slug."""
+    if session is not None and not (scope == "session" and _slug(session, SESSION_ID)):
+        raise ValueError(f"invalid lock scope {scope!r} / session {session!r}")
     if scope == "global" and project is None and task is None:
         name = "global.lock"
     elif scope == "project" and _slug(project) and task is None:
         name = f"project-{project}.lock"
-    elif scope in ("task", "task-meta") and (project is None or _slug(project)) and _slug(task, TASK_ID):
-        name = f"task-{project or GLOBAL_TASKS}--{task}" + (".meta.lock" if scope == "task-meta" else ".lock")
+    elif scope in ("task", "task-meta", "session") and (project is None or _slug(project)) and _slug(task, TASK_ID):
+        suffix = {"task": ".lock", "task-meta": ".meta.lock"}.get(scope) or f".{session}.lock"
+        if scope == "session" and session is None:
+            raise ValueError("a session lock needs the session ID")
+        name = f"task-{project or GLOBAL_TASKS}--{task}{suffix}"
     elif scope == "memory-toml" and project is None and task is None:
         name = "memory-toml.lock"
     else:
@@ -230,8 +239,8 @@ class ScopeLock:
 
     def __init__(self, home: Path, *, scope: str, project: str | None = None, agent: str,
                  now: datetime | None = None, mode: str = "start", timeout: float = 0,
-                 task: str | None = None):
-        self.path = lock_path(home, scope=scope, project=project, task=task)
+                 task: str | None = None, session: str | None = None):
+        self.path = lock_path(home, scope=scope, project=project, task=task, session=session)
         self.scope, self.project, self.agent, self.now, self.mode = scope, project, agent, now, mode
         self.task = task
         self.fd: int | None = None
@@ -275,16 +284,25 @@ class ScopeLock:
     def __exit__(self, *exc) -> None:
         if self.fd is not None:
             try:
+                try:  # the previous holder's pid must not read as live; the flock alone decides who holds it
+                    write_lock_info(self.fd, {"mode": self.mode, "pid": None,
+                                              "released_at": datetime.now(timezone.utc).isoformat(),
+                                              "last_pid": os.getpid()})
+                except OSError:
+                    pass
                 fcntl.flock(self.fd, fcntl.LOCK_UN)
             finally:
                 os.close(self.fd)
                 self.fd = None
 
 
-def active_lock(home: Path, *, scope: str, project: str | None = None, task: str | None = None) -> dict | None:
-    """Lock file info when a `cos start` (or a task lead) holds this lock right now, else None. Never creates a file."""
+def active_lock(home: Path, *, scope: str, project: str | None = None, task: str | None = None,
+                session: str | None = None) -> dict | None:
+    """Lock file info when a `cos start` (or a task lead or session) holds this lock right now, else None.
+    Never creates a file."""
     try:
-        fd = os.open(lock_path(home, scope=scope, project=project, task=task), os.O_RDONLY | getattr(os, "O_CLOEXEC", 0))
+        fd = os.open(lock_path(home, scope=scope, project=project, task=task, session=session),
+                     os.O_RDONLY | getattr(os, "O_CLOEXEC", 0))
     except (OSError, ValueError):
         return None
     try:

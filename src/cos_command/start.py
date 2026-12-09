@@ -242,9 +242,14 @@ def _launch(parser, args, environ, clock, run, trust_probe, home: Path, workspac
     except agents.UnsupportedAgent as exc:
         return fail("unsupported_agent", f"{parser.prog}: {exc}; nothing was started", 2)
     if args.print and args.json:
+        held = state.active_lock(home, scope=launch_scope, project=slug)
         return output.emit("cos.launch-plan/1", {
             "title": title, "argv": command, "cwd": str(workdir), "env": {}, "prompt": prompt,
             "lock": state.lock_path(home, scope=launch_scope, project=slug).name,
+            # --print never takes the lock: held tells the caller that a start now would exit 3.
+            "lock_state": ({"held": False} if held is None else
+                           {"held": True, **{key: held.get(key) for key in ("pid", "agent", "started_at")}}),
+            "supported_agents": list(agents.REGISTRY),
             # What state.begin would write to ~/.cos/state/launches/ (started_at is set at launch).
             "record": {"schema_version": 1, "agent": choice["agent"],
                        "command": [part for part in command if part != prompt], "result": state.STARTING,

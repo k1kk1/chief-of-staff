@@ -889,6 +889,21 @@ def cmd_hook_install(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def hook_installed(agent: str, *, home: Path) -> bool | None:
+    """Whether the normal-session entry (`cos hook status <agent>` installed=yes) is in place under home.
+
+    None for an agent `cos hook` does not support yet (antigravity). An unreadable or conflicting setting counts
+    as not installed. Read-only, for `cos task start|resume` to warn without a subprocess.
+    """
+    from . import hook_install
+    if agent not in ("claude", "codex", "pi"):
+        return None
+    try:
+        return bool(hook_install.inspect_hook(agent, home=home, pi_asset=_hook_asset())["installed"])
+    except (hook_install.InstallError, OSError, ValueError):
+        return False
+
+
 def cmd_hook_status(args: argparse.Namespace) -> int:
     from . import hook_install
     try:
