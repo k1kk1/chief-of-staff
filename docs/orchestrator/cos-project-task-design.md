@@ -719,7 +719,7 @@ Phase 2：起動・状態・ワーカー
 - `cos task start` の役割つき起動と `cos task resume|update|done`（実装済み）
 - セッションのロックと `sessions[].running`・ルールの除外（8.1）・会話 ID（8.2）・`lock_state`・`warnings`（実装済み）
 - `cos status --json`
-- 連携層：`herdr-cos worker start`・`herdr-cos status`・`routing.toml`
+- 連携層：`herdr-cos worker start`・`herdr-cos status`・`herdr-cos task done|resume`・`routing.toml`（cos-herdr-app で実装済み。`--focus`・止まったタブの入れ直しは後回し）
 - 会話 ID の取得方法の検証
 - 完了条件：リードとワーカー 2 つが 1 つのタブで動き `herdr-cos status` に状態が出る 同じタスクのリードの二重起動が終了コード 3 で止まる
 
