@@ -454,7 +454,9 @@ def parser() -> output.Parser:
         launch.add_argument("--agent", help="resume で省略すると同じ役割の直前のセッションのエージェント")
         launch.add_argument("--model")
         launch.add_argument("--effort")
-        launch.add_argument("--prompt-file", metavar="FILE", help="最初の指示に足す内容")
+        launch.add_argument("--prompt-file", metavar="FILE", help="このセッションへの依頼（最初の指示に入れ briefs/<session>-<role>.md に控える）")
+        launch.add_argument("--guide-file", metavar="FILE", action="append",
+                            help="最初の指示の末尾に足す手順など（複数可・依頼ではないので控えない）")
         launch.add_argument("--print", action="store_true", help="起動せず起動計画を表示する（何も書かない）")
     update = sub.add_parser("update", prog=f"{PROG} update", allow_abbrev=False, help="状態・進捗・返却ファイルを記録する")
     update.add_argument("task", nargs="?", help=from_env)
@@ -1330,6 +1332,10 @@ def start(args, home: Path, scope: Scope, environ, clock, launch, workspace: Pat
             extra = Path(args.prompt_file).read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as exc:
             raise CommandError("usage", f"--prompt-file を読めない: {exc}") from None
+    try:
+        guides = output.read_texts(args.guide_file)
+    except (OSError, UnicodeDecodeError) as exc:
+        raise CommandError("usage", f"--guide-file を読めない: {exc}") from None
     previous = None
     if resuming:
         previous = next((entry for entry in reversed(task.get("sessions", [])) if entry.get("role") == args.role), None)
@@ -1362,6 +1368,7 @@ def start(args, home: Path, scope: Scope, environ, clock, launch, workspace: Pat
         prompt = session_prompt(scope, planned, args.role, workdir, extra, workspace=workspace, parent=args.parent,
                                 task_rules=task_rules, previous=previous, continued=continued, recreate=recreate,
                                 session_id=session_id)
+        prompt = "\n\n".join([prompt, *(text.rstrip() for text in guides)])
         try:
             return prompt, agents.task_argv(agent, choice["model"], choice["effort"], prompt, exclude=excluded,
                                             pi_extension=rules.PI_EXTENSION, conversation=conversation, resume=continued)

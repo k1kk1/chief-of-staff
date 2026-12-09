@@ -377,6 +377,18 @@ class ResumeTests(Sessions):
         self.assertIn(f"背景（必要なら読む。全体を進めるのはリードの役目）: {task_dir / 'brief.md'}", prompts["s2-impl-1.md"])
         self.assertIn("WHOLE TASK", self.plan("--role", "review")["prompt"])  # no assignment: the task's brief
 
+    def test_a_guide_file_is_added_to_the_prompt_only_when_given_and_is_no_brief(self):
+        (self.directory / "tasks" / "t1" / "brief.md").write_text("WHOLE TASK\n")
+        guide = self.root / "guide.md"
+        guide.write_text("HOST GUIDE\n")
+        for action, role in (("start", "lead"), ("start", "impl"), ("resume", "lead")):
+            with self.subTest(action=action, role=role):
+                self.assertNotIn("HOST GUIDE", self.plan("--role", role, action=action)["prompt"])
+                plan = self.plan("--role", role, "--guide-file", str(guide), action=action)
+                self.assertTrue(plan["prompt"].endswith("HOST GUIDE"))
+                self.assertIn("WHOLE TASK", plan["prompt"])
+                self.assertIsNone(plan["record"]["brief"])
+
 
 if __name__ == "__main__":
     import unittest
