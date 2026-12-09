@@ -1,15 +1,18 @@
-"""`cos task new | list | show | start`: task records (tasks/<task>/task.json) and their Git worktrees.
+"""`cos task new | list | show | start | resume | update | done`: task records (tasks/<task>/task.json),
+their Git worktrees and the task sessions.
 
 A project task lives in ~/COS/projects/<slug>/tasks/<task>/, a global one in ~/COS/tasks/<task>/ (no worktrees).
 task.json is written only by cos, always through a temporary file and a rename, under the task's metadata lock
 (COS_HOME/state/locks/task-<slug>--<task>.meta.lock). Worktrees are made with `git worktree add` from
 <workspace>/repos/<repo> only, at tasks/<task>/repos/<repo> on branch task/<task>; the source checkout is never
-switched. `start --role lead` holds task-<slug>--<task>.lock while the lead runs, so a task has one lead at a time.
-Paths in task.json are relative to the project (or global) workspace, so the workspace can move.
+switched. Every task session holds task-<slug>--<task>.s<N>.lock while it runs, so `show` can tell a session that
+ended without a record (its terminal was closed) from a running one; the lead also holds task-<slug>--<task>.lock,
+so a task has one lead at a time. Paths in task.json are relative to the project (or global) workspace, so the
+workspace can move.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -18,12 +21,14 @@ import contextlib
 import shlex
 import stat
 import subprocess
+import sys
 from typing import Callable, Mapping
+import uuid
 
 from cos_orchestrator import config as agent_config
 from cos_orchestrator import projects
 
-from . import agents, output, state
+from . import agents, output, rules, state
 from .output import CommandError
 
 PROG = "cos task"
@@ -31,8 +36,11 @@ SCHEMA = "cos.task/1"
 TASK_FILE = "task.json"
 STATUSES = ("planned", "active", "waiting", "done", "abandoned", "cleaned")
 STARTABLE = frozenset({"planned", "active", "waiting"})
+UPDATE_STATUSES = ("active", "waiting", "abandoned")
+# (from, to) pairs `cos task update` may write; any state but abandoned may also go to abandoned.
+UPDATE_MOVES = frozenset({("planned", "active"), ("waiting", "active"), ("active", "waiting")})
 ROLE = re.compile(r"[a-z][a-z0-9-]{0,31}\Z")
-ROLES = ("lead",)  # other roles are not implemented yet
+PROGRESS = re.compile(r"(\d{1,9})/(\d{1,9})\Z")
 HOST_ENV = ("HC_TERMINAL_ID", "HERDR_PANE_ID", "ORCA_AGENT_SESSION_ID")
 MAX_EVENTS = 200  # events beyond this are dropped oldest first
 MAX_BRIEF_CHARS = 20000
@@ -193,6 +201,31 @@ def lead_state(home: Path, task: dict) -> dict:
         info = None
     return {"running": info is not None, "pid": (info or {}).get("pid"), "agent": (info or {}).get("agent"),
             "started_at": (info or {}).get("started_at")}
+
+
+def session_running(home: Path, task: dict, session_id) -> bool:
+    """True while the session's own lock is held; a session that ended without writing ended_at reads False."""
+    try:
+        return state.active_lock(home, scope="session", project=task.get("project"), task=task.get("id"),
+                                 session=session_id) is not None
+    except ValueError:
+        return False
+
+
+def retry_chain(task: dict, session: dict) -> int:
+    """How many retry_of links lead back from session to the first attempt (0 when it is not a retry)."""
+    by_id = {entry.get("id"): entry for entry in task.get("sessions", [])}
+    length, seen, current = 0, {session.get("id")}, session.get("retry_of")
+    while current in by_id and current not in seen:  # a cycle (hand-edited task.json) stops the walk
+        seen.add(current)
+        length, current = length + 1, by_id[current].get("retry_of")
+    return length
+
+
+def with_running(home: Path, task: dict) -> list[dict]:
+    """task.json's sessions with running and retry_chain computed now (never written to task.json)."""
+    return [{**entry, "running": session_running(home, task, entry.get("id")), "retry_chain": retry_chain(task, entry)}
+            for entry in task.get("sessions", [])]
 
 
 # --- writing ---------------------------------------------------------------------------------------------------
@@ -368,19 +401,36 @@ def parser() -> output.Parser:
     listing = sub.add_parser("list", prog=f"{PROG} list", allow_abbrev=False, help="タスクの一覧（task.json の無い旧タスクは legacy）")
     _scope_options(listing, required_text="省略時は全プロジェクトと全体用")
     listing.add_argument("--status", choices=STATUSES)
+    from_env = "省略時は COS_TASK（cos が起動したセッションの中）"
     show = sub.add_parser("show", prog=f"{PROG} show", allow_abbrev=False, help="1 件の詳細")
-    show.add_argument("task")
+    show.add_argument("task", nargs="?", help=from_env)
     _scope_options(show, required_text=infer)
-    start = sub.add_parser("start", prog=f"{PROG} start", allow_abbrev=False,
-                           help="タスクのセッションを現在の端末で起動する（作業フォルダへの移動・最初の指示・ロック・記録）")
-    start.add_argument("task")
-    _scope_options(start, required_text=infer)
-    start.add_argument("--role", default="lead", help="役割（いまは lead のみ）")
-    start.add_argument("--agent")
-    start.add_argument("--model")
-    start.add_argument("--effort")
-    start.add_argument("--prompt-file", metavar="FILE", help="最初の指示に足す内容")
-    start.add_argument("--print", action="store_true", help="起動せず起動計画を表示する（何も書かない）")
+    for name, text in (("start", "タスクのセッションを現在の端末で起動する（作業フォルダへの移動・最初の指示・ロック・記録）"),
+                       ("resume", "タスクのセッションを再開する（同じ役割の直前の会話があれば続きから）")):
+        launch = sub.add_parser(name, prog=f"{PROG} {name}", allow_abbrev=False, help=text)
+        launch.add_argument("task")
+        _scope_options(launch, required_text=infer)
+        launch.add_argument("--role", default="lead", help="役割（既定 lead・英小文字で始まる 32 文字まで）")
+        launch.add_argument("--parent", metavar="SESSION", help="起動元のセッション ID（s<N>）")
+        launch.add_argument("--retry-of", metavar="SESSION", help="再試行の元のセッション ID（記録だけ）")
+        launch.add_argument("--agent", help="resume で省略すると同じ役割の直前のセッションのエージェント")
+        launch.add_argument("--model")
+        launch.add_argument("--effort")
+        launch.add_argument("--prompt-file", metavar="FILE", help="最初の指示に足す内容")
+        launch.add_argument("--print", action="store_true", help="起動せず起動計画を表示する（何も書かない）")
+    update = sub.add_parser("update", prog=f"{PROG} update", allow_abbrev=False, help="状態・進捗・返却ファイルを記録する")
+    update.add_argument("task", nargs="?", help=from_env)
+    _scope_options(update, required_text=infer)
+    update.add_argument("--status", choices=UPDATE_STATUSES)
+    update.add_argument("--note", help="progress.note を置き換える")
+    update.add_argument("--progress", metavar="N/M", help="進捗（0 <= N <= M）")
+    update.add_argument("--report", metavar="FILE", help="返却ファイルの場所を記録する（複写しない）")
+    done = sub.add_parser("done", prog=f"{PROG} done", allow_abbrev=False, help="完了を記録する（何も削除しない）")
+    done.add_argument("task", nargs="?", help=from_env)
+    _scope_options(done, required_text=infer)
+    done.add_argument("--note", help="progress.note を置き換える")
+    done.add_argument("--report", metavar="FILE", help="返却ファイルの場所を記録する（複写しない）")
+    done.add_argument("--force", action="store_true", help="リードが稼働中でも記録だけ done にする")
     return top
 
 
@@ -397,16 +447,32 @@ def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
         here = Path.cwd() if cwd is None else Path(cwd)
         if args.action == "list":
             return list_tasks(args, home, workspace)
+        if args.action in ("show", "update", "done") and args.task is None:
+            from_session(args, environ)
         scope = resolve_scope(args, home, workspace, here)
         if args.action == "new":
             return new(args, home, scope, clock, run)
         if args.action == "show":
             return show(args, home, scope)
-        return start(args, home, scope, environ, clock, launch)
+        if args.action in ("update", "done"):
+            return update(args, home, scope, environ, clock, here)
+        return start(args, home, scope, environ, clock, launch, workspace)
     except OSError as exc:  # anything not converted where it happened still keeps the JSON contract
         return output.fail(CommandError("io", str(exc)), as_json=as_json, prog=PROG)
     except CommandError as exc:
         return output.fail(exc, as_json=as_json, prog=PROG)
+
+
+def from_session(args, environ) -> None:
+    """An omitted <task> is COS_TASK; without --project/--global the scope is COS_PROJECT (empty: global)."""
+    if not environ.get("COS_TASK"):
+        raise CommandError("usage", "タスク ID を指定する", hint="cos が起動したセッションの中では COS_TASK から決まる")
+    args.task = environ["COS_TASK"]
+    if not (args.project or args.global_):
+        if environ.get("COS_PROJECT"):
+            args.project = environ["COS_PROJECT"]
+        else:
+            args.global_ = True
 
 
 def _describe_human(task: dict, scope: Scope, lead: dict | None = None) -> str:
@@ -422,7 +488,9 @@ def _describe_human(task: dict, scope: Scope, lead: dict | None = None) -> str:
                      + (f" {tree['error']}" if tree.get("error") else ""))
     for session in task.get("sessions", []):
         lines.append(f"- セッション {session['id']} {session['role']}:{session['agent']} 開始 {session['started_at']}"
-                     + (f" 終了 {session['ended_at']}（exit {session['exit']}）" if session.get("ended_at") else ""))
+                     + (f" 終了 {session['ended_at']}（exit {session['exit']}）" if session.get("ended_at") else "")
+                     + (" 稼働中" if session.get("running") else
+                        " 終了の記録なし（稼働していない）" if "running" in session and not session.get("ended_at") else ""))
     if lead and lead["running"]:
         lines.append(f"- リード稼働中（pid {lead['pid']}）")
     return "\n".join(lines)
@@ -555,9 +623,10 @@ def show(args, home: Path, scope: Scope) -> int:
     if task is None:
         raise CommandError("conflict", f"{task_dir} は task.json の無い旧タスク", hint="cos task list では legacy として表示する")
     lead = lead_state(home, task)
-    # lead is computed here (never stored in task.json); lead_running repeats lead.running at the top level.
-    return output.emit(SCHEMA, {"lead_running": lead["running"], "task": {**task, "lead": lead}},
-                       as_json=args.json, human=_describe_human(task, scope, lead))
+    # lead and sessions[].running are computed here (never stored in task.json); lead_running repeats lead.running.
+    shown = {**task, "sessions": with_running(home, task), "lead": lead}
+    return output.emit(SCHEMA, {"lead_running": lead["running"], "task": shown},
+                       as_json=args.json, human=_describe_human(shown, scope, lead))
 
 
 def list_tasks(args, home: Path, workspace: Path) -> int:
@@ -587,7 +656,90 @@ def list_tasks(args, home: Path, workspace: Path) -> int:
     return output.emit("cos.task-list/1", {"tasks": found, "problems": problems}, as_json=args.json, human=human)
 
 
-# --- start (lead) ----------------------------------------------------------------------------------------------
+# --- update / done --------------------------------------------------------------------------------------------
+
+def _progress(text: str) -> tuple[int, int]:
+    found = PROGRESS.fullmatch(text or "")
+    if not found or int(found[1]) > int(found[2]):
+        raise CommandError("usage", f"--progress {text!r} は n/m（0 <= n <= m の整数）で指定する")
+    return int(found[1]), int(found[2])
+
+
+def _report_value(scope: Scope, task_id: str, text: str, here: Path) -> str:
+    """Relative to the task folder when the file is inside it, else absolute. The file must exist; it is not copied."""
+    path = Path(os.path.abspath(Path(here) / text))
+    if not path.is_file():
+        raise CommandError("usage", f"--report のファイル {path} が無い")
+    task_dir = Path(os.path.abspath(scope.task_dir(task_id)))
+    return os.path.relpath(path, task_dir) if path.is_relative_to(task_dir) else str(path)
+
+
+def _by(command: str, task: dict, environ) -> str:
+    """The writer for events: the session that ran the command when it belongs to this task."""
+    own = environ.get("COS_TASK") == task["id"] and (environ.get("COS_PROJECT") or None) == task.get("project")
+    session = environ.get("COS_SESSION") if own else None
+    return f"{command} ({session})" if session and state.SESSION_ID.fullmatch(session) else command
+
+
+def update(args, home: Path, scope: Scope, environ, clock, here: Path) -> int:
+    """`update` (status active|waiting|abandoned, note, progress, report) and `done`; the same values change nothing."""
+    finishing = args.action == "done"
+    progress = _progress(args.progress) if getattr(args, "progress", None) is not None else None
+    target = "done" if finishing else args.status
+    if not finishing and target is None and args.note is None and progress is None and args.report is None:
+        raise CommandError("usage", "変える項目を指定する（--status・--note・--progress・--report）")
+    task_dir, task = load_existing(scope, args.task)
+    if task is None:
+        raise CommandError("conflict", f"{task_dir} は task.json の無い旧タスク")
+    report = _report_value(scope, task["id"], args.report, here) if args.report else None
+    with meta_lock(home, scope, task["id"], clock):
+        _, task = load_existing(scope, task["id"])
+        current, by, forced = task.get("status"), _by(f"cos task {args.action}", task, environ), False
+        if finishing and current == "done":  # already done: nothing to do
+            target = None
+            report = progress = None
+            args.note = None
+        elif finishing:
+            if current not in ("active", "waiting"):
+                raise CommandError("usage", f"タスク {task['id']} は {current} のため done にできない（active・waiting から）")
+            if lead_state(home, task)["running"]:
+                if not args.force:
+                    raise CommandError("conflict", f"タスク {task['id']} のリードが稼働中",
+                                       hint="リードの終了後に実行するか --force で記録だけ done にする")
+                forced = True
+        elif target is not None and target != current:
+            if current == "abandoned" or (target != "abandoned" and (current, target) not in UPDATE_MOVES):
+                raise CommandError("usage", f"タスク {task['id']} は {current} から {target} へ移せない")
+        changed = False
+        notes = task.setdefault("progress", {"done": None, "total": None, "note": None})
+        if args.note is not None and args.note != notes.get("note"):
+            notes["note"] = args.note
+            event(task, clock, "note", by, note=args.note)
+            changed = True
+        if progress is not None and (notes.get("done"), notes.get("total")) != progress:
+            notes["done"], notes["total"] = progress
+            event(task, clock, "progress", by, done=progress[0], total=progress[1])
+            changed = True
+        if report is not None and report != task.get("report"):
+            task["report"] = report
+            event(task, clock, "report", by, report=report)
+            changed = True
+        if target is not None and target != current:
+            task["status"] = target
+            event(task, clock, "status", by, **{"from": current, "to": target}, **({"forced": True} if forced else {}))
+            changed = True
+        if changed:
+            save(scope, task, clock)
+    lead = lead_state(home, task)
+    return output.emit(SCHEMA, {"lead_running": lead["running"], "task": task}, as_json=args.json,
+                       human=("記録した\n" if changed else "変更なし\n") + _describe_human(task, scope, lead))
+
+
+# --- start / resume (task sessions) -----------------------------------------------------------------------------
+
+UPDATE_USAGE = ("進んだら cos task update --progress 2/5 --note \"…\"、結果を書いたら cos task update --report {report}、"
+                "判断待ちなら cos task update --status waiting --note \"…\"。")
+
 
 def _workdir(scope: Scope, task: dict) -> Path:
     """The one present worktree; the task folder when there are none or several."""
@@ -595,38 +747,79 @@ def _workdir(scope: Scope, task: dict) -> Path:
     return present[0] if len(present) == 1 and present[0].is_dir() else scope.task_dir(task["id"])
 
 
-def lead_prompt(scope: Scope, task: dict, role: str, workdir: Path, extra: str | None) -> str:
+def _read_text(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8") if path.is_file() else None
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def _quoted(lines: list[str], title: str, path: Path, text: str) -> None:
+    lines += ["", f"{title}（{path}）:", text[:MAX_BRIEF_CHARS].rstrip()]
+    if len(text) > MAX_BRIEF_CHARS:
+        lines.append(f"（以下省略。全文は {path}）")
+
+
+def rules_line(workspace: Path, scope: Scope) -> str:
+    examples = [str(Path(workspace) / "AGENTS.md")] + ([str(scope.base / "AGENTS.md")] if scope.project else [])
+    return (f"上位フォルダの作業場所ルール（例 {'・'.join(examples)}）はオーケストレーター用で、"
+            "このセッションには当てはまらない。読み込まれていても従わない。")
+
+
+def session_prompt(scope: Scope, task: dict, role: str, workdir: Path, extra: str | None, *, workspace: Path,
+                   parent: str | None, task_rules: list[str], previous: dict | None = None,
+                   continued: bool = False) -> str:
+    """The first prompt. continued: a resumed conversation, which already has the task, so only what changed."""
     task_dir = scope.task_dir(task["id"])
+    report = task_dir / (task.get("report") or "report.md")
     where = f"プロジェクト {scope.project.name}（{scope.slug}）" if scope.project else "全体"
-    lines = [f"このセッションは {where} のタスク {task['id']}（{task.get('title')}）の {role}。",
+    note = (task.get("progress") or {}).get("note")
+    if continued:
+        lines = [f"cos task resume でこの会話を再開した（{where} のタスク {task['id']} の {role}・前のセッション "
+                 f"{previous['id']}）。前回の続きから進める。", rules_line(workspace, scope)]
+        if note:
+            lines.append(f"進捗のメモ: {note}")
+        if extra:
+            lines += ["", extra.rstrip()]
+        return "\n".join(lines)
+    lines = [f"このセッションは {where} のタスク {task['id']}（{task.get('title')}）の {role}。"
+             + (f"起動元のセッションは {parent}。" if parent else ""),
              f"作業フォルダは {workdir}。タスクフォルダは {task_dir}（task.json は cos が書くので直接編集しない）。"]
     trees = [f"- {entry['repo']}: {scope.abs(entry['path'])}（ブランチ {entry['branch']}）"
              for entry in task.get("worktrees", []) if entry.get("state") == "present"]
     if trees:
         lines += ["worktree:", *trees]
-    lines.append(f"結果は {task_dir / (task.get('report') or 'report.md')} に書く。")
+    lines.append(f"結果は {report} に書く。")
+    lines.append(rules_line(workspace, scope))
+    if task_rules:
+        lines.append(f"タスクのセッションの決まりとして {'・'.join(task_rules)} を読んで従う。")
+    lines.append(UPDATE_USAGE.format(report=report))
+    if previous is not None:
+        lines += ["", f"これは再開（同じ役割の前のセッション {previous['id']}・会話は引き継いでいない）。"]
+        if note:
+            lines.append(f"進捗のメモ: {note}")
+        text = _read_text(report)
+        if text:
+            _quoted(lines, "前回までの返却", report, text)
     brief_path = task_dir / "brief.md"
-    if brief_path.is_file():
-        try:
-            text = brief_path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            text = None
-        if text is not None:
-            lines += ["", f"依頼（{brief_path}）:", text[:MAX_BRIEF_CHARS].rstrip()]
-            if len(text) > MAX_BRIEF_CHARS:
-                lines.append(f"（以下省略。全文は {brief_path}）")
+    text = _read_text(brief_path)
+    if text is not None:
+        _quoted(lines, "依頼", brief_path, text)
     if extra:
         lines += ["", extra.rstrip()]
     return "\n".join(lines)
 
 
-def choose_agent(home: Path, scope: Scope, args) -> dict:
-    """--agent > [projects.<slug>] agent > [default] agent; model and effort: flags > [agents.<agent>]."""
+def choose_agent(home: Path, scope: Scope, args, previous: dict | None = None) -> dict:
+    """--agent > (resume) the previous same-role session's agent > [projects.<slug>] agent > [default] agent;
+    model and effort: flags > (same previous agent) its model > [agents.<agent>]."""
     try:
         cfg = agent_config.load(home / "config.toml")
     except ValueError as exc:
         raise CommandError("usage", str(exc)) from None
-    agent = (args.agent or cfg["projects"].get(scope.slug or "", {}).get("agent") or cfg["default"].get("agent"))
+    inherited = previous if previous and (args.agent is None or args.agent == previous.get("agent")) else None
+    agent = (args.agent or (inherited or {}).get("agent") or cfg["projects"].get(scope.slug or "", {}).get("agent")
+             or cfg["default"].get("agent"))
     if not agent:
         raise CommandError("usage", agent_config.NO_AGENT)
     settings = cfg["agents"].get(agent, {})
@@ -634,93 +827,257 @@ def choose_agent(home: Path, scope: Scope, args) -> dict:
         agents.spec(agent)
     except agents.UnsupportedAgent as exc:
         raise CommandError("unsupported_agent", str(exc)) from None
-    return {"agent": agent, "model": args.model or settings.get("model"), "effort": args.effort or settings.get("effort")}
+    return {"agent": agent, "model": args.model or (inherited or {}).get("model") or settings.get("model"),
+            "effort": args.effort or settings.get("effort")}
 
 
-def start(args, home: Path, scope: Scope, environ, clock, launch) -> int:
+def _check_session(task: dict, session_id: str | None, option: str) -> None:
+    if session_id is not None and not any(entry.get("id") == session_id for entry in task.get("sessions", [])):
+        raise CommandError("not_found", f"{option} {session_id} のセッションがタスク {task['id']} に無い",
+                           hint="cos task show でセッション ID を確かめる")
+
+
+def next_session_id(task: dict) -> str:
+    numbers = [int(entry["id"][1:]) for entry in task.get("sessions", [])
+               if isinstance(entry.get("id"), str) and state.SESSION_ID.fullmatch(entry["id"])]
+    return f"s{max(numbers, default=0) + 1}"
+
+
+def hook_warnings(agent: str, environ) -> list[dict]:
+    """hook_missing when the agent's normal-session memory entry is not installed; never installs it."""
+    from cos_memory.cli import hook_installed
+    installed = hook_installed(agent, home=Path(environ.get("HOME") or Path.home()))
+    if installed is None:
+        print(f"{PROG}: 記憶の入口の確認は {agent} に未対応（cos hook の対象外）", file=sys.stderr)
+        return []
+    if installed:
+        return []
+    print(f"{PROG}: 注意: {agent} の記憶の入口が入っていない（cos hook install {agent}）。このまま起動する",
+          file=sys.stderr)
+    return [{"code": "hook_missing", "agent": agent, "hint": f"cos hook install {agent}"}]
+
+
+def _same_cwd_running(home: Path, task: dict, cwd: str, own: str) -> bool:
+    return any(entry.get("id") != own and entry.get("cwd") == cwd and session_running(home, task, entry.get("id"))
+               for entry in task.get("sessions", []))
+
+
+def match_codex_session(environ, workdir: Path, since: datetime, until: datetime, taken: set) -> str | None:
+    """The first Codex session log whose cwd is workdir and which began between since and until (its id)."""
+    root = Path(environ.get("CODEX_HOME") or Path(environ.get("HOME") or Path.home()) / ".codex") / "sessions"
+    days = sorted({(moment.astimezone() + timedelta(days=shift)).date()
+                   for moment in (since, until) for shift in (-1, 0, 1)})
+    found = []
+    for day in days:
+        for path in sorted((root / f"{day:%Y}" / f"{day:%m}" / f"{day:%d}").glob("rollout-*.jsonl")):
+            try:
+                with open(path, encoding="utf-8") as stream:
+                    head = json.loads(stream.readline(4_000_000))
+                payload = head.get("payload") if head.get("type") == "session_meta" else None
+                began = datetime.fromisoformat(payload["timestamp"])
+                session_id, cwd = payload["id"], payload["cwd"]
+            except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                continue
+            if (isinstance(session_id, str) and isinstance(cwd, str) and session_id not in taken
+                    and began.tzinfo is not None and since <= began <= until and _same(cwd, workdir)):
+                found.append((began, session_id))
+    return min(found)[1] if found else None
+
+
+def conversation_exists(agent: str, conversation: str, environ, workdir: Path) -> bool | None:
+    """Whether the agent's own session store holds this conversation; None when that cannot be told beforehand.
+
+    claude: <CLAUDE_CONFIG_DIR or ~/.claude>/projects/*/<id>.jsonl. codex: rollout-*-<id>.jsonl under
+    <CODEX_HOME or ~/.codex>/sessions or archived_sessions. pi: <PI_CODING_AGENT_DIR or ~/.pi/agent>/sessions/*/*_<id>.jsonl,
+    but None when PI_CODING_AGENT_SESSION_DIR or a sessionDir setting (user or project) may put it elsewhere.
+    """
+    home = Path(environ.get("HOME") or Path.home())
+    if agent == "claude":
+        base = Path(environ.get("CLAUDE_CONFIG_DIR") or home / ".claude") / "projects"
+        return any(base.glob(f"*/{glob_escape(conversation)}.jsonl"))
+    if agent == "codex":
+        base = Path(environ.get("CODEX_HOME") or home / ".codex")
+        return any(path for folder in ("sessions", "archived_sessions")
+                   for path in (base / folder).rglob(f"rollout-*{glob_escape(conversation)}.jsonl"))
+    if agent == "pi":
+        agent_dir = Path(environ.get("PI_CODING_AGENT_DIR") or home / ".pi" / "agent")
+        if environ.get("PI_CODING_AGENT_SESSION_DIR"):
+            return None
+        for settings in (agent_dir / "settings.json", Path(workdir) / ".pi" / "settings.json"):
+            try:
+                data = json.loads(settings.read_text(encoding="utf-8")) if settings.is_file() else {}
+            except (OSError, ValueError):
+                return None
+            if not isinstance(data, dict) or "sessionDir" in data:
+                return None
+        return any((agent_dir / "sessions").glob(f"*/*_{glob_escape(conversation)}.jsonl"))
+    return None
+
+
+def glob_escape(text: str) -> str:
+    return re.sub(r"([*?\[])", r"[\1]", text)
+
+
+def _acquire(lock: state.ScopeLock, busy: str, hint: str | None = None) -> None:
+    try:
+        lock.__enter__()
+    except state.ScopeLocked as exc:
+        raise CommandError("locked", f"{exc}; {busy}", hint=hint) from None
+    except PermissionError as exc:
+        raise CommandError("usage", str(exc)) from None
+    except OSError as exc:
+        raise CommandError("io", f"ロックを取れない: {exc}") from None
+
+
+def _lock_state(home: Path, scope: Scope, task: dict, role: str) -> dict | None:
+    if role != "lead":
+        return None
+    info = state.active_lock(home, scope="task", project=scope.slug, task=task["id"])
+    if info is None:
+        return {"held": False}
+    return {"held": True, "pid": info.get("pid"), "agent": info.get("agent"), "started_at": info.get("started_at")}
+
+
+def start(args, home: Path, scope: Scope, environ, clock, launch, workspace: Path) -> int:
+    resuming = args.action == "resume"
+    command_name = f"cos task {args.action}"
     if not ROLE.fullmatch(args.role or ""):
         raise CommandError("usage", f"invalid role {args.role!r}", hint="英小文字で始まる英小文字・数字・ハイフン 32 文字まで")
-    if args.role not in ROLES:
-        raise CommandError("usage", f"役割 {args.role!r} の起動はまだ実装していない（いまは lead のみ）")
     task_dir, task = load_existing(scope, args.task)
     if task is None:
         raise CommandError("conflict", f"{task_dir} は task.json の無い旧タスク", hint="cos task new で作ったタスクだけ起動できる")
     if task.get("status") not in STARTABLE:
         raise CommandError("conflict", f"タスク {task['id']} は {task.get('status')} のため起動しない")
+    _check_session(task, args.parent, "--parent")
+    _check_session(task, args.retry_of, "--retry-of")
     extra = None
     if args.prompt_file:
         try:
             extra = Path(args.prompt_file).read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as exc:
             raise CommandError("usage", f"--prompt-file を読めない: {exc}") from None
-    choice = choose_agent(home, scope, args)
+    previous = None
+    if resuming:
+        previous = next((entry for entry in reversed(task.get("sessions", [])) if entry.get("role") == args.role), None)
+    choice = choose_agent(home, scope, args, previous)
+    agent = choice["agent"]
     workdir = _workdir(scope, task)
-    prompt = lead_prompt(scope, task, args.role, workdir, extra)
+    excluded = rules.excluded(workspace, workdir)
+    task_rules = rules.task_rules(workspace, scope.base if scope.project else None)
+    continued = bool(previous and previous.get("conversation_id") and previous.get("agent") == agent
+                     and agent in agents.RESUMABLE)
+    warnings = []
+    if continued and conversation_exists(agent, previous["conversation_id"], environ, workdir) is False:
+        continued = False  # e.g. the CLI was closed before it saved anything: start a new conversation instead
+        warnings.append({"code": "conversation_missing", "agent": agent, "session": previous["id"],
+                         "conversation_id": previous["conversation_id"],
+                         "hint": "記録した会話が見つからないため新しい会話で起動する"})
+        print(f"{PROG}: 注意: {previous['id']} の会話 {previous['conversation_id']} が見つからないため 新しい会話で起動する",
+              file=sys.stderr)
+    if continued:
+        conversation, source = previous["conversation_id"], previous.get("conversation_source")
+    elif agent in agents.ASSIGNED_IDS:
+        conversation, source = str(uuid.uuid4()), "assigned"
+    else:
+        conversation, source = None, None
+    prompt = session_prompt(scope, task, args.role, workdir, extra, workspace=workspace, parent=args.parent,
+                            task_rules=task_rules, previous=previous, continued=continued)
     try:
-        command = agents.interactive_argv(choice["agent"], choice["model"], choice["effort"], prompt)
+        plan = agents.task_argv(agent, choice["model"], choice["effort"], prompt, exclude=excluded,
+                                pi_extension=rules.PI_EXTENSION, conversation=conversation, resume=continued)
     except agents.UnsupportedAgent as exc:
         raise CommandError("unsupported_agent", str(exc)) from None
-    lock_name = state.lock_path(home, scope="task", project=scope.slug, task=task["id"]).name
+    lead = args.role == "lead"
+    warnings += hook_warnings(agent, environ)
 
-    def session(current: dict) -> dict:
-        return {"id": f"s{len(current.get('sessions', [])) + 1}", "role": args.role, "parent": None,
-                "agent": choice["agent"], "model": choice["model"], "cwd": scope.rel(workdir),
-                "started_at": now_text(clock), "ended_at": None, "exit": None, "retry_of": None,
-                "conversation_id": None, "host_env": {key: environ[key] for key in HOST_ENV if environ.get(key)}}
+    def session_env(session_id: str) -> dict:
+        return {"COS_TASK": task["id"], "COS_PROJECT": scope.slug or "", "COS_SESSION": session_id,
+                "COS_ROLE": args.role, **plan.env}
+
+    def session(session_id: str) -> dict:
+        return {"id": session_id, "role": args.role, "parent": args.parent,
+                "agent": agent, "model": choice["model"], "cwd": scope.rel(workdir),
+                "started_at": now_text(clock), "ended_at": None, "exit": None, "retry_of": args.retry_of,
+                "conversation_id": conversation, "conversation_source": source,
+                "host_env": {key: environ[key] for key in HOST_ENV if environ.get(key)}}
 
     if args.print:  # changes nothing: no lock, no record
-        plan = {"argv": command, "cwd": str(workdir), "env": {}, "prompt": prompt, "lock": lock_name,
-                "record": session(task), "task": task["id"], "project": scope.slug}
-        human = f"cd {shlex.quote(str(workdir))}\n{shlex.join(command)}"
-        return output.emit("cos.launch-plan/1", plan, as_json=args.json, human=human)
+        session_id = next_session_id(task)
+        result = {"argv": plan.argv, "cwd": str(workdir), "env": session_env(session_id), "prompt": prompt,
+                  "lock": state.lock_path(home, scope="task", project=scope.slug, task=task["id"]).name if lead else None,
+                  "lock_state": _lock_state(home, scope, task, args.role),
+                  "session_lock": state.lock_path(home, scope="session", project=scope.slug, task=task["id"],
+                                                  session=session_id).name,
+                  "record": session(session_id), "task": task["id"], "project": scope.slug,
+                  "rules": {"excluded": excluded, "method": plan.method, "task_rules": task_rules},
+                  "resume": ({"from": previous["id"] if previous else None, "conversation": continued}
+                             if resuming else None),
+                  "warnings": warnings, "supported_agents": list(agents.REGISTRY)}
+        human = f"cd {shlex.quote(str(workdir))}\n" + " ".join(
+            f"{key}={shlex.quote(value)}" for key, value in session_env(session_id).items()) + f" {shlex.join(plan.argv)}"
+        return output.emit("cos.launch-plan/1", result, as_json=args.json, human=human)
 
-    lead = state.ScopeLock(home, scope="task", project=scope.slug, task=task["id"], agent=choice["agent"],
-                           mode="lead", now=clock(), timeout=LOCK_WAIT)
+    held: list[state.ScopeLock] = []
     try:
-        lead.__enter__()
-    except state.ScopeLocked as exc:
-        raise CommandError("locked", f"{exc}; 二重起動のため何も起動・記録していない",
-                           hint="稼働中のリードのタブ・端末を使う") from None
-    except PermissionError as exc:
-        raise CommandError("usage", str(exc)) from None
-    except OSError as exc:
-        raise CommandError("io", f"リードのロックを取れない: {exc}") from None
-    try:
+        if lead:
+            lead_lock = state.ScopeLock(home, scope="task", project=scope.slug, task=task["id"], agent=agent,
+                                        mode="lead", now=clock(), timeout=LOCK_WAIT)
+            _acquire(lead_lock, "二重起動のため何も起動・記録していない", "稼働中のリードのタブ・端末を使う")
+            held.append(lead_lock)
         with meta_lock(home, scope, task["id"], clock):
             _, task = load_existing(scope, task["id"])
             if task is None or task.get("status") not in STARTABLE:
                 raise CommandError("conflict", f"タスク {args.task} は起動できる状態でなくなった")
-            record = session(task)
+            _check_session(task, args.parent, "--parent")
+            _check_session(task, args.retry_of, "--retry-of")
+            record = session(next_session_id(task))
+            session_lock = state.ScopeLock(home, scope="session", project=scope.slug, task=task["id"],
+                                           session=record["id"], agent=agent, mode="session", now=clock())
+            _acquire(session_lock, "同じ ID のセッションが稼働中のため何も起動・記録していない")
+            held.append(session_lock)
             task.setdefault("sessions", []).append(record)
-            previous = task["status"]
+            previous_status = task["status"]
             if task["status"] != "active":
-                event(task, clock, "status", "cos task start", **{"from": task["status"], "to": "active"})
+                event(task, clock, "status", command_name, **{"from": task["status"], "to": "active"})
                 task["status"] = "active"
-            event(task, clock, "session", "cos task start", session=record["id"], role=args.role)
+            event(task, clock, "session", command_name, session=record["id"], role=args.role,
+                  **({"resumed": previous["id"], "conversation": continued} if resuming and previous else {}))
             save(scope, task, clock)
+            shared_cwd = _same_cwd_running(home, task, record["cwd"], record["id"])
+        since = clock()
         try:
-            code, note = launch(command, cwd=workdir).returncode, None
+            code, note = launch(plan.argv, cwd=workdir, env={**environ, **session_env(record["id"])}).returncode, None
         except OSError as exc:
             code, note = None, str(exc)
+        until = clock()
         with meta_lock(home, scope, task["id"], clock):
             _, task = load_existing(scope, task["id"])
             if note is None:
+                matched = None
+                if agent == "codex" and not continued and not shared_cwd \
+                        and not _same_cwd_running(home, task, record["cwd"], record["id"]):
+                    taken = {entry.get("conversation_id") for entry in task.get("sessions", [])}
+                    matched = match_codex_session(environ, workdir, since, until, taken)
                 for entry in task.get("sessions", []):
                     if entry["id"] == record["id"]:
                         entry.update(ended_at=now_text(clock), exit=code)
-                event(task, clock, "session-end", "cos task start", session=record["id"], exit=code)
+                        if matched:
+                            entry.update(conversation_id=matched, conversation_source="matched")
+                event(task, clock, "session-end", command_name, session=record["id"], exit=code)
             else:  # nothing ran: drop the session and put the status back; only the event log keeps the attempt
                 task["sessions"] = [entry for entry in task.get("sessions", []) if entry["id"] != record["id"]]
-                if task["status"] != previous:
-                    task["status"] = previous
-                event(task, clock, "launch-failed", "cos task start", session=record["id"], status=previous,
+                if task["status"] != previous_status:
+                    task["status"] = previous_status
+                event(task, clock, "launch-failed", command_name, session=record["id"], status=previous_status,
                       error=note)
             save(scope, task, clock)
     finally:
-        lead.__exit__(None, None, None)
+        for lock in reversed(held):
+            lock.__exit__(None, None, None)
     if note:  # the CLI could not be started (not installed, not executable): a runtime failure
-        raise CommandError("io", f"{command[0]} を起動できない: {note}")
+        raise CommandError("io", f"{plan.argv[0]} を起動できない: {note}")
     if code:
-        raise CommandError("io", f"{command[0]} が終了コード {code} で終わった（記録済み: {record['id']}）")
-    return output.emit(SCHEMA, {"lead_running": False, "task": task}, as_json=args.json,
+        raise CommandError("io", f"{plan.argv[0]} が終了コード {code} で終わった（記録済み: {record['id']}）")
+    return output.emit(SCHEMA, {"lead_running": lead_state(home, task)["running"], "task": task, "warnings": warnings},
+                       as_json=args.json,
                        human=f"{task['id']} の {record['id']} が終了した")

@@ -20,7 +20,7 @@ TASK_KEYS = {"schema", "id", "scope", "project", "title", "status", "created_at"
              "worktrees", "sessions", "report", "events"}
 WORKTREE_KEYS = {"repo", "source", "path", "branch", "base", "state", "error"}
 SESSION_KEYS = {"id", "role", "parent", "agent", "model", "cwd", "started_at", "ended_at", "exit", "retry_of",
-                "conversation_id", "host_env"}
+                "conversation_id", "conversation_source", "host_env"}
 
 
 def git(*args, cwd=None) -> str:
@@ -335,7 +335,7 @@ class TaskTests(Base):
 
         inner = {}
 
-        def launch(command, cwd=None):
+        def launch(command, cwd=None, env=None):
             inner["cwd"] = cwd
             inner["during"] = json.loads(task_json.read_text())
             inner["second"] = self.call(task, ["start", "t5", "--project", "alpha", "--agent", "codex", "--json"],
@@ -361,10 +361,12 @@ class TaskTests(Base):
         self.assertEqual(final["sessions"][0]["exit"], 0)
         self.assertIsNotNone(final["sessions"][0]["ended_at"])
         self.assertEqual([e["kind"] for e in final["events"]], ["created", "worktree", "status", "session", "session-end"])
+        self.assertIs(self.json_call(task, ["show", "t5", "--project", "alpha"])["task"]["sessions"][0]["running"], False)
 
         unsupported = self.json_call(task, ["start", "t5", "--project", "alpha", "--agent", "hermes", "--print"], expect=2)
         self.assertEqual(unsupported["error"]["code"], "unsupported_agent")
-        self.json_call(task, ["start", "t5", "--project", "alpha", "--agent", "claude", "--role", "impl"], expect=2)
+        worker = self.json_call(task, ["start", "t5", "--project", "alpha", "--agent", "claude", "--role", "impl", "--print"])
+        self.assertEqual((worker["lock"], worker["lock_state"], worker["record"]["role"]), (None, None, "impl"))
 
     def test_lead_lock_held_by_another_process_exits_3(self):
         self.json_call(task, ["new", "t6", "--project", "alpha"])
@@ -486,7 +488,7 @@ class ReviewRegressionTests(Base):
     def test_cli_that_cannot_start_is_io_and_unknown_agent_is_unsupported(self):
         self.json_call(task, ["new", "t8", "--project", "p"])
 
-        def launch(command, cwd=None):
+        def launch(command, cwd=None, env=None):
             raise FileNotFoundError(2, "No such file or directory", command[0])
 
         result = self.json_call(task, ["start", "t8", "--project", "p", "--agent", "claude"], expect=1, launch=launch)

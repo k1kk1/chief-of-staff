@@ -33,7 +33,7 @@ cos <command> --help  # コマンド・サブコマンド単位のヘルプを�
 | `cos schedule` | macOS `launchd` による毎朝の自動 `backup` + `chat sync` + `learn` の管理（`install` / `status` / `uninstall` / `run`） | `status` は読み取り専用、他は LaunchAgent・DB 等を更新 |
 | `cos backup` | SQLite backup API による安全な DB バックアップ作成（権限 `0600`・上書き不可） | 新規バックアップファイルを作成 |
 | `cos project` | プロジェクト用作業場所の作成（`new`）・一覧（`list`）・表示（`show`） | `new` は無いものだけ作成、`list` / `show` は読み取り専用 |
-| `cos task` | タスクの作成・一覧・表示・起動（`resume`・`update`・`done`・`clean` は実装予定） | `list` / `show` は読み取り専用、`clean` は `--yes` のときだけ削除 |
+| `cos task` | タスクの作成・一覧・表示・起動・再開・進捗と完了の記録（`clean` は実装予定） | `list` / `show` は読み取り専用、`clean` は `--yes` のときだけ削除 |
 
 ---
 
@@ -330,7 +330,7 @@ cos backup [--output PATH]
 **プロジェクトとタスクの作成・worktree・起動・状態の記録を決まった処理として行い すべて `--json` を持つ**
 
 <Aside title="実装の状態">
-Phase 1 で `cos project new|list|show`・`cos task new|list|show`・`cos task start --role lead`・`cos task new --no-worktree`・`cos start --print --json` を実装済みです。`cos task resume|update|done` と `lead` 以外の役割は Phase 2、`cos task clean`・`--retry-of` は Phase 3 で実装予定で、それまでは使えません。動作・JSON 契約・`task.json`・ロックの正本は リポジトリの `docs/orchestrator/cos-project-task-design.md` です。
+`cos task clean` と `cos task update --worktree` は Phase 3 で実装予定で、それまでは使えません。動作・JSON 契約・`task.json`・ロックの正本は リポジトリの `docs/orchestrator/cos-project-task-design.md` です。
 </Aside>
 
 ```sh
@@ -339,23 +339,50 @@ cos project list [--json]
 cos project show <slug> [--json]
 cos task new [<task>] [--project <slug> | --global] [--title T] [--repo NAME]... [--base REF] [--branch NAME] [--no-worktree] [--brief FILE] [--json]
 cos task list [--project <slug> | --global] [--status S] [--json]
-cos task show <task> [--project <slug> | --global] [--json]
-cos task start <task> [--project <slug> | --global] [--role lead] [--agent A] [--model M] [--effort E] [--prompt-file F] [--print] [--json]
-# 以下は Phase 2・3 で実装予定
-cos task start <task> --role <役割> | --retry-of S
+cos task show [<task>] [--project <slug> | --global] [--json]
+cos task start <task> [--project <slug> | --global] [--role R] [--parent S] [--retry-of S] [--agent A] [--model M] [--effort E] [--prompt-file F] [--print] [--json]
 cos task resume <task>   # start と同じ引数
-cos task update <task> [--status S] [--note T] [--progress n/m] [--report FILE] [--json]
-cos task done <task> [--report FILE] [--note T] [--force] [--json]
+cos task update [<task>] [--status active|waiting|abandoned] [--note T] [--progress n/m] [--report FILE] [--json]
+cos task done [<task>] [--report FILE] [--note T] [--force] [--json]
+# Phase 3 で実装予定
 cos task clean <task> [--yes] [--keep-branch] [--force] [--json]
 ```
 
+<Tabs>
+<TabItem label="起動">
+- `cos task start` は作業フォルダ（worktree が 1 つならそこ、それ以外はタスクフォルダ）へ移り、最初の指示を作ってエージェントを前面で動かし、起動と終了を `sessions[]` に記録します。
+- `--role` の既定は `lead` です。リードは同じタスクで 1 つだけで、二重起動は終了コード `3` です。ワーカー（`impl`・`review` など `lead` 以外）は同時にいくつでも起動できます。
+- `--parent <セッション ID>` は起動元、`--retry-of <セッション ID>` は再試行の元として記録します（無い ID は終了コード `2`）。`cos task show` は各セッションの `retry_chain` を返します。
+- 起動したエージェントには `COS_TASK`・`COS_PROJECT`・`COS_SESSION`・`COS_ROLE` が渡ります。
+- 対応しないエージェントは終了コード `2`、エージェント CLI を起動できないときは `1` です（`cos start` の `2` とは異なります）。
+</TabItem>
+<TabItem label="ルール">
+- タスクのセッションには、作業フォルダより上で `~/COS` までにある指示ファイル（`AGENTS.md`・`CLAUDE.md` など、オーケストレーター用の作業場所ルール）を読ませません。
+- claude は `--settings` の `claudeMdExcludes`、pi は同梱の拡張 `cos-task-rules.ts`（`-e`）で外します。codex・antigravity は元から読まないので何もしません。
+- リポジトリ自身のルールと各エージェントの個人設定はそのまま読みます。最初の指示にも「作業場所ルールはこのセッションに当てはまらない」の 1 行が入ります。
+- 作業場所に `AGENTS.task.md`（`~/COS/` かプロジェクトの作業場所）があれば、タスクのセッションの決まりとして最初の指示から読ませます。
+</TabItem>
+<TabItem label="再開">
+- `cos task resume` は `planned`・`active`・`waiting` から `active` に戻し、同じ役割の直前のセッションの会話を続きから開きます。
+- 会話 ID：claude・pi は起動前に `cos` が決めて `--session-id` で渡し（`assigned`）、codex は終了後にセッションログ（`~/.codex/sessions/`）から照合します（`matched`）。antigravity は未対応です。
+- 再開の引数：claude `--resume <id>`、pi `--session-id <id>`、codex `codex resume <id>`。ルールを外す引数も付け直します。
+- 記録した会話が各エージェントの保存先に見つからないとき（起動直後に閉じたなど）は新しい会話で起動し、`warnings` に `conversation_missing` を出します。保存先を前もって確かめられないとき（pi で保存先を設定で変えている場合）はその ID で再開します。
+- 会話 ID がないときは新しく起動し、最初の指示に再開であること・進捗のメモ・`report.md` の内容を入れます。`--agent` を省くと前のセッションのエージェントを使います。
+</TabItem>
+<TabItem label="記録">
+- `cos task update` は状態（`planned`→`active`、`active`⇄`waiting`、どこからでも `abandoned`）・`--note`・`--progress n/m`・`--report` を記録します。不正な遷移は終了コード `2`、同じ値の再実行は何も変えません。
+- `cos task done` は `active`・`waiting` から完了を記録します。リードが動いていると終了コード `4` で、`--force` で記録だけ完了にします。
+- `show`・`update`・`done` は `<task>` を省くと `COS_TASK`（セッションの中）を使います。セッションの中からの記録は `events[].by` に `cos task update (s2)` の形で残ります。
+</TabItem>
+</Tabs>
+
 - `cos project new` は作業場所・`repos/`・`tasks/`・個別ルールの雛形・製品ルールのリンクを作り、`project.md` は無いときだけ作ります。`memory.toml` への追記は `--memory` のときだけです。
 - `cos task new` は `tasks/<task>/task.json` と `tasks/<task>/repos/<repo>/` の git worktree（ブランチ `task/<task>`）を作ります。worktree の元は作業場所の `repos/` 直下のリポジトリだけです。
-- `cos task start --role lead` は同じタスクで 1 つだけ起動でき、二重起動は終了コード `3` です。対応しないエージェントは終了コード `2`、エージェント CLI を起動できないときは `1` です（`cos start` の `2` とは異なります）。`lead` 以外の役割は Phase 2 まで終了コード `2` です。
-- `cos task show` と `cos task list` はリードの稼働（`lead_running` と `lead`：`running`・`pid`・`agent`・`started_at`）を表示時に調べて返します。
-- `cos task clean` は既定で削除の計画を示すだけで、`--yes` のときに worktree とマージ済みのブランチを消します。未コミット変更・未マージのコミット・稼働中のセッションがあると何も消さずに終了コード `4` です。
+- `cos task show` と `cos task list` はリードの稼働（`lead_running` と `lead`：`running`・`pid`・`agent`・`started_at`）を表示時に調べて返します。`show` は各セッションの `running` もセッションのロックから調べて返し、タブを閉じて記録が閉じなかったセッションも `running: false` になります。
+- 起動するエージェントの記憶の入口（`cos hook status <agent>`）が入っていないと、起動前に `cos hook install <agent>` を勧める 1 行を出し、`--print --json` では `warnings` に入れます（起動は続けます）。
+- `cos task start|resume --print --json` と `cos start --print --json` は起動計画（`cos.launch-plan/1`）を返します。ロックは取らず、ロックの状態を `lock_state`（`held`）で示します。
+- `cos task clean`（Phase 3）は既定で削除の計画を示すだけで、`--yes` のときに worktree とマージ済みのブランチを消します。未コミット変更・未マージのコミット・稼働中のセッションがあると何も消さずに終了コード `4` です。
 - 状態は `planned`・`active`・`waiting`・`done`・`abandoned`・`cleaned` です。
-- `cos start --print --json` も同じ時期に追加します（`cos.launch-plan/1`）。
 
 ---
 
@@ -366,6 +393,7 @@ cos task clean <task> [--yes] [--keep-branch] [--force] [--json]
 | `COS_HOME` | `~/.cos` | 内部設定（`config.toml`）・起動履歴（`state/`）・および `COS_MEMORY_HOME` 未設定時の Memory 格納先 |
 | `COS_MEMORY_HOME` | （未設定時は `COS_HOME` → `~/.cos`） | `cos_memory` / Memory サブコマンド（`chat`・`learn`・`knowledge`・`schedule`・`backup` 等）で `COS_HOME` より優先されるデータディレクトリ |
 | `COS_WORKSPACE` | `~/COS` | 人間向けの作業場所・個別ルール（`AGENTS.md`）・製品ルールへのリンク（`AGENTS.global.md` 等）・`projects/<slug>/` のルート |
+| `COS_TASK`・`COS_PROJECT`・`COS_SESSION`・`COS_ROLE` | `cos task start`・`resume` が起動したエージェントに渡す | タスク ID・slug（全体用は空）・セッション ID（`s<N>`）・役割名。`cos task show`・`update`・`done` は `<task>` を省くと `COS_TASK` を使う |
 | `COS_MEMORY_DEBUG` | 未設定 | 空でない値を設定すると、Memory サブコマンドで想定外のエラー（終了コード `1`）が発生した際に標準エラー出力へトレースバックを出力する |
 
 ---
@@ -379,8 +407,8 @@ cos task clean <task> [--yes] [--keep-branch] [--force] [--json]
 | `0` | 成功 | 正常終了、`--help` / `cos help`、`cos status` の通常実行、`cos start` の `--print`、起動したエージェントが終了コード 0 で終わった場合 |
 | `1` | 想定外エラー・実行失敗 | `chat` / `learn`（`provider_error` 等） / `schedule run`（`backup` 失敗）の失敗、`SchemaError`、`BackupError`、`cos start` でのワークスペース準備失敗・Memory スコープ検証失敗・起動したエージェントの非 0 終了（結果不明として記録）など |
 | `2` | 設定誤り・未知コマンド・不正引数・不正 ID | 未知コマンド、引数パースエラー（`--global` と `--project` の併用等）、`config.toml` / `memory.toml` の欠落や検証エラー、未登録プロジェクト指定、削除済みの設定キー（`host`・`[orca]`）、廃止オプション（`--host`・`--worktree`・`--new`）、`cos start` 非対応エージェント（`hermes` など）、`ConfigError`（非 macOS での `schedule` や `backup` の既存ファイル衝突を含む）、存在しない知識 ID 等。`cos start` でエージェント CLI 自体を起動できなかった場合（`OSError`）も `2` |
-| `3` | ロック中 | Memory サブコマンドで他のプロセスが `WriterLock` を保持している場合（`LockBusy`）、`cos start` で同じ範囲（全体または同じプロジェクト）のオーケストレーターが起動中の場合 |
-| `4` | 予算・利用上限到達（`cos learn`）／既存の状態との競合（`cos project`・`cos task`） | `cos project`・`cos task` では既存の `project.md`・タスクとの食い違いや `cos task clean` の削除拒否。`cos learn` で日次トークン上限（`daily_token_budget`）またはプロバイダー利用上限（`usage_limit`）に達して停止した場合（`cos schedule run` が `learn` の終了コードを引き継ぐ場合を含む） |
+| `3` | ロック中 | Memory サブコマンドで他のプロセスが `WriterLock` を保持している場合（`LockBusy`）、`cos start` で同じ範囲（全体または同じプロジェクト）のオーケストレーターが起動中の場合、`cos task start`・`resume` で同じタスクのリードが起動中の場合 |
+| `4` | 予算・利用上限到達（`cos learn`）／既存の状態との競合（`cos project`・`cos task`） | `cos project`・`cos task` では既存の `project.md`・タスクとの食い違い・リードが稼働中の `cos task done`（`--force` なし）や `cos task clean` の削除拒否。`cos learn` で日次トークン上限（`daily_token_budget`）またはプロバイダー利用上限（`usage_limit`）に達して停止した場合（`cos schedule run` が `learn` の終了コードを引き継ぐ場合を含む） |
 
 ---
 

@@ -12,6 +12,9 @@ description: 用語とよくある疑問
 | `cos` | Chief of Staff の公開コマンド（10 コア機能） |
 | タスク | `cos task new` が作る作業の単位（`tasks/<task>/` の `task.json`・`brief.md`・`report.md`・worktree） |
 | リード | タスクで最初に動くエージェント（`cos task start --role lead`・タスクごとに 1 つ） |
+| ワーカー | タスクでリード以外の役割で動くエージェント（`cos task start --role <役割>`・同時に複数可） |
+| タスクのセッション | `cos task start`・`resume` が起動したリードやワーカー（`sessions[]` に記録 作業場所のオーケストレーター用ルールは読ませない） |
+| `AGENTS.task.md` | タスクのセッションにも当てる決まりを利用者が書くファイル（`~/COS/` かプロジェクトの作業場所 最初の指示から読ませる） |
 | 連携層 | ホストの画面操作を受け持つ `cos` の外のツール（Herdr App では cos-herdr-app の `herdr-cos`） |
 | COS Orchestrator | 依頼を整理して委任し、返却を照合する自律エージェント |
 | COS Memory | 全セッションの会話を二分木と知識にして保存・参照する層 |

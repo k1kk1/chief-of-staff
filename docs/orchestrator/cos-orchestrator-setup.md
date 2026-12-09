@@ -178,28 +178,40 @@ cos start --print           # 起動や配置を行わず、起動コマンド�
 
 ## 5. タスクの作成・起動・完了・片付け：`cos task`
 
-`cos task` はタスクの記録（`task.json`）と worktree を作り、タスクのセッションを起動して状態と進捗を記録します。委任の判断と返却の照合はこれまでどおりオーケストレーターが個別ルールとスキルで行います。Phase 1 で `new`・`list`・`show`・`start --role lead`・`new --no-worktree` を実装済みです。`resume`・`update`・`done`・`lead` 以外の役割は Phase 2、`clean` は Phase 3 で実装予定で、それまでは使えません。仕様は [`cos project`・`cos task` 基本設計](cos-project-task-design.md) を正とします。
+`cos task` はタスクの記録（`task.json`）と worktree を作り、タスクのセッションを起動・再開して状態と進捗を記録します。委任の判断と返却の照合はこれまでどおりオーケストレーターが個別ルールとスキルで行います。`clean` と `update --worktree` は Phase 3 で実装予定で、それまでは使えません。仕様は [`cos project`・`cos task` 基本設計](cos-project-task-design.md) を正とします。
 
 ```sh
 cos task new fix-login-20261209 --project my-project --title "ログイン修正" --brief brief.md  # 記録と worktree を作る
 cos task list --project my-project                       # 状態・進捗の一覧（task.json のない旧タスクは legacy）
-cos task show fix-login-20261209 --project my-project    # 1 件の詳細とリードの稼働
+cos task show fix-login-20261209 --project my-project    # 1 件の詳細・リードと各セッションの稼働
 cos task start fix-login-20261209 --project my-project   # リードをいまのターミナルで起動（--role lead が既定）
+cos task start fix-login-20261209 --project my-project --role impl --parent s1  # ワーカーを起動（同時に複数可）
 cos task update fix-login-20261209 --progress 2/5 --note "実装中"  # 進捗の記録
-cos task resume fix-login-20261209                       # 中断したタスクを再開
+cos task resume fix-login-20261209 --project my-project  # 中断したセッションを会話の続きから再開
 cos task done fix-login-20261209 --report report.md      # 完了の記録（何も削除しない）
-cos task clean fix-login-20261209                        # 削除の計画を表示（何も消さない）
-cos task clean fix-login-20261209 --yes                  # 計画を確認・承認した後に worktree とマージ済みブランチを削除
+cos task clean fix-login-20261209                        # 削除の計画を表示（何も消さない Phase 3）
+cos task clean fix-login-20261209 --yes                  # 計画を確認・承認した後に worktree とマージ済みブランチを削除（Phase 3）
 ```
 
 1. **作成**：`cos task new` が `tasks/<task>/task.json` と `tasks/<task>/repos/<repo>/`（ブランチ `task/<task>`）を作ります。`repos/<repo>` の checkout は変わりません。同じ引数の再実行は既存を返し、引数が食い違うと終了コード 4 です。`--global` の全体用タスクは `~/COS/tasks/<task>/` に記録だけを作ります。
-2. **起動**：`cos task start` が worktree へ移り、`brief.md` などから最初の指示を作ってエージェントを起動し、起動と終了を記録します。同じタスクのリードが動いているときは何も記録せず終了コード 3 で止まります。ワーカーは `--role <役割>`（例：`impl`・`review`）で起動します。
-3. **再開**：`cos task resume` が状態を `active` に戻して同じように起動します。
-4. **完了**：`cos task done` が完了を記録します。リードが動いているときは終了コード 4 です。
-5. **片付け**：`cos task clean` は既定で削除の計画だけを表示します。確認して承認した後に `--yes` で worktree を消し、マージ済みのブランチだけを削除します。未コミット変更・未マージのコミット・稼働中のセッションがあると何も消さずに終了コード 4 で止まります。タスクの記録・`repos/`・会話ログと知識は消えません。
+2. **起動**：`cos task start` が worktree へ移り、`brief.md` などから最初の指示を作ってエージェントを起動し、起動と終了を記録します。リードはタスクごとに 1 つで、動いているときは何も記録せず終了コード 3 で止まります。ワーカーは `--role <役割>`（例：`impl`・`review`）で起動し、同じタスクでいくつでも同時に動かせます。`--parent <セッション ID>` で起動元、`--retry-of <セッション ID>` で再試行の元を記録します。
+3. **進捗**：起動したエージェントには `COS_TASK`・`COS_PROJECT`・`COS_SESSION`・`COS_ROLE` が渡り、セッションの中では `cos task update --progress 2/5 --note "…"`・`--report <file>`・`--status waiting` をタスク ID なしで実行できます（最初の指示にも使い方が入ります）。状態は `planned`→`active`、`active`⇄`waiting`、どこからでも `abandoned` に移せます。
+4. **再開**：`cos task resume` が状態を `active` に戻し、同じ役割の直前のセッションの会話を続きから開きます（claude は `--resume`、pi は同じ `--session-id`、codex は `codex resume`）。記録した会話が保存先に見つからないとき（起動直後に閉じたなど）は新しい会話で起動し、そのことを警告（`conversation_missing`）に出します。会話 ID がないとき（antigravity など）も新しく起動し、最初の指示に再開であること・進捗のメモ・`report.md` の内容を入れます。`--agent` を省くと前のセッションと同じエージェントを使います。
+5. **完了**：`cos task done` が `active`・`waiting` から完了を記録します。リードが動いているときは終了コード 4 で、`--force` で記録だけ完了にできます。
+6. **片付け**（Phase 3）：`cos task clean` は既定で削除の計画だけを表示します。確認して承認した後に `--yes` で worktree を消し、マージ済みのブランチだけを削除します。未コミット変更・未マージのコミット・稼働中のセッションがあると何も消さずに終了コード 4 で止まります。タスクの記録・`repos/`・会話ログと知識は消えません。
 
-- Herdr App では `herdr-cos task new|open|resume|done|clean` がタブとペインを開いて、その中で上の `cos task` を実行します。
-- Orca など別の場所に worktree を置く場合は `--no-worktree` で作ります（Phase 1）。外部の worktree を `cos task update --worktree <path>` で記録に足すのは Phase 3 です。
+タスクのセッションと作業場所のルール
+
+- `~/COS/AGENTS.md`・`~/COS/projects/<slug>/AGENTS.md` はオーケストレーター用です。`cos task start|resume` は、作業フォルダより上で `~/COS` までにある指示ファイル（`AGENTS.md`・`CLAUDE.md` など）をセッションに読ませません。claude には `--settings` の `claudeMdExcludes`、pi には同梱の拡張（`-e`）で外し、codex・antigravity は元から読まないので何もしません。リポジトリ自身の `AGENTS.md`・`CLAUDE.md` と各エージェントの個人設定（`~/.claude/CLAUDE.md` など）はそのまま読みます。
+- タスクのセッションにも当てたい決まり（安全境界など）は、`~/COS/AGENTS.task.md` かプロジェクトの作業場所の `AGENTS.task.md` に書きます。あれば最初の指示から読ませます（中身は利用者が決め、`cos` は作りません）。
+- `cos` が起動しないセッション（Orca のワーカーなど）には効かないので、必要なら個別ルールの先頭に「オーケストレーター以外は適用しない」節を書き分けます。
+- 起動するエージェントの記憶の入口（`cos hook status <agent>` の `installed`）が入っていないと、起動前に `cos hook install <agent>` を勧める 1 行を表示します（起動は続け、個人設定は変えません）。
+
+連携層とその他
+
+- `cos task start|resume --print --json` は起動計画（`cos.launch-plan/1`）を返し、リードのロックの状態（`lock_state`）・外すルール（`rules`）・警告（`warnings`）を含みます。`cos start --print --json` も `lock_state` を返します。
+- Herdr App では cos-herdr-app の `herdr-cos` がタブとペインを開いて、その中で上の `cos task` を実行します。
+- Orca など別の場所に worktree を置く場合は `--no-worktree` で作ります。外部の worktree を `cos task update --worktree <path>` で記録に足すのは Phase 3 です。
 - `task.json` のない既存のタスクフォルダは移行されず、`cos task list` に `legacy` として表示されるだけです。
 
 ## 6. 記憶の同期・学習・知識・定期実行

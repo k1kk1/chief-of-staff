@@ -1,0 +1,345 @@
+"""Phase 2 task sessions: excluded workspace rules, roles, session locks, update/done/resume, lock_state, hooks."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import uuid
+
+from cos_command import start, state, task
+from .test_cos_project_task import NOW, Base
+
+
+class Sessions(Base):
+    def setUp(self):
+        super().setUp()
+        self.directory = self.make_project("alpha")
+        self.tree = self.directory / "tasks" / "t1" / "repos" / "alpha"
+        self.task_json = self.directory / "tasks" / "t1" / "task.json"
+        self.json_call(task, ["new", "t1", "--project", "alpha", "--title", "One"])
+
+    def plan(self, *argv, agent="claude", action="start", tid="t1"):
+        return self.json_call(task, [action, tid, "--project", "alpha", "--agent", agent, "--print", *argv])
+
+    def record(self) -> dict:
+        return json.loads(self.task_json.read_text())
+
+
+class RuleTests(Sessions):
+    def setUp(self):
+        super().setUp()
+        self.top = self.workspace / "AGENTS.md"
+        self.top.write_text("orchestrator\n")
+        (self.directory / "AGENTS.md").write_text("project orchestrator\n")  # the template cos placed is replaced
+        (self.directory / "CLAUDE.md").write_text("owner added\n")
+        (self.directory / "tasks" / "t1" / "AGENTS.md").write_text("task folder\n")
+        (self.tree / "AGENTS.md").write_text("repo rules\n")  # the repository's own rules are kept
+        self.expected = [str(self.top), str(self.directory / "AGENTS.md"), str(self.directory / "CLAUDE.md"),
+                         str(self.directory / "tasks" / "t1" / "AGENTS.md")]
+
+    def test_claude_and_pi_exclude_the_files_above_the_worktree(self):
+        claude = self.plan()
+        self.assertEqual(claude["rules"]["excluded"], self.expected)
+        self.assertEqual(claude["rules"]["method"], "claudeMdExcludes")
+        settings = claude["argv"][claude["argv"].index("--settings") + 1]
+        self.assertEqual(json.loads(settings), {"claudeMdExcludes": self.expected})
+        self.assertNotIn(str(self.tree / "AGENTS.md"), settings)
+        self.assertNotIn("COS_RULES_EXCLUDE", claude["env"])
+
+        pi = self.plan(agent="pi")
+        self.assertEqual(pi["rules"]["method"], "pi-extension")
+        extension = pi["argv"][pi["argv"].index("-e") + 1]
+        self.assertTrue(extension.endswith("cos-task-rules.ts") and Path(extension).is_file())
+        self.assertLess(pi["argv"].index("-e"), pi["argv"].index("--"))
+        self.assertEqual(json.loads(pi["env"]["COS_RULES_EXCLUDE"]), self.expected)
+
+        for agent in ("codex", "antigravity"):
+            with self.subTest(agent=agent):
+                plan = self.plan(agent=agent)
+                self.assertEqual(plan["rules"]["method"], "not_needed")
+                self.assertFalse([part for part in plan["argv"][:-1] if "AGENTS.md" in part or part == "--settings"])
+                self.assertNotIn("COS_RULES_EXCLUDE", plan["env"])
+
+    def test_first_prompt_has_the_rules_line_and_task_rules(self):
+        plain = self.plan()
+        self.assertIn(f"{self.top}・{self.directory / 'AGENTS.md'}）はオーケストレーター用", plain["prompt"])
+        self.assertEqual(plain["rules"]["task_rules"], [])
+        (self.workspace / "AGENTS.task.md").write_text("safety\n")
+        (self.directory / "AGENTS.task.md").write_text("project safety\n")
+        plan = self.plan()
+        rules = [str(self.workspace / "AGENTS.task.md"), str(self.directory / "AGENTS.task.md")]
+        self.assertEqual(plan["rules"]["task_rules"], rules)
+        self.assertIn(f"タスクのセッションの決まりとして {'・'.join(rules)} を読んで従う。", plan["prompt"])
+        self.assertNotIn(rules[0], plan["rules"]["excluded"])
+
+    def test_no_worktree_and_global_tasks_exclude_above_the_task_folder(self):
+        self.json_call(task, ["new", "g1", "--global"])
+        plan = self.json_call(task, ["start", "g1", "--global", "--agent", "claude", "--print"])
+        self.assertEqual(plan["rules"]["excluded"], [str(self.top)])
+        self.assertEqual(plan["env"]["COS_PROJECT"], "")
+        self.top.unlink()
+        plan = self.json_call(task, ["start", "g1", "--global", "--agent", "claude", "--print"])
+        self.assertEqual((plan["rules"]["excluded"], plan["rules"]["method"]), ([], "none"))
+        self.assertNotIn("--settings", plan["argv"])
+
+
+class RoleAndLockTests(Sessions):
+    def test_workers_run_side_by_side_and_lead_twice_exits_3(self):
+        seen = {}
+
+        def worker(name):
+            def launch(command, cwd=None, env=None):
+                seen[name] = dict(env)
+                if name == "impl":
+                    seen["inner"] = self.call(task, ["start", "t1", "--project", "alpha", "--agent", "codex",
+                                                     "--role", "review", "--parent", "s1", "--json"],
+                                              launch=worker("review"))
+                if name == "review":
+                    seen["show"] = self.json_call(task, ["show", "t1", "--project", "alpha"])
+                    seen["lead"] = self.call(task, ["start", "t1", "--project", "alpha", "--agent", "claude", "--json"],
+                                             launch=lambda *a, **k: self.fail("second lead"))
+                return subprocess.CompletedProcess(command, 0)
+            return launch
+
+        def lead(command, cwd=None, env=None):
+            seen["outer"] = self.call(task, ["start", "t1", "--project", "alpha", "--agent", "pi", "--role", "impl",
+                                             "--parent", "s1", "--json"], launch=worker("impl"))
+            return subprocess.CompletedProcess(command, 0)
+
+        code, _, err = self.call(task, ["start", "t1", "--project", "alpha", "--agent", "claude"], launch=lead)
+        self.assertEqual(code, 0, err)
+        self.assertEqual((seen["outer"][0], seen["inner"][0]), (0, 0), seen["outer"][2] + seen["inner"][2])
+        running = {entry["id"]: (entry["role"], entry["parent"], entry["running"]) for entry in seen["show"]["task"]["sessions"]}
+        self.assertEqual(running, {"s1": ("lead", None, True), "s2": ("impl", "s1", True), "s3": ("review", "s1", True)})
+        self.assertEqual(seen["lead"][0], 3)
+        self.assertEqual(json.loads(seen["lead"][1])["error"]["code"], "locked")
+        self.assertEqual({k: seen["impl"][k] for k in ("COS_TASK", "COS_PROJECT", "COS_SESSION", "COS_ROLE")},
+                         {"COS_TASK": "t1", "COS_PROJECT": "alpha", "COS_SESSION": "s2", "COS_ROLE": "impl"})
+        final = self.json_call(task, ["show", "t1", "--project", "alpha"])["task"]
+        self.assertEqual([(s["id"], s["running"], s["exit"]) for s in final["sessions"]],
+                         [("s1", False, 0), ("s2", False, 0), ("s3", False, 0)])
+        self.assertNotIn("running", self.record()["sessions"][0])
+
+    def test_session_that_ended_without_a_record_reads_not_running(self):
+        self.json_call(task, ["start", "t1", "--project", "alpha", "--agent", "codex", "--role", "impl"],
+                       launch=lambda command, **k: subprocess.CompletedProcess(command, 0))
+        data = self.record()
+        data["sessions"][0].update(ended_at=None, exit=None)  # as a closed tab leaves it
+        self.task_json.write_text(json.dumps(data))
+        (shown,) = self.json_call(task, ["show", "t1", "--project", "alpha"])["task"]["sessions"]
+        self.assertEqual((shown["ended_at"], shown["running"]), (None, False))
+        lock = state.lock_path(self.home, scope="session", project="alpha", task="t1", session="s1")
+        self.assertEqual(lock.name, "task-alpha--t1.s1.lock")
+        released = json.loads(lock.read_text())
+        self.assertEqual((released["mode"], released["pid"], released["last_pid"]), ("session", None, os.getpid()))
+        self.assertIn("released_at", released)
+
+    def test_print_reports_lock_state_and_parent_must_exist(self):
+        self.assertEqual(self.plan()["lock_state"], {"held": False})
+        with state.ScopeLock(self.home, scope="task", project="alpha", task="t1", agent="claude", mode="lead"):
+            held = self.plan()
+            worker = self.plan("--role", "impl")
+        self.assertEqual((held["lock_state"]["held"], held["lock_state"]["pid"], held["lock_state"]["agent"]),
+                         (True, os.getpid(), "claude"))
+        self.assertIsNone(worker["lock_state"])
+        self.assertIn("claude", held["supported_agents"])
+        missing = self.json_call(task, ["start", "t1", "--project", "alpha", "--agent", "claude", "--parent", "s9",
+                                        "--print"], expect=2)
+        self.assertEqual(missing["error"]["code"], "not_found")
+        self.assertEqual(self.json_call(task, ["start", "t1", "--project", "alpha", "--agent", "claude",
+                                               "--role", "Bad", "--print"], expect=2)["error"]["code"], "usage")
+
+    def test_cos_start_print_reports_lock_state(self):
+        (self.home / "config.toml").write_text('[default]\nagent = "claude"\n', encoding="utf-8")
+        argv = ["--project", "alpha", "--print", "--json"]
+        _, out, _ = self.call(start, argv, sessions=lambda: [])
+        self.assertEqual(json.loads(out)["lock_state"], {"held": False})
+        with state.ScopeLock(self.home, scope="project", project="alpha", agent="pi"):
+            code, out, _ = self.call(start, argv, sessions=lambda: [])
+        plan = json.loads(out)
+        self.assertEqual((code, plan["ok"], plan["lock_state"]["held"], plan["lock_state"]["agent"]), (0, True, True, "pi"))
+        released = json.loads(state.lock_path(self.home, scope="project", project="alpha").read_text())
+        self.assertIsNone(released["pid"])
+
+    def test_retry_of_is_recorded_and_chained(self):
+        ok = lambda command, **k: subprocess.CompletedProcess(command, 0)
+        self.json_call(task, ["start", "t1", "--project", "alpha", "--agent", "codex", "--role", "impl"], launch=ok)
+        self.json_call(task, ["start", "t1", "--project", "alpha", "--agent", "pi", "--role", "impl", "--retry-of", "s1"],
+                       launch=ok)
+        self.json_call(task, ["start", "t1", "--project", "alpha", "--agent", "claude", "--role", "impl", "--retry-of", "s2"],
+                       launch=ok)
+        sessions = self.json_call(task, ["show", "t1", "--project", "alpha"])["task"]["sessions"]
+        self.assertEqual([(s["retry_of"], s["retry_chain"], s["agent"]) for s in sessions],
+                         [(None, 0, "codex"), ("s1", 1, "pi"), ("s2", 2, "claude")])
+        self.assertEqual(self.json_call(task, ["start", "t1", "--project", "alpha", "--agent", "pi", "--retry-of", "s7",
+                                               "--print"], expect=2)["error"]["code"], "not_found")
+
+
+class HookWarningTests(Sessions):
+    def test_missing_hook_warns_and_antigravity_is_not_a_warning(self):
+        plan = self.plan(agent="pi")
+        self.assertEqual(plan["warnings"], [{"code": "hook_missing", "agent": "pi", "hint": "cos hook install pi"}])
+        self.assertEqual(self.plan(agent="antigravity")["warnings"], [])
+        settings = self.root / ".claude" / "settings.json"
+        settings.parent.mkdir()
+        events = {name: [{"hooks": [{"type": "command", "command": "true # cos-memory-managed-hook-v1"}]}]
+                  for name in ("SessionStart", "UserPromptSubmit", "PreCompact")}
+        settings.write_text(json.dumps({"hooks": events}))
+        self.assertEqual(self.plan(agent="claude")["warnings"], [])
+        code, _, err = self.call(task, ["start", "t1", "--project", "alpha", "--agent", "codex", "--role", "x", "--print"])
+        self.assertEqual(code, 0)
+        self.assertIn("cos hook install codex", err)
+
+
+class UpdateDoneTests(Sessions):
+    def update(self, *argv, expect=0, action="update"):
+        return self.json_call(task, [action, "t1", "--project", "alpha", *argv], expect=expect)
+
+    def test_status_moves_and_same_values_change_nothing(self):
+        self.assertEqual(self.update("--status", "waiting", expect=2)["error"]["code"], "usage")  # planned -> waiting
+        self.assertEqual(self.update(expect=2)["error"]["code"], "usage")
+        self.assertEqual(self.update("--status", "active")["task"]["status"], "active")
+        self.assertEqual(self.update("--status", "waiting", "--note", "判断待ち")["task"]["status"], "waiting")
+        before = self.task_json.read_bytes()
+        again = self.update("--status", "waiting", "--note", "判断待ち")
+        self.assertEqual(self.task_json.read_bytes(), before)
+        self.assertIs(again["lead_running"], False)
+        for bad in ("3/2", "a/b", "-1/2"):
+            with self.subTest(progress=bad):
+                self.assertEqual(self.update("--progress", bad, expect=2)["error"]["code"], "usage")
+        report = self.directory / "tasks" / "t1" / "report.md"
+        report.write_text("done\n")
+        result = self.update("--progress", "2/5", "--report", str(report))["task"]
+        self.assertEqual((result["progress"], result["report"]),
+                         ({"done": 2, "total": 5, "note": "判断待ち"}, "report.md"))
+        outside = self.root / "elsewhere.md"
+        outside.write_text("x\n")
+        self.assertEqual(self.update("--report", "elsewhere.md", expect=2)["error"]["code"], "usage")
+        self.assertEqual(self.json_call(task, ["update", "t1", "--project", "alpha", "--report", "elsewhere.md"],
+                                        cwd=self.root)["task"]["report"], str(outside))
+        self.assertEqual(self.update("--status", "abandoned")["task"]["status"], "abandoned")
+        self.assertEqual(self.update("--status", "active", expect=2)["error"]["code"], "usage")
+        kinds = [e["kind"] for e in self.record()["events"]]
+        self.assertEqual(kinds.count("note"), 1)
+        self.assertEqual(kinds[-1], "status")
+
+    def test_done_needs_active_and_refuses_a_running_lead(self):
+        self.assertEqual(self.update(action="done", expect=2)["error"]["code"], "usage")  # planned
+        self.update("--status", "active")
+        with state.ScopeLock(self.home, scope="task", project="alpha", task="t1", agent="claude", mode="lead"):
+            refused = self.update(action="done", expect=4)
+            self.assertEqual(refused["error"]["code"], "conflict")
+            forced = self.update("--force", "--note", "記録だけ", action="done")
+        self.assertEqual(forced["task"]["status"], "done")
+        self.assertTrue(self.record()["events"][-1]["forced"])
+        before = self.task_json.read_bytes()
+        self.assertEqual(self.update("--note", "もう一度", action="done")["task"]["status"], "done")
+        self.assertEqual(self.task_json.read_bytes(), before)
+
+    def test_task_and_writer_come_from_the_session_environment(self):
+        self.env.update(COS_TASK="t1", COS_PROJECT="alpha", COS_SESSION="s2")
+        result = self.json_call(task, ["update", "--status", "active"], cwd=self.root)
+        self.assertEqual(result["task"]["events"][-1]["by"], "cos task update (s2)")
+        self.assertEqual(self.json_call(task, ["show"], cwd=self.root)["task"]["id"], "t1")
+        self.env.update(COS_TASK="", COS_PROJECT="")
+        self.assertEqual(self.json_call(task, ["update", "--note", "x"], expect=2)["error"]["code"], "usage")
+
+
+class ResumeTests(Sessions):
+    def finish(self, *argv):
+        seen = {}
+
+        def launch(command, cwd=None, env=None):
+            seen["argv"], seen["env"] = command, env
+            return subprocess.CompletedProcess(command, 0)
+
+        self.json_call(task, [*argv[:1], "t1", "--project", "alpha", *argv[1:]], launch=launch)
+        return seen
+
+    def test_claude_resumes_its_conversation_with_the_same_rules(self):
+        (self.workspace / "AGENTS.md").write_text("orchestrator\n")
+        first = self.finish("start", "--agent", "claude")
+        (session,) = self.record()["sessions"]
+        self.assertEqual(session["conversation_source"], "assigned")
+        conversation = session["conversation_id"]
+        uuid.UUID(conversation)
+        self.assertEqual(first["argv"][first["argv"].index("--session-id") + 1], conversation)
+        transcript = self.root / ".claude" / "projects" / "-encoded-cwd" / f"{conversation}.jsonl"
+        transcript.parent.mkdir(parents=True)
+        transcript.write_text("{}\n")  # what claude saves once the conversation has content
+        again = self.finish("resume")
+        argv = again["argv"]
+        self.assertEqual(argv[argv.index("--resume") + 1], conversation)
+        self.assertNotIn("--session-id", argv)
+        self.assertIn("--settings", argv)
+        self.assertIn("cos task resume でこの会話を再開した", argv[-1])
+        second = self.record()["sessions"][1]
+        self.assertEqual((second["id"], second["conversation_id"], second["agent"]), ("s2", conversation, "claude"))
+        self.assertEqual(self.record()["events"][-2]["resumed"], "s1")
+
+    def test_a_conversation_that_was_never_saved_starts_a_new_one(self):
+        self.finish("start", "--agent", "claude")
+        recorded = self.record()["sessions"][0]["conversation_id"]
+        plan = self.plan(action="resume")
+        self.assertEqual(plan["resume"], {"from": "s1", "conversation": False})
+        (missing,) = [w for w in plan["warnings"] if w["code"] == "conversation_missing"]
+        self.assertEqual((missing["session"], missing["conversation_id"]), ("s1", recorded))
+        self.assertEqual(plan["record"]["conversation_source"], "assigned")
+        self.assertNotEqual(plan["record"]["conversation_id"], recorded)
+        self.assertNotIn("--resume", plan["argv"])
+        self.assertIn("これは再開（同じ役割の前のセッション s1", plan["prompt"])
+        seen = {}
+
+        def launch(command, cwd=None, env=None):
+            seen["argv"] = command
+            return subprocess.CompletedProcess(command, 0)
+
+        result = self.json_call(task, ["resume", "t1", "--project", "alpha"], launch=launch)
+        self.assertEqual([w["code"] for w in result["warnings"] if w["code"] == "conversation_missing"],
+                         ["conversation_missing"])
+        second = self.record()["sessions"][1]
+        self.assertEqual(seen["argv"][seen["argv"].index("--session-id") + 1], second["conversation_id"])
+        self.assertNotEqual(second["conversation_id"], recorded)
+
+    def test_codex_id_is_matched_from_its_session_log(self):
+        codex = self.root / "codex-home"
+        self.env["CODEX_HOME"] = str(codex)
+        day = NOW.astimezone()
+        logs = codex / "sessions" / f"{day:%Y}" / f"{day:%m}" / f"{day:%d}"
+        logs.mkdir(parents=True)
+        found = str(uuid.uuid4())
+
+        def launch(command, cwd=None, env=None):
+            for sid, place in ((str(uuid.uuid4()), self.root), (found, cwd)):
+                meta = {"type": "session_meta", "payload": {"id": sid, "timestamp": NOW.isoformat(), "cwd": str(place)}}
+                (logs / f"rollout-{sid}.jsonl").write_text(json.dumps(meta) + "\n")
+            return subprocess.CompletedProcess(command, 0)
+
+        self.json_call(task, ["start", "t1", "--project", "alpha", "--agent", "codex"], launch=launch)
+        (session,) = self.record()["sessions"]
+        self.assertEqual((session["conversation_id"], session["conversation_source"]), (found, "matched"))
+        argv = self.finish("resume")["argv"]
+        self.assertEqual(argv[:3], ["codex", "resume", found])
+
+    def test_without_a_conversation_resume_starts_new_with_the_report(self):
+        self.finish("start", "--agent", "antigravity")
+        self.assertIsNone(self.record()["sessions"][0]["conversation_id"])
+        (self.directory / "tasks" / "t1" / "report.md").write_text("half done\n")
+        self.json_call(task, ["update", "t1", "--project", "alpha", "--status", "waiting", "--note", "途中"])
+        plan = self.plan(action="resume", agent="antigravity")
+        self.assertEqual(plan["resume"], {"from": "s1", "conversation": False})
+        self.assertIn("これは再開（同じ役割の前のセッション s1", plan["prompt"])
+        self.assertIn("進捗のメモ: 途中", plan["prompt"])
+        self.assertIn("half done", plan["prompt"])
+        argv = self.finish("resume")["argv"]
+        self.assertEqual(argv[0], "agy")
+        self.assertEqual(self.record()["status"], "active")
+        with state.ScopeLock(self.home, scope="task", project="alpha", task="t1", agent="claude", mode="lead"):
+            self.json_call(task, ["resume", "t1", "--project", "alpha"], expect=3,
+                           launch=lambda *a, **k: self.fail("resumed while locked"))
+
+
+if __name__ == "__main__":
+    import unittest
+    unittest.main()
