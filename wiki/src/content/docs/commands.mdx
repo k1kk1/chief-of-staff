@@ -377,7 +377,7 @@ cos task clean <task> [--yes] [--keep-branch] [--force] [--json]
 </Tabs>
 
 - `cos project new` は作業場所・`repos/`・`tasks/`・個別ルールの雛形・製品ルールのリンクを作り、`project.md` は無いときだけ作ります。`memory.toml` への追記は `--memory` のときだけです。
-- `cos task new` は `tasks/<task>/task.json` と `tasks/<task>/repos/<repo>/` の git worktree（ブランチ `task/<task>`）を作ります。worktree の元は作業場所の `repos/` 直下のリポジトリだけです。
+- `cos task new` は `tasks/<task>/task.json` と `tasks/<task>/worktrees/<repo>/` の git worktree（ブランチ `task/<task>`）を作ります。worktree の元は作業場所の `repos/` 直下のリポジトリだけです。
 - `cos task show` と `cos task list` はリードの稼働（`lead_running` と `lead`：`running`・`pid`・`agent`・`started_at`）を表示時に調べて返します。`show` は各セッションの `running` もセッションのロックから調べて返し、タブを閉じて記録が閉じなかったセッションも `running: false` になります。
 - 起動するエージェントの記憶の入口（`cos hook status <agent>`）が入っていないと、起動前に `cos hook install <agent>` を勧める 1 行を出し、`--print --json` では `warnings` に入れます（起動は続けます）。
 - `cos task start|resume --print --json` と `cos start --print --json` は起動計画（`cos.launch-plan/1`）を返します。ロックは取らず、ロックの状態を `lock_state`（`held`）で示します。

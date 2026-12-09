@@ -219,10 +219,10 @@ class TaskTests(Base):
         (tree,) = record["worktrees"]
         self.assertEqual(set(tree), WORKTREE_KEYS)
         self.assertEqual((tree["repo"], tree["source"], tree["path"], tree["branch"], tree["state"]),
-                         ("alpha", "repos/alpha", "tasks/t1/repos/alpha", "task/t1", "present"))
+                         ("alpha", "repos/alpha", "tasks/t1/worktrees/alpha", "task/t1", "present"))
         self.assertEqual(tree["base"], before[1])
         self.assertIsNone(tree["error"])
-        path = self.directory / "tasks" / "t1" / "repos" / "alpha"
+        path = self.directory / "tasks" / "t1" / "worktrees" / "alpha"
         self.assertEqual(git("rev-parse", "--abbrev-ref", "HEAD", cwd=path), "task/t1")
         self.assertEqual(Path(git("rev-parse", "--show-toplevel", cwd=path)).resolve(), path.resolve())
         self.assertEqual(json.loads((self.directory / "tasks" / "t1" / "task.json").read_text()), record)
@@ -257,7 +257,7 @@ class TaskTests(Base):
         self.assertEqual(states, {"alpha": "present", "beta": "failed"})
         recorded = json.loads((self.directory / "tasks" / "t2" / "task.json").read_text())
         self.assertEqual({tree["repo"]: tree["state"] for tree in recorded["worktrees"]}, states)
-        alpha_tree = self.directory / "tasks" / "t2" / "repos" / "alpha"
+        alpha_tree = self.directory / "tasks" / "t2" / "worktrees" / "alpha"
         marker = (alpha_tree / ".git").stat().st_mtime_ns
         broken["on"] = False
         fixed = self.json_call(task, argv, run=run)
@@ -326,7 +326,7 @@ class TaskTests(Base):
         plan = self.json_call(task, ["start", "t5", "--project", "alpha", "--role", "lead", "--agent", "claude", "--print"])
         self.assertEqual(plan["schema"], "cos.launch-plan/1")
         self.assertTrue({"argv", "cwd", "env", "prompt", "lock", "record"} <= set(plan))
-        worktree = self.directory / "tasks" / "t5" / "repos" / "alpha"
+        worktree = self.directory / "tasks" / "t5" / "worktrees" / "alpha"
         self.assertEqual((plan["cwd"], plan["argv"][0], plan["argv"][-1]), (str(worktree), "claude", plan["prompt"]))
         self.assertEqual(set(plan["record"]), SESSION_KEYS)
         self.assertEqual(plan["lock"], "task-alpha--t5.lock")
@@ -354,7 +354,7 @@ class TaskTests(Base):
         (session,) = during["sessions"]
         self.assertEqual(set(session), SESSION_KEYS)
         self.assertEqual((session["id"], session["role"], session["agent"], session["cwd"], session["host_env"]),
-                         ("s1", "lead", "claude", "tasks/t5/repos/alpha", {"HC_TERMINAL_ID": "t7"}))
+                         ("s1", "lead", "claude", "tasks/t5/worktrees/alpha", {"HC_TERMINAL_ID": "t7"}))
         self.assertIsNone(session["ended_at"])
         final = json.loads(task_json.read_text())
         self.assertEqual(len(final["sessions"]), 1)  # the refused second lead recorded nothing
@@ -402,7 +402,7 @@ class ReviewRegressionTests(Base):
         listing = self.json_call(task, ["list", "--project", "p"])
         self.assertEqual((listing["tasks"], len(listing["problems"])), ([], 1))
 
-    def test_symlinked_task_or_repos_folder_is_refused(self):
+    def test_symlinked_task_or_worktrees_folder_is_refused(self):
         self.json_call(task, ["new", "t1", "--project", "p", "--no-worktree"])
         (self.directory / "tasks" / "t2").symlink_to(self.outside)
         self.assertEqual(self.json_call(task, ["new", "t2", "--project", "p"], expect=4)["error"]["code"], "conflict")
@@ -415,10 +415,10 @@ class ReviewRegressionTests(Base):
             return subprocess.run(command, **kw)
 
         self.json_call(task, ["new", "t3", "--project", "p"], expect=1, run=run)
-        repos = self.directory / "tasks" / "t3" / "repos"
-        if repos.exists():
-            repos.rmdir()
-        repos.symlink_to(self.outside)
+        trees = self.directory / "tasks" / "t3" / "worktrees"
+        if trees.exists():
+            trees.rmdir()
+        trees.symlink_to(self.outside)
         broken["on"] = False
         result = self.json_call(task, ["new", "t3", "--project", "p"], expect=4, run=run)
         self.assertEqual(result["task"]["worktrees"][0]["state"], "failed")
@@ -453,14 +453,14 @@ class ReviewRegressionTests(Base):
             return subprocess.run(command, **kw)
 
         self.json_call(task, ["new", "t5", "--project", "p"], expect=1, run=run)
-        repos = self.directory / "tasks" / "t5" / "repos"
-        if repos.exists():
-            repos.rmdir()
-        repos.write_text("not a folder\n")  # the worktree's parent cannot be made
+        trees = self.directory / "tasks" / "t5" / "worktrees"
+        if trees.exists():
+            trees.rmdir()
+        trees.write_text("not a folder\n")  # the worktree's parent cannot be made
         broken["on"] = False
         result = self.json_call(task, ["new", "t5", "--project", "p"], expect=4, run=run)
         self.assertEqual(result["task"]["worktrees"][0]["state"], "failed")
-        repos.unlink()
+        trees.unlink()
         task_dir = self.directory / "tasks" / "t5"
         os.chmod(task_dir, 0o500)  # task.json can no longer be replaced
         self.addCleanup(os.chmod, task_dir, 0o700)

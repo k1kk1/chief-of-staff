@@ -4,7 +4,7 @@ their Git worktrees and the task sessions.
 A project task lives in ~/COS/projects/<slug>/tasks/<task>/, a global one in ~/COS/tasks/<task>/ (no worktrees).
 task.json is written only by cos, always through a temporary file and a rename, under the task's metadata lock
 (COS_HOME/state/locks/task-<slug>--<task>.meta.lock). Worktrees are made with `git worktree add` from
-<workspace>/repos/<repo> only, at tasks/<task>/repos/<repo> on branch task/<task>; the source checkout is never
+<workspace>/repos/<repo> only, at tasks/<task>/worktrees/<repo> on branch task/<task>; the source checkout is never
 switched. Every task session holds task-<slug>--<task>.s<N>.lock while it runs, so `show` can tell a session that
 ended without a record (its terminal was closed) from a running one; the lead also holds task-<slug>--<task>.lock,
 so a task has one lead at a time. Paths in task.json are relative to the project (or global) workspace, so the
@@ -389,7 +389,7 @@ def parser() -> output.Parser:
     sub = top.add_subparsers(dest="action", required=True, parser_class=output.Parser)
     infer = "省略時は現在のフォルダから判定"
     new = sub.add_parser("new", prog=f"{PROG} new", allow_abbrev=False,
-                         help="tasks/<task>/task.json と worktree（tasks/<task>/repos/<repo>・ブランチ task/<task>）を作る")
+                         help="tasks/<task>/task.json と worktree（tasks/<task>/worktrees/<repo>・ブランチ task/<task>）を作る")
     new.add_argument("task", nargs="?", help="タスク ID（省略時は --title から <名前>-<YYYYMMDD>）")
     _scope_options(new, required_text=infer)
     new.add_argument("--title")
@@ -533,7 +533,7 @@ def new(args, home: Path, scope: Scope, clock, run) -> int:
                 "created_at": now_text(clock), "updated_at": now_text(clock),
                 "progress": {"done": None, "total": None, "note": None},
                 "worktrees": [{"repo": name, "source": scope.rel(sources[name]),
-                               "path": scope.rel(task_dir / "repos" / name), "branch": branch,
+                               "path": scope.rel(task_dir / "worktrees" / name), "branch": branch,
                                "base": bases.get(name), "state": "failed", "error": "未作成"} for name in repos],
                 "sessions": [], "report": None, "events": [],
             }

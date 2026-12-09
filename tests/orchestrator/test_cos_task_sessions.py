@@ -15,7 +15,7 @@ class Sessions(Base):
     def setUp(self):
         super().setUp()
         self.directory = self.make_project("alpha")
-        self.tree = self.directory / "tasks" / "t1" / "repos" / "alpha"
+        self.tree = self.directory / "tasks" / "t1" / "worktrees" / "alpha"
         self.task_json = self.directory / "tasks" / "t1" / "task.json"
         self.json_call(task, ["new", "t1", "--project", "alpha", "--title", "One"])
 

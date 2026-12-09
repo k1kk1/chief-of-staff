@@ -18,7 +18,7 @@
 | `~/COS/` | `COS_WORKSPACE` | 人間向けの作業場所とルール | 全体用 `AGENTS.md`（個別ルール）、`AGENTS.global.md`（製品ルールへのリンク）、`projects/<slug>/`、全体用タスクの `tasks/<task>/`（`cos task --global` が作る・worktree なし） |
 
 - `~/.cos/` にはプロジェクトフォルダ・個別ルール（`AGENTS.md`）・`tasks/` を置かない。旧 `~/.cos-memory` / `AI_COMPANION_HOME` へのフォールバックは廃止する。
-- プロジェクト用作業場所は `~/COS/projects/<slug>/` とし、`AGENTS.md`（個別ルール）、`AGENTS.project.md`・`AGENTS.common.md`（製品ルールへのリンク）、`project.md`（登録・概要）、任意の利用者管理 `repos/`、タスク記録と worktree の `tasks/<task>/`（`cos task new` が作る `task.json` と `repos/<repo>/`）を置く。作業場所と `project.md` は手で作るか `cos project new` で作る。
+- プロジェクト用作業場所は `~/COS/projects/<slug>/` とし、`AGENTS.md`（個別ルール）、`AGENTS.project.md`・`AGENTS.common.md`（製品ルールへのリンク）、`project.md`（登録・概要）、任意の利用者管理 `repos/`、タスク記録と worktree の `tasks/<task>/`（`cos task new` が作る `task.json` と `worktrees/<repo>/`）を置く。作業場所と `project.md` は手で作るか `cos project new` で作る。
 
 ### 製品ルールと個別ルールの境界
 

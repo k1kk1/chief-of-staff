@@ -29,7 +29,7 @@
 7. **`cos schedule`**：macOS launchd による毎日の DB バックアップ + `chat sync` + `learn` の登録・状態確認・解除
 8. **`cos backup`**：SQLite DB の安全なバックアップ作成
 9. **`cos project new | list | show`**：プロジェクト用作業場所（`project.md`・個別ルールの雛形・製品ルールのリンク・`repos/`・`tasks/`）の作成と、登録内容・オーケストレーターの稼働・`memory.toml` 登録の有無・タスク件数の読み取り。`new` は同じ内容の再実行で何も変えず、既存の `project.md` とルートが異なれば終了コード 4 で止める
-10. **`cos task new | list | show | start | resume | update | done | clean`**：タスク記録（`task.json`）と `tasks/<task>/repos/<repo>/` の git worktree（元は作業場所の `repos/` 直下だけ・ブランチ `task/<task>`）の作成、タスクのセッションのいまのターミナルでの起動と記録、状態と進捗の記録、承認後の worktree の片付け。同じタスクのリードの二重起動はロックで拒否して終了コード 3。全体用タスク（`--global`）は worktree を作らない
+10. **`cos task new | list | show | start | resume | update | done | clean`**：タスク記録（`task.json`）と `tasks/<task>/worktrees/<repo>/` の git worktree（元は作業場所の `repos/` 直下だけ・ブランチ `task/<task>`）の作成、タスクのセッションのいまのターミナルでの起動と記録、状態と進捗の記録、承認後の worktree の片付け。同じタスクのリードの二重起動はロックで拒否して終了コード 3。全体用タスク（`--global`）は worktree を作らない
 
 共通の要件（`cos project`・`cos task`）
 

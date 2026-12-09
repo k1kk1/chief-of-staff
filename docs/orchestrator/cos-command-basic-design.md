@@ -89,7 +89,7 @@
 9. **`cos project new | list | show`**：
    - `new` は上の「設定ファイル原本主義とプロジェクト登録」のとおり。`list`・`show` は読み取りのみで、登録内容・`project-<slug>.lock` によるオーケストレーターの稼働・`memory.toml` 登録の有無・タスク件数を返す。
 10. **`cos task new | list | show | start | resume | update | done | clean`**：
-   - `new`：`tasks/<task>/task.json`（`status: planned`）を作り、作業場所の `repos/` 直下のリポジトリから `git worktree add` で `tasks/<task>/repos/<repo>/`（ブランチ `task/<task>`）を作る。`repos/<repo>` の checkout は変えない。同じ引数の再実行は既存を返して未作成の worktree だけ作り、食い違えば終了コード 4。途中の失敗は作成済みを残して `state: failed` と記録する。
+   - `new`：`tasks/<task>/task.json`（`status: planned`）を作り、作業場所の `repos/` 直下のリポジトリから `git worktree add` で `tasks/<task>/worktrees/<repo>/`（ブランチ `task/<task>`）を作る。`repos/<repo>` の checkout は変えない。同じ引数の再実行は既存を返して未作成の worktree だけ作り、食い違えば終了コード 4。途中の失敗は作成済みを残して `state: failed` と記録する。
    - `start`・`resume`：作業フォルダへ移り、最初の指示（`brief.md` など）を作り、エージェントを子プロセスとして前面で動かし、起動と終了を `task.json` の `sessions[]` に記録する。`--role lead` はタスクごとのロック `task-<slug>--<task>.lock`（`flock`・最大2秒待機・`O_CLOEXEC`）を記録の前に取り、取れなければ何も記録せず終了コード 3。ルールと記憶入口の配置は行わない（`cos start` の受け持ち）。
    - `update`・`done`：状態（`planned → active ⇄ waiting → done → cleaned`、任意の状態から `abandoned`）と進捗・報告の場所を記録する。`done` はリードの稼働中なら終了コード 4（`--force` で記録だけ完了）。何も削除しない。
    - `clean`：既定は削除の計画だけを示し、`--yes` で worktree を削除してマージ済みのブランチだけを消す。未コミット変更・未マージのコミット・稼働中のセッションがあれば何も消さずに終了コード 4。

@@ -193,7 +193,7 @@ cos task clean fix-login-20261209                        # 削除の計画を表
 cos task clean fix-login-20261209 --yes                  # 計画を確認・承認した後に worktree とマージ済みブランチを削除（Phase 3）
 ```
 
-1. **作成**：`cos task new` が `tasks/<task>/task.json` と `tasks/<task>/repos/<repo>/`（ブランチ `task/<task>`）を作ります。`repos/<repo>` の checkout は変わりません。同じ引数の再実行は既存を返し、引数が食い違うと終了コード 4 です。`--global` の全体用タスクは `~/COS/tasks/<task>/` に記録だけを作ります。
+1. **作成**：`cos task new` が `tasks/<task>/task.json` と `tasks/<task>/worktrees/<repo>/`（ブランチ `task/<task>`）を作ります。`repos/<repo>` の checkout は変わりません。同じ引数の再実行は既存を返し、引数が食い違うと終了コード 4 です。`--global` の全体用タスクは `~/COS/tasks/<task>/` に記録だけを作ります。
 2. **起動**：`cos task start` が worktree へ移り、`brief.md` などから最初の指示を作ってエージェントを起動し、起動と終了を記録します。リードはタスクごとに 1 つで、動いているときは何も記録せず終了コード 3 で止まります。ワーカーは `--role <役割>`（例：`impl`・`review`）で起動し、同じタスクでいくつでも同時に動かせます。`--parent <セッション ID>` で起動元、`--retry-of <セッション ID>` で再試行の元を記録します。
 3. **進捗**：起動したエージェントには `COS_TASK`・`COS_PROJECT`・`COS_SESSION`・`COS_ROLE` が渡り、セッションの中では `cos task update --progress 2/5 --note "…"`・`--report <file>`・`--status waiting` をタスク ID なしで実行できます（最初の指示にも使い方が入ります）。状態は `planned`→`active`、`active`⇄`waiting`、どこからでも `abandoned` に移せます。
 4. **再開**：`cos task resume` が状態を `active` に戻し、同じ役割の直前のセッションの会話を続きから開きます（claude は `--resume`、pi は同じ `--session-id`、codex は `codex resume`）。記録した会話が保存先に見つからないとき（起動直後に閉じたなど）は新しい会話で起動し、そのことを警告（`conversation_missing`）に出します。会話 ID がないとき（antigravity など）も新しく起動し、最初の指示に再開であること・進捗のメモ・`report.md` の内容を入れます。`--agent` を省くと前のセッションと同じエージェントを使います。

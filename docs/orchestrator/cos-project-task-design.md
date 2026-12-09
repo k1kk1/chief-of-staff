@@ -57,7 +57,7 @@
     task.json                タスクのメタデータ（cos が書く 人は読むだけ）
     brief.md                 依頼（任意 形式は個別ルール）
     report.md                返却（任意）
-    repos/<repo>/            git worktree（cos task new が作る）
+    worktrees/<repo>/        git worktree（cos task new が作る）
 ~/COS/tasks/<task>/          全体用タスク（worktree は作らない）
 ~/.cos/state/locks/            COS_MEMORY_HOME があればその下の state/locks/
   global.lock                既存（全体用オーケストレーター）
@@ -79,7 +79,7 @@
 
 worktree の決まり
 
-- 既定の場所：`tasks/<task>/repos/<repo>/`
+- 既定の場所：`tasks/<task>/worktrees/<repo>/`
 - 元にできるリポジトリ：作業場所の `repos/` 直下の Git リポジトリだけ（実パスが `repos/` の外を指すものは不可）
 - `~/src` などの `.git/worktrees` に書き込まない
 - 既定のブランチ名：`task/<task>`
@@ -489,7 +489,7 @@ worktree の決まり
 ```json
 {"schema": "cos.launch-plan/1", "ok": true,
  "argv": ["claude", "--session-id", "6f1c…", "--settings", "{\"claudeMdExcludes\": [\"/Users/u/COS/AGENTS.md\", \"/Users/u/COS/projects/p/AGENTS.md\"]}", "最初の指示"],
- "cwd": "/Users/u/COS/projects/p/tasks/t/repos/p",
+ "cwd": "/Users/u/COS/projects/p/tasks/t/worktrees/p",
  "env": {"COS_TASK": "t", "COS_PROJECT": "p", "COS_SESSION": "s2", "COS_ROLE": "lead"},
  "prompt": "最初の指示",
  "lock": "task-p--t.lock", "lock_state": {"held": true, "pid": 5151, "agent": "claude", "started_at": "…"},
@@ -525,7 +525,7 @@ worktree の決まり
 
 ```json
 {"schema": "cos.clean-plan/1", "ok": true, "executed": false,
- "worktrees": [{"repo": "chief-of-staff", "path": "tasks/t/repos/chief-of-staff", "branch": "task/t",
+ "worktrees": [{"repo": "chief-of-staff", "path": "tasks/t/worktrees/chief-of-staff", "branch": "task/t",
    "dirty": false, "unmerged_commits": 0, "action": "remove"}],
  "branches": [{"repo": "chief-of-staff", "branch": "task/t", "action": "delete"}],
  "blocked_by": []}
@@ -550,12 +550,12 @@ worktree の決まり
   "updated_at": "2026-12-09T12:10:00+09:00",
   "progress": {"done": 2, "total": 5, "note": "設計書の草案を作成中"},
   "worktrees": [
-    {"repo": "chief-of-staff", "source": "repos/chief-of-staff", "path": "tasks/herdr-commands-20261209/repos/chief-of-staff",
+    {"repo": "chief-of-staff", "source": "repos/chief-of-staff", "path": "tasks/herdr-commands-20261209/worktrees/chief-of-staff",
      "branch": "task/herdr-commands-20261209", "base": "959fdae", "state": "present", "error": null}
   ],
   "sessions": [
     {"id": "s1", "role": "lead", "parent": null, "agent": "claude", "model": null,
-     "cwd": "tasks/herdr-commands-20261209/repos/chief-of-staff",
+     "cwd": "tasks/herdr-commands-20261209/worktrees/chief-of-staff",
      "started_at": "…", "ended_at": null, "exit": null, "retry_of": null,
      "conversation_id": "6f1c…", "conversation_source": "assigned", "host_env": {"HC_TERMINAL_ID": "t7"}}
   ],
@@ -630,7 +630,7 @@ stateDiagram-v2
 - ロックを放す直前に中身を `{"mode": …, "pid": null, "released_at": "…", "last_pid": …}` に書き換える ファイルは消さない（消すと `flock` と競合する） 中身は参考で 稼働の判定は `flock` だけで行う
 - 書き込みはすべて同じフォルダの一時ファイルからの `rename`
 - `task.json` の権限は `0600`
-- 書き込む前に 作業場所 → `projects/<slug>` → `tasks` → `<task>` → `repos` の各段が実ディレクトリ（シンボリックリンクでない）で作業場所の中に収まることを確かめる 満たさなければ何も書かない
+- 書き込む前に 作業場所 → `projects/<slug>` → `tasks` → `<task>` → `worktrees` の各段が実ディレクトリ（シンボリックリンクでない）で作業場所の中に収まることを確かめる 満たさなければ何も書かない
 - `project.md` は `O_EXCL` で作り 既存を上書きしない
 - オーケストレーターのロックとタスクのロックは互いに独立（オーケストレーターの稼働中にタスクを起動できる）
 
@@ -649,7 +649,7 @@ stateDiagram-v2
 
 ## 7. `memory.toml` と COS Memory
 
-- `tasks/<task>/repos/<repo>/` は作業場所の配下なので 作業場所が `[[projects]]` の `paths` にあれば追加の登録なしで同じ project scope に入る（path 最長一致）
+- `tasks/<task>/worktrees/<repo>/` は作業場所の配下なので 作業場所が `[[projects]]` の `paths` にあれば追加の登録なしで同じ project scope に入る（path 最長一致）
 - `git common-dir` による一致も `repos/<repo>` を指すため同じ project に解決する
 - `cos task new` は `memory.toml` を書き換えない
 - worktree の削除後も会話ログと知識は残る
@@ -703,7 +703,7 @@ Phase 1 の完了条件
 2. 一時ディレクトリの `COS_HOME`・`COS_WORKSPACE` と一時 Git リポジトリで次を自動テストで確認する
    - `cos project new` の 2 回目の実行で何も変わらない
    - 既存の `project.md` を上書きしない
-   - `cos task new` が `tasks/<task>/repos/<repo>` に worktree と `task/<task>` ブランチを作る
+   - `cos task new` が `tasks/<task>/worktrees/<repo>` に worktree と `task/<task>` ブランチを作る
    - 同じ引数の再実行で worktree を作り直さず 引数の食い違いで終了コード 4
    - worktree 作成の途中失敗で作成済みのものを消さず 失敗した worktree を `state: failed` と記録する
    - 同じタスクの `cos task start --role lead` の二重起動が終了コード 3 で止まる
