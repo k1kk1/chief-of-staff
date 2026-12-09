@@ -4,7 +4,8 @@
 > 出典：2026-12-09 オーナー承認の設計「COS プロジェクト・タスク操作のコア化と Herdr App 連携」と未決事項 24 件の決定（すべて推奨どおり）
 > 実装の状態：Phase 1 で実装済み：`cos project new|list|show`・`cos task new|list|show`・`cos task start --role lead`・`cos task new --no-worktree`・`cos start --print --json`
 > Phase 2 で実装済み：`cos task start --role <役割>`・`--parent`・`--retry-of`・`cos task resume|update|done`・セッションのロック・タスクのセッションのルールの除外（8 章）
-> 実装予定：`cos status --json`（Phase 2）・`cos task clean`・`cos task update --worktree`（Phase 3）（各コマンドの Phase は 3 章）
+> Phase 3 で実装済み：`cos task clean`・中断の記録・`done`・`cleaned` からの `resume`・セッションごとの報告と担当の依頼
+> 実装予定：`cos status --json`（Phase 2）・`cos task update --worktree`（Phase 3）（各コマンドの Phase は 3 章）
 
 **プロジェクトとタスクの作成・worktree・起動・状態記録は `cos` のコアが決定的に行い Herdr App などの画面操作は連携層が コアの `--json` だけを使って行う**
 
@@ -55,8 +56,9 @@
   repos/<repo>/              管理用 checkout（worktree の元 cos は checkout を変えない）
   tasks/<task>/
     task.json                タスクのメタデータ（cos が書く 人は読むだけ）
-    brief.md                 依頼（任意 形式は個別ルール）
-    report.md                返却（任意）
+    brief.md                 最初の依頼（任意 形式は個別ルール あとから書き換えない）
+    briefs/<session>-<role>.md       そのセッションへの依頼の控え（--prompt-file の内容 cos が書く）
+    reports/<session>-<role>-<n>.md  報告（書くたびに新しいファイル セッションが書く）
     worktrees/<repo>/        git worktree（cos task new が作る）
 ~/COS/tasks/<task>/          全体用タスク（worktree は作らない）
 ~/.cos/state/locks/            COS_MEMORY_HOME があればその下の state/locks/
@@ -113,7 +115,7 @@ worktree の決まり
 | `cos task start --retry-of`・`retry_chain` | 2（記録と `show` の計算だけ） | — |
 | `cos task new --no-worktree` | 1 | `cos.task/1` |
 | `cos task update --worktree` | 3 | — |
-| `cos start --print --json` | 1 | `cos.launch-plan/1` |
+| `cos start --print --json`・`cos start --prompt-file` | 1・3 | `cos.launch-plan/1` |
 | `cos status --json` | 2 | 形は Phase 2 で本書に追記 |
 
 対象の決め方（`cos task` 共通）
@@ -232,7 +234,10 @@ worktree の決まり
 - `show`：未作成は `not_found`（2）旧タスクは `conflict`（4）
 - リードの稼働：リードのロックを待たずに試して `lead_running` と `task.lead` に入れる（表示時に計算し `task.json` には書かない）
 - `task.lead`：`{"running", "pid", "agent", "started_at"}` 稼働していなければ `running: false` で他は `null`
-- `show` の `task.sessions[].running`：セッションのロック（5 章）を待たずに試して計算する（`task.json` には書かない） `ended_at` が `null` で `running: false` は 記録を閉じずに終わったセッション（タブを閉じたなど） `ended_at` は推測で書き足さない
+- `show` の `task.sessions[].running`：セッションのロック（5 章）を待たずに試して計算する（`task.json` には書かない）
+- `show` の `task.sessions[].interrupted`：記録を閉じずに終わったセッション（タブを閉じた・端末が落ちたなど） ロックが外れているのに `ended_at` が `null` か 中断と記録済みなら `true` 読み取りでは `task.json` を書かない
+- `list`・`show` の `lead_interrupted`：いちばん新しいリードのセッションが中断しているか 状態は変えない（完了とみなさない）
+- `list`・`show` の `closed_by`：`done` になったときの `--closed-by`（3.7） なければ `null`
 - `show` の `task.sessions[].retry_chain`：`retry_of` を元へたどった数（再試行でなければ 0）
 - `list` の項目はセッションを含まない（セッションの稼働は `show` で見る）
 
@@ -245,7 +250,8 @@ worktree の決まり
 - `--retry-of <セッション ID>`：再試行の元 `sessions[].retry_of` に記録するだけ
 - `--parent`・`--retry-of` のセッションが `sessions[]` にない：`not_found`（2）
 - `--agent`・`--model`・`--effort`：起動するエージェント（4 種 `cos start` と同じ）
-- `--prompt-file <file>`：最初の指示に足す内容
+- `--prompt-file <file>`：このセッションへの依頼 最初の指示に入れ `briefs/<session>-<role>.md` に控えて `sessions[].brief` に記録する
+- `--guide-file <file>`：最初の指示の末尾に足す手順など（複数可 順に足す） 依頼ではないので控えない 連携層が役割ごとの手順を渡すのに使う コアは中身を解釈しない
 - `--print`：起動・ロック・記録をせず起動内容だけを出す（`--json` で `cos.launch-plan/1`）
 
 エージェントの決め方
@@ -263,7 +269,7 @@ worktree の決まり
 
 動作
 
-1. 引数・エージェント・状態を検証する（`done`・`abandoned`・`cleaned` は `conflict`（4））
+1. 引数・エージェント・状態を検証する（`start` は `done`・`abandoned`・`cleaned` `resume` は `abandoned` を `conflict`（4）で断る）
 2. `lead` のときリードのロックを `flock`（最大 2 秒待ち・`O_CLOEXEC`）で取る 取れなければ何も記録せず `locked`（3）
 3. メタデータロックのもとで次のセッション ID（`s<最大の番号+1>`）を決め そのセッションのロックを取り `sessions[]` にセッションを足し `planned`・`waiting` なら `active` へ移し `events` に記録する
 4. 最初の指示と起動引数（8.1 のルールの除外・8.2 の会話 ID）を作り 環境変数を足して エージェントを子プロセスとして前面で動かす
@@ -286,12 +292,18 @@ worktree の決まり
 最初の指示に入れるもの
 
 - タスク ID・役割・起動元のセッション（`--parent` があれば）・タスクフォルダの場所・worktree
-- 返却先 `report.md`
+- 次に書く報告のパス（`reports/<session>-<role>-<n>.md`）と 書いたあとに実行する `cos task update --report <パス>`（リードは `--status waiting` も付ける）
 - 上位フォルダの作業場所ルールはオーケストレーター用でこのセッションには当てはまらない旨の 1 行（8 章）
 - 作業場所の `AGENTS.task.md`（`~/COS/AGENTS.task.md`・`~/COS/projects/<slug>/AGENTS.task.md` のうちあるもの）を タスクのセッションの決まりとして読む旨
-- `cos task update` の使い方（進捗・返却・判断待ち）
-- `brief.md` の内容（あれば）
-- `--prompt-file` の内容（あれば）
+- `cos task update` の使い方（進捗・判断待ち）
+- リード：`brief.md` の内容を「依頼」として入れ 続けて `--prompt-file` の内容
+- `lead` 以外：`--prompt-file` の内容を「担当の依頼」として入れ `brief.md` は背景としてパスだけを示す 担当の依頼がないときだけ `brief.md` の内容を入れる（`resume` で新しい会話になるときは 前のセッションの `brief` も「担当の依頼」に入れる）
+- `--guide-file` の内容（あれば末尾）
+
+報告の番号 `<n>`
+
+- 同じ役割の報告（`reports/` のファイルと `task.json` の記録）の最大の番号 + 1 再開して別のセッションになっても続きの番号になる
+- `cos task start|resume` が `reports/` を用意する 書くのはセッション自身
 
 配置しないもの
 
@@ -307,11 +319,14 @@ worktree の決まり
 
 `resume`
 
-- `planned`・`active`・`waiting` から `active` に戻し `start` と同じ手順で起動する（`lead` はリードのロックを取り 使用中なら `locked`（3））
-- 同じ役割の直前のセッションに `conversation_id` があり 同じエージェントなら その会話を再開する（claude `--resume <id>`・pi `--session-id <id>`・codex `codex resume <id>`） 新しいセッションの `conversation_id` は同じ値 最初の指示は再開の旨と進捗のメモ（8 章の 1 行を含む）だけ
+- `planned`・`active`・`waiting`・`done`・`cleaned` から `active` に戻し `start` と同じ手順で起動する（`lead` はリードのロックを取り 使用中なら `locked`（3）） `abandoned` は `conflict`（4）
+- `state: removed` の worktree（片付け後）は 同じ場所 `tasks/<task>/worktrees/<repo>/` に作り直してから起動する（claude は作業フォルダの場所で会話を探すため） ブランチが残っていればそれを 消えていれば `repos/<repo>` の今の `HEAD` から同じ名前で作り `base` を書き換える
+- 作り直せない（場所がふさがっている・ブランチが他で checkout 中・Git の失敗）：途中まで作ったものも戻し 何も変えずに `conflict`（4）か `io`（1） `--print` でも作り直せるかを確かめる
+- 作り直したことは最初の指示にも入れる 作り直したあとにエージェント CLI を起動できなければ 状態は `done` に戻す（worktree は残る）
+- 同じ役割の直前のセッションに `conversation_id` があり 同じエージェントなら その会話を再開する（claude `--resume <id>`・pi `--session-id <id>`・codex `codex resume <id>`） 新しいセッションの `conversation_id` は同じ値 最初の指示は再開の旨・進捗のメモ・次に書く報告・`--prompt-file`・`--guide-file` の内容（8 章の 1 行を含む）だけ
 - 再開の前に その会話がエージェント自身の保存先にあるかを確かめる（claude：`<CLAUDE_CONFIG_DIR または ~/.claude>/projects/*/<id>.jsonl` codex：`<CODEX_HOME または ~/.codex>/sessions`・`archived_sessions` の `rollout-*<id>.jsonl` pi：`<PI_CODING_AGENT_DIR または ~/.pi/agent>/sessions/*/*_<id>.jsonl`） 無ければ（起動直後に閉じて何も保存されなかったなど）新しい会話で起動し `warnings[]` に `{"code": "conversation_missing", "agent", "session", "conversation_id", "hint"}` を出す（stderr にも 1 行） 新しい会話の `conversation_source` は claude・pi では `assigned` codex では終了後の照合による
 - 保存先を起動前に確かめられないときは 確かめずにその ID で再開する（pi で `PI_CODING_AGENT_SESSION_DIR` か 利用者・プロジェクトの設定の `sessionDir` があるとき pi は無い ID なら同じ ID で新しいセッションを作る）
-- 会話を再開できないとき（`conversation_id` がない・エージェントが違う・antigravity・会話が見つからない）は新しく起動し 最初の指示に再開であること・前のセッション ID・`progress.note`・`report.md` の内容を入れる
+- 会話を再開できないとき（`conversation_id` がない・エージェントが違う・antigravity・会話が見つからない）は新しく起動し 最初の指示に再開であること・前のセッション ID・`progress.note`・前のセッションの報告の内容を入れる
 - ルールの除外（8 章）は `resume` にも付ける（Claude Code は付けずに再開すると除いたルールを読み直す）
 - `events` の `session` に `resumed`（前のセッション ID）と `conversation`（会話を再開したか）を記録する
 
@@ -332,18 +347,22 @@ worktree の決まり
 - `--status <状態>`：`active`・`waiting`・`abandoned` のいずれか
 - `--note <文>`：`progress.note` を置き換え `events` に記録
 - `--progress <n>/<m>`：`0 <= n <= m` の整数
-- `--report <file>`：返却ファイルの場所を `report` に記録（カレントディレクトリからのパス タスクフォルダ内なら相対パス 外なら絶対パス 複写はしない ファイルがなければ `usage`（2））
+- `--report <file>`：報告の場所を記録（カレントディレクトリからのパス タスクフォルダ内なら相対パス 外なら絶対パス 複写はしない ファイルがなければ `usage`（2））
+  - リードのセッションと セッションの外からの実行：タスクの `report`（リードの最新の報告）を書き換える
+  - `lead` 以外のセッション（`COS_SESSION` で分かる）：タスクの `report` は変えない
+  - どのセッションでも そのセッションの `sessions[].report` と `events`（`report`・`session`・`role`）に残す 過去の報告は `events` を順にたどる
 - `--worktree <path>`：外部の worktree を記録だけ足す（Phase 3）
 
 決まり
 
 - どれも指定しない：`usage`（2）
 - `--status` で移れるのは `planned`→`active`・`waiting`→`active`・`active`→`waiting` と `abandoned` 以外から `abandoned`（4.3 の図）
-- 同じ値の再実行は変化なし（`task.json` を書かない）
+- 同じ値の再実行は変化なし（`task.json` を書かない 中断に気づいたときは除く）
+- 中断の記録：`start`・`resume`・`update`・`done`・`clean --yes` が `task.json` を書くとき 中断したセッションに `interrupted: true` と `ended_at` を記録し `events` に `session-interrupted` を残す 本当の終了時刻は分からないため `interrupted: true` の `ended_at` は `cos` が気づいた時刻 `exit` は `null` のまま
 - 不正な状態遷移・値：`usage`（2）
 - `done` は `cos task done` `cleaned` は `cos task clean` だけが書く
 - `events` の `kind`：`status`・`note`・`progress`・`report` `by` は `COS_TASK`・`COS_PROJECT` がこのタスクのとき `cos task update (s2)` の形で `COS_SESSION` を添える
-- 出力：`cos.task/1`（`lead_running` と `task.json`）
+- 出力：`cos.task/1`（`lead_running`・`next_report`・`task.json`） `next_report` はセッションの中から実行したとき そのセッションが次に書く報告の絶対パス それ以外は `null`
 
 ### 3.7 `cos task done <task>`
 
@@ -352,6 +371,7 @@ worktree の決まり
 - 完了済み：何もせず 0（`--note`・`--report` も書かない）
 - リードが稼働中（ロック使用中）：`conflict`（4）
 - `--force`：稼働中でも記録だけ `done` にする（`events` の `status` に `forced: true`）
+- `--closed-by <語>`：何を閉じて完了になったかを `events` の `status` に `closed_by` として残す（例 `tab` 連携層が使う コアは語を解釈しない 形は役割名と同じ）
 - `lead` 以外のセッションの稼働は判定に使わない
 
 ### 3.8 `cos task clean <task>`
@@ -362,24 +382,38 @@ worktree の決まり
 
 - `--yes`：計画を実行する
 - `--keep-branch`：ブランチを消さない
-- `--force`：未コミット変更・未マージのコミットがある worktree も消す
+- `--force`：未コミット変更・未マージのコミットがある worktree も消す（未マージのブランチは残す）
 
-計画の判定（`state: present` の worktree ごと）
+消すもの
 
-- `dirty`：`git status --porcelain` が空でない（追跡外のファイルを含む）
-- `unmerged_commits`：ブランチのコミットのうち `repos/<repo>` の `HEAD` から到達できない数
-- `blocked_by`：`dirty`・`unmerged`・`running`（リードのロック使用中）・`status`（`done` でない）
+- `tasks/<task>/worktrees/<repo>/` の worktree（`git worktree remove`）
+- `repos/<repo>` の `HEAD` から全コミットに到達できる そのタスクのブランチ（`git branch -d`）
+- 消さないもの：`repos/<repo>`・タスクフォルダ・`task.json`・`brief.md`・`briefs/`・`reports/`・会話ログと知識
+
+計画の判定
+
+- `dirty`：`git status --porcelain` が空でない（追跡外のファイルを含む Git が無視するファイルは含まない ただし記録済みの報告が無視されていれば含む）
+- `unmerged_commits`：ブランチと worktree の `HEAD`（別のブランチや detached のとき）のコミットのうち `repos/<repo>` の `HEAD` から到達できない数
+- `running`：リードのロックか いずれかのセッション（ワーカーを含む）のロックが使用中
+- `status`：状態が `done` でない
+- `--force` で無視するのは `dirty`・`unmerged` だけ `running`・`status` は止める
+
+場所の確認（満たさなければ計画も実行も `conflict`（4））
+
+- `task.json` の `id`・`project` がフォルダと一致する
+- `worktrees[].path`・`source` が `tasks/<task>/worktrees/<repo>`・`repos/<repo>` と完全に一致する
+- 途中の各段が実ディレクトリで 作業場所の中に収まる
+- そこにあるものが `repos/<repo>` の worktree である
 
 動作
 
-- `--yes` なし：計画だけを返して 0（何も消さない）
-- `--yes` で `blocked_by` がある：何も消さず `dirty` または `conflict`（4）
-- `--yes --force`：`dirty`・`unmerged` を無視する `running`・`status` は無視しない
-- `git worktree remove` で worktree を消し `state: removed` と記録する
-- ブランチは `repos/<repo>` の `HEAD` から全コミットに到達できるときだけ `git branch -d` で消す（`--force` でも未マージのブランチは消さない）
-- すべての worktree が `removed` になったら `cleaned` へ移す
-- 削除済み：何もせず 0
-- `repos/<repo>`・タスクフォルダ・`task.json`・会話ログと知識は消さない
+- `--yes` なし：計画だけを返して 0（何も消さず ロックも取らない）
+- `--yes` で `blocked_by` がある：何も消さず `dirty`（`dirty`・`unmerged` だけのとき）または `conflict`（4） `cos.error/1` に `plan` を含める
+- `--yes`：メタデータロックを終わりまで持ち 判定し直してから消す（途中でセッションが始まらない）
+- worktree を消すごとに `state: removed` を記録する 途中で失敗したら `io`（1） 状態は `done` のままで 再実行すると残りを消す
+- ほかの worktree で checkout 中のブランチと `git branch -d` が断ったブランチは残す（後者は `branches[].error` に理由）
+- 消す worktree がなくなったら `cleaned` へ移す（worktree のないタスクと `state: failed` だけのタスクも同じ）
+- 片付け済み（`cleaned`）：何もせず 0（`executed: false`）
 
 ## 4. JSON 契約
 
@@ -464,14 +498,16 @@ worktree の決まり
 - `lead_running`：`show`・`update`・`done`・`start`・`resume`（終了後）で返す
 - `warnings`：`start`・`resume`（終了後）で返す（`cos.launch-plan/1` と同じ形）
 - `task.lead`：`show` で返す 表示時に計算し `task.json` には書かない
-- `task.sessions[].running`・`task.sessions[].retry_chain`：`show` のときだけ計算して足す（3.4）
+- `lead_interrupted`・`closed_by`：`show` で返す（3.4）
+- `next_report`：`update`・`done` で返す（3.6）
+- `task.sessions[].running`・`task.sessions[].interrupted`・`task.sessions[].retry_chain`：`show` のときだけ計算して足す（3.4）
 
 ```json
 {"schema": "cos.task/1", "ok": true, "lead_running": true,
  "task": {"…": "task.json",
    "lead": {"running": true, "pid": 5151, "agent": "claude", "started_at": "…"},
-   "sessions": [{"id": "s1", "role": "lead", "running": true, "retry_chain": 0, "…": "…"},
-                {"id": "s2", "role": "impl", "parent": "s1", "running": false, "ended_at": null, "retry_chain": 0, "…": "…"}]}}
+   "sessions": [{"id": "s1", "role": "lead", "running": true, "interrupted": false, "retry_chain": 0, "…": "…"},
+                {"id": "s2", "role": "impl", "parent": "s1", "running": false, "interrupted": true, "ended_at": null, "retry_chain": 0, "…": "…"}]}}
 ```
 
 `cos.task-list/1`
@@ -479,7 +515,7 @@ worktree の決まり
 ```json
 {"schema": "cos.task-list/1", "ok": true,
  "tasks": [{"id": "…", "scope": "project", "project": "…", "title": "…", "status": "active",
-   "progress": {"done": 2, "total": 5, "note": "…"}, "updated_at": "…", "lead_running": true,
+   "progress": {"done": 2, "total": 5, "note": "…"}, "updated_at": "…", "lead_running": true, "lead_interrupted": false, "closed_by": null,
    "lead": {"running": true, "pid": 5151, "agent": "claude", "started_at": "…"}, "legacy": false},
    {"id": "old-task", "project": "chief-of-staff", "path": "tasks/old-task", "legacy": true}]}
 ```
@@ -510,13 +546,14 @@ worktree の決まり
 - `rules.excluded`：読ませない指示ファイルの絶対パス（8 章）
 - `rules.method`：`claudeMdExcludes`（claude）・`pi-extension`（pi）・`not_needed`（codex・antigravity 元から読まない）・`none`（除くファイルがない）
 - `rules.task_rules`：最初の指示で読ませる `AGENTS.task.md`（あるものだけ）
-- `resume`：`resume` のとき `{"from": "<前のセッション ID か null>", "conversation": <会話を再開するか>}` `start` では `null`
+- `resume`：`resume` のとき `{"from": "<前のセッション ID か null>", "conversation": <会話を再開するか>, "status": "<いまの状態>", "worktrees": [{"repo", "path", "branch", "from": "branch|HEAD", "base"}]}`（`worktrees` は作り直すもの） `start` では `null`
 - `warnings`：`hook_missing`・`conversation_missing`（3.5） ないときは `[]` `start`・`resume` を実行したときの `cos.task/1` にも同じ `warnings` を入れる
 - `supported_agents`：起動に対応するエージェント ID の一覧（連携層が非対応を問い合わせずに判定できる）
 
 `cos.launch-plan/1`（`cos start --print --json`）
 
 - `lock` は `global.lock` または `project-<slug>.lock` `record` は `~/.cos/state/launches/` に書く予定の内容 `env` は `{}`
+- `cos start --prompt-file <file>`（複数可）：最初の指示の末尾に足す内容 `prompt` に入る 読めなければ `usage`（2） `--attach`・`--release` とは併用できない
 - `lock_state`：オーケストレーターのロックについて上と同じ形（`{"held": false}` か `{"held": true, "pid", "agent", "started_at"}`）
 - `supported_agents`：上と同じ
 - `rules`・`resume`・`warnings`・`session_lock` は持たない（オーケストレーターは作業場所のルールを読むのが正しいため）
@@ -525,15 +562,18 @@ worktree の決まり
 
 ```json
 {"schema": "cos.clean-plan/1", "ok": true, "executed": false,
+ "task": "t", "project": "p", "status": "done",
  "worktrees": [{"repo": "chief-of-staff", "path": "tasks/t/worktrees/chief-of-staff", "branch": "task/t",
    "dirty": false, "unmerged_commits": 0, "action": "remove"}],
  "branches": [{"repo": "chief-of-staff", "branch": "task/t", "action": "delete"}],
  "blocked_by": []}
 ```
 
+- `status`：いまの状態 実行したあとは `cleaned`
+- `action`：同じ引数に `--yes` を付けたときに起きること（実行したあとは起きたこと） `blocked_by` があればすべて `keep`
 - `action`（worktree）：`remove`・`keep`・`already_removed`
-- `action`（ブランチ）：`delete`・`keep`
-- `blocked_by`：`{"kind": "dirty|unmerged|running|status", "repo": "…"}` の配列
+- `action`（ブランチ）：`delete`・`keep` 既にないブランチは載せない `git branch -d` が断ったときは `error` に理由
+- `blocked_by`：`{"kind": "dirty|unmerged", "repo": "…"}`・`{"kind": "running", "repo": null, "session": "s2", "role": "impl"}`・`{"kind": "status", "repo": null, "status": "active"}` の配列（`--force` で無視したものは入れない）
 - `executed`：`--yes` で実行したとき `true`
 
 ### 4.3 `task.json`
@@ -557,9 +597,10 @@ worktree の決まり
     {"id": "s1", "role": "lead", "parent": null, "agent": "claude", "model": null,
      "cwd": "tasks/herdr-commands-20261209/worktrees/chief-of-staff",
      "started_at": "…", "ended_at": null, "exit": null, "retry_of": null,
-     "conversation_id": "6f1c…", "conversation_source": "assigned", "host_env": {"HC_TERMINAL_ID": "t7"}}
+     "conversation_id": "6f1c…", "conversation_source": "assigned",
+     "report": "reports/s1-lead-1.md", "brief": null, "host_env": {"HC_TERMINAL_ID": "t7"}}
   ],
-  "report": "report.md",
+  "report": "reports/s1-lead-1.md",
   "events": [{"at": "…", "kind": "status", "from": "planned", "to": "active", "by": "cos task start"}]
 }
 ```
@@ -577,8 +618,11 @@ worktree の決まり
 - `sessions[].retry_of`：再試行の元のセッション ID（`--retry-of`）
 - `sessions[].conversation_id`：取得できた場合だけ（8.2 の取り方 取れなければ `null`）
 - `sessions[].conversation_source`：`assigned`（起動前にコアが決めて渡した claude・pi）・`matched`（終了後にセッションログから照合した codex）・`null`（取れていない） 再開したセッションは元の値を引き継ぐ
-- `events[].kind`：`created`・`worktree`・`status`・`session`・`session-end`・`launch-failed`・`note`・`progress`・`report`
-- `report`：未設定は `null`
+- `sessions[].report`：そのセッションの最新の報告 未設定は `null`
+- `sessions[].brief`：そのセッションへの依頼の控え（`briefs/<session>-<role>.md`） `--prompt-file` がなければ `null`
+- `sessions[].interrupted`：中断と記録したときだけ `true`（`ended_at` は気づいた時刻 3.6）
+- `events[].kind`：`created`・`worktree`・`branch`・`status`・`session`・`session-end`・`session-interrupted`・`launch-failed`・`note`・`progress`・`report`
+- `report`：リードの最新の報告 未設定は `null`
 - `events`：追記だけ 200 件を超えたら古いものから落とす
 - パス：作業場所（プロジェクト用は `~/COS/projects/<slug>/` 全体用は `~/COS/`）からの相対 作業場所の移動に耐える
 
@@ -602,6 +646,8 @@ stateDiagram-v2
   active --> done: done
   waiting --> done: done
   done --> cleaned: clean --yes
+  done --> active: resume
+  cleaned --> active: resume（worktree を作り直す）
   planned --> abandoned: update
   active --> abandoned: update
   waiting --> abandoned: update
@@ -620,7 +666,7 @@ stateDiagram-v2
 | `global.lock`・`project-<slug>.lock` | `cos start`（既存） | エージェントの終了と記録の確定まで | `locked`（3） |
 | `task-<slug>--<task>.lock` | `cos task start --role lead`・`cos task resume --role lead` | 記録の前から エージェントの終了と記録の確定まで | 何も記録せず `locked`（3） |
 | `task-<slug>--<task>.s<N>.lock` | `cos task start`・`cos task resume`（役割を問わず各セッション） | セッションの記録から エージェントの終了と記録の確定まで | 何も記録せず `locked`（3）（ID は毎回新しいので通常は起きない） |
-| `task-<slug>--<task>.meta.lock` | `task.json` を書くすべてのコマンド | 読み直し → 書き込みの間だけ | 最大 2 秒待って `locked`（3） |
+| `task-<slug>--<task>.meta.lock` | `task.json` を書くすべてのコマンド | 読み直し → 書き込みの間だけ（worktree の作成・作り直し・削除を含む） | 最大 2 秒待って `locked`（3） |
 | `memory-toml.lock` | `cos project new --memory` | 読み直し → 書き込みの間だけ | 最大 2 秒待って `locked`（3） |
 
 - すべて `<データディレクトリ>/state/locks/`（`COS_MEMORY_HOME` 無ければ `COS_HOME` 既定 `~/.cos`）の `flock` で 異常終了では OS が解放する
@@ -725,8 +771,9 @@ Phase 2：起動・状態・ワーカー
 
 Phase 3：片付けと切り替え
 
-- `cos task clean`
-- `--retry-of` の記録と `retry_chain`
+- `cos task clean`・中断の記録・`done`・`cleaned` からの `resume`・セッションごとの報告と担当の依頼（実装済み）
+- 連携層：`herdr-cos task clean`・`task wait`・`task done --close`・`worker close`・手で閉じたタブの記録・役割ごとの手順（cos-herdr-app で実装済み）
+- `--retry-of` の記録と `retry_chain`（実装済み）
 - `cos task update --worktree`（Orca 併用 `--no-worktree` は Phase 1 で提供済み）
 - 完了条件：未コミット変更・未マージのコミット・稼働中セッションがあると何も消さずに止まる 削除はオーナー承認後のみ
 

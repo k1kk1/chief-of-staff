@@ -19,7 +19,7 @@
 9. **`cos project new | list | show`**：プロジェクト用作業場所（`project.md`・個別ルールの雛形・製品ルールのリンク・`repos/`・`tasks/`）を無いときだけ作り、登録内容とオーケストレーターの稼働・タスク件数を読み取る（`memory.toml` への追記は `--memory` を明示したときだけ）
 10. **`cos task new | list | show | start | resume | update | done | clean`**：タスクの記録（`task.json`）と `tasks/<task>/worktrees/<repo>/` の git worktree を作り、タスクのセッションをいまのターミナルで起動・記録し、状態と進捗を記録する。削除を伴うのは承認後の `cos task clean --yes` だけ
 
-Phase 1 で `cos project new | list | show`・`cos task new | list | show`・`cos task start --role lead`・`cos task new --no-worktree` を実装済み。`cos task resume | update | done | clean` と `lead` 以外の役割は Phase 2・3 で実装する。コマンドごとの動作・JSON 契約・`task.json`・終了コード・ロックは [`cos project`・`cos task` 基本設計](orchestrator/cos-project-task-design.md) を正とする
+コマンドごとの動作・JSON 契約・`task.json`・終了コード・ロックは [`cos project`・`cos task` 基本設計](orchestrator/cos-project-task-design.md) を正とする
 
 ## 配置とルール境界
 
