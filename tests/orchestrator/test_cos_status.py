@@ -129,7 +129,7 @@ class StatusTest(unittest.TestCase):
         text = missing_section(self.show())
         self.assertIn(f"製品ルール {glob} がリンクでなく実ファイルのコピー（内容は原本と同じ）", text)
         self.assertIn(f"製品ルール {alpha / 'AGENTS.project.md'} がリンクでなく原本と内容が異なる実ファイル", text)
-        self.assertIn("AGENTS.project.md.bak に控えてから", text)
+        self.assertIn("AGENTS.project.md.bak（既にあれば .bak.N）に控えてから", text)
         self.assertIn(f"製品ルール {alpha / 'AGENTS.common.md'} がリンク切れ", text)
         self.assertIn(f"製品ルール {beta / 'AGENTS.project.md'} が原本でない場所を指すリンク（→ {other}）", text)
         self.assertIn(f"製品ルール {beta / 'AGENTS.common.md'} が無い", text)
@@ -143,6 +143,27 @@ class StatusTest(unittest.TestCase):
         self.assertTrue((alpha / "AGENTS.common.md").is_symlink())
         projects.relink_all(self.workspace, self.home)
         self.assertNotIn("製品ルール", missing_section(self.show()))
+
+    def test_status_writes_nothing_including_links(self):
+        alpha = self.workspace / "projects" / "alpha"
+        (alpha / "AGENTS.project.md").unlink()
+        (alpha / "AGENTS.project.md").write_text("old copy", encoding="utf-8")
+        (alpha / "AGENTS.common.md").unlink()
+        (alpha / "AGENTS.common.md").symlink_to(self.tmp / "gone.md")
+        outside = self.tmp / "outside"
+        outside.mkdir()
+        (outside / "project.md").write_text(f"# Gamma\n- ルート: {self.repo}\n", encoding="utf-8")
+        (self.workspace / "projects" / "gamma").symlink_to(outside)
+
+        def snapshot():
+            return {path: (os.readlink(path) if path.is_symlink() else
+                           path.read_bytes() if path.is_file() else None, path.lstat().st_mtime_ns)
+                    for path in sorted(self.tmp.rglob("*"))}
+        before = snapshot()
+        text = self.show()
+        self.assertEqual(snapshot(), before)
+        self.assertIn(f"プロジェクトの作業場所 {self.workspace / 'projects' / 'gamma'} が", text)
+        self.assertEqual(sorted(p.name for p in outside.iterdir()), ["project.md"])
 
     def test_layout_projects_last_launch_schedule_and_missing_memory_project(self):
         record = state.begin(self.home, agent="pi", command=["pi"], scope="project", project="alpha",

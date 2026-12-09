@@ -173,7 +173,9 @@ def _launch(parser, args, environ, clock, run, trust_probe, home: Path, workspac
             print(f"start: {exc}; nothing was started", file=sys.stderr)
             return 1
         for fixed in repaired:
-            if fixed.previous != "missing":
+            if fixed.error:
+                print(f"start: 注意: 製品ルール {fixed.path} を張り直せなかった（{fixed.error}）", file=sys.stderr)
+            elif fixed.previous != "missing":
                 kept = f"（元の内容は {fixed.backup} に控えた）" if fixed.backup else ""
                 print(f"start: 製品ルール {fixed.path} をリンクに張り直した{kept}", file=sys.stderr)
     try:

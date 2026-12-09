@@ -128,7 +128,7 @@ find "$BACKUP" -type f | sort
 利用者に、どれか 1 つの作業場所で `cos start`（`cos start --global` でも `cos start --project <slug>` でもよい）を 1 回実行し、起動したエージェントをそのまま終了してもらう。`cos start` は
 
 - パッケージ内の製品ルールを `$COS_HOME` の原本として配置し（差分があれば更新）、
-- 起動した範囲に関係なく、全体用と登録済み全プロジェクトの製品ルールを原本へのリンクに張り直す（原本と同じ内容のコピー・リンク切れ・別の場所を指すリンクは置き換え、原本と内容の異なる実ファイルは `AGENTS.<scope>.md.bak` に控えてから置き換え）、
+- 起動した範囲に関係なく、全体用と登録済み全プロジェクトの製品ルールを原本へのリンクに張り直す（原本と同じ内容のコピー・リンク切れ・別の場所を指すリンクは置き換え、原本と内容の異なる実ファイルは空いている `AGENTS.<scope>.md.bak`（既にあれば `.bak.2` 以降）に控えてから置き換え、`$COS_WORKSPACE/projects` 配下の実ディレクトリでない作業場所には書かない）、
 - 起動した範囲の個別ルール `AGENTS.md` が無ければ雛形を置く（既存の内容は上書きしない）。
 
 エージェントの中から `cos start` を入れ子で起動しない。利用者に頼む。
@@ -141,22 +141,36 @@ find "$BACKUP" -type f | sort
 for name in AGENTS.global.md AGENTS.project.md AGENTS.common.md; do
   [ -f "$COS_HOME/$name" ] && [ ! -L "$COS_HOME/$name" ] || { echo "原本 $COS_HOME/$name が無い: cos start を使う"; exit 1; }
 done
-link() {  # link <作業場所> <名前>
-  target="$1/$2"
-  if [ -f "$target" ] && [ ! -L "$target" ] && ! cmp -s "$target" "$COS_HOME/$2"; then
-    mv -n "$target" "$target.bak"   # 原本と内容が違う実ファイルは控える（.bak が既にあれば止まる）
-  fi
-  ln -sfn "$COS_HOME/$2" "$1/"
+backup() {  # backup <ファイル>: 空いている <ファイル>.bak（.bak.2 …）を排他的に作り、中身を写して一致を確かめる
+  n=1; bak="$1.bak"
+  until (set -C; : > "$bak") 2>/dev/null; do   # 既存の .bak やリンクは上書きせず次の名前へ
+    n=$((n + 1)); bak="$1.bak.$n"
+    [ "$n" -le 100 ] || { echo "控えの名前が空いていない: $1"; return 1; }
+  done
+  cat "$1" > "$bak" && cmp -s "$1" "$bak" || { echo "控えに失敗: $1 → $bak"; return 1; }
+  echo "控えた: $1 → $bak"
 }
-link "$COS_WORKSPACE" AGENTS.global.md
+link() {  # link <作業場所> <名前>
+  dir="$1"; target="$1/$2"
+  [ -L "$dir" ] && { echo "作業場所がシンボリックリンク: $dir（張らずに止める）"; return 1; }
+  [ -d "$target" ] && [ ! -L "$target" ] && { echo "ファイルでもリンクでもない: $target"; return 1; }
+  if [ -f "$target" ] && [ ! -L "$target" ] && ! cmp -s "$target" "$COS_HOME/$2"; then
+    backup "$target" || return 1   # 控えが確かに取れたときだけ次の ln へ進む
+  fi
+  ln -sfn "$COS_HOME/$2" "$target"
+}
+link "$COS_WORKSPACE" AGENTS.global.md || exit 1
 for dir in "$COS_WORKSPACE"/projects/*/; do
+  dir="${dir%/}"
   [ -f "$dir/project.md" ] || continue
-  link "${dir%/}" AGENTS.project.md
-  link "${dir%/}" AGENTS.common.md
+  link "$dir" AGENTS.project.md || exit 1
+  link "$dir" AGENTS.common.md || exit 1
 done
 ```
 
-`.bak` が既にあって `mv -n` が動かなかった作業場所は、利用者に確認してから進める。
+- 原本と内容の違う実ファイルは、空いている名前（`.bak`、既にあれば `.bak.2` 以降）へ控え、中身の一致を確かめてからリンクにする。控えに失敗したら、その場で止まりリンクは張らない。
+- 作業場所がシンボリックリンク（`$COS_WORKSPACE/projects` の外を指す等）なら止まる。そこへは書かず、利用者に確認する。
+- 途中で止まったら、表示されたメッセージと場所を利用者に報告し、確認してから再実行する（再実行しても張り済みのリンクと既存の控えは変わらない）。
 
 ## 6. 事後確認
 

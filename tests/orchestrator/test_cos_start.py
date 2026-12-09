@@ -232,6 +232,116 @@ class SingleSpecRulePlacementTest(Base):
         self.assertFalse(copy.is_symlink())
 
 
+    def snapshot(self):
+        """Every entry under the temp root: kind, link target, content and mtime."""
+        found = {}
+        for path in sorted(self.root.rglob("*")):
+            if path.is_symlink():
+                found[path] = ("link", os.readlink(path))
+            elif path.is_file():
+                found[path] = ("file", path.read_bytes(), path.stat().st_mtime_ns)
+            else:
+                found[path] = ("dir",)
+        return found
+
+    def test_symlinked_project_workspace_is_never_written(self):
+        self.register("alpha")
+        outside = self.root / "outside-alpha"
+        outside.mkdir()
+        (outside / "project.md").write_text(f"# Beta\n- ルート: {self.root / 'src' / 'alpha'}\n", encoding="utf-8")
+        (self.workspace / "projects" / "beta").symlink_to(outside)
+        self.assertEqual([p.slug for p in projects.registered(self.workspace)], ["alpha", "beta"])
+        # Another scope's start sweeps every workspace but skips the link.
+        code, _, err, _ = self.run_cos(["--project", "alpha"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(sorted(p.name for p in outside.iterdir()), ["project.md"])
+        self.assertTrue(any("beta" in what and "実ディレクトリでない" in what
+                            for what, _ in projects.rule_problems(self.workspace, self.home)))
+        # Starting the linked project itself refuses before writing anything there.
+        (self.home / "memory.toml").write_text(
+            f'[[projects]]\nid = "beta"\npaths = ["{self.root / "src" / "alpha"}"]\nscope = "project"\n', encoding="utf-8")
+        code, _, err, run = self.run_cos(["--project", "beta"])
+        self.assertNotEqual(code, 0)
+        self.assertEqual(run.started, [])
+        self.assertEqual(sorted(p.name for p in outside.iterdir()), ["project.md"])
+
+    def test_concurrent_backups_never_share_a_name(self):
+        import threading
+        target = self.workspace / "AGENTS.common.md"
+        target.write_text("live", encoding="utf-8")
+        (self.workspace / "AGENTS.common.md.bak").write_text("existing", encoding="utf-8")
+        barrier, made = threading.Barrier(8), []
+
+        def worker(number):
+            barrier.wait()
+            made.append((number, projects._write_backup(target, f"edit {number}".encode())))
+
+        threads = [threading.Thread(target=worker, args=(n,)) for n in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(len({path for _, path in made}), 8)
+        for number, path in made:
+            self.assertEqual(path.read_text(encoding="utf-8"), f"edit {number}")
+        self.assertEqual((self.workspace / "AGENTS.common.md.bak").read_text(encoding="utf-8"), "existing")
+
+    def test_backup_name_taken_by_a_link_is_not_followed(self):
+        victim = self.root / "victim.md"
+        victim.write_text("keep", encoding="utf-8")
+        target = self.workspace / "AGENTS.global.md"
+        target.write_text("edited", encoding="utf-8")
+        (self.workspace / "AGENTS.global.md.bak").symlink_to(victim)
+        self.assertEqual(projects._write_backup(target, b"edited").name, "AGENTS.global.md.bak.2")
+        self.assertEqual(victim.read_text(encoding="utf-8"), "keep")
+
+    def test_unreadable_other_project_warns_but_start_continues(self):
+        if os.geteuid() == 0:
+            self.skipTest("root ignores permissions")
+        self.register("beta", "Beta")
+        self.register("alpha")
+        beta = projects.workspace_dir(self.workspace, "beta")
+        (beta / "AGENTS.project.md").write_text("old copy", encoding="utf-8")
+        beta.chmod(0o500)  # readable, not writable
+        self.addCleanup(beta.chmod, 0o700)
+        code, _, err, run = self.run_cos(["--project", "alpha"])
+        self.assertEqual(code, 0, err)
+        self.assertNotEqual(run.started, [])
+        self.assertIn(f"注意: 製品ルール {beta / 'AGENTS.project.md'} を張り直せなかった", err)
+        self.assertEqual((beta / "AGENTS.project.md").read_text(encoding="utf-8"), "old copy")
+        # The started scope itself is not skippable: an unwritable workspace stops the start.
+        alpha = projects.workspace_dir(self.workspace, "alpha")
+        (alpha / "AGENTS.project.md").unlink()
+        alpha.chmod(0o500)
+        self.addCleanup(alpha.chmod, 0o700)
+        code, _, err, run = self.run_cos(["--project", "alpha"])
+        self.assertEqual(code, 1)
+        self.assertIn("nothing was started", err)
+        self.assertEqual(run.started, [])
+        # Unsearchable: status reports it as unreadable instead of missing.
+        beta.chmod(0o000)
+        problems = dict(projects.rule_problems(self.workspace, self.home))
+        self.assertIn(f"プロジェクトの作業場所 {beta} を読めない（権限など）", problems)
+        # A file that cannot be read is reported as unreadable, never guessed as an edit.
+        beta.chmod(0o700)
+        (beta / "AGENTS.project.md").chmod(0o000)
+        self.addCleanup((beta / "AGENTS.project.md").chmod, 0o600)
+        problems = dict(projects.rule_problems(self.workspace, self.home))
+        self.assertIn(f"製品ルール {beta / 'AGENTS.project.md'} を確認できない（権限など）", problems)
+
+    def test_print_writes_nothing_anywhere(self):
+        self.register("beta", "Beta")
+        self.register("alpha")
+        beta = projects.workspace_dir(self.workspace, "beta")
+        (beta / "AGENTS.project.md").write_text("old copy", encoding="utf-8")
+        (self.workspace / "AGENTS.global.md").symlink_to(self.root / "gone.md")
+        before = self.snapshot()
+        for argv in (["--global", "--print"], ["--project", "alpha", "--print"]):
+            code, _, err, _ = self.run_cos(argv)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(self.snapshot(), before)
+
+
 class RoutingAndDirectorySeparationTest(Base):
     def test_find_for_path_routes_repo_worktree_and_cos_workspace_repos(self):
         repo = self.register("alpha")
