@@ -20,7 +20,7 @@ TASK_KEYS = {"schema", "id", "scope", "project", "title", "status", "created_at"
              "worktrees", "sessions", "report", "events"}
 WORKTREE_KEYS = {"repo", "source", "path", "branch", "base", "state", "error"}
 SESSION_KEYS = {"id", "role", "parent", "agent", "model", "cwd", "started_at", "ended_at", "exit", "retry_of",
-                "conversation_id", "conversation_source", "host_env"}
+                "conversation_id", "conversation_source", "report", "brief", "host_env"}
 
 
 def git(*args, cwd=None) -> str:

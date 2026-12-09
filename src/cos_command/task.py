@@ -723,11 +723,36 @@ def _report_value(scope: Scope, task_id: str, text: str, here: Path) -> str:
     return os.path.relpath(path, task_dir) if path.is_relative_to(task_dir) else str(path)
 
 
+def _own_session(task: dict, environ) -> dict | None:
+    """The recorded session this command runs in, when it belongs to this task."""
+    if environ.get("COS_TASK") != task["id"] or (environ.get("COS_PROJECT") or None) != task.get("project"):
+        return None
+    return next((entry for entry in task.get("sessions", []) if entry.get("id") == environ.get("COS_SESSION")), None)
+
+
 def _by(command: str, task: dict, environ) -> str:
     """The writer for events: the session that ran the command when it belongs to this task."""
     own = environ.get("COS_TASK") == task["id"] and (environ.get("COS_PROJECT") or None) == task.get("project")
     session = environ.get("COS_SESSION") if own else None
     return f"{command} ({session})" if session and state.SESSION_ID.fullmatch(session) else command
+
+
+def _reports(task: dict) -> list[str]:
+    """Every report recorded for the task, as written in task.json."""
+    found = [task.get("report"), *(entry.get("report") for entry in task.get("sessions", [])),
+             *(entry.get("report") for entry in task.get("events", []) if entry.get("kind") == "report")]
+    return list(dict.fromkeys(value for value in found if isinstance(value, str)))
+
+
+def next_report(scope: Scope, task: dict, session_id: str, role: str) -> Path:
+    """reports/<session>-<role>-<n>.md, where this session writes next. n goes on over the role's sessions (a resumed
+    lead follows the earlier one) and counts files not recorded yet, so no report is overwritten."""
+    folder = scope.task_dir(task["id"]) / "reports"
+    pattern = re.compile(rf"s\d+-{re.escape(role)}-(\d+)\.md\Z")
+    names = [path.name for path in folder.iterdir()] if folder.is_dir() else []
+    names += [value.removeprefix("reports/") for value in _reports(task)]
+    numbers = [int(found[1]) for found in map(pattern.match, names) if found]
+    return folder / f"{session_id}-{role}-{max(numbers, default=0) + 1}.md"
 
 
 def update(args, home: Path, scope: Scope, environ, clock, here: Path) -> int:
@@ -773,9 +798,15 @@ def update(args, home: Path, scope: Scope, environ, clock, here: Path) -> int:
             notes["done"], notes["total"] = progress
             event(task, clock, "progress", by, done=progress[0], total=progress[1])
             changed = True
-        if report is not None and report != task.get("report"):
-            task["report"] = report
-            event(task, clock, "report", by, report=report)
+        own = _own_session(task, environ)
+        worker = own is not None and own.get("role") != "lead"  # a worker's report is its session's, not the task's
+        if report is not None and report != (own if worker else task).get("report"):
+            if not worker:
+                task["report"] = report
+            if own is not None:
+                own["report"] = report
+            event(task, clock, "report", by, report=report,
+                  **({"session": own["id"], "role": own["role"]} if own is not None else {}))
             changed = True
         if target is not None and target != current:
             task["status"] = target
@@ -785,8 +816,10 @@ def update(args, home: Path, scope: Scope, environ, clock, here: Path) -> int:
         if changed:
             save(scope, task, clock)
     lead = lead_state(home, task)
-    return output.emit(SCHEMA, {"lead_running": lead["running"], "task": task}, as_json=args.json,
-                       human=("記録した\n" if changed else "変更なし\n") + _describe_human(task, scope, lead))
+    following = str(next_report(scope, task, own["id"], own["role"])) if own is not None else None
+    return output.emit(SCHEMA, {"lead_running": lead["running"], "next_report": following, "task": task}, as_json=args.json,
+                       human=("記録した\n" if changed else "変更なし\n") + _describe_human(task, scope, lead)
+                       + (f"\n- 次に書く報告: {following}" if following else ""))
 
 
 # --- clean (the only command that deletes) ----------------------------------------------------------------------
@@ -851,10 +884,10 @@ def _is_dirty(run, scope: Scope, task: dict, path: Path) -> bool:
               "--ignore-submodules=none")
     if _checked(run, *status):
         return True
-    report = task.get("report")  # a report kept in the worktree under .gitignore is not shown by a plain status
-    target = scope.task_dir(task["id"]) / report if report else None
-    return bool(target and target.is_file() and target.is_relative_to(path)
-                and _checked(run, *status, "--ignored", "--", str(target)))
+    # A report kept in the worktree under .gitignore is not shown by a plain status.
+    kept = [scope.task_dir(task["id"]) / report for report in _reports(task)]
+    return any(report.is_file() and report.is_relative_to(path) and _checked(run, *status, "--ignored", "--", str(report))
+               for report in kept)
 
 
 def _unmerged(run, source: Path, revisions: list[str]) -> int:
@@ -999,7 +1032,9 @@ def clean(args, home: Path, scope: Scope, environ, clock, run) -> int:
 
 # --- start / resume (task sessions) -----------------------------------------------------------------------------
 
-UPDATE_USAGE = ("進んだら cos task update --progress 2/5 --note \"…\"、結果を書いたら cos task update --report {report}、"
+REPORT_USAGE = ("結果は {report} に書き、cos task update {waiting}--report {report} で記録する"
+                "（書き直さず、2 回目からは末尾の番号を 1 つずつ増やす）。")
+UPDATE_USAGE = ("進んだら cos task update --progress 2/5 --note \"…\"、"
                 "判断待ちなら cos task update --status waiting --note \"…\"。")
 
 
@@ -1030,17 +1065,18 @@ def rules_line(workspace: Path, scope: Scope) -> str:
 
 def session_prompt(scope: Scope, task: dict, role: str, workdir: Path, extra: str | None, *, workspace: Path,
                    parent: str | None, task_rules: list[str], previous: dict | None = None,
-                   continued: bool = False, recreate: list[dict] = ()) -> str:
+                   continued: bool = False, recreate: list[dict] = (), session_id: str) -> str:
     """The first prompt. continued: a resumed conversation, which already has the task, so only what changed."""
     task_dir = scope.task_dir(task["id"])
-    report = task_dir / (task.get("report") or "report.md")
+    reporting = REPORT_USAGE.format(report=next_report(scope, task, session_id, role),
+                                    waiting="--status waiting " if role == "lead" else "")
     where = f"プロジェクト {scope.project.name}（{scope.slug}）" if scope.project else "全体"
     note = (task.get("progress") or {}).get("note")
     remade = [f"片付け済みだった worktree を作り直した（{item['repo']}: {scope.abs(item['path'])}・ブランチ {item['branch']}・"
               + ("残っていたブランチ" if item["from"] == "branch" else "repos/ の今の HEAD から") + "）。" for item in recreate]
     if continued:
         lines = [f"cos task resume でこの会話を再開した（{where} のタスク {task['id']} の {role}・前のセッション "
-                 f"{previous['id']}）。前回の続きから進める。", *remade, rules_line(workspace, scope)]
+                 f"{previous['id']}）。前回の続きから進める。", *remade, reporting, rules_line(workspace, scope)]
         if note:
             lines.append(f"進捗のメモ: {note}")
         if extra:
@@ -1053,23 +1089,37 @@ def session_prompt(scope: Scope, task: dict, role: str, workdir: Path, extra: st
              for entry in task.get("worktrees", []) if entry.get("state") == "present"]
     if trees:
         lines += ["worktree:", *trees]
-    lines.append(f"結果は {report} に書く。")
+    lines.append(reporting)
     lines.append(rules_line(workspace, scope))
     if task_rules:
         lines.append(f"タスクのセッションの決まりとして {'・'.join(task_rules)} を読んで従う。")
-    lines.append(UPDATE_USAGE.format(report=report))
+    lines.append(UPDATE_USAGE)
     if previous is not None:
         lines += ["", f"これは再開（同じ役割の前のセッション {previous['id']}・会話は引き継いでいない）。", *remade]
         if note:
             lines.append(f"進捗のメモ: {note}")
-        text = _read_text(report)
+        last = previous.get("report") or (task.get("report") if role == "lead" else None)
+        text = _read_text(task_dir / last) if last else None
         if text:
-            _quoted(lines, "前回までの返却", report, text)
+            _quoted(lines, "前回までの返却", task_dir / last, text)
     brief_path = task_dir / "brief.md"
     text = _read_text(brief_path)
-    if text is not None:
+    # A worker gets its own assignment; the whole task's brief would make it take over the lead's work.
+    assigned = []
+    if role != "lead":
+        earlier = (previous or {}).get("brief")
+        earlier_text = _read_text(task_dir / earlier) if earlier else None
+        if earlier_text:
+            assigned.append((task_dir / earlier, earlier_text))
+        if extra:
+            assigned.append((task_dir / "briefs" / f"{session_id}-{role}.md", extra))
+    for path, content in assigned:
+        _quoted(lines, "担当の依頼", path, content)
+    if assigned and text is not None:
+        lines += ["", f"背景（必要なら読む。全体を進めるのはリードの役目）: {brief_path}"]
+    elif text is not None:
         _quoted(lines, "依頼", brief_path, text)
-    if extra:
+    if extra and role == "lead":
         lines += ["", extra.rstrip()]
     return "\n".join(lines)
 
@@ -1306,13 +1356,19 @@ def start(args, home: Path, scope: Scope, environ, clock, launch, workspace: Pat
         conversation, source = str(uuid.uuid4()), "assigned"
     else:
         conversation, source = None, None
-    prompt = session_prompt(scope, planned, args.role, workdir, extra, workspace=workspace, parent=args.parent,
-                            task_rules=task_rules, previous=previous, continued=continued, recreate=recreate)
-    try:
-        plan = agents.task_argv(agent, choice["model"], choice["effort"], prompt, exclude=excluded,
-                                pi_extension=rules.PI_EXTENSION, conversation=conversation, resume=continued)
-    except agents.UnsupportedAgent as exc:
-        raise CommandError("unsupported_agent", str(exc)) from None
+
+    def launch_plan(session_id: str) -> tuple:
+        """(prompt, argv plan) for this session ID; the prompt names the report the session writes next."""
+        prompt = session_prompt(scope, planned, args.role, workdir, extra, workspace=workspace, parent=args.parent,
+                                task_rules=task_rules, previous=previous, continued=continued, recreate=recreate,
+                                session_id=session_id)
+        try:
+            return prompt, agents.task_argv(agent, choice["model"], choice["effort"], prompt, exclude=excluded,
+                                            pi_extension=rules.PI_EXTENSION, conversation=conversation, resume=continued)
+        except agents.UnsupportedAgent as exc:
+            raise CommandError("unsupported_agent", str(exc)) from None
+
+    prompt, plan = launch_plan(next_session_id(task))
     lead = args.role == "lead"
     warnings += hook_warnings(agent, environ)
 
@@ -1324,7 +1380,8 @@ def start(args, home: Path, scope: Scope, environ, clock, launch, workspace: Pat
         return {"id": session_id, "role": args.role, "parent": args.parent,
                 "agent": agent, "model": choice["model"], "cwd": scope.rel(workdir),
                 "started_at": now_text(clock), "ended_at": None, "exit": None, "retry_of": args.retry_of,
-                "conversation_id": conversation, "conversation_source": source,
+                "conversation_id": conversation, "conversation_source": source, "report": None,
+                "brief": f"briefs/{session_id}-{args.role}.md" if extra is not None else None,
                 "host_env": {key: environ[key] for key in HOST_ENV if environ.get(key)}}
 
     if args.print:  # changes nothing: no lock, no record
@@ -1359,11 +1416,18 @@ def start(args, home: Path, scope: Scope, environ, clock, launch, workspace: Pat
             _check_session(task, args.parent, "--parent")
             _check_session(task, args.retry_of, "--retry-of")
             record = session(next_session_id(task))
+            planned = _as_recreated(task, recreate)
+            prompt, plan = launch_plan(record["id"])  # again: other sessions may have been recorded since
             session_lock = state.ScopeLock(home, scope="session", project=scope.slug, task=task["id"],
                                            session=record["id"], agent=agent, mode="session", now=clock())
             _acquire(session_lock, "同じ ID のセッションが稼働中のため何も起動・記録していない")
             held.append(session_lock)
             mark_interrupted(home, task, clock, command_name)
+            task_dir = scope.task_dir(task["id"])
+            scope.real_dir(task_dir / "reports", create=True)
+            if extra is not None:  # what this session was asked, beside the task's brief.md
+                scope.real_dir(task_dir / "briefs", create=True)
+                state.write_bytes_atomic(task_dir / record["brief"], extra.encode("utf-8"), 0o644)
             if resuming and _recreate_plan(run, scope, task) != recreate:
                 raise CommandError("conflict", f"タスク {task['id']} の worktree の状態が変わった", hint="再実行する")
             _recreate(run, scope, recreate)
@@ -1407,6 +1471,8 @@ def start(args, home: Path, scope: Scope, environ, clock, launch, workspace: Pat
                 task["sessions"] = [entry for entry in task.get("sessions", []) if entry["id"] != record["id"]]
                 if task["status"] != previous_status:
                     task["status"] = previous_status
+                if record["brief"]:
+                    (scope.task_dir(task["id"]) / record["brief"]).unlink(missing_ok=True)
                 event(task, clock, "launch-failed", command_name, session=record["id"], status=previous_status,
                       error=note)
             save(scope, task, clock)
