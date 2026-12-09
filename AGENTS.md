@@ -15,10 +15,10 @@
 | 場所 | 変数（既定） | 役割 | 置くもの |
 | --- | --- | --- | --- |
 | `~/.cos/` | `COS_HOME` | 設定・DB・内部データと製品ルールの原本 | `config.toml`、`memory.toml`、`cos.sqlite3`、`redact.key`、`lock`、`backups/`、`logs/`、`state/`、`AGENTS.global.md`、`AGENTS.project.md`、`AGENTS.common.md` |
-| `~/COS/` | `COS_WORKSPACE` | 人間向けの作業場所とルール | 全体用 `AGENTS.md`（個別ルール）、`AGENTS.global.md`（製品ルールへのリンク）、`projects/<slug>/` |
+| `~/COS/` | `COS_WORKSPACE` | 人間向けの作業場所とルール | 全体用 `AGENTS.md`（個別ルール）、`AGENTS.global.md`（製品ルールへのリンク）、`projects/<slug>/`、全体用タスクの `tasks/<task>/`（`cos task --global` が作る・worktree なし） |
 
 - `~/.cos/` にはプロジェクトフォルダ・個別ルール（`AGENTS.md`）・`tasks/` を置かない。旧 `~/.cos-memory` / `AI_COMPANION_HOME` へのフォールバックは廃止する。
-- プロジェクト用作業場所は `~/COS/projects/<slug>/` とし、`AGENTS.md`（個別ルール）、`AGENTS.project.md`・`AGENTS.common.md`（製品ルールへのリンク）、`project.md`（登録・概要）、任意の利用者管理 `repos/` を置く。
+- プロジェクト用作業場所は `~/COS/projects/<slug>/` とし、`AGENTS.md`（個別ルール）、`AGENTS.project.md`・`AGENTS.common.md`（製品ルールへのリンク）、`project.md`（登録・概要）、任意の利用者管理 `repos/`、タスク記録と worktree の `tasks/<task>/`（`cos task new` が作る `task.json` と `repos/<repo>/`）を置く。作業場所と `project.md` は手で作るか `cos project new` で作る。
 
 ### 製品ルールと個別ルールの境界
 
@@ -31,7 +31,7 @@
 1. **機能を最小コアに絞る**: `cos` / `cos start`、`cos status`、`cos chat sync | view | mcp`、`cos learn`、`cos knowledge list | search | add | revoke`、`cos hook`、`cos schedule`、`cos backup`、`cos project new | list | show`、`cos task new | list | show | start | resume | update | done | clean` の 10 コア機能に集中し、それ以外の周辺機能・旧経路を残さない。
 2. **一意仕様で分岐と確認を無くす**: ルール配置の置換/追記二択や退避・回復分岐、対話セットアップ、ホストや旧バージョンの互換分岐を持たず、単一の決定的な仕様で実装する。
 3. **設定ファイル原本主義を守る**: `~/.cos/config.toml`、`~/.cos/memory.toml`、`~/COS/projects/<slug>/project.md` は原本ファイルを直接編集する（`cos setup`・`cos init`・`cos restart` 等は持たない）。`project.md` と作業場所は `cos project new` が無いときだけ作り、既存は上書きしない。`memory.toml` への追記は `cos project new --memory` を明示したときだけ行い、書く前に `~/.cos/backups/` へ控える。DB と `redact.key` は Memory コマンド初回実行時に自動初期化する。
-4. **テストも最小コアに絞る**: 単体テスト・Mock の自動 E2E・定量計測を 8 コアの仕様に合わせて維持し、廃止した分岐や互換経路のテストを残さない。
+4. **テストも最小コアに絞る**: 単体テスト・Mock の自動 E2E・定量計測を 10 コアの仕様に合わせて維持し、廃止した分岐や互換経路のテストを残さない。
 5. **一時方針（開発中）**: 承認済みの変更では後方互換性を気にせず、壊れた配置物や旧版設定は無理に修復せず新版で再配置して解決する。
 6. **重複と残骸を残さない**: 既存機能・既存構造と役割が重なる仕組みを増やさず、未使用コードや廃止済み設定・スキーマ名残を整理して保つ。
 7. **未対応と禁止を混同しない**: あるエージェントやツールで自動起動・hook 連携などが未実装でも「禁止仕様」へ昇格させず、「未対応（手動設定または将来の対応対象）」として記す。製品が利用者の選択肢を狭めるのは安全境界に必要な場合に限る。
