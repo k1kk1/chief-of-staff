@@ -1,8 +1,8 @@
 # COS オーケストレーターのセットアップと利用
 
-**設定ファイル原本を直接整え、`cos` の 8 コア機能で設定確認・起動・記憶運用まで進める**
+**設定ファイル原本を直接整え、`cos` の 10 コア機能で設定確認・起動・タスク管理・記憶運用まで進める**
 
-> **仕様の前提**：本書はオーナー承認済みの単一仕様（`~/.cos` と `~/COS` の分離・8 コア機能・設定ファイル原本主義）に基づく利用手順と原本例です。
+> **仕様の前提**：本書はオーナー承認済みの単一仕様（`~/.cos` と `~/COS` の分離・10 コア機能・設定ファイル原本主義）に基づく利用手順と原本例です。
 
 ## ディレクトリ構成
 
@@ -10,7 +10,8 @@
 | --- | --- | --- |
 | `~/.cos/` | `COS_HOME` | 設定・DB・内部データ（`config.toml`、`memory.toml`、`cos.sqlite3`、`redact.key`、`lock`、`backups/`、`logs/`、`state/`）と、製品ルールの原本（`AGENTS.global.md`・`AGENTS.project.md`・`AGENTS.common.md`）。製品ルールはここから各作業場所へシンボリックリンクで配置される |
 | `~/COS/` | `COS_WORKSPACE` | 全体用作業場所（`AGENTS.md`＝個別ルール、`AGENTS.global.md`＝製品ルールへのリンク） |
-| `~/COS/projects/<slug>/` | — | プロジェクト用作業場所（`project.md`、`AGENTS.md`＝個別ルール、`AGENTS.project.md`・`AGENTS.common.md`＝製品ルールへのリンク、任意の `repos/`） |
+| `~/COS/projects/<slug>/` | — | プロジェクト用作業場所（`project.md`、`AGENTS.md`＝個別ルール、`AGENTS.project.md`・`AGENTS.common.md`＝製品ルールへのリンク、任意の `repos/`、タスク記録と worktree の `tasks/<task>/`） |
+| `~/COS/tasks/<task>/` | — | 全体用タスクの記録（worktree は作らない） |
 
 - `~/.cos/` にはプロジェクトフォルダ・`tasks/`・利用者の個別ルール（`AGENTS.md`）は置きません。置くのは製品ルールの原本だけです。旧 `~/.cos-memory` / `AI_COMPANION_HOME` フォールバックは使用しません。
 
@@ -37,7 +38,7 @@ cos --help
 
 ## 2. 設定ファイルの作成（原本主義）
 
-`cos` には対話セットアップや設定生成コマンド（`cos setup` / `cos init` / `cos project`）を置かず、以下の原本ファイルを直接作成・編集します。DB（`~/.cos/cos.sqlite3`）と `redact.key`（`~/.cos/redact.key`）は `cos chat sync` や `cos learn` などの Memory コマンド初回実行時に自動初期化されます。
+`cos` には対話セットアップや設定生成コマンド（`cos setup` / `cos init`）を置かず、以下の原本ファイルを直接作成・編集します。例外としてプロジェクト用作業場所と `project.md` は `cos project new` でも作れます（無いときだけ作り、既存は上書きしません。2.3）。DB（`~/.cos/cos.sqlite3`）と `redact.key`（`~/.cos/redact.key`）は `cos chat sync` や `cos learn` などの Memory コマンド初回実行時に自動初期化されます。
 
 ### 2.1 `~/.cos/config.toml`（端末ごとのオーケストレーター設定）
 
@@ -97,7 +98,23 @@ daily_token_budget = 200000     # 1日の上限（200,000 トークン）
 
 ### 2.3 `~/COS/projects/<slug>/project.md`（プロジェクト登録）
 
-プロジェクトごとに `~/COS/projects/<slug>/project.md` を作成します。
+プロジェクトごとに `~/COS/projects/<slug>/project.md` を用意します。`cos project new` で作るか、手で作ります。
+
+**`cos project new` で作る（Phase 1 で実装予定）**
+
+```sh
+cos project new my-project --clone <git-url>          # repos/<name> へ clone してルートにする
+cos project new my-project --root ~/COS/projects/my-project/repos/my-project  # 既にある checkout をルートにする
+cos project new my-project --clone <git-url> --memory # memory.toml へ [[projects]] も追記する
+cos project show my-project                           # 登録内容・稼働・タスク件数を確認
+```
+
+- 作業場所・`repos/`・`tasks/`・個別ルールの雛形・製品ルールのリンクを作り、`project.md` は無いときだけ作ります。2 回目の実行では何も変わりません。
+- 既存の `project.md` のルートと `--root` が異なると終了コード 4 で止まり、何も変えません。
+- `--memory` を付けたときだけ `memory.toml` に追記します（同じ `id` があれば何もせず、書く前に `~/.cos/backups/` へ控えます）。付けないときは追記すべき `[[projects]]` を表示するので、2.2 の原本に手で足します。
+- `cos task new` で worktree を作るには、ルートを作業場所の `repos/` 直下のリポジトリにします（`~/src` などの checkout からは worktree を作りません）。
+
+**手で作る**
 
 ```markdown
 # My Project
@@ -150,15 +167,41 @@ cos start --print           # 起動や配置を行わず、起動コマンド�
 ```
 
 - `cos start` はルールと記憶入口（hook・MCP）を配置し、最初の指示を作り、**いまのターミナル**でエージェントを起動します。起動先を選ぶ設定やオプション（旧 `--host`・`--worktree`・`--new`）はありません。
-- Orca・herdr などで使うときは、タブ・ペインを開いてその中で `cos start` を実行します。`cos` は Orca・herdr を制御しません。タブ名を付けたい場合は、任意で個別ルール（`AGENTS.md`）や利用者のスクリプトで行います。
-- herdr の操作条件と Orca との委任方法の違いは [herdr での COS 利用](herdr-operation.md) を参照してください。
+- `cos` のコアは Orca・Herdr App などのホストを制御しません。Orca などでは、タブ・ペインを開いてその中で `cos start` を実行します。タブ名を付けたい場合は、任意で個別ルール（`AGENTS.md`）や利用者のスクリプトで行います。
+- Herdr App では herdr-plugins の連携層 `herdr-cos` を使います。`herdr-cos project open <slug>` がプロジェクトのスペースとオーケストレーターのタブ（中で `cos start --project <slug>`）を開き、名前も自動で付けます。手順と Orca との違いは [Herdr App での COS 利用](herdr-operation.md) を参照してください。
 - 同じ範囲（全体、または同じプロジェクト）の `cos start` は同時に 1 つだけです。起動中にもう一度実行すると、何も配置・記録せずに範囲ロック使用中と表示して終了コード 3 で止まります（全体と各プロジェクト、別のプロジェクト同士は並行して起動できます）。ロックは `~/.cos/state/locks/` にあり、エージェントが終了すれば（異常終了でも）自動で解放されるため手で消す必要はありません。`cos status` では起動中の範囲が通常起動時は「稼働中（pid=… agent=…、情報は参考）」、その他のロック保持中は「範囲ロック使用中（起動または登録操作）」と表示されます。
 - `cos start` が起動できるエージェントは `claude`・`codex`・`pi`・`antigravity` です。`hermes` を指定すると「hermes は cos start 非対応（対応: codex, claude, pi, antigravity）」と表示して終了コード 2 で止まります（Hermes の会話ログは `cos chat sync` で引き続き取り込めます）。
 - Antigravity は `cos start --agent antigravity`（または設定の agent）で `agy` を起動します。記憶入口は作業場所の `.agents/plugins/cos-memory/` に置かれ、`~/.gemini/` の個人設定は変更しません。初回は Antigravity が作業フォルダの信頼と `cos-memory` MCP ツールの許可を確認します。
 - 以前の設定に `host`（`[default]`・`[projects.<slug>]`）や `[orca]` テーブル（`stale_tab` など）が残っていると、設定誤り（終了コード 2）として消すべきキーを表示します。該当の行・テーブルを `~/.cos/config.toml` から削除してください。
 - 開いたチャットに依頼を書くと、オーケストレーターが依頼を整理して作業担当へ委任し、返却を照合して報告します（整理の型は個別ルールで任意に指定できます。例：Goal・Context・Constraints・Done when）。
 
-## 5. 記憶の同期・学習・知識・定期実行
+## 5. タスクの作成・起動・完了・片付け：`cos task`
+
+`cos task` はタスクの記録（`task.json`）と worktree を作り、タスクのセッションを起動して状態と進捗を記録します。委任の判断と返却の照合はこれまでどおりオーケストレーターが個別ルールとスキルで行います。Phase 1 から段階的に実装し、未実装のサブコマンドは使えません。仕様は [`cos project`・`cos task` 基本設計](cos-project-task-design.md) を正とします。
+
+```sh
+cos task new fix-login-20261209 --project my-project --title "ログイン修正" --brief brief.md  # 記録と worktree を作る
+cos task list --project my-project                       # 状態・進捗の一覧（task.json のない旧タスクは legacy）
+cos task show fix-login-20261209 --project my-project    # 1 件の詳細とリードの稼働
+cos task start fix-login-20261209 --project my-project   # リードをいまのターミナルで起動（--role lead が既定）
+cos task update fix-login-20261209 --progress 2/5 --note "実装中"  # 進捗の記録
+cos task resume fix-login-20261209                       # 中断したタスクを再開
+cos task done fix-login-20261209 --report report.md      # 完了の記録（何も削除しない）
+cos task clean fix-login-20261209                        # 削除の計画を表示（何も消さない）
+cos task clean fix-login-20261209 --yes                  # 計画を確認・承認した後に worktree とマージ済みブランチを削除
+```
+
+1. **作成**：`cos task new` が `tasks/<task>/task.json` と `tasks/<task>/repos/<repo>/`（ブランチ `task/<task>`）を作ります。`repos/<repo>` の checkout は変わりません。同じ引数の再実行は既存を返し、引数が食い違うと終了コード 4 です。`--global` の全体用タスクは `~/COS/tasks/<task>/` に記録だけを作ります。
+2. **起動**：`cos task start` が worktree へ移り、`brief.md` などから最初の指示を作ってエージェントを起動し、起動と終了を記録します。同じタスクのリードが動いているときは何も記録せず終了コード 3 で止まります。ワーカーは `--role <役割>`（例：`impl`・`review`）で起動します。
+3. **再開**：`cos task resume` が状態を `active` に戻して同じように起動します。
+4. **完了**：`cos task done` が完了を記録します。リードが動いているときは終了コード 4 です。
+5. **片付け**：`cos task clean` は既定で削除の計画だけを表示します。確認して承認した後に `--yes` で worktree を消し、マージ済みのブランチだけを削除します。未コミット変更・未マージのコミット・稼働中のセッションがあると何も消さずに終了コード 4 で止まります。タスクの記録・`repos/`・会話ログと知識は消えません。
+
+- Herdr App では `herdr-cos task new|open|resume|done|clean` がタブとペインを開いて、その中で上の `cos task` を実行します。
+- Orca など別の場所に worktree を置く場合は `--no-worktree` で作り、`cos task update --worktree <path>` で記録だけを足します（Phase 3）。
+- `task.json` のない既存のタスクフォルダは移行されず、`cos task list` に `legacy` として表示されるだけです。
+
+## 6. 記憶の同期・学習・知識・定期実行
 
 ```sh
 cos chat sync                                        # 会話ログを取り込み二分木へ保存
