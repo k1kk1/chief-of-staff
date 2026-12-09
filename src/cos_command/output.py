@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from pathlib import Path
 import sys
 
 OK, FAILED, USAGE, LOCKED, CONFLICT = 0, 1, 2, 3, 4
@@ -53,6 +54,11 @@ def fail(error: CommandError, *, as_json: bool, prog: str) -> int:
     else:
         print(f"{prog}: {error.message}" + (f"（{error.hint}）" if error.hint else ""), file=sys.stderr)
     return error.exit
+
+
+def read_texts(paths) -> list[str]:
+    """The files a caller adds to a first prompt, in order."""
+    return [Path(path).read_text(encoding="utf-8") for path in paths or []]
 
 
 def wants_json(argv) -> bool:

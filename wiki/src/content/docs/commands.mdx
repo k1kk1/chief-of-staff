@@ -1,11 +1,11 @@
 ---
 title: コマンドリファレンス
-description: cos 全コアコマンドの構文・オプション・環境変数・終了コード（一次ソース準拠・実装予定のサブコマンドは明記）
+description: cos 全コアコマンドの構文・オプション・環境変数・終了コード（一次ソース準拠・実装予定の引数は明記）
 ---
 
 import { Aside, TabItem, Tabs } from '@astrojs/starlight/components';
 
-**`cos` は 10 のコアコマンド（`start`・`status`・`chat`・`learn`・`knowledge`・`hook`・`schedule`・`backup`・`project`・`task`）で構成され、設定ファイル原本と組み合わせて単一仕様で動作する（`task` の一部サブコマンドは実装予定）**
+**`cos` は 10 のコアコマンド（`start`・`status`・`chat`・`learn`・`knowledge`・`hook`・`schedule`・`backup`・`project`・`task`）で構成され、設定ファイル原本と組み合わせて単一仕様で動作する**
 
 ## 全体像
 
@@ -33,7 +33,7 @@ cos <command> --help  # コマンド・サブコマンド単位のヘルプを�
 | `cos schedule` | macOS `launchd` による毎朝の自動 `backup` + `chat sync` + `learn` の管理（`install` / `status` / `uninstall` / `run`） | `status` は読み取り専用、他は LaunchAgent・DB 等を更新 |
 | `cos backup` | SQLite backup API による安全な DB バックアップ作成（権限 `0600`・上書き不可） | 新規バックアップファイルを作成 |
 | `cos project` | プロジェクト用作業場所の作成（`new`）・一覧（`list`）・表示（`show`） | `new` は無いものだけ作成、`list` / `show` は読み取り専用 |
-| `cos task` | タスクの作成・一覧・表示・起動・再開・進捗と完了の記録（`clean` は実装予定） | `list` / `show` は読み取り専用、`clean` は `--yes` のときだけ削除 |
+| `cos task` | タスクの作成・一覧・表示・起動・再開・進捗と完了の記録・片付け | `list` / `show` は読み取り専用、`clean` は `--yes` のときだけ削除 |
 
 ---
 
@@ -43,7 +43,7 @@ cos <command> --help  # コマンド・サブコマンド単位のヘルプを�
 
 ```sh
 cos [start] [--project SLUG | --global] \
-    [--agent AGENT] [--model MODEL] [--effort EFFORT] [--print]
+    [--agent AGENT] [--model MODEL] [--effort EFFORT] [--prompt-file FILE]... [--print]
 ```
 
 ### オプション一覧
@@ -55,6 +55,7 @@ cos [start] [--project SLUG | --global] \
 | `--agent <id>` | `--agent` > `[projects.<slug>]` > `[functions.orchestrator]` > `[functions.default]` > `[default] agent` | 使用するエージェント ID を指定（`claude`・`codex`・`pi`） |
 | `--model <id>` | `--model` > `[functions.orchestrator]` > `[agents.<agent>]` > エージェント既定 | 使用モデルを指定 |
 | `--effort <level>` | `--effort` > `[functions.orchestrator]` > `[agents.<agent>]` | 推論強度を指定（モデルが指定されている場合のみ有効） |
+| `--prompt-file <file>` | なし（複数可） | 最初の指示の末尾にファイルの内容を足す |
 | `--print` | 無効 | 起動やファイル配置を行わず、起動コマンドとプロンプトを JSON で出力 |
 
 ### スコープ自動選択と起動先
@@ -330,7 +331,7 @@ cos backup [--output PATH]
 **プロジェクトとタスクの作成・worktree・起動・状態の記録を決まった処理として行い すべて `--json` を持つ**
 
 <Aside title="実装の状態">
-`cos task clean` と `cos task update --worktree` は Phase 3 で実装予定で、それまでは使えません。動作・JSON 契約・`task.json`・ロックの正本は リポジトリの `docs/orchestrator/cos-project-task-design.md` です。
+`cos task update --worktree` は Phase 3 で実装予定で、それまでは使えません。動作・JSON 契約・`task.json`・ロックの正本は リポジトリの `docs/orchestrator/cos-project-task-design.md` です。
 </Aside>
 
 ```sh
@@ -340,12 +341,11 @@ cos project show <slug> [--json]
 cos task new [<task>] [--project <slug> | --global] [--title T] [--repo NAME]... [--base REF] [--branch NAME] [--no-worktree] [--brief FILE] [--json]
 cos task list [--project <slug> | --global] [--status S] [--json]
 cos task show [<task>] [--project <slug> | --global] [--json]
-cos task start <task> [--project <slug> | --global] [--role R] [--parent S] [--retry-of S] [--agent A] [--model M] [--effort E] [--prompt-file F] [--print] [--json]
+cos task start <task> [--project <slug> | --global] [--role R] [--parent S] [--retry-of S] [--agent A] [--model M] [--effort E] [--prompt-file F] [--guide-file F]... [--print] [--json]
 cos task resume <task>   # start と同じ引数
 cos task update [<task>] [--status active|waiting|abandoned] [--note T] [--progress n/m] [--report FILE] [--json]
-cos task done [<task>] [--report FILE] [--note T] [--force] [--json]
-# Phase 3 で実装予定
-cos task clean <task> [--yes] [--keep-branch] [--force] [--json]
+cos task done [<task>] [--report FILE] [--note T] [--closed-by W] [--force] [--json]
+cos task clean <task> [--project <slug> | --global] [--yes] [--keep-branch] [--force] [--json]
 ```
 
 <Tabs>
@@ -354,6 +354,8 @@ cos task clean <task> [--yes] [--keep-branch] [--force] [--json]
 - `--role` の既定は `lead` です。リードは同じタスクで 1 つだけで、二重起動は終了コード `3` です。ワーカー（`impl`・`review` など `lead` 以外）は同時にいくつでも起動できます。
 - `--parent <セッション ID>` は起動元、`--retry-of <セッション ID>` は再試行の元として記録します（無い ID は終了コード `2`）。`cos task show` は各セッションの `retry_chain` を返します。
 - 起動したエージェントには `COS_TASK`・`COS_PROJECT`・`COS_SESSION`・`COS_ROLE` が渡ります。
+- 最初の指示：リードには `brief.md` の内容、ワーカーには `--prompt-file` の内容（担当の依頼）が入ります。担当の依頼があるワーカーには `brief.md` は背景としてパスだけを示します。控えは `briefs/<セッション>-<役割>.md` に残ります。
+- `--guide-file` は手順などを最初の指示の末尾に足します（控えは残しません）。`cos start` では `--prompt-file` が同じ働きをします。
 - 対応しないエージェントは終了コード `2`、エージェント CLI を起動できないときは `1` です（`cos start` の `2` とは異なります）。
 </TabItem>
 <TabItem label="ルール">
@@ -363,25 +365,33 @@ cos task clean <task> [--yes] [--keep-branch] [--force] [--json]
 - 作業場所に `AGENTS.task.md`（`~/COS/` かプロジェクトの作業場所）があれば、タスクのセッションの決まりとして最初の指示から読ませます。
 </TabItem>
 <TabItem label="再開">
-- `cos task resume` は `planned`・`active`・`waiting` から `active` に戻し、同じ役割の直前のセッションの会話を続きから開きます。
+- `cos task resume` は `planned`・`active`・`waiting`・`done`・`cleaned` から `active` に戻し、同じ役割の直前のセッションの会話を続きから開きます。`abandoned` は終了コード `4` です。
+- 片付け後（`cleaned`）は同じ場所に worktree を作り直します。ブランチが残っていればそれを使い、なければ `repos/` の今の HEAD から作ります。作り直せなければ何も変えません。
 - 会話 ID：claude・pi は起動前に `cos` が決めて `--session-id` で渡し（`assigned`）、codex は終了後にセッションログ（`~/.codex/sessions/`）から照合します（`matched`）。antigravity は未対応です。
 - 再開の引数：claude `--resume <id>`、pi `--session-id <id>`、codex `codex resume <id>`。ルールを外す引数も付け直します。
 - 記録した会話が各エージェントの保存先に見つからないとき（起動直後に閉じたなど）は新しい会話で起動し、`warnings` に `conversation_missing` を出します。保存先を前もって確かめられないとき（pi で保存先を設定で変えている場合）はその ID で再開します。
-- 会話 ID がないときは新しく起動し、最初の指示に再開であること・進捗のメモ・`report.md` の内容を入れます。`--agent` を省くと前のセッションのエージェントを使います。
+- 会話 ID がないときは新しく起動し、最初の指示に再開であること・進捗のメモ・前の報告の内容を入れます。`--agent` を省くと前のセッションのエージェントを使います。
 </TabItem>
 <TabItem label="記録">
 - `cos task update` は状態（`planned`→`active`、`active`⇄`waiting`、どこからでも `abandoned`）・`--note`・`--progress n/m`・`--report` を記録します。不正な遷移は終了コード `2`、同じ値の再実行は何も変えません。
+- 報告は `reports/<セッション>-<役割>-<回数>.md` に、書くたびに分けて残します。次に書くパスは最初の指示と `cos task update` の結果（`next_report`）に出ます。タスクの `report` はリードの最新を指し、ワーカーの報告は `sessions[].report` と `events` に残ります。
+- 記録を閉じずに終わったセッション（タブを閉じたなど）は中断（`interrupted`）と示し、次に記録するコマンドが気づいた時刻で閉じます。タスクの状態は変えません。
 - `cos task done` は `active`・`waiting` から完了を記録します。リードが動いていると終了コード `4` で、`--force` で記録だけ完了にします。
 - `show`・`update`・`done` は `<task>` を省くと `COS_TASK`（セッションの中）を使います。セッションの中からの記録は `events[].by` に `cos task update (s2)` の形で残ります。
+</TabItem>
+<TabItem label="片付け">
+- `cos task clean` は既定で削除の計画を示すだけです。`--yes` のときに `tasks/<task>/worktrees/<repo>/` の worktree と、`repos/<repo>` の HEAD に取り込み済みのブランチを消し、状態を `cleaned` にします。
+- 完了（`done`）していない・稼働中のセッションがある（リードとワーカー）・未コミットの変更がある・未マージのコミットがあるときは、`--yes` でも何も消さずに終了コード `4` です。
+- `--force` は未コミットと未マージだけを無視して worktree を消します。コミットした内容は失いません。未マージのブランチは残り、どのブランチにもないコミットは `<ブランチ>-detached` に退避します。`--branch` で指定した既存のブランチは消しません。`--keep-branch` は取り込み済みのブランチも残します。
+- `task.json`・依頼・報告・会話の記録・大元の `repos/` は消しません。
 </TabItem>
 </Tabs>
 
 - `cos project new` は作業場所・`repos/`・`tasks/`・個別ルールの雛形・製品ルールのリンクを作り、`project.md` は無いときだけ作ります。`memory.toml` への追記は `--memory` のときだけです。
 - `cos task new` は `tasks/<task>/task.json` と `tasks/<task>/worktrees/<repo>/` の git worktree（ブランチ `task/<task>`）を作ります。worktree の元は作業場所の `repos/` 直下のリポジトリだけです。
-- `cos task show` と `cos task list` はリードの稼働（`lead_running` と `lead`：`running`・`pid`・`agent`・`started_at`）を表示時に調べて返します。`show` は各セッションの `running` もセッションのロックから調べて返し、タブを閉じて記録が閉じなかったセッションも `running: false` になります。
+- `cos task show` と `cos task list` はリードの稼働（`lead_running` と `lead`：`running`・`pid`・`agent`・`started_at`）を表示時に調べて返します。`show` は各セッションの `running` もセッションのロックから調べて返し、タブを閉じて記録が閉じなかったセッションは `running: false`・`interrupted: true` になります。
 - 起動するエージェントの記憶の入口（`cos hook status <agent>`）が入っていないと、起動前に `cos hook install <agent>` を勧める 1 行を出し、`--print --json` では `warnings` に入れます（起動は続けます）。
 - `cos task start|resume --print --json` と `cos start --print --json` は起動計画（`cos.launch-plan/1`）を返します。ロックは取らず、ロックの状態を `lock_state`（`held`）で示します。
-- `cos task clean`（Phase 3）は既定で削除の計画を示すだけで、`--yes` のときに worktree とマージ済みのブランチを消します。未コミット変更・未マージのコミット・稼働中のセッションがあると何も消さずに終了コード `4` です。
 - 状態は `planned`・`active`・`waiting`・`done`・`abandoned`・`cleaned` です。
 
 ---

@@ -12,7 +12,7 @@ commands:
   start      start the global (~/COS) or project (~/COS/projects/<slug>) orchestrator
   status     read-only overview of config, registered projects, sessions and schedule
   project    project workspaces ~/COS/projects/<slug> (new | list | show)
-  task       task records, worktrees and task sessions (new | list | show | start | resume | update | done)
+  task       task records, worktrees and task sessions (new | list | show | start | resume | update | done | clean)
   chat       session log sync, binary-tree view, and stdio MCP server (sync | view | mcp)
   learn      learn from conversation tree and publish project knowledge
   knowledge  manage published knowledge (list | search | add | revoke)

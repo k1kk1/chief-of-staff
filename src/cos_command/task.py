@@ -1,4 +1,4 @@
-"""`cos task new | list | show | start | resume | update | done`: task records (tasks/<task>/task.json),
+"""`cos task new | list | show | start | resume | update | done | clean`: task records (tasks/<task>/task.json),
 their Git worktrees and the task sessions.
 
 A project task lives in ~/COS/projects/<slug>/tasks/<task>/, a global one in ~/COS/tasks/<task>/ (no worktrees).
@@ -7,7 +7,8 @@ task.json is written only by cos, always through a temporary file and a rename, 
 <workspace>/repos/<repo> only, at tasks/<task>/worktrees/<repo> on branch task/<task>; the source checkout is never
 switched. Every task session holds task-<slug>--<task>.s<N>.lock while it runs, so `show` can tell a session that
 ended without a record (its terminal was closed) from a running one; the lead also holds task-<slug>--<task>.lock,
-so a task has one lead at a time. Paths in task.json are relative to the project (or global) workspace, so the
+so a task has one lead at a time. Only `clean --yes` deletes: the worktrees of a done task whose sessions have all
+ended, and their merged branches. Paths in task.json are relative to the project (or global) workspace, so the
 workspace can move.
 """
 from __future__ import annotations
@@ -36,6 +37,7 @@ SCHEMA = "cos.task/1"
 TASK_FILE = "task.json"
 STATUSES = ("planned", "active", "waiting", "done", "abandoned", "cleaned")
 STARTABLE = frozenset({"planned", "active", "waiting"})
+REOPENABLE = STARTABLE | {"done", "cleaned"}  # `resume` is an explicit request, so it also reopens a finished task
 UPDATE_STATUSES = ("active", "waiting", "abandoned")
 # (from, to) pairs `cos task update` may write; any state but abandoned may also go to abandoned.
 UPDATE_MOVES = frozenset({("planned", "active"), ("waiting", "active"), ("active", "waiting")})
@@ -162,12 +164,21 @@ def legacy_entry(scope: Scope, task_id: str) -> dict:
     return {"id": task_id, "project": scope.slug, "path": scope.rel(scope.task_dir(task_id)), "legacy": True}
 
 
+def closed_by(task: dict) -> str | None:
+    """What `done --closed-by` named when the task became done, else None; from the last status event."""
+    if task.get("status") != "done":
+        return None
+    last = next((entry for entry in reversed(task.get("events", [])) if entry.get("kind") == "status"), {})
+    return last.get("closed_by")
+
+
 def summary(task: dict) -> dict:
-    return {**{key: task.get(key) for key in SUMMARY_KEYS}, "legacy": False}
+    return {**{key: task.get(key) for key in SUMMARY_KEYS}, "closed_by": closed_by(task), "legacy": False}
 
 
-def scan(workspace: Path, slug: str | None) -> tuple[list[dict], list[dict]]:
-    """(task summaries, problems) for one project's tasks/ or the global tasks/; folders without task.json are legacy."""
+def scan(workspace: Path, slug: str | None, home: Path | None = None) -> tuple[list[dict], list[dict]]:
+    """(task summaries, problems) for one project's tasks/ or the global tasks/; folders without task.json are legacy.
+    With home, each summary also says whether its lead runs or was interrupted."""
     scope = Scope(workspace, projects.Project(slug, slug, Path("/"), Path("/")) if slug else None)
     base = scope.base / "tasks"
     found, problems = [], []
@@ -188,7 +199,11 @@ def scan(workspace: Path, slug: str | None) -> tuple[list[dict], list[dict]]:
             found.append(legacy_entry(scope, entry.name))
             continue
         try:
-            found.append(summary(read_task(path)))
+            task = read_task(path)
+            found.append(summary(task))
+            if home is not None:
+                lead = lead_state(home, task)
+                found[-1].update(lead=lead, lead_running=lead["running"], lead_interrupted=lead_interrupted(home, task))
         except (OSError, ValueError) as exc:
             problems.append({"project": slug, "task": entry.name, "path": str(path), "message": str(exc)})
     return found, problems
@@ -222,9 +237,32 @@ def retry_chain(task: dict, session: dict) -> int:
     return length
 
 
+def interrupted(home: Path, task: dict, session: dict) -> bool:
+    """The session ended without closing its record: recorded so already, or ended_at is null and its lock is free."""
+    return session.get("interrupted") is True or (
+        session.get("ended_at") is None and not session_running(home, task, session.get("id")))
+
+
+def lead_interrupted(home: Path, task: dict) -> bool:
+    """The latest lead session was interrupted (its tab was closed, the machine stopped); `resume` continues it."""
+    last = next((entry for entry in reversed(task.get("sessions", [])) if entry.get("role") == "lead"), None)
+    return last is not None and interrupted(home, task, last)
+
+
+def mark_interrupted(home: Path, task: dict, clock, by: str) -> bool:
+    """Close the record of interrupted sessions; under the metadata lock, before a save. When they really ended is
+    unknown: with interrupted true, ended_at is when cos noticed."""
+    found = [entry for entry in task.get("sessions", []) if entry.get("ended_at") is None and interrupted(home, task, entry)]
+    for entry in found:
+        entry.update(ended_at=now_text(clock), interrupted=True)
+        event(task, clock, "session-interrupted", by, session=entry.get("id"))
+    return bool(found)
+
+
 def with_running(home: Path, task: dict) -> list[dict]:
-    """task.json's sessions with running and retry_chain computed now (never written to task.json)."""
-    return [{**entry, "running": session_running(home, task, entry.get("id")), "retry_chain": retry_chain(task, entry)}
+    """task.json's sessions with running, interrupted and retry_chain computed now (never written to task.json)."""
+    return [{**entry, "running": session_running(home, task, entry.get("id")),
+             "interrupted": interrupted(home, task, entry), "retry_chain": retry_chain(task, entry)}
             for entry in task.get("sessions", [])]
 
 
@@ -332,6 +370,11 @@ def _checked_out(run, source: Path, branch: str) -> bool:
     return done.returncode != 0 or f"branch refs/heads/{branch}" in done.stdout.splitlines()
 
 
+def _branch_tip(run, source: Path, branch: str) -> str | None:
+    done = _git(run, "-C", str(source), "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}")
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
 def make_worktree(run, scope: Scope, entry: dict) -> str | None:
     """Create one worktree and set its state to present or failed (with error). Nothing is removed on failure.
 
@@ -369,6 +412,8 @@ def make_worktree(run, scope: Scope, entry: dict) -> str | None:
         done = _git(run, "-C", str(source), "worktree", "add", str(path), entry["branch"])
     else:
         done = _git(run, "-C", str(source), "worktree", "add", "-b", entry["branch"], str(path), entry["base"])
+        # Ours even when the add failed after making it; `clean` deletes only branches cos made.
+        entry["branch_created"] = _branch_tip(run, source, entry["branch"]) is not None
     if done.returncode:
         return failed("io", _tail(done))
     entry["state"] = "present"
@@ -416,7 +461,9 @@ def parser() -> output.Parser:
         launch.add_argument("--agent", help="resume で省略すると同じ役割の直前のセッションのエージェント")
         launch.add_argument("--model")
         launch.add_argument("--effort")
-        launch.add_argument("--prompt-file", metavar="FILE", help="最初の指示に足す内容")
+        launch.add_argument("--prompt-file", metavar="FILE", help="このセッションへの依頼（最初の指示に入れ briefs/<session>-<role>.md に控える）")
+        launch.add_argument("--guide-file", metavar="FILE", action="append",
+                            help="最初の指示の末尾に足す手順など（複数可・依頼ではないので控えない）")
         launch.add_argument("--print", action="store_true", help="起動せず起動計画を表示する（何も書かない）")
     update = sub.add_parser("update", prog=f"{PROG} update", allow_abbrev=False, help="状態・進捗・返却ファイルを記録する")
     update.add_argument("task", nargs="?", help=from_env)
@@ -431,6 +478,15 @@ def parser() -> output.Parser:
     done.add_argument("--note", help="progress.note を置き換える")
     done.add_argument("--report", metavar="FILE", help="返却ファイルの場所を記録する（複写しない）")
     done.add_argument("--force", action="store_true", help="リードが稼働中でも記録だけ done にする")
+    done.add_argument("--closed-by", metavar="WORD", help="何を閉じて完了になったか（例 tab）を events に残す。連携層が使う")
+    clean = sub.add_parser("clean", prog=f"{PROG} clean", allow_abbrev=False,
+                           help="完了したタスクの worktree と取り込み済みのブランチの削除計画を示す（--yes で実行）")
+    clean.add_argument("task")
+    _scope_options(clean, required_text=infer)
+    clean.add_argument("--yes", action="store_true", help="計画を実行する（付けなければ何も消さない）")
+    clean.add_argument("--keep-branch", action="store_true", help="ブランチを消さない")
+    clean.add_argument("--force", action="store_true",
+                       help="未コミットの変更・未マージのコミットがある worktree も消す（未マージのブランチは残す）")
     return top
 
 
@@ -456,7 +512,9 @@ def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
             return show(args, home, scope)
         if args.action in ("update", "done"):
             return update(args, home, scope, environ, clock, here)
-        return start(args, home, scope, environ, clock, launch, workspace)
+        if args.action == "clean":
+            return clean(args, home, scope, environ, clock, run)
+        return start(args, home, scope, environ, clock, launch, workspace, run)
     except OSError as exc:  # anything not converted where it happened still keeps the JSON contract
         return output.fail(CommandError("io", str(exc)), as_json=as_json, prog=PROG)
     except CommandError as exc:
@@ -488,9 +546,10 @@ def _describe_human(task: dict, scope: Scope, lead: dict | None = None) -> str:
                      + (f" {tree['error']}" if tree.get("error") else ""))
     for session in task.get("sessions", []):
         lines.append(f"- セッション {session['id']} {session['role']}:{session['agent']} 開始 {session['started_at']}"
-                     + (f" 終了 {session['ended_at']}（exit {session['exit']}）" if session.get("ended_at") else "")
                      + (" 稼働中" if session.get("running") else
-                        " 終了の記録なし（稼働していない）" if "running" in session and not session.get("ended_at") else ""))
+                        " 中断（終了の記録なし" + (f"・{session['ended_at']} に確認" if session.get("ended_at") else "") + "）"
+                        if session.get("interrupted") else
+                        f" 終了 {session['ended_at']}（exit {session['exit']}）" if session.get("ended_at") else ""))
     if lead and lead["running"]:
         lines.append(f"- リード稼働中（pid {lead['pid']}）")
     return "\n".join(lines)
@@ -534,7 +593,8 @@ def new(args, home: Path, scope: Scope, clock, run) -> int:
                 "progress": {"done": None, "total": None, "note": None},
                 "worktrees": [{"repo": name, "source": scope.rel(sources[name]),
                                "path": scope.rel(task_dir / "worktrees" / name), "branch": branch,
-                               "base": bases.get(name), "state": "failed", "error": "未作成"} for name in repos],
+                               "branch_created": False, "base": bases.get(name), "state": "failed",
+                               "error": "未作成"} for name in repos],
                 "sessions": [], "report": None, "events": [],
             }
             event(task, clock, "created", "cos task new")
@@ -625,7 +685,8 @@ def show(args, home: Path, scope: Scope) -> int:
     lead = lead_state(home, task)
     # lead and sessions[].running are computed here (never stored in task.json); lead_running repeats lead.running.
     shown = {**task, "sessions": with_running(home, task), "lead": lead}
-    return output.emit(SCHEMA, {"lead_running": lead["running"], "task": shown},
+    return output.emit(SCHEMA, {"lead_running": lead["running"], "lead_interrupted": lead_interrupted(home, task),
+                                "closed_by": closed_by(task), "task": shown},
                        as_json=args.json, human=_describe_human(shown, scope, lead))
 
 
@@ -638,17 +699,15 @@ def list_tasks(args, home: Path, workspace: Path) -> int:
         slugs = [project.slug for project in projects.registered(workspace)] + [None]
     found, problems = [], []
     for slug in slugs:
-        entries, issues = scan(workspace, slug)
+        entries, issues = scan(workspace, slug, home)
         problems += issues
         for entry in entries:
             if args.status and entry.get("status") != args.status:
                 continue
-            if not entry.get("legacy"):
-                entry["lead"] = lead_state(home, entry)
-                entry["lead_running"] = entry["lead"]["running"]
             found.append(entry)
     lines = [f"{entry.get('project') or '全体'}/{entry['id']}: "
-             + ("旧タスク（task.json なし）" if entry.get("legacy") else f"{entry['status']} {entry.get('title')}")
+             + ("旧タスク（task.json なし）" if entry.get("legacy") else f"{entry['status']} {entry.get('title')}"
+                + ("（リード中断）" if entry["lead_interrupted"] and entry["status"] in STARTABLE else ""))
              for entry in found]
     human = "\n".join(lines) or "タスク: なし"
     if problems:
@@ -674,6 +733,13 @@ def _report_value(scope: Scope, task_id: str, text: str, here: Path) -> str:
     return os.path.relpath(path, task_dir) if path.is_relative_to(task_dir) else str(path)
 
 
+def _own_session(task: dict, environ) -> dict | None:
+    """The recorded session this command runs in, when it belongs to this task."""
+    if environ.get("COS_TASK") != task["id"] or (environ.get("COS_PROJECT") or None) != task.get("project"):
+        return None
+    return next((entry for entry in task.get("sessions", []) if entry.get("id") == environ.get("COS_SESSION")), None)
+
+
 def _by(command: str, task: dict, environ) -> str:
     """The writer for events: the session that ran the command when it belongs to this task."""
     own = environ.get("COS_TASK") == task["id"] and (environ.get("COS_PROJECT") or None) == task.get("project")
@@ -681,9 +747,30 @@ def _by(command: str, task: dict, environ) -> str:
     return f"{command} ({session})" if session and state.SESSION_ID.fullmatch(session) else command
 
 
+def _reports(task: dict) -> list[str]:
+    """Every report recorded for the task, as written in task.json."""
+    found = [task.get("report"), *(entry.get("report") for entry in task.get("sessions", [])),
+             *(entry.get("report") for entry in task.get("events", []) if entry.get("kind") == "report")]
+    return list(dict.fromkeys(value for value in found if isinstance(value, str)))
+
+
+def next_report(scope: Scope, task: dict, session_id: str, role: str) -> Path:
+    """reports/<session>-<role>-<n>.md, where this session writes next. n goes on over the role's sessions (a resumed
+    lead follows the earlier one) and counts files not recorded yet, so no report is overwritten."""
+    folder = scope.task_dir(task["id"]) / "reports"
+    pattern = re.compile(rf"s\d+-{re.escape(role)}-(\d+)\.md\Z")
+    names = [path.name for path in folder.iterdir()] if folder.is_dir() else []
+    names += [value.removeprefix("reports/") for value in _reports(task)]
+    numbers = [int(found[1]) for found in map(pattern.match, names) if found]
+    return folder / f"{session_id}-{role}-{max(numbers, default=0) + 1}.md"
+
+
 def update(args, home: Path, scope: Scope, environ, clock, here: Path) -> int:
     """`update` (status active|waiting|abandoned, note, progress, report) and `done`; the same values change nothing."""
     finishing = args.action == "done"
+    closer = getattr(args, "closed_by", None)
+    if closer is not None and not ROLE.fullmatch(closer):
+        raise CommandError("usage", f"invalid --closed-by {closer!r}", hint="英小文字で始まる英小文字・数字・ハイフン 32 文字まで")
     progress = _progress(args.progress) if getattr(args, "progress", None) is not None else None
     target = "done" if finishing else args.status
     if not finishing and target is None and args.note is None and progress is None and args.report is None:
@@ -695,6 +782,7 @@ def update(args, home: Path, scope: Scope, environ, clock, here: Path) -> int:
     with meta_lock(home, scope, task["id"], clock):
         _, task = load_existing(scope, task["id"])
         current, by, forced = task.get("status"), _by(f"cos task {args.action}", task, environ), False
+        noticed = mark_interrupted(home, task, clock, by)
         if finishing and current == "done":  # already done: nothing to do
             target = None
             report = progress = None
@@ -710,7 +798,7 @@ def update(args, home: Path, scope: Scope, environ, clock, here: Path) -> int:
         elif target is not None and target != current:
             if current == "abandoned" or (target != "abandoned" and (current, target) not in UPDATE_MOVES):
                 raise CommandError("usage", f"タスク {task['id']} は {current} から {target} へ移せない")
-        changed = False
+        changed = noticed
         notes = task.setdefault("progress", {"done": None, "total": None, "note": None})
         if args.note is not None and args.note != notes.get("note"):
             notes["note"] = args.note
@@ -720,31 +808,278 @@ def update(args, home: Path, scope: Scope, environ, clock, here: Path) -> int:
             notes["done"], notes["total"] = progress
             event(task, clock, "progress", by, done=progress[0], total=progress[1])
             changed = True
-        if report is not None and report != task.get("report"):
-            task["report"] = report
-            event(task, clock, "report", by, report=report)
+        own = _own_session(task, environ)
+        worker = own is not None and own.get("role") != "lead"  # a worker's report is its session's, not the task's
+        if report is not None and report != (own if worker else task).get("report"):
+            if not worker:
+                task["report"] = report
+            if own is not None:
+                own["report"] = report
+            event(task, clock, "report", by, report=report,
+                  **({"session": own["id"], "role": own["role"]} if own is not None else {}))
             changed = True
         if target is not None and target != current:
             task["status"] = target
-            event(task, clock, "status", by, **{"from": current, "to": target}, **({"forced": True} if forced else {}))
+            event(task, clock, "status", by, **{"from": current, "to": target}, **({"forced": True} if forced else {}),
+                  **({"closed_by": closer} if closer else {}))
             changed = True
         if changed:
             save(scope, task, clock)
     lead = lead_state(home, task)
-    return output.emit(SCHEMA, {"lead_running": lead["running"], "task": task}, as_json=args.json,
-                       human=("記録した\n" if changed else "変更なし\n") + _describe_human(task, scope, lead))
+    following = str(next_report(scope, task, own["id"], own["role"])) if own is not None else None
+    return output.emit(SCHEMA, {"lead_running": lead["running"], "next_report": following, "task": task}, as_json=args.json,
+                       human=("記録した\n" if changed else "変更なし\n") + _describe_human(task, scope, lead)
+                       + (f"\n- 次に書く報告: {following}" if following else ""))
+
+
+# --- clean (the only command that deletes) ----------------------------------------------------------------------
+
+def _running(home: Path, task: dict) -> list[dict]:
+    """blocked_by entries for every session (lead or worker) that holds its lock now."""
+    found = [{"kind": "running", "repo": None, "session": entry.get("id"), "role": entry.get("role")}
+             for entry in task.get("sessions", []) if session_running(home, task, entry.get("id"))]
+    if lead_state(home, task)["running"] and not any(entry["role"] == "lead" for entry in found):
+        found.append({"kind": "running", "repo": None, "session": None, "role": "lead"})
+    return found
+
+
+def _checked(run, *args: str) -> str:
+    done = _git(run, *args)
+    if done.returncode:
+        raise CommandError("io", f"git の確認に失敗した: {_tail(done)}")
+    return done.stdout
+
+
+def _common_dir(run, path: Path) -> str:
+    return _checked(run, "-C", str(path), "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+
+
+def _clean_target(run, scope: Scope, task: dict, entry: dict) -> tuple[Path, Path, bool]:
+    """(worktree, source, exists) for a recorded worktree. conflict(4) unless the record is exactly
+    tasks/<task>/worktrees/<repo> from repos/<repo>, reached through real directories, and what is there is a
+    worktree of that repository: a hand-edited task.json or a symlink never makes clean delete something else."""
+    repo = entry.get("repo")
+    if not isinstance(repo, str) or not REPO_NAME.fullmatch(repo):
+        raise CommandError("conflict", f"task.json の repo {repo!r} が不正なため何も消さない")
+    path = scope.task_dir(task["id"]) / "worktrees" / repo
+    if entry.get("path") != scope.rel(path) or entry.get("source") != scope.rel(scope.base / "repos" / repo):
+        raise CommandError("conflict", f"task.json の worktree の場所 {entry.get('path')!r}（元 {entry.get('source')!r}）が "
+                           f"{scope.rel(path)} でないため何も消さない")
+    source = source_repo(run, scope, repo)
+    if os.path.lexists(path.parent):
+        scope.real_dir(path.parent)
+    if not os.path.lexists(path):
+        return path, source, False
+    scope.real_dir(path)
+    top = _git(run, "-C", str(path), "rev-parse", "--show-toplevel")
+    if top.returncode or not _same(top.stdout.rstrip("\n"), path) \
+            or not _same(_common_dir(run, path), _common_dir(run, source)):
+        raise CommandError("conflict", f"{path} が {source} の worktree でないため何も消さない")
+    return path, source, True
+
+
+def _registered(run, source: Path) -> list[tuple[str, str | None]]:
+    """(path, branch ref) of every worktree Git knows for source, the main checkout included."""
+    found = []
+    for line in _checked(run, "-C", str(source), "worktree", "list", "--porcelain", "-z").split("\0"):
+        if line.startswith("worktree "):
+            found.append((line[len("worktree "):], None))
+        elif line.startswith("branch ") and found:
+            found[-1] = (found[-1][0], line[len("branch "):])
+    return found
+
+
+def _is_dirty(run, scope: Scope, task: dict, path: Path) -> bool:
+    status = ("--no-optional-locks", "-C", str(path), "status", "--porcelain", "--untracked-files=normal",
+              "--ignore-submodules=none")
+    if _checked(run, *status):
+        return True
+    # A report kept in the worktree under .gitignore is not shown by a plain status.
+    kept = [scope.task_dir(task["id"]) / report for report in _reports(task)]
+    return any(report.is_file() and report.is_relative_to(path) and _checked(run, *status, "--ignored", "--", str(report))
+               for report in kept)
+
+
+def _unmerged(run, source: Path, revisions: list[str]) -> int:
+    """Commits reachable from revisions but not from the HEAD of repos/<repo>."""
+    if not revisions:
+        return 0
+    return int(_checked(run, "-C", str(source), "rev-list", "--count", *revisions, "--not", "HEAD", "--"))
+
+
+def _rescue_name(run, source: Path, branch: str) -> str:
+    """A free branch name for commits that only a detached worktree HEAD holds."""
+    name, number = f"{branch}-detached", 2
+    while _branch_tip(run, source, name) is not None:
+        name, number = f"{branch}-detached-{number}", number + 1
+    return name
+
+
+def clean_plan(run, home: Path, scope: Scope, task: dict, *, keep_branch: bool, force: bool) -> dict:
+    """What `clean --yes` with the same options would do now. Reads only."""
+    status = task.get("status")
+    worktrees, branches, blocked = [], [], []
+    plan = {"task": task["id"], "project": scope.slug, "status": status, "worktrees": worktrees,
+            "branches": branches, "blocked_by": blocked}
+    if status == "cleaned":
+        worktrees += [{"repo": entry.get("repo"), "path": entry.get("path"), "branch": entry.get("branch"),
+                       "dirty": False, "unmerged_commits": 0, "action": "already_removed"}
+                      for entry in task.get("worktrees", []) if entry.get("state") == "removed"]
+        return plan
+    if status != "done":
+        blocked.append({"kind": "status", "repo": None, "status": status})
+    blocked += _running(home, task)
+    for entry in task.get("worktrees", []):
+        if entry.get("state") not in ("present", "removed"):
+            continue  # failed: never made by cos, so there is nothing of ours to delete
+        path, source, exists = _clean_target(run, scope, task, entry)
+        repo, ref = entry["repo"], f"refs/heads/{entry['branch']}"
+        if entry["state"] == "removed" and exists:
+            raise CommandError("conflict", f"{path} は削除済みの記録なのに存在するため何も消さない")
+        has_branch = _git(run, "-C", str(source), "rev-parse", "--verify", "--quiet", ref).returncode == 0
+        ahead = _unmerged(run, source, [ref]) if has_branch else 0
+        dirty, unmerged, rescue = False, ahead, None
+        if exists:
+            dirty = _is_dirty(run, scope, task, path)
+            # The worktree may be on another branch or detached: its own HEAD counts too.
+            head = _checked(run, "-C", str(path), "rev-parse", "--verify", "HEAD").strip()
+            unmerged = _unmerged(run, source, [head, *([ref] if has_branch else [])])
+            # Commits no ref would hold once the worktree is gone get a branch, so --force loses no commit.
+            if int(_checked(run, "-C", str(source), "rev-list", "--count", head, "--not", "--branches", "--tags",
+                            "--remotes", "HEAD", "--")):
+                rescue = {"repo": repo, "branch": _rescue_name(run, source, entry["branch"]), "commit": head,
+                          "action": "create"}
+            if dirty and not force:
+                blocked.append({"kind": "dirty", "repo": repo})
+            if unmerged and not force:
+                blocked.append({"kind": "unmerged", "repo": repo})
+        worktrees.append({"repo": repo, "path": entry["path"], "branch": entry["branch"], "dirty": dirty,
+                          "unmerged_commits": unmerged, "action": "remove" if exists else "already_removed"})
+        if has_branch:
+            elsewhere = any(branch == ref and not _same(where, path) and os.path.realpath(where) != os.path.realpath(path)
+                            for where, branch in _registered(run, source))
+            branches.append({"repo": repo, "branch": entry["branch"],
+                             "action": "keep" if keep_branch or ahead or elsewhere or not entry.get("branch_created")
+                             else "delete"})
+        if rescue and not blocked:
+            branches.append(rescue)
+    if blocked:
+        branches[:] = [item for item in branches if item["action"] != "create"]
+        for item in worktrees:
+            item["action"] = "keep" if item["action"] == "remove" else item["action"]
+        for item in branches:
+            item["action"] = "keep"
+    return plan
+
+
+def _blocked_text(entry: dict) -> str:
+    if entry["kind"] == "status":
+        return f"状態が {entry['status']}（done だけ片付けられる）"
+    if entry["kind"] == "running":
+        return f"セッション {entry['session'] or ''} {entry['role']} が稼働中".replace("  ", " ")
+    return f"{entry['repo']} に" + ("未コミットの変更がある" if entry["kind"] == "dirty" else "未マージのコミットがある")
+
+
+def _clean_human(plan: dict, executed: bool) -> str:
+    if plan["status"] == "cleaned" and not executed:
+        return f"{plan['task']}: 片付け済み（変更なし）"
+    actions = {"remove": "削除した" if executed else "削除する", "delete": "削除した" if executed else "削除する",
+               "keep": "残す", "already_removed": "既に無い",
+               "create": "作った（どのブランチにもないコミットの退避）" if executed else "作る（どのブランチにもないコミットの退避）"}
+    lines = [f"{plan['task']}: " + ("片付けた" if executed else "片付けの計画（まだ何も消していない）")]
+    for item in plan["worktrees"]:
+        notes = (["未コミットの変更あり"] if item["dirty"] else []) + (
+            [f"未マージのコミット {item['unmerged_commits']}"] if item["unmerged_commits"] else [])
+        lines.append(f"- worktree {item['path']}: {actions[item['action']]}" + (f"（{'・'.join(notes)}）" if notes else ""))
+    for item in plan["branches"]:
+        lines.append(f"- ブランチ {item['repo']} {item['branch']}: {actions[item['action']]}"
+                     + (f"（{item['error']}）" if item.get("error") else ""))
+    if plan["blocked_by"]:
+        lines += ["片付けられない理由:", *(f"- {_blocked_text(entry)}" for entry in plan["blocked_by"])]
+    elif not executed:
+        lines.append("実行するには同じ引数に --yes を付ける")
+    return "\n".join(lines)
+
+
+def clean(args, home: Path, scope: Scope, environ, clock, run) -> int:
+    """Show the plan; with --yes remove the worktrees and the merged branches, and nothing else."""
+    def load() -> dict:
+        task_dir, task = load_existing(scope, args.task)
+        if task is None:
+            raise CommandError("conflict", f"{task_dir} は task.json の無い旧タスク")
+        if task["id"] != args.task or task.get("project") != scope.slug:  # its locks would be another task's
+            raise CommandError("conflict", f"{task_dir / TASK_FILE} の id・project が場所と合わないため何も消さない")
+        return task
+
+    def plan_of(task: dict) -> dict:
+        return clean_plan(run, home, scope, task, keep_branch=args.keep_branch, force=args.force)
+
+    task = load()
+    if not args.yes or task.get("status") == "cleaned":
+        plan = plan_of(task)
+        return output.emit("cos.clean-plan/1", {"executed": False, **plan}, as_json=args.json,
+                           human=_clean_human(plan, False))
+    # The metadata lock is held to the end: a session records itself under it, so none can start in between.
+    with meta_lock(home, scope, task["id"], clock):
+        task = load()
+        plan = plan_of(task)
+        if plan["blocked_by"]:
+            only_git = all(entry["kind"] in ("dirty", "unmerged") for entry in plan["blocked_by"])
+            raise CommandError("dirty" if only_git else "conflict",
+                               "何も消していない: " + "・".join(_blocked_text(entry) for entry in plan["blocked_by"]),
+                               hint="変更をコミットして repos/ の HEAD へ取り込むか、--force で worktree だけ消す"
+                                    "（未マージのブランチは残る）" if only_git else None,
+                               extra={"plan": plan})
+        by = _by("cos task clean", task, environ)
+        mark_interrupted(home, task, clock, by)
+        entries = {entry["repo"]: entry for entry in task.get("worktrees", [])}
+        for item in plan["branches"]:
+            if item["action"] == "create":
+                done = _git(run, "-C", str(scope.base / "repos" / item["repo"]), "branch", "--no-track", "--",
+                            item["branch"], item["commit"])
+                if done.returncode:
+                    raise CommandError("io", f"コミットを退避するブランチ {item['branch']} を作れないため何も消していない: {_tail(done)}")
+                event(task, clock, "branch", by, repo=item["repo"], branch=item["branch"], state="created")
+        for item in plan["worktrees"]:
+            entry, path, source = entries[item["repo"]], scope.abs(item["path"]), scope.base / "repos" / item["repo"]
+            if any(os.path.realpath(where) == os.path.realpath(path) for where, _ in _registered(run, source)):
+                done = _git(run, "-C", str(source), "worktree", "remove", *(["--force"] if args.force else []), str(path))
+                if done.returncode:
+                    raise CommandError("io", f"{item['path']} を消せない: {_tail(done)}", extra={"task": task},
+                                       hint="消し終えた分は task.json に記録済み。原因を直して再実行すると残りを消す")
+            if entry["state"] != "removed":
+                entry["state"] = "removed"
+                event(task, clock, "worktree", by, repo=item["repo"], state="removed")
+                save(scope, task, clock)
+        for item in plan["branches"]:
+            if item["action"] == "delete":
+                source = scope.base / "repos" / item["repo"]
+                done = _git(run, "-C", str(source), "branch", "-d", "--", item["branch"])
+                if done.returncode:  # e.g. its upstream is behind: Git keeps it, and so do we
+                    item.update(action="keep", error=_tail(done))
+                else:
+                    event(task, clock, "branch", by, repo=item["repo"], branch=item["branch"], state="deleted")
+        event(task, clock, "status", by, **{"from": task["status"], "to": "cleaned"})
+        task["status"] = plan["status"] = "cleaned"
+        save(scope, task, clock)
+    return output.emit("cos.clean-plan/1", {"executed": True, **plan}, as_json=args.json, human=_clean_human(plan, True))
 
 
 # --- start / resume (task sessions) -----------------------------------------------------------------------------
 
-UPDATE_USAGE = ("進んだら cos task update --progress 2/5 --note \"…\"、結果を書いたら cos task update --report {report}、"
-                "判断待ちなら cos task update --status waiting --note \"…\"。")
+REPORT_USAGE = ("結果は {report} に書き、cos task update {waiting}--report {report} で記録する"
+                "（書き直さず、2 回目からは末尾の番号を 1 つずつ増やす）。")
+PROGRESS_USAGE = "進んだら cos task update --progress 2/5 --note \"…\"、"
+# waiting means that the lead waits for the orchestrator, so only the lead is told about it.
+LEAD_USAGE = PROGRESS_USAGE + "判断待ちなら cos task update --status waiting --note \"…\"。"
+WORKER_USAGE = PROGRESS_USAGE + ("判断に困ったら、分かったことと聞きたいことを報告に書いて記録し、"
+                                 "cos task update --note \"判断待ち: …\" を実行して止まる（リードが読んで返事をする）。")
 
 
-def _workdir(scope: Scope, task: dict) -> Path:
-    """The one present worktree; the task folder when there are none or several."""
+def _workdir(scope: Scope, task: dict, recreate: list[dict] = ()) -> Path:
+    """The one present worktree (recreate: those about to be made); the task folder when there are none or several."""
     present = [scope.abs(entry["path"]) for entry in task.get("worktrees", []) if entry.get("state") == "present"]
-    return present[0] if len(present) == 1 and present[0].is_dir() else scope.task_dir(task["id"])
+    return present[0] if len(present) == 1 and (recreate or present[0].is_dir()) else scope.task_dir(task["id"])
 
 
 def _read_text(path: Path) -> str | None:
@@ -768,15 +1103,18 @@ def rules_line(workspace: Path, scope: Scope) -> str:
 
 def session_prompt(scope: Scope, task: dict, role: str, workdir: Path, extra: str | None, *, workspace: Path,
                    parent: str | None, task_rules: list[str], previous: dict | None = None,
-                   continued: bool = False) -> str:
+                   continued: bool = False, recreate: list[dict] = (), session_id: str) -> str:
     """The first prompt. continued: a resumed conversation, which already has the task, so only what changed."""
     task_dir = scope.task_dir(task["id"])
-    report = task_dir / (task.get("report") or "report.md")
+    reporting = REPORT_USAGE.format(report=next_report(scope, task, session_id, role),
+                                    waiting="--status waiting " if role == "lead" else "")
     where = f"プロジェクト {scope.project.name}（{scope.slug}）" if scope.project else "全体"
     note = (task.get("progress") or {}).get("note")
+    remade = [f"片付け済みだった worktree を作り直した（{item['repo']}: {scope.abs(item['path'])}・ブランチ {item['branch']}・"
+              + ("残っていたブランチ" if item["from"] == "branch" else "repos/ の今の HEAD から") + "）。" for item in recreate]
     if continued:
         lines = [f"cos task resume でこの会話を再開した（{where} のタスク {task['id']} の {role}・前のセッション "
-                 f"{previous['id']}）。前回の続きから進める。", rules_line(workspace, scope)]
+                 f"{previous['id']}）。前回の続きから進める。", *remade, reporting, rules_line(workspace, scope)]
         if note:
             lines.append(f"進捗のメモ: {note}")
         if extra:
@@ -789,25 +1127,100 @@ def session_prompt(scope: Scope, task: dict, role: str, workdir: Path, extra: st
              for entry in task.get("worktrees", []) if entry.get("state") == "present"]
     if trees:
         lines += ["worktree:", *trees]
-    lines.append(f"結果は {report} に書く。")
+    lines.append(reporting)
     lines.append(rules_line(workspace, scope))
     if task_rules:
         lines.append(f"タスクのセッションの決まりとして {'・'.join(task_rules)} を読んで従う。")
-    lines.append(UPDATE_USAGE.format(report=report))
+    lines.append(LEAD_USAGE if role == "lead" else WORKER_USAGE)
     if previous is not None:
-        lines += ["", f"これは再開（同じ役割の前のセッション {previous['id']}・会話は引き継いでいない）。"]
+        lines += ["", f"これは再開（同じ役割の前のセッション {previous['id']}・会話は引き継いでいない）。", *remade]
         if note:
             lines.append(f"進捗のメモ: {note}")
-        text = _read_text(report)
+        last = previous.get("report") or (task.get("report") if role == "lead" else None)
+        text = _read_text(task_dir / last) if last else None
         if text:
-            _quoted(lines, "前回までの返却", report, text)
+            _quoted(lines, "前回までの返却", task_dir / last, text)
     brief_path = task_dir / "brief.md"
     text = _read_text(brief_path)
-    if text is not None:
+    # A worker gets its own assignment; the whole task's brief would make it take over the lead's work.
+    assigned = []
+    if role != "lead":
+        earlier = (previous or {}).get("brief")
+        earlier_text = _read_text(task_dir / earlier) if earlier else None
+        if earlier_text:
+            assigned.append((task_dir / earlier, earlier_text))
+        if extra:
+            assigned.append((task_dir / "briefs" / f"{session_id}-{role}.md", extra))
+    for path, content in assigned:
+        _quoted(lines, "担当の依頼", path, content)
+    if assigned and text is not None:
+        lines += ["", f"背景（必要なら読む。全体を進めるのはリードの役目）: {brief_path}"]
+    elif text is not None:
         _quoted(lines, "依頼", brief_path, text)
-    if extra:
+    if extra and role == "lead":
         lines += ["", extra.rstrip()]
     return "\n".join(lines)
+
+
+def _recreate_plan(run, scope: Scope, task: dict) -> list[dict]:
+    """The worktrees `clean` removed, as resume will make them again at the same place: on their branch when it is
+    still there, else on a new branch of the same name from the HEAD of repos/<repo>. Reads only; conflict(4) when
+    one cannot be made."""
+    found = []
+    for entry in task.get("worktrees", []):
+        if entry.get("state") != "removed":
+            continue
+        path, source, exists = _clean_target(run, scope, task, entry)
+        if exists:
+            raise CommandError("conflict", f"{path} が既にあるため worktree を作り直せない")
+        kept = _git(run, "-C", str(source), "rev-parse", "--verify", "--quiet",
+                    f"refs/heads/{entry['branch']}").returncode == 0
+        if kept and _checked_out(run, source, entry["branch"]):
+            raise CommandError("conflict", f"ブランチ {entry['branch']} が他で checkout されているため worktree を作り直せない")
+        found.append({"repo": entry["repo"], "path": entry["path"], "branch": entry["branch"],
+                      "from": "branch" if kept else "HEAD",
+                      "base": entry.get("base") if kept else resolve_base(run, source, "HEAD")})
+    return found
+
+
+def _undo_recreate(run, scope: Scope, made: list[dict]) -> None:
+    """Take back worktrees (and branches) this very command made, newest first; also one that Git left half made."""
+    for item in reversed(made):
+        source = str(scope.base / "repos" / item["repo"])
+        _git(run, "-C", source, "worktree", "remove", "--force", "--force", str(scope.abs(item["path"])))
+        if item["from"] == "HEAD" and _branch_tip(run, Path(source), item["branch"]) == item["base"]:
+            _git(run, "-C", source, "branch", "-D", "--", item["branch"])
+
+
+def _recreate(run, scope: Scope, plan: list[dict]) -> None:
+    """Make every planned worktree, or none."""
+    made: list[dict] = []
+    try:
+        for item in plan:
+            path = scope.abs(item["path"])
+            scope.real_dir(path.parent, create=True)
+            source = str(scope.base / "repos" / item["repo"])
+            target = [str(path), item["branch"]] if item["from"] == "branch" else \
+                ["-b", item["branch"], str(path), item["base"]]
+            if os.path.lexists(path):
+                raise CommandError("conflict", f"{path} が既にあるため worktree を作り直せない")
+            made.append(item)  # before the add: it can fail (a post-checkout hook) with the worktree in place
+            done = _git(run, "-C", source, "worktree", "add", *target)
+            if done.returncode:
+                raise CommandError("io", f"{item['path']} に worktree を作り直せない: {_tail(done)}")
+    except BaseException:
+        _undo_recreate(run, scope, made)
+        raise
+
+
+def _as_recreated(task: dict, plan: list[dict]) -> dict:
+    """task with the planned worktrees recorded as present."""
+    by_repo = {item["repo"]: item for item in plan}
+    return {**task, "worktrees": [
+        {**entry, "state": "present", "error": None, "base": by_repo[entry["repo"]]["base"],
+         "branch_created": entry.get("branch_created", False) or by_repo[entry["repo"]]["from"] == "HEAD"}
+        if entry.get("state") == "removed" and entry.get("repo") in by_repo else entry
+        for entry in task.get("worktrees", [])]}
 
 
 def choose_agent(home: Path, scope: Scope, args, previous: dict | None = None) -> dict:
@@ -938,16 +1351,18 @@ def _lock_state(home: Path, scope: Scope, task: dict, role: str) -> dict | None:
     return {"held": True, "pid": info.get("pid"), "agent": info.get("agent"), "started_at": info.get("started_at")}
 
 
-def start(args, home: Path, scope: Scope, environ, clock, launch, workspace: Path) -> int:
+def start(args, home: Path, scope: Scope, environ, clock, launch, workspace: Path, run) -> int:
     resuming = args.action == "resume"
+    allowed = REOPENABLE if resuming else STARTABLE
     command_name = f"cos task {args.action}"
     if not ROLE.fullmatch(args.role or ""):
         raise CommandError("usage", f"invalid role {args.role!r}", hint="英小文字で始まる英小文字・数字・ハイフン 32 文字まで")
     task_dir, task = load_existing(scope, args.task)
     if task is None:
         raise CommandError("conflict", f"{task_dir} は task.json の無い旧タスク", hint="cos task new で作ったタスクだけ起動できる")
-    if task.get("status") not in STARTABLE:
-        raise CommandError("conflict", f"タスク {task['id']} は {task.get('status')} のため起動しない")
+    if task.get("status") not in allowed:
+        raise CommandError("conflict", f"タスク {task['id']} は {task.get('status')} のため起動しない",
+                           hint="cos task resume で active に戻して再開できる" if task.get("status") in REOPENABLE else None)
     _check_session(task, args.parent, "--parent")
     _check_session(task, args.retry_of, "--retry-of")
     extra = None
@@ -956,12 +1371,18 @@ def start(args, home: Path, scope: Scope, environ, clock, launch, workspace: Pat
             extra = Path(args.prompt_file).read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as exc:
             raise CommandError("usage", f"--prompt-file を読めない: {exc}") from None
+    try:
+        guides = output.read_texts(args.guide_file)
+    except (OSError, UnicodeDecodeError) as exc:
+        raise CommandError("usage", f"--guide-file を読めない: {exc}") from None
     previous = None
     if resuming:
         previous = next((entry for entry in reversed(task.get("sessions", [])) if entry.get("role") == args.role), None)
     choice = choose_agent(home, scope, args, previous)
     agent = choice["agent"]
-    workdir = _workdir(scope, task)
+    recreate = _recreate_plan(run, scope, task) if resuming else []
+    planned = _as_recreated(task, recreate)
+    workdir = _workdir(scope, planned, recreate)
     excluded = rules.excluded(workspace, workdir)
     task_rules = rules.task_rules(workspace, scope.base if scope.project else None)
     continued = bool(previous and previous.get("conversation_id") and previous.get("agent") == agent
@@ -980,13 +1401,20 @@ def start(args, home: Path, scope: Scope, environ, clock, launch, workspace: Pat
         conversation, source = str(uuid.uuid4()), "assigned"
     else:
         conversation, source = None, None
-    prompt = session_prompt(scope, task, args.role, workdir, extra, workspace=workspace, parent=args.parent,
-                            task_rules=task_rules, previous=previous, continued=continued)
-    try:
-        plan = agents.task_argv(agent, choice["model"], choice["effort"], prompt, exclude=excluded,
-                                pi_extension=rules.PI_EXTENSION, conversation=conversation, resume=continued)
-    except agents.UnsupportedAgent as exc:
-        raise CommandError("unsupported_agent", str(exc)) from None
+
+    def launch_plan(session_id: str) -> tuple:
+        """(prompt, argv plan) for this session ID; the prompt names the report the session writes next."""
+        prompt = session_prompt(scope, planned, args.role, workdir, extra, workspace=workspace, parent=args.parent,
+                                task_rules=task_rules, previous=previous, continued=continued, recreate=recreate,
+                                session_id=session_id)
+        prompt = "\n\n".join([prompt, *(text.rstrip() for text in guides)])
+        try:
+            return prompt, agents.task_argv(agent, choice["model"], choice["effort"], prompt, exclude=excluded,
+                                            pi_extension=rules.PI_EXTENSION, conversation=conversation, resume=continued)
+        except agents.UnsupportedAgent as exc:
+            raise CommandError("unsupported_agent", str(exc)) from None
+
+    prompt, plan = launch_plan(next_session_id(task))
     lead = args.role == "lead"
     warnings += hook_warnings(agent, environ)
 
@@ -998,7 +1426,8 @@ def start(args, home: Path, scope: Scope, environ, clock, launch, workspace: Pat
         return {"id": session_id, "role": args.role, "parent": args.parent,
                 "agent": agent, "model": choice["model"], "cwd": scope.rel(workdir),
                 "started_at": now_text(clock), "ended_at": None, "exit": None, "retry_of": args.retry_of,
-                "conversation_id": conversation, "conversation_source": source,
+                "conversation_id": conversation, "conversation_source": source, "report": None,
+                "brief": f"briefs/{session_id}-{args.role}.md" if extra is not None else None,
                 "host_env": {key: environ[key] for key in HOST_ENV if environ.get(key)}}
 
     if args.print:  # changes nothing: no lock, no record
@@ -1010,7 +1439,8 @@ def start(args, home: Path, scope: Scope, environ, clock, launch, workspace: Pat
                                                   session=session_id).name,
                   "record": session(session_id), "task": task["id"], "project": scope.slug,
                   "rules": {"excluded": excluded, "method": plan.method, "task_rules": task_rules},
-                  "resume": ({"from": previous["id"] if previous else None, "conversation": continued}
+                  "resume": ({"from": previous["id"] if previous else None, "conversation": continued,
+                              "status": task["status"], "worktrees": recreate}
                              if resuming else None),
                   "warnings": warnings, "supported_agents": list(agents.REGISTRY)}
         human = f"cd {shlex.quote(str(workdir))}\n" + " ".join(
@@ -1018,6 +1448,7 @@ def start(args, home: Path, scope: Scope, environ, clock, launch, workspace: Pat
         return output.emit("cos.launch-plan/1", result, as_json=args.json, human=human)
 
     held: list[state.ScopeLock] = []
+    made: list[dict] = []  # worktrees made again but not recorded yet
     try:
         if lead:
             lead_lock = state.ScopeLock(home, scope="task", project=scope.slug, task=task["id"], agent=agent,
@@ -1026,23 +1457,40 @@ def start(args, home: Path, scope: Scope, environ, clock, launch, workspace: Pat
             held.append(lead_lock)
         with meta_lock(home, scope, task["id"], clock):
             _, task = load_existing(scope, task["id"])
-            if task is None or task.get("status") not in STARTABLE:
+            if task is None or task.get("status") not in allowed:
                 raise CommandError("conflict", f"タスク {args.task} は起動できる状態でなくなった")
             _check_session(task, args.parent, "--parent")
             _check_session(task, args.retry_of, "--retry-of")
             record = session(next_session_id(task))
+            planned = _as_recreated(task, recreate)
+            prompt, plan = launch_plan(record["id"])  # again: other sessions may have been recorded since
             session_lock = state.ScopeLock(home, scope="session", project=scope.slug, task=task["id"],
                                            session=record["id"], agent=agent, mode="session", now=clock())
             _acquire(session_lock, "同じ ID のセッションが稼働中のため何も起動・記録していない")
             held.append(session_lock)
+            mark_interrupted(home, task, clock, command_name)
+            task_dir = scope.task_dir(task["id"])
+            scope.real_dir(task_dir / "reports", create=True)
+            if extra is not None:  # what this session was asked, beside the task's brief.md
+                scope.real_dir(task_dir / "briefs", create=True)
+                state.write_bytes_atomic(task_dir / record["brief"], extra.encode("utf-8"), 0o644)
+            if resuming and _recreate_plan(run, scope, task) != recreate:
+                raise CommandError("conflict", f"タスク {task['id']} の worktree の状態が変わった", hint="再実行する")
+            _recreate(run, scope, recreate)
+            made = recreate
+            task = _as_recreated(task, recreate)
+            for item in recreate:
+                event(task, clock, "worktree", command_name, repo=item["repo"], state="present", **{"from": item["from"]})
             task.setdefault("sessions", []).append(record)
-            previous_status = task["status"]
+            # A failed launch puts the status back; after cleaned that is done, as the worktrees are there again.
+            previous_status = "done" if task["status"] == "cleaned" and recreate else task["status"]
             if task["status"] != "active":
                 event(task, clock, "status", command_name, **{"from": task["status"], "to": "active"})
                 task["status"] = "active"
             event(task, clock, "session", command_name, session=record["id"], role=args.role,
                   **({"resumed": previous["id"], "conversation": continued} if resuming and previous else {}))
             save(scope, task, clock)
+            made = []
             shared_cwd = _same_cwd_running(home, task, record["cwd"], record["id"])
         since = clock()
         try:
@@ -1061,6 +1509,7 @@ def start(args, home: Path, scope: Scope, environ, clock, launch, workspace: Pat
                 for entry in task.get("sessions", []):
                     if entry["id"] == record["id"]:
                         entry.update(ended_at=now_text(clock), exit=code)
+                        entry.pop("interrupted", None)
                         if matched:
                             entry.update(conversation_id=matched, conversation_source="matched")
                 event(task, clock, "session-end", command_name, session=record["id"], exit=code)
@@ -1068,10 +1517,13 @@ def start(args, home: Path, scope: Scope, environ, clock, launch, workspace: Pat
                 task["sessions"] = [entry for entry in task.get("sessions", []) if entry["id"] != record["id"]]
                 if task["status"] != previous_status:
                     task["status"] = previous_status
+                if record["brief"]:
+                    (scope.task_dir(task["id"]) / record["brief"]).unlink(missing_ok=True)
                 event(task, clock, "launch-failed", command_name, session=record["id"], status=previous_status,
                       error=note)
             save(scope, task, clock)
     finally:
+        _undo_recreate(run, scope, made)
         for lock in reversed(held):
             lock.__exit__(None, None, None)
     if note:  # the CLI could not be started (not installed, not executable): a runtime failure

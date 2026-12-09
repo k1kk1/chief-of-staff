@@ -282,7 +282,7 @@ class ResumeTests(Sessions):
         self.finish("start", "--agent", "claude")
         recorded = self.record()["sessions"][0]["conversation_id"]
         plan = self.plan(action="resume")
-        self.assertEqual(plan["resume"], {"from": "s1", "conversation": False})
+        self.assertEqual((plan["resume"]["from"], plan["resume"]["conversation"]), ("s1", False))
         (missing,) = [w for w in plan["warnings"] if w["code"] == "conversation_missing"]
         self.assertEqual((missing["session"], missing["conversation_id"]), ("s1", recorded))
         self.assertEqual(plan["record"]["conversation_source"], "assigned")
@@ -325,19 +325,72 @@ class ResumeTests(Sessions):
     def test_without_a_conversation_resume_starts_new_with_the_report(self):
         self.finish("start", "--agent", "antigravity")
         self.assertIsNone(self.record()["sessions"][0]["conversation_id"])
-        (self.directory / "tasks" / "t1" / "report.md").write_text("half done\n")
-        self.json_call(task, ["update", "t1", "--project", "alpha", "--status", "waiting", "--note", "途中"])
+        report = self.directory / "tasks" / "t1" / "reports" / "s1-lead-1.md"
+        report.write_text("half done\n")
+        self.json_call(task, ["update", "t1", "--project", "alpha", "--status", "waiting", "--note", "途中",
+                              "--report", str(report)])
         plan = self.plan(action="resume", agent="antigravity")
-        self.assertEqual(plan["resume"], {"from": "s1", "conversation": False})
+        self.assertEqual((plan["resume"]["from"], plan["resume"]["conversation"]), ("s1", False))
         self.assertIn("これは再開（同じ役割の前のセッション s1", plan["prompt"])
         self.assertIn("進捗のメモ: 途中", plan["prompt"])
         self.assertIn("half done", plan["prompt"])
+        self.assertIn("reports/s2-lead-2.md", plan["prompt"])  # numbering goes on after a resume
         argv = self.finish("resume")["argv"]
         self.assertEqual(argv[0], "agy")
         self.assertEqual(self.record()["status"], "active")
         with state.ScopeLock(self.home, scope="task", project="alpha", task="t1", agent="claude", mode="lead"):
             self.json_call(task, ["resume", "t1", "--project", "alpha"], expect=3,
                            launch=lambda *a, **k: self.fail("resumed while locked"))
+
+    def test_a_worker_gets_its_own_brief_and_its_report_leaves_the_leads(self):
+        task_dir = self.directory / "tasks" / "t1"
+        (task_dir / "brief.md").write_text("WHOLE TASK\n")
+        assignment = self.root / "assignment.md"
+        assignment.write_text("ONLY THE PARSER\n")
+        reports, prompts = task_dir / "reports", {}
+
+        def reporting(name):
+            def launch(command, cwd=None, env=None):
+                prompts[name] = command[-1]
+                (reports / name).write_text(name)
+                outer, self.env = self.env, {**self.env, **env}
+                try:
+                    result = self.json_call(task, ["update", "--report", str(reports / name)])
+                finally:
+                    self.env = outer
+                self.assertEqual(Path(result["next_report"]).name, name.replace("-1.md", "-2.md"))
+                return subprocess.CompletedProcess(command, 0)
+            return launch
+
+        self.json_call(task, ["start", "t1", "--project", "alpha", "--agent", "claude"], launch=reporting("s1-lead-1.md"))
+        self.json_call(task, ["start", "t1", "--project", "alpha", "--agent", "claude", "--role", "impl",
+                              "--prompt-file", str(assignment)], launch=reporting("s2-impl-1.md"))
+        record = self.record()
+        self.assertEqual(record["report"], "reports/s1-lead-1.md")
+        self.assertEqual([entry["report"] for entry in record["sessions"]], ["reports/s1-lead-1.md", "reports/s2-impl-1.md"])
+        self.assertEqual([entry["session"] for entry in record["events"] if entry["kind"] == "report"], ["s1", "s2"])
+        self.assertEqual((task_dir / record["sessions"][1]["brief"]).read_text(), "ONLY THE PARSER\n")
+        for name, inside, outside in (("s1-lead-1.md", "WHOLE TASK", "担当の依頼"), ("s2-impl-1.md", "ONLY THE PARSER", "WHOLE TASK")):
+            self.assertIn(f"--report {reports / name}", prompts[name])
+            self.assertIn(inside, prompts[name])
+            self.assertNotIn(outside, prompts[name])
+        self.assertIn(f"背景（必要なら読む。全体を進めるのはリードの役目）: {task_dir / 'brief.md'}", prompts["s2-impl-1.md"])
+        self.assertIn("--status waiting", prompts["s1-lead-1.md"])  # only the lead waits for the orchestrator
+        self.assertNotIn("--status", prompts["s2-impl-1.md"])
+        self.assertIn('--note "判断待ち: …"', prompts["s2-impl-1.md"])
+        self.assertIn("WHOLE TASK", self.plan("--role", "review")["prompt"])  # no assignment: the task's brief
+
+    def test_a_guide_file_is_added_to_the_prompt_only_when_given_and_is_no_brief(self):
+        (self.directory / "tasks" / "t1" / "brief.md").write_text("WHOLE TASK\n")
+        guide = self.root / "guide.md"
+        guide.write_text("HOST GUIDE\n")
+        for action, role in (("start", "lead"), ("start", "impl"), ("resume", "lead")):
+            with self.subTest(action=action, role=role):
+                self.assertNotIn("HOST GUIDE", self.plan("--role", role, action=action)["prompt"])
+                plan = self.plan("--role", role, "--guide-file", str(guide), action=action)
+                self.assertTrue(plan["prompt"].endswith("HOST GUIDE"))
+                self.assertIn("WHOLE TASK", plan["prompt"])
+                self.assertIsNone(plan["record"]["brief"])
 
 
 if __name__ == "__main__":

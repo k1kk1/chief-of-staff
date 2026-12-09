@@ -18,9 +18,9 @@ GIT_ENV = {"GIT_AUTHOR_NAME": "Synthetic", "GIT_AUTHOR_EMAIL": "synthetic@exampl
            "GIT_COMMITTER_NAME": "Synthetic", "GIT_COMMITTER_EMAIL": "synthetic@example.invalid"}
 TASK_KEYS = {"schema", "id", "scope", "project", "title", "status", "created_at", "updated_at", "progress",
              "worktrees", "sessions", "report", "events"}
-WORKTREE_KEYS = {"repo", "source", "path", "branch", "base", "state", "error"}
+WORKTREE_KEYS = {"repo", "source", "path", "branch", "branch_created", "base", "state", "error"}
 SESSION_KEYS = {"id", "role", "parent", "agent", "model", "cwd", "started_at", "ended_at", "exit", "retry_of",
-                "conversation_id", "conversation_source", "host_env"}
+                "conversation_id", "conversation_source", "report", "brief", "host_env"}
 
 
 def git(*args, cwd=None) -> str:
@@ -533,6 +533,10 @@ class StartPlanTests(Base):
         self.assertEqual(plan["lock"], "project-alpha.lock")
         self.assertEqual((plan["record"]["agent"], plan["record"]["result"]), ("claude", "starting"))
         self.assertFalse((self.home / "state").exists())
+        (self.root / "guide.md").write_text("HOST GUIDE\n")
+        _, out, _ = self.call(start, ["--project", "alpha", "--print", "--json", "--prompt-file", str(self.root / "guide.md")],
+                              sessions=lambda: [])
+        self.assertEqual(json.loads(out)["prompt"], plan["prompt"] + "\n\nHOST GUIDE")
         code, out, _ = self.call(start, ["--project", "missing", "--print", "--json"], sessions=lambda: [])
         self.assertEqual((code, json.loads(out)["error"]["code"]), (2, "not_found"))
         code, out, _ = self.call(start, ["--project", "alpha", "--json"], sessions=lambda: [])

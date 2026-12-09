@@ -33,6 +33,7 @@ def argument_parser(parser_class: type = argparse.ArgumentParser) -> argparse.Ar
     parser.add_argument("--agent", help="起動するエージェント ID")
     parser.add_argument("--model")
     parser.add_argument("--effort")
+    parser.add_argument("--prompt-file", metavar="FILE", action="append", help="最初の指示の末尾に足す内容（複数可）")
     parser.add_argument("--print", action="store_true", help="起動せずコマンドと指示を表示する")
     parser.add_argument("--json", action="store_true", help="--print の結果を起動計画（cos.launch-plan/1）の JSON で出す")
     parser.add_argument("--attach", action="store_true", help="会話を明示登録し解除まで保持する（macOS）")
@@ -58,8 +59,9 @@ def parse_arguments(argv: list[str] | None, parser_class: type = argparse.Argume
     if args.attach or args.release:
         if not (args.global_ or args.project) or not args.source or not args.session_id:
             parser.error("--attach/--release need scope, --source and --session-id")
-        if args.model is not None or args.effort is not None or args.agent is not None or args.print:
-            parser.error("--attach/--release cannot use --agent, --model, --effort or --print")
+        if args.model is not None or args.effort is not None or args.agent is not None or args.print \
+                or args.prompt_file:
+            parser.error("--attach/--release cannot use --agent, --model, --effort, --prompt-file or --print")
     return parser, args
 
 
@@ -118,6 +120,11 @@ def _main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None
         orchestrator_config = agent_config.load(cfg_path)
     except ValueError as exc:
         return fail("usage", f"{parser.prog}: {exc} (see {SETUP_DOC})", 2)
+
+    try:
+        args.extra_prompt = output.read_texts(args.prompt_file)
+    except (OSError, UnicodeDecodeError) as exc:
+        return fail("usage", f"{parser.prog}: --prompt-file を読めない: {exc}", 2)
 
     if not (args.project or args.global_):
         args.project = orch_start.route(home, workspace, Path.cwd() if cwd is None else cwd, prog=parser.prog)
@@ -236,6 +243,8 @@ def _launch(parser, args, environ, clock, run, trust_probe, home: Path, workspac
             env=environ, print_mode=args.print)
     if last_line:
         prompt += "\n\n" + last_line
+    for text in args.extra_prompt:
+        prompt += "\n\n" + text.rstrip()
 
     try:
         command = agents.interactive_argv(choice["agent"], choice["model"], choice["effort"], prompt)
