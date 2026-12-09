@@ -6,6 +6,7 @@ development rules are not mixed into the orchestrator's. Missing facts read ç¢ºè
 from __future__ import annotations
 
 from dataclasses import dataclass
+import errno
 import os
 from pathlib import Path
 import re
@@ -202,11 +203,12 @@ def source_state(home: Path, name: str) -> bool:
     return source.is_file() and not source.is_symlink()
 
 
-def _write_backup(target: Path, content: bytes) -> Path:
+def _write_backup(target: Path, content: bytes, like: os.stat_result) -> Path:
     """Write content to the first free <name>.bak / <name>.bak.N, claimed with O_EXCL.
 
     Two concurrent starts therefore never pick the same name, and an existing
     backup (or a link planted under that name) is never overwritten or followed.
+    The backup keeps the mode and times of the file as it was read (like).
     """
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
     number = 1
@@ -221,22 +223,64 @@ def _write_backup(target: Path, content: bytes) -> Path:
             output.write(content)
             output.flush()
             os.fsync(output.fileno())
-        shutil.copystat(target, candidate, follow_symlinks=False)
+        os.chmod(candidate, stat.S_IMODE(like.st_mode))
+        os.utime(candidate, ns=(like.st_atime_ns, like.st_mtime_ns))
         return candidate
+
+
+def _identity(info: os.stat_result) -> tuple:
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def _read_regular(target: Path) -> tuple[os.stat_result, bytes] | None:
+    """(stat, content) of target read through one descriptor; None when it is no longer a regular file."""
+    try:
+        fd = os.open(target, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:  # became a link
+            return None
+        raise
+    with os.fdopen(fd, "rb") as handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            return None
+        return info, handle.read()
+
+
+def _unchanged(target: Path, seen: os.stat_result, content: bytes | None = None, link: str | None = None) -> bool:
+    """True when target is still exactly what was observed (same inode, size, times and content or link text)."""
+    try:
+        now = os.lstat(target)
+        if _identity(now) != _identity(seen):
+            return False
+        if link is not None:
+            return os.readlink(target) == link
+        current = _read_regular(target)
+        return current is not None and _identity(current[0]) == _identity(seen) and current[1] == content
+    except OSError:
+        return False
 
 
 def _link_product_rules(directory: Path, home: Path, name: str) -> tuple[str, Path | None] | None:
     """Link a product rule from its COS_HOME copy into directory, under its own name.
 
     Never a copy and never renamed to AGENTS.md, so the file stays uneditable and
-    current. A real file whose content differs from the original is first copied to
-    <name>.bak (or .bak.N) so an edit is never lost silently. The link replaces the
-    old entry atomically, so a session reading the rules never sees it missing.
+    current. Every real file goes the same way, whatever its content: it is copied
+    to a backup claimed with O_EXCL (<name>.bak or .bak.N), checked to be unchanged
+    (inode, size, times, content) right before the link replaces it, and the backup
+    is removed afterwards only when it equals the original. A missing rule is created
+    with a non-clobbering symlink, and an old link is replaced only if it is still
+    the same link. Anything that changes in between is looked at again, so an edit
+    made while relinking is never dropped silently. The link replaces the old entry
+    atomically, so a session reading the rules never sees it missing.
     Returns None when the link was already right, else (previous state, backup or None).
     """
     directory = Path(directory)
     target = directory / name
-    for _attempt in range(3):
+    source = _source(home, name)
+    for _attempt in range(5):
         state = rule_state(directory, home, name)
         if state == "ok":
             return None
@@ -244,19 +288,48 @@ def _link_product_rules(directory: Path, home: Path, name: str) -> tuple[str, Pa
             raise OSError(f"{target} is neither a file nor a link; remove it and run cos start again")
         if state == "unreadable":
             raise PermissionError(f"{target} cannot be read; check its permissions and run cos start again")
-        backup = None
-        if state == "edited":
-            content = target.read_bytes()
-            backup = _write_backup(target, content)
+        if state == "missing":
+            try:
+                os.symlink(source, target)  # fails instead of clobbering anything that appeared meanwhile
+            except FileExistsError:
+                continue
+            return "missing", None
         temporary = directory / f".{name}.{os.getpid()}.tmp"
         if os.path.lexists(temporary):
             temporary.unlink()
-        temporary.symlink_to(_source(home, name))
-        if backup is not None and (target.is_symlink() or target.read_bytes() != content):
-            temporary.unlink()  # changed after the backup (another start or an editor): look again
-            continue
-        os.replace(temporary, target)
-        return state, backup
+        temporary.symlink_to(source)
+        try:
+            if state in ("broken", "elsewhere"):
+                try:
+                    seen, link = os.lstat(target), os.readlink(target)
+                except OSError:
+                    continue  # no longer a link
+                if Path(link) == source:
+                    return None  # fixed meanwhile (e.g. by another start)
+                if not _unchanged(target, seen, link=link):
+                    continue
+                os.replace(temporary, target)
+                return state, None
+            read = _read_regular(target)  # "copy" or "edited": the same path for both
+            if read is None:
+                continue
+            seen, content = read
+            backup = _write_backup(target, content, seen)
+            if not _unchanged(target, seen, content=content):
+                backup.unlink()  # the newer version is still in place and gets its own backup next time
+                continue
+            os.replace(temporary, target)  # residual gap: an edit between the check above and this call
+            try:
+                original = source.read_bytes()
+            except OSError:
+                original = None
+            if content == original:
+                backup.unlink()
+                return "copy", None
+            return "edited", backup
+        finally:
+            if os.path.lexists(temporary):
+                temporary.unlink()
     raise OSError(f"{target} kept changing while being relinked; run cos start again")
 
 

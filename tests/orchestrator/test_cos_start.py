@@ -274,7 +274,7 @@ class SingleSpecRulePlacementTest(Base):
 
         def worker(number):
             barrier.wait()
-            made.append((number, projects._write_backup(target, f"edit {number}".encode())))
+            made.append((number, projects._write_backup(target, f"edit {number}".encode(), os.stat(target))))
 
         threads = [threading.Thread(target=worker, args=(n,)) for n in range(8)]
         for thread in threads:
@@ -292,8 +292,107 @@ class SingleSpecRulePlacementTest(Base):
         target = self.workspace / "AGENTS.global.md"
         target.write_text("edited", encoding="utf-8")
         (self.workspace / "AGENTS.global.md.bak").symlink_to(victim)
-        self.assertEqual(projects._write_backup(target, b"edited").name, "AGENTS.global.md.bak.2")
+        self.assertEqual(projects._write_backup(target, b"edited", os.stat(target)).name, "AGENTS.global.md.bak.2")
         self.assertEqual(victim.read_text(encoding="utf-8"), "keep")
+
+    def race(self, name="AGENTS.global.md", *, after_state=None, after_backup=None):
+        """Relink one global rule, running the given callbacks inside the race windows."""
+        real_state, real_backup = projects.rule_state, projects._write_backup
+        fired = {"state": 0, "backup": 0}
+
+        def state(*args):
+            result = real_state(*args)
+            if after_state and fired["state"] == 0:
+                fired["state"] += 1
+                after_state(result)
+            return result
+
+        def backup(*args):
+            result = real_backup(*args)
+            if after_backup and fired["backup"] == 0:
+                fired["backup"] += 1
+                after_backup(result)
+            return result
+
+        with mock.patch.object(projects, "rule_state", state), mock.patch.object(projects, "_write_backup", backup):
+            return projects._link_product_rules(self.workspace, self.home, name)
+
+    def backups(self, name="AGENTS.global.md"):
+        return {p.name: p.read_text(encoding="utf-8") for p in self.workspace.glob(name + ".bak*")}
+
+    def test_edit_right_after_a_copy_is_judged_is_kept(self):
+        projects.deploy_product_rules(self.home)
+        target = self.workspace / "AGENTS.global.md"
+        target.write_bytes((self.home / "AGENTS.global.md").read_bytes())
+
+        def edit(state):
+            self.assertEqual(state, "copy")
+            target.write_text("# edited after the check\n", encoding="utf-8")
+
+        result = self.race(after_state=edit)
+        self.assertTrue(target.is_symlink())
+        self.assertEqual(result[0], "edited")
+        self.assertEqual(self.backups(), {"AGENTS.global.md.bak": "# edited after the check\n"})
+
+    def test_edit_after_the_backup_is_backed_up_again(self):
+        projects.deploy_product_rules(self.home)
+        target = self.workspace / "AGENTS.global.md"
+        target.write_bytes((self.home / "AGENTS.global.md").read_bytes())
+
+        def edit(_backup):
+            target.write_text("# edited after the backup\n", encoding="utf-8")
+
+        result = self.race(after_backup=edit)
+        self.assertTrue(target.is_symlink())
+        self.assertEqual(result[0], "edited")
+        self.assertEqual(list(self.backups().values()), ["# edited after the backup\n"])
+
+    def test_identical_copy_leaves_no_backup(self):
+        projects.deploy_product_rules(self.home)
+        target = self.workspace / "AGENTS.global.md"
+        target.write_bytes((self.home / "AGENTS.global.md").read_bytes())
+        self.assertEqual(projects._link_product_rules(self.workspace, self.home, "AGENTS.global.md"), ("copy", None))
+        self.assertEqual(self.backups(), {})
+
+    def test_file_appearing_where_none_was_is_kept(self):
+        projects.deploy_product_rules(self.home)
+        target = self.workspace / "AGENTS.global.md"
+
+        def create(state):
+            self.assertEqual(state, "missing")
+            target.write_text("# created meanwhile\n", encoding="utf-8")
+
+        result = self.race(after_state=create)
+        self.assertTrue(target.is_symlink())
+        self.assertEqual(result[0], "edited")
+        self.assertEqual(self.backups(), {"AGENTS.global.md.bak": "# created meanwhile\n"})
+
+    def test_link_turned_into_a_file_is_kept(self):
+        projects.deploy_product_rules(self.home)
+        target = self.workspace / "AGENTS.global.md"
+        target.symlink_to(self.root / "gone.md")
+
+        def replace(state):
+            self.assertEqual(state, "broken")
+            target.unlink()
+            target.write_text("# written over the link\n", encoding="utf-8")
+
+        result = self.race(after_state=replace)
+        self.assertTrue(target.is_symlink())
+        self.assertEqual(result[0], "edited")
+        self.assertEqual(self.backups(), {"AGENTS.global.md.bak": "# written over the link\n"})
+
+    def test_link_retargeted_meanwhile_is_rechecked(self):
+        projects.deploy_product_rules(self.home)
+        target = self.workspace / "AGENTS.global.md"
+        target.symlink_to(self.root / "gone.md")
+
+        def retarget(_state):
+            target.unlink()
+            target.symlink_to(self.home / "AGENTS.global.md")  # someone else fixed it
+
+        self.assertIsNone(self.race(after_state=retarget))
+        self.assertEqual(os.readlink(target), str(self.home / "AGENTS.global.md"))
 
     def test_unreadable_other_project_warns_but_start_continues(self):
         if os.geteuid() == 0:
