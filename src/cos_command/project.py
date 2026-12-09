@@ -60,6 +60,8 @@ def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
         if args.action == "list":
             return list_projects(home, workspace, environ, as_json)
         return show(args.slug, home, workspace, environ, as_json)
+    except OSError as exc:  # anything not converted where it happened still keeps the JSON contract
+        return output.fail(CommandError("io", str(exc)), as_json=as_json, prog=PROG)
     except CommandError as exc:
         return output.fail(exc, as_json=as_json, prog=PROG)
 
@@ -204,10 +206,12 @@ def memory_snippet(slug: str, directory: Path) -> str:
                       'scope = "project"', ""])
 
 
-def append_memory(home: Path, env, slug: str, snippet: str, clock) -> dict:
+def append_memory(env, slug: str, snippet: str, clock) -> dict:
     """Append snippet to memory.toml unless the ID is already there; another ID with the same path is a conflict.
 
-    Held under COS_HOME/state/locks/memory-toml.lock (re-read inside it); the previous file is copied to
+    The file, its backups/ and the lock (<memory home>/state/locks/memory-toml.lock, re-read inside it) all
+    come from the same resolution as COS Memory (COS_MEMORY_HOME, else COS_HOME), so two homes never update
+    one memory.toml under different locks; the previous file is copied to
     backups/memory.toml.<YYYYMMDDTHHMMSS> (O_EXCL) first. A missing memory.toml is not created.
     """
     from cos_memory.config import ConfigError, parse_config, resolve_paths
@@ -215,11 +219,13 @@ def append_memory(home: Path, env, slug: str, snippet: str, clock) -> dict:
 
     paths = resolve_paths(dict(env))
     new_paths = {normalize_path(p) for p in tomllib.loads(snippet)["projects"][0]["paths"]}
-    lock = state.ScopeLock(home, scope="memory-toml", agent="cos project new", mode="memory", timeout=2, now=clock())
+    lock = state.ScopeLock(paths.home, scope="memory-toml", agent="cos project new", mode="memory", timeout=2, now=clock())
     try:
         lock.__enter__()
     except state.ScopeLocked as exc:
         raise CommandError("locked", f"memory.toml の追記ロックが使用中: {exc}", hint="少し待って再実行する") from None
+    except PermissionError as exc:
+        raise CommandError("usage", str(exc)) from None
     try:
         try:
             original = paths.config.read_bytes()
@@ -309,7 +315,7 @@ def new(args, home: Path, workspace: Path, env, clock, run) -> int:
                 raise CommandError("conflict", f"{registration} のルートは {existing.root}（指定は {root}）")
     project = load_project(workspace, slug)
     snippet = memory_snippet(slug, directory)
-    memory = append_memory(home, env, slug, snippet, clock) if args.memory else None
+    memory = append_memory(env, slug, snippet, clock) if args.memory else None
     info = describe(project, home, workspace, projects.memory_projects(env))
     payload = {"created": created, "project": info,
                "memory_snippet": snippet if memory is None and info["memory_id"] is None else None}

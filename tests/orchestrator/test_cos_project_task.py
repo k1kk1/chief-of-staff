@@ -377,6 +377,133 @@ class TaskTests(Base):
         self.assertNotIn("lead", json.loads((self.directory / "tasks" / "t6" / "task.json").read_text()))
 
 
+class ReviewRegressionTests(Base):
+    """Findings from the Phase 1 review, each reproduced as it was reported."""
+
+    def setUp(self):
+        super().setUp()
+        self.directory = self.make_project("p", "p")
+        self.source = self.directory / "repos" / "p"
+        self.outside = self.root / "outside"
+        self.outside.mkdir()
+
+    def test_symlinked_tasks_folder_is_refused_before_any_write(self):
+        (self.directory / "tasks").rmdir()
+        (self.directory / "tasks").symlink_to(self.outside)
+        result = self.json_call(task, ["new", "escape", "--project", "p"], expect=4)
+        self.assertEqual(result["error"]["code"], "conflict")
+        self.assertEqual(list(self.outside.iterdir()), [])
+        self.assertNotIn("task/escape", git("branch", "--list", cwd=self.source))
+        listing = self.json_call(task, ["list", "--project", "p"])
+        self.assertEqual((listing["tasks"], len(listing["problems"])), ([], 1))
+
+    def test_symlinked_task_or_repos_folder_is_refused(self):
+        self.json_call(task, ["new", "t1", "--project", "p", "--no-worktree"])
+        (self.directory / "tasks" / "t2").symlink_to(self.outside)
+        self.assertEqual(self.json_call(task, ["new", "t2", "--project", "p"], expect=4)["error"]["code"], "conflict")
+        self.assertEqual(self.json_call(task, ["show", "t2", "--project", "p"], expect=4)["error"]["code"], "conflict")
+        broken = {"on": True}
+
+        def run(command, **kw):
+            if broken["on"] and command[3:5] == ["worktree", "add"]:
+                return subprocess.CompletedProcess(command, 128, "", "fatal: synthetic failure")
+            return subprocess.run(command, **kw)
+
+        self.json_call(task, ["new", "t3", "--project", "p"], expect=1, run=run)
+        repos = self.directory / "tasks" / "t3" / "repos"
+        if repos.exists():
+            repos.rmdir()
+        repos.symlink_to(self.outside)
+        broken["on"] = False
+        result = self.json_call(task, ["new", "t3", "--project", "p"], expect=4, run=run)
+        self.assertEqual(result["task"]["worktrees"][0]["state"], "failed")
+        self.assertEqual(list(self.outside.iterdir()), [])
+
+    def test_memory_lock_and_file_come_from_the_same_home(self):
+        memory_home = self.root / "memory-home"
+        memory_home.mkdir(mode=0o700)
+        original = '[[projects]]\nid = "other"\npaths = ["/nowhere"]\n'
+        (memory_home / "memory.toml").write_text(original, encoding="utf-8")
+        self.env["COS_MEMORY_HOME"] = str(memory_home)
+        result = self.json_call(project, ["new", "p", "--memory"])
+        self.assertIs(result["memory"]["appended"], True)
+        self.assertEqual(Path(result["memory"]["backup"]).parent, memory_home / "backups")
+        self.assertTrue((memory_home / "state" / "locks" / "memory-toml.lock").exists())
+        self.assertFalse((self.home / "state" / "locks" / "memory-toml.lock").exists())
+        self.assertFalse((self.home / "memory.toml").exists())
+        self.assertEqual(result["project"]["memory_id"], "p")
+
+    def test_omitted_branch_is_compared_as_the_default(self):
+        self.json_call(task, ["new", "t4", "--project", "p", "--branch", "custom"])
+        result = self.json_call(task, ["new", "t4", "--project", "p"], expect=4)
+        self.assertIn("custom", result["error"]["message"])
+        self.json_call(task, ["new", "t4", "--project", "p", "--branch", "custom"])
+
+    def test_write_failures_keep_the_json_contract(self):
+        broken = {"on": True}
+
+        def run(command, **kw):
+            if broken["on"] and command[3:5] == ["worktree", "add"]:
+                return subprocess.CompletedProcess(command, 128, "", "fatal: synthetic failure")
+            return subprocess.run(command, **kw)
+
+        self.json_call(task, ["new", "t5", "--project", "p"], expect=1, run=run)
+        repos = self.directory / "tasks" / "t5" / "repos"
+        if repos.exists():
+            repos.rmdir()
+        repos.write_text("not a folder\n")  # the worktree's parent cannot be made
+        broken["on"] = False
+        result = self.json_call(task, ["new", "t5", "--project", "p"], expect=4, run=run)
+        self.assertEqual(result["task"]["worktrees"][0]["state"], "failed")
+        repos.unlink()
+        task_dir = self.directory / "tasks" / "t5"
+        os.chmod(task_dir, 0o500)  # task.json can no longer be replaced
+        self.addCleanup(os.chmod, task_dir, 0o700)
+        result = self.json_call(task, ["new", "t5", "--project", "p"], expect=1, run=run)
+        self.assertEqual(result["error"]["code"], "io")
+
+    def test_missing_worktrees_are_added_but_no_worktree_tasks_stay_without(self):
+        second = self.directory / "repos" / "q"
+        git("clone", "-q", str(self.upstream("q")), str(second))
+        self.json_call(task, ["new", "t6", "--project", "p", "--repo", "p"])
+        added = self.json_call(task, ["new", "t6", "--project", "p", "--repo", "p", "--repo", "q"])
+        self.assertEqual([(w["repo"], w["state"]) for w in added["task"]["worktrees"]], [("p", "present"), ("q", "present")])
+        self.assertEqual(self.json_call(task, ["new", "t6", "--project", "p", "--repo", "q"], expect=4)["error"]["code"], "conflict")
+        self.json_call(task, ["new", "t7", "--project", "p", "--no-worktree"])
+        self.assertEqual(self.json_call(task, ["new", "t7", "--project", "p"], expect=4)["error"]["code"], "conflict")
+
+    def test_cli_that_cannot_start_is_io_and_unknown_agent_is_unsupported(self):
+        self.json_call(task, ["new", "t8", "--project", "p"])
+
+        def launch(command, cwd=None):
+            raise FileNotFoundError(2, "No such file or directory", command[0])
+
+        result = self.json_call(task, ["start", "t8", "--project", "p", "--agent", "claude"], expect=1, launch=launch)
+        self.assertEqual(result["error"]["code"], "io")
+        shown = self.json_call(task, ["show", "t8", "--project", "p"])
+        self.assertIsNone(shown["task"]["sessions"][0]["exit"])
+        self.assertIsNotNone(shown["task"]["sessions"][0]["ended_at"])
+        self.assertEqual(self.json_call(task, ["start", "t8", "--project", "p", "--agent", "hermes"], expect=2)["error"]["code"],
+                         "unsupported_agent")
+
+    def test_start_print_json_error_codes_are_structured(self):
+        (self.home / "config.toml").write_text('[default]\nagent = "claude"\n', encoding="utf-8")
+        cases = [(["--project", "p", "--agent", "hermes"], "unsupported_agent", 2),
+                 (["--project", "missing"], "not_found", 2)]
+        broken = self.workspace / "projects" / "broken"
+        broken.mkdir()
+        (broken / "project.md").write_text("# Broken\n", encoding="utf-8")
+        cases.append((["--project", "broken"], "usage", 2))
+        for argv, code, exit_code in cases:
+            with self.subTest(argv=argv):
+                done, out, _ = self.call(start, [*argv, "--print", "--json"], sessions=lambda: [])
+                payload = json.loads(out)
+                self.assertEqual((done, payload["exit"], payload["error"]["code"]), (exit_code, exit_code, code))
+        (self.home / "config.toml").unlink()
+        done, out, _ = self.call(start, ["--project", "p", "--print", "--json"], sessions=lambda: [])
+        self.assertEqual((done, json.loads(out)["error"]["code"]), (2, "usage"))
+
+
 class StartPlanTests(Base):
     def test_start_print_json_is_a_launch_plan(self):
         self.make_project("alpha")

@@ -16,6 +16,7 @@ from pathlib import Path
 import re
 import contextlib
 import shlex
+import stat
 import subprocess
 from typing import Callable, Mapping
 
@@ -51,7 +52,41 @@ class Scope:
     def __init__(self, workspace: Path, project: projects.Project | None):
         self.project = project
         self.slug = project.slug if project else None
+        self.root = Path(os.path.abspath(workspace))
         self.base = Path(os.path.abspath(projects.workspace_dir(workspace, project.slug) if project else workspace))
+
+    def real_dir(self, path: Path, *, create: bool = False) -> Path:
+        """Require every step from COS_WORKSPACE down to path to be a real directory (never a symlink) that
+        stays inside COS_WORKSPACE; with create, missing steps are made. Raises conflict(4) otherwise, so
+        nothing is written through a link that leads out of the workspace."""
+        path = Path(os.path.abspath(path))
+        try:
+            parts = path.relative_to(self.root).parts
+        except ValueError:
+            raise CommandError("conflict", f"{path} は作業場所 {self.root} の外") from None
+        current = self.root
+        for part in parts:
+            current = current / part
+            try:
+                info = os.lstat(current)
+            except FileNotFoundError:
+                if not create:
+                    raise CommandError("not_found", f"{current} が無い") from None
+                try:
+                    current.mkdir()
+                except FileExistsError:
+                    pass
+                except OSError as exc:
+                    raise CommandError("io", f"{current} を作れない: {exc}") from None
+                info = os.lstat(current)
+            except OSError as exc:
+                raise CommandError("io", f"{current} を確かめられない: {exc}") from None
+            if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+                raise CommandError("conflict", f"{current} が実ディレクトリでない（シンボリックリンクなど）",
+                                   hint="作業場所の外へ書き込まないため 実ディレクトリにしてから再実行する")
+        if not Path(os.path.realpath(path)).is_relative_to(os.path.realpath(self.root)):
+            raise CommandError("conflict", f"{path} の実パスが作業場所 {self.root} の外")
+        return path
 
     @property
     def kind(self) -> str:
@@ -128,6 +163,11 @@ def scan(workspace: Path, slug: str | None) -> tuple[list[dict], list[dict]]:
     scope = Scope(workspace, projects.Project(slug, slug, Path("/"), Path("/")) if slug else None)
     base = scope.base / "tasks"
     found, problems = [], []
+    if os.path.lexists(base):
+        try:
+            scope.real_dir(base)
+        except CommandError as exc:
+            return [], [{"path": str(base), "message": exc.message}]
     try:
         entries = sorted(base.iterdir()) if base.is_dir() else []
     except OSError as exc:
@@ -179,7 +219,11 @@ def meta_lock(home: Path, scope: Scope, task_id: str, clock):
 def save(scope: Scope, task: dict, clock) -> None:
     task["updated_at"] = now_text(clock)
     task["events"] = task.get("events", [])[-MAX_EVENTS:]
-    state._write(scope.task_dir(task["id"]) / TASK_FILE, task)
+    task_dir = scope.real_dir(scope.task_dir(task["id"]))
+    try:
+        state._write(task_dir / TASK_FILE, task)
+    except OSError as exc:
+        raise CommandError("io", f"{task_dir / TASK_FILE} を書けない: {exc}") from None
 
 
 def event(task: dict, clock, kind: str, by: str, **fields) -> None:
@@ -201,6 +245,7 @@ def source_repo(run, scope: Scope, name: str) -> Path:
     path = scope.base / "repos" / name
     if path.is_symlink() or not path.is_dir():
         raise CommandError("usage", f"{path} が無い（worktree の元にできるのは {scope.base / 'repos'} 配下だけ）")
+    scope.real_dir(path)
     top = _git(run, "-C", str(path), "rev-parse", "--show-toplevel")
     if top.returncode or not _same(top.stdout.strip(), path):
         raise CommandError("usage", f"{path} は Git リポジトリの最上位でない")
@@ -269,6 +314,8 @@ def make_worktree(run, scope: Scope, entry: dict) -> str | None:
         return code
 
     if os.path.lexists(path):
+        if os.path.islink(path):
+            return failed("conflict", f"{scope.rel(path)} がシンボリックリンク")
         if _is_worktree(run, path, source, entry["branch"]):
             entry["state"] = "present"
             return None
@@ -278,8 +325,11 @@ def make_worktree(run, scope: Scope, entry: dict) -> str | None:
             entry["base"] = resolve_base(run, source, "HEAD")
         except CommandError as exc:
             return failed("io", exc.message)
+    try:
+        scope.real_dir(path.parent, create=True)
+    except CommandError as exc:
+        return failed(exc.code if exc.code in ("conflict", "io") else "io", exc.message)
     branch = _git(run, "-C", str(source), "rev-parse", "--verify", "--quiet", f"refs/heads/{entry['branch']}")
-    path.parent.mkdir(parents=True, exist_ok=True)
     if branch.returncode == 0:
         if branch.stdout.strip() != entry["base"] or _checked_out(run, source, entry["branch"]):
             return failed("conflict", f"ブランチ {entry['branch']} が既にあり 記録した base を指していないか 他で checkout されている")
@@ -353,6 +403,8 @@ def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
         if args.action == "show":
             return show(args, home, scope)
         return start(args, home, scope, environ, clock, launch)
+    except OSError as exc:  # anything not converted where it happened still keeps the JSON contract
+        return output.fail(CommandError("io", str(exc)), as_json=as_json, prog=PROG)
     except CommandError as exc:
         return output.fail(exc, as_json=as_json, prog=PROG)
 
@@ -398,15 +450,15 @@ def new(args, home: Path, scope: Scope, clock, run) -> int:
     task_dir = scope.task_dir(task_id)
     try:
         state.ensure_private_home(home)
-        (scope.base / "tasks").mkdir(parents=True, exist_ok=True)
     except PermissionError as exc:
         raise CommandError("usage", str(exc)) from None
     except OSError as exc:
-        raise CommandError("io", f"{scope.base / 'tasks'} を作れない: {exc}") from None
+        raise CommandError("io", f"COS_HOME を用意できない: {exc}") from None
+    scope.real_dir(scope.base / "tasks", create=True)
     with meta_lock(home, scope, task_id, clock):
         created = not os.path.lexists(task_dir)
         if created:
-            task_dir.mkdir()
+            scope.real_dir(task_dir, create=True)
             task = {
                 "schema": SCHEMA, "id": task_id, "scope": scope.kind, "project": scope.slug,
                 "title": args.title or task_id, "status": "planned",
@@ -420,9 +472,9 @@ def new(args, home: Path, scope: Scope, clock, run) -> int:
             event(task, clock, "created", "cos task new")
             save(scope, task, clock)
             if brief is not None:
-                state.write_bytes_atomic(task_dir / "brief.md", brief, 0o644)
+                _write_brief(task_dir, brief)
         else:
-            task = _existing(scope, task_id, task_dir, args, repos, branch, bases, brief)
+            task = _existing(scope, task_id, task_dir, args, repos, branch, bases, brief, sources)
         codes = []
         for entry in [entry for entry in task["worktrees"] if entry.get("state") == "failed"]:
             codes.append(make_worktree(run, scope, entry))
@@ -438,11 +490,10 @@ def new(args, home: Path, scope: Scope, clock, run) -> int:
                        human=("作成した\n" if created else "既にある（変更なし）\n") + _describe_human(task, scope))
 
 
-def _existing(scope: Scope, task_id: str, task_dir: Path, args, repos, branch, bases, brief) -> dict:
+def _existing(scope: Scope, task_id: str, task_dir: Path, args, repos, branch, bases, brief, sources) -> dict:
     """The recorded task when the request matches it; conflict (exit 4) when it does not."""
     path = task_dir / TASK_FILE
-    if task_dir.is_symlink() or not task_dir.is_dir():
-        raise CommandError("conflict", f"{task_dir} はタスクのフォルダでない")
+    scope.real_dir(task_dir)
     if not path.exists():
         raise CommandError("conflict", f"{task_dir} は既にある（task.json の無い旧タスク）",
                            hint="別のタスク ID を指定する（旧タスクは取り込まない）")
@@ -454,10 +505,11 @@ def _existing(scope: Scope, task_id: str, task_dir: Path, args, repos, branch, b
     if args.title is not None and args.title != task.get("title"):
         differences.append(f"title {task.get('title')!r}")
     recorded = [entry["repo"] for entry in task.get("worktrees", [])]
-    if recorded != repos:
+    # Recorded repos must all still be asked for; a task made without worktrees stays without them.
+    if [name for name in recorded if name not in repos] or (repos and not recorded):
         differences.append(f"repo {recorded}")
     for entry in task.get("worktrees", []):
-        if args.branch and entry["branch"] != branch:
+        if entry["branch"] != branch:  # an omitted --branch means the default task/<task>
             differences.append(f"branch {entry['branch']!r}")
         if entry["repo"] in bases and entry.get("base") and entry["base"] != bases[entry["repo"]]:
             differences.append(f"base {entry['base']}")
@@ -469,12 +521,27 @@ def _existing(scope: Scope, task_id: str, task_dir: Path, args, repos, branch, b
         raise CommandError("conflict", f"タスク {task_id} は既にあり 記録と食い違う: {', '.join(dict.fromkeys(differences))}",
                            hint="同じ引数で再実行するか 別のタスク ID を指定する")
     if brief is not None and not (task_dir / "brief.md").exists():
-        state.write_bytes_atomic(task_dir / "brief.md", brief, 0o644)
+        _write_brief(task_dir, brief)
+    # Repos asked for but not recorded yet are added (as not yet created) and made by the caller.
+    for name in repos:
+        if name not in recorded:
+            task["worktrees"].append({"repo": name, "source": scope.rel(sources[name]),
+                                      "path": scope.rel(task_dir / "repos" / name), "branch": branch,
+                                      "base": bases.get(name), "state": "failed", "error": "未作成"})
     return task
+
+
+def _write_brief(task_dir: Path, brief: bytes) -> None:
+    try:
+        state.write_bytes_atomic(task_dir / "brief.md", brief, 0o644)
+    except OSError as exc:
+        raise CommandError("io", f"{task_dir / 'brief.md'} を書けない: {exc}") from None
 
 
 def load_existing(scope: Scope, task_id: str) -> tuple[Path, dict | None]:
     task_dir = scope.task_dir(check_task_id(task_id))
+    if os.path.lexists(task_dir):
+        scope.real_dir(task_dir)
     if not task_dir.is_dir() or task_dir.is_symlink():
         where = f"project {scope.slug}" if scope.slug else "全体"
         raise CommandError("not_found", f"{where} にタスク {task_id} が無い（{task_dir}）",
@@ -648,8 +715,8 @@ def start(args, home: Path, scope: Scope, environ, clock, launch) -> int:
             save(scope, task, clock)
     finally:
         lead.__exit__(None, None, None)
-    if note:  # the CLI could not be started at all: exit 2, like `cos start`
-        raise CommandError("unsupported_agent", f"{command[0]} を起動できない: {note}")
+    if note:  # the CLI could not be started (not installed, not executable): a runtime failure
+        raise CommandError("io", f"{command[0]} を起動できない: {note}")
     if code:
         raise CommandError("io", f"{command[0]} が終了コード {code} で終わった（記録済み: {record['id']}）")
     return output.emit(SCHEMA, {"lead_running": False, "task": task}, as_json=args.json,
