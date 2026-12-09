@@ -1,25 +1,28 @@
 # COS コマンドとオーケストレーター 基本設計
 
-> **位置づけ**：`cos` コマンドとオーケストレーターの基本設計（8 コア機能・単一仕様・未検証事項は末尾に記す）
+> **位置づけ**：`cos` コマンドとオーケストレーターの基本設計（10 コア機能・単一仕様・未検証事項は末尾に記す）
 
-**`cos` を入口に 8 つのコア機能で全体またはプロジェクトの作業場所を開き 作業依頼と会話の知識を利用する**
+**`cos` を入口に 10 のコア機能で全体またはプロジェクトの作業場所を開き 作業依頼と会話の知識を利用する**
 
 - 要件の正本：[製品要件](../requirements.md)・[COS コマンド要件](cos-command-requirements.md)
 - 設定例と手順：[セットアップと利用](cos-orchestrator-setup.md)
+- `cos project`・`cos task` の動作と JSON 契約：[`cos project`・`cos task` 基本設計](cos-project-task-design.md)
 
 ## 構成と責務
 
 | 構成 | 責務 |
 | --- | --- |
-| `cos`・`src/cos_command/` | 8 コアコマンドの引数振り分け・起動・状態確認・Memory 呼び出し |
+| `cos`・`src/cos_command/` | 10 コアコマンドの引数振り分け・起動・状態確認・Memory 呼び出し |
 | `src/cos_orchestrator/` | スコープ解決・単一仕様のルール配置・起動文脈・状態の組み立て |
+| `src/cos_command/project.py`・`src/cos_command/task.py` | プロジェクト作業場所の作成・タスク記録（`task.json`）・worktree・タスクのセッションの起動とロック・JSON 出力 |
+| ホストの連携層（herdr-plugins の `herdr-cos`） | Herdr App のスペース・タブ・ペインの作成と命名・ライブ状態の突き合わせ（`cos` の `--json` だけを使う。コアの外） |
 | 製品ルール・個別ルール・スキル | 依頼の整理（4要素）・作業担当への受け渡し・返却の照合 |
 | COS Memory (`src/cos_memory/`) | 会話の取込・秘匿化・二分木と view・MCP・学習と知識管理・hook/schedule/backup |
-| 起動先 | `cos start` を実行したターミナル（エージェント CLI を前面で実行） |
+| 起動先 | `cos start`・`cos task start` を実行したターミナル（エージェント CLI を前面で実行） |
 
 - コードの役割：設定読込・スコープ解決・単一仕様のルール配置・起動・DB 管理などの決定的処理
 - ルールの役割：エージェントによる判断と行動の指示（ルールの記述自体はコードによる強制ではない）
-- 対応エージェント：Claude Code・Codex・Pi（`cos start` の起動先はこの 3 種）。Hermes は会話入力元（`cos chat sync`）としてだけ扱い、起動エージェント・学習実行役には使わない
+- 対応エージェント：Claude Code・Codex・Pi・Antigravity（`cos start`・`cos task start` の起動先はこの 4 種）。Hermes は会話入力元（`cos chat sync`）としてだけ扱い、起動エージェント・学習実行役には使わない
 
 ## ディレクトリ分離：`~/.cos/` と `~/COS/`
 
@@ -29,7 +32,7 @@
 | 人間向け作業場所 | `COS_WORKSPACE`（既定 `~/COS/`） | 全体用（`AGENTS.md`＝個別ルール、`AGENTS.global.md`＝製品ルールへのリンク）、`projects/<slug>/` |
 
 - `~/.cos/` にはプロジェクトフォルダ・個別ルール（`AGENTS.md`）・`tasks/` を置かない。置くのは製品ルールの原本だけとする。旧 `~/.cos-memory` と `AI_COMPANION_HOME` フォールバックは使用しない。
-- `~/COS/projects/<slug>/` には `AGENTS.md`（個別ルール）、`AGENTS.project.md`・`AGENTS.common.md`（製品ルールへのリンク）、`project.md`（プロジェクト登録・概要）、任意の利用者管理 `repos/` を置く。
+- `~/COS/projects/<slug>/` には `AGENTS.md`（個別ルール）、`AGENTS.project.md`・`AGENTS.common.md`（製品ルールへのリンク）、`project.md`（プロジェクト登録・概要）、任意の利用者管理 `repos/`、タスク記録と worktree の `tasks/<task>/` を置く。全体用タスクは `~/COS/tasks/<task>/` に置く。
 
 ## ルール境界と単一仕様配置
 
@@ -52,19 +55,20 @@
 - **`~/.cos/config.toml`**：端末ごとの起動エージェント・モデル・effort・機能別 LLM・Memory 入口設定。削除済みの `host`（`[default]`・`[projects.<slug>]`）と `[orca]` テーブルは設定誤り（終了コード 2）で、消すべきキーを示す。
 - **`~/.cos/memory.toml`**：タイムゾーン・取込ソース・許可プロジェクト（`[[projects]]`）・学習の日次上限（`daily_token_budget = 200000`）。
 - **`~/COS/projects/<slug>/project.md`**：オーケストレーターが認識するプロジェクト登録・対象ルート（`- ルート: ~/...` または絶対パス）・概要。
-- これらは利用者が原本例を参考に直接編集する（`cos setup`・`cos init`・`cos project` による生成や自動書き換えは行わない）。
+- これらは利用者が原本例を参考に直接編集する（`cos setup`・`cos init` による生成や自動書き換えは行わない）。
+- **`cos project new <slug>`**：作業場所・`repos/`・`tasks/` を作り、製品ルールのリンクと個別ルールの雛形を `cos start` と同じ規則で置き、`project.md` が無いときだけ `O_EXCL` で作る（`# <名前>` と `- ルート:`。`--clone` は `repos/<name>` へ clone してそこをルートにする）。既存の `project.md` は上書きせず、ルートが異なれば終了コード 4。`memory.toml` は `--memory` のときだけ `[[projects]]` を追記し（同じ `id` があれば何もしない・書く前に `~/.cos/backups/` へ控える）、`--memory` なしでは追記例を表示する。`config.toml` は書き換えない。
 - SQLite DB（`~/.cos/cos.sqlite3`）と秘密情報マスキング鍵（`~/.cos/redact.key`）は Memory コマンド初回実行時に自動初期化する。
 
-## 8つのコア機能の動作
+## 10 のコア機能の動作
 
 1. **`cos` / `cos start`**：
    - `--global`・`--project <slug>`・カレントディレクトリ（登録済み `project.md` のルート/worktree または `~/COS/projects/<slug>/` に一致すればそのプロジェクト、それ以外は全体用）でスコープを決定する。未登録フォルダの自動登録や未設定時の対話 setup は行わない。
-   - ルールと記憶入口（hook・MCP）を配置し、最初の指示を作り、いまのターミナルでエージェント CLI（pi・codex・claude・antigravity）を前面で起動する。起動先の選択・Orca の制御（タブ名付け・Orca タブ単位の二重起動判定・古いタブの付け替え）は持たない。Orca・herdr などではタブ・ペインを開いてその中で `cos start` を実行し、タブ名や二重起動の注意が必要なら、利用者が任意で個別ルール（`AGENTS.md`）やスクリプトで扱う。
+   - ルールと記憶入口（hook・MCP）を配置し、最初の指示を作り、いまのターミナルでエージェント CLI（pi・codex・claude・antigravity）を前面で起動する。起動先の選択・Orca の制御（タブ名付け・Orca タブ単位の二重起動判定・古いタブの付け替え）は持たない。Orca などではタブ・ペインを開いてその中で `cos start` を実行し（Herdr App では連携層 `herdr-cos` がスペースの先頭タブで `cos start --project <slug>` を起動する）、タブ名や二重起動の注意が必要なら、利用者が任意で個別ルール（`AGENTS.md`）やスクリプトで扱う。
    - Antigravity は `agy [--model <m>] [--effort <e>] --prompt-interactive <最初の指示>` で起動する。記憶入口は作業場所の workspace plugin `.agents/plugins/cos-memory/`（`plugin.json`・`mcp_config.json` の `cos-memory` MCP・`hooks.json` の `SessionStart` で view、各ターン最初の `PreInvocation`（`invocationNum` 0）で delta）に置き、`~/.gemini/` の個人設定は変更しない。作業フォルダの信頼と MCP ツールの許可は Antigravity が初回に利用者へ確認する。Antigravity は作業フォルダから Git ルートまでの上位 `.agents/` も読むため、プロジェクト用の起動で上位に COS Memory plugin があれば範囲を保てないとして何も起動せず終了コード 1 で止める。`--continue` / `--resume` の再開では `SessionStart` が発火しないため view は注入されない。
    - Hermes は「hermes は cos start 非対応（対応: codex, claude, pi, antigravity）」で終了コード 2（会話ログの取込は `cos chat sync` で維持）。
    - 範囲ごとの排他：エージェント検証の直後、ルール配置・Memory 設定配置・起動記録より前に `~/.cos/state/locks/global.lock` または `project-<slug>.lock` へ `flock` の排他ロック（最大2秒待機）を取り、エージェント CLI の終了と記録の確定まで保持する。取得できなければロック使用中と表示し（pid 等は参考情報）、何も配置・記録せず終了コード 3（`cos_memory` のロック中と同じ）で止める。全体とプロジェクト、別のプロジェクト同士は並行して起動できる。ロックの fd は子プロセスへ継承させず（`O_CLOEXEC`）、異常終了時は OS が解放するため残骸のロックは起動を妨げない。`--print` はロックを取らない。
    - 起動の記録は `~/.cos/state/launches/` に残す（起動前に starting、終了コード 0 で started、0 以外は結果不明として再起動しない）。
-   - `--print` は起動や配置を行わず起動指示の内容のみ表示する。
+   - `--print` は起動や配置を行わず起動指示の内容のみ表示する。`--print --json` は同じ内容を `cos.launch-plan/1`（`argv`・`cwd`・追加の `env`・`prompt`・取得予定のロック・記録予定の内容）で出す（Phase 1 で追加）。
 2. **`cos status`**：
    - `~/.cos/config.toml`、`~/.cos/memory.toml`、`~/COS/projects/<slug>/project.md`、全体用・プロジェクト用それぞれの前回の `cos start` の記録と、ロック保持中なら通常起動時は「稼働中（pid=… agent=…、情報は参考）」、その他のロック保持中は「範囲ロック使用中（起動または登録操作）」、launchd スケジュール、不足項目を読み取り専用で表示する。Orca には問い合わせない（Orca が無い環境でも同じく動く）。
    - 不足項目には、全体用と各登録プロジェクトの製品ルールごとの状態（リンクでない実ファイル〔原本と同じ内容／異なる内容〕・リンク切れ・別の場所を指すリンク・無い・`~/.cos` 側の原本が無い）と直し方（`cos start` で張り直される、異なる内容は `.bak` に控えられる）を含める。正常（原本へのリンク）なら何も出さない。
@@ -82,10 +86,19 @@
    - macOS launchd に日次ジョブ（`backup` → `chat sync` → `learn`）を登録・確認・解除する。
 8. **`cos backup`**：
    - `~/.cos/cos.sqlite3` の安全なオンラインバックアップを `~/.cos/backups/` に作成する。
+9. **`cos project new | list | show`**：
+   - `new` は上の「設定ファイル原本主義とプロジェクト登録」のとおり。`list`・`show` は読み取りのみで、登録内容・`project-<slug>.lock` によるオーケストレーターの稼働・`memory.toml` 登録の有無・タスク件数を返す。
+10. **`cos task new | list | show | start | resume | update | done | clean`**：
+   - `new`：`tasks/<task>/task.json`（`status: planned`）を作り、作業場所の `repos/` 直下のリポジトリから `git worktree add` で `tasks/<task>/repos/<repo>/`（ブランチ `task/<task>`）を作る。`repos/<repo>` の checkout は変えない。同じ引数の再実行は既存を返して未作成の worktree だけ作り、食い違えば終了コード 4。途中の失敗は作成済みを残して `state: failed` と記録する。
+   - `start`・`resume`：作業フォルダへ移り、最初の指示（`brief.md` など）を作り、エージェントを子プロセスとして前面で動かし、起動と終了を `task.json` の `sessions[]` に記録する。`--role lead` はタスクごとのロック `task-<slug>--<task>.lock`（`flock`・最大2秒待機・`O_CLOEXEC`）を記録の前に取り、取れなければ何も記録せず終了コード 3。ルールと記憶入口の配置は行わない（`cos start` の受け持ち）。
+   - `update`・`done`：状態（`planned → active ⇄ waiting → done → cleaned`、任意の状態から `abandoned`）と進捗・報告の場所を記録する。`done` はリードの稼働中なら終了コード 4（`--force` で記録だけ完了）。何も削除しない。
+   - `clean`：既定は削除の計画だけを示し、`--yes` で worktree を削除してマージ済みのブランチだけを消す。未コミット変更・未マージのコミット・稼働中のセッションがあれば何も消さずに終了コード 4。
+   - すべて `--json`（`cos.project/1`・`cos.task/1`・`cos.task-list/1`・`cos.launch-plan/1`・`cos.clean-plan/1`・`cos.error/1`）を持つ。コアはホストに問い合わせず、ホストの識別子（`HC_TERMINAL_ID` など）は値のまま `host_env` に記録するだけで動作を変えない。
+   - 動作・JSON 契約・`task.json`・終了コード・ロックの詳細は [`cos project`・`cos task` 基本設計](cos-project-task-design.md) を正とする。Phase 1 で `cos project new|list|show`・`cos task new|list|show`・`cos task start --role lead`・`--no-worktree`・`cos start --print --json` を実装済みで、`resume`・`update`・`done`・`clean` と `lead` 以外の役割は Phase 2・3 で実装する。
 
 ## 削除済み旧経路と未検証事項
 
-- 本書および関連仕様書の単一仕様（8 コア機能・`~/.cos` と `~/COS` の分離・設定ファイル原本主義）に基づき、旧経路（`cos setup`・`cos init`・`cos restart`・`cos project`・`rule_placement` 二択分岐・起動先の選択（`--host`）と Orca 起動・`herdr`/`background` ホスト・旧 Task Workspace / `.aidd` 読取・`cos ct`・旧 v1 経路）は削除・統合済み。
+- 本書および関連仕様書の単一仕様（10 コア機能・`~/.cos` と `~/COS` の分離・設定ファイル原本主義）に基づき、旧経路（`cos setup`・`cos init`・`cos restart`・旧 `cos project`（生成ウィザード）・`rule_placement` 二択分岐・起動先の選択（`--host`）と Orca 起動・`herdr`/`background` ホスト（起動先としての旧ホスト）・旧 Task Workspace（現行の `cos task` とは別物） / `.aidd` 読取・`cos ct`・旧 v1 経路）は削除・統合済み。
 - 現行配置での実エージェント（Claude Code・Codex・Pi）のルール読込順、実ログ取込、実環境での MCP/hook/launchd 動作は実機検証が必要であり、未検証事項を実装確認済みとして扱わない。
 
 

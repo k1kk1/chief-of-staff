@@ -1,6 +1,6 @@
 # COS コマンド統合 詳細設計書
 
-> **更新（2026-12-02）**：起動先（host）の選択と Orca・herdr・background の起動は廃止した。`cos start` は常にいまのターミナルでエージェント CLI を前面で起動する（§3〜§7）。以下の §2・§8〜§12 に残る `restart`・`delegate`・`setup` 等は当時の計画で、現行の 8 コア機能は [基本設計](cos-command-basic-design.md) を正とする。
+> **更新（2026-12-02）**：起動先（host）の選択と Orca・herdr・background の起動は廃止した。`cos start` は常にいまのターミナルでエージェント CLI を前面で起動する（§3〜§7）。以下の §2・§8〜§12 に残る `restart`・`delegate`・`setup` 等は当時の計画で、現行の 10 コア機能は [基本設計](cos-command-basic-design.md) を正とする。
 
 ## 1. 対象と構成
 実装は `bin/cos` と `pyproject.toml` の `cos` scriptを入口に、dispatcherが既存CLIの `main(argv)` を呼ぶ。現行 `src/cos_orchestrator/__main__.py` はsetup/start/delegate/collect/verifyへ振分け、`src/cos_memory/cli.py` はargparseで各Memory機能を公開する。`cos-memory` scriptは廃止し、新しい入口はroutingだけを担い機能ロジックを複製しない。

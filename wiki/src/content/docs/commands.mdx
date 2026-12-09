@@ -1,11 +1,11 @@
 ---
 title: コマンドリファレンス
-description: cos 全 8 コアコマンドの構文・オプション・環境変数・終了コード（一次ソース準拠）
+description: cos 全コアコマンドの構文・オプション・環境変数・終了コード（一次ソース準拠・実装予定のサブコマンドは明記）
 ---
 
 import { Aside, TabItem, Tabs } from '@astrojs/starlight/components';
 
-**`cos` は 8 つのコアコマンド（`start`・`status`・`chat`・`learn`・`knowledge`・`hook`・`schedule`・`backup`）だけで構成され、設定ファイル原本と組み合わせて単一仕様で動作する**
+**`cos` は 10 のコアコマンド（`start`・`status`・`chat`・`learn`・`knowledge`・`hook`・`schedule`・`backup`・`project`・`task`）で構成され、設定ファイル原本と組み合わせて単一仕様で動作する（`task` の一部サブコマンドは実装予定）**
 
 ## 全体像
 
@@ -13,7 +13,7 @@ import { Aside, TabItem, Tabs } from '@astrojs/starlight/components';
 
 ```sh
 cos                   # cos start と同じ
-cos --help            # 全 8 コアコマンド一覧を表示
+cos --help            # 実装済みのコアコマンド一覧を表示
                       # （cos -h / cos help も同様）
 cos <command> --help  # コマンド・サブコマンド単位のヘルプを表示
 ```
@@ -32,6 +32,8 @@ cos <command> --help  # コマンド・サブコマンド単位のヘルプを�
 | `cos hook` | 通常セッション用の最小入口フック・MCP 設定の登録・確認・解除（`install` / `status` / `uninstall`） | `status` は読み取り専用、`install` / `uninstall` は設定更新 |
 | `cos schedule` | macOS `launchd` による毎朝の自動 `backup` + `chat sync` + `learn` の管理（`install` / `status` / `uninstall` / `run`） | `status` は読み取り専用、他は LaunchAgent・DB 等を更新 |
 | `cos backup` | SQLite backup API による安全な DB バックアップ作成（権限 `0600`・上書き不可） | 新規バックアップファイルを作成 |
+| `cos project` | プロジェクト用作業場所の作成（`new`）・一覧（`list`）・表示（`show`） | `new` は無いものだけ作成、`list` / `show` は読み取り専用 |
+| `cos task` | タスクの作成・一覧・表示・起動（`resume`・`update`・`done`・`clean` は実装予定） | `list` / `show` は読み取り専用、`clean` は `--yes` のときだけ削除 |
 
 ---
 
@@ -323,6 +325,40 @@ cos backup [--output PATH]
 
 ---
 
+## `cos project`・`cos task`
+
+**プロジェクトとタスクの作成・worktree・起動・状態の記録を決まった処理として行い すべて `--json` を持つ**
+
+<Aside title="実装の状態">
+Phase 1 で `cos project new|list|show`・`cos task new|list|show`・`cos task start --role lead`・`cos task new --no-worktree`・`cos start --print --json` を実装済みです。`cos task resume|update|done` と `lead` 以外の役割は Phase 2、`cos task clean`・`--retry-of` は Phase 3 で実装予定で、それまでは使えません。動作・JSON 契約・`task.json`・ロックの正本は リポジトリの `docs/orchestrator/cos-project-task-design.md` です。
+</Aside>
+
+```sh
+cos project new <slug> [--name N] [--root PATH | --clone URL] [--memory] [--json]
+cos project list [--json]
+cos project show <slug> [--json]
+cos task new [<task>] [--project <slug> | --global] [--title T] [--repo NAME]... [--base REF] [--branch NAME] [--no-worktree] [--brief FILE] [--json]
+cos task list [--project <slug> | --global] [--status S] [--json]
+cos task show <task> [--project <slug> | --global] [--json]
+cos task start <task> [--project <slug> | --global] [--role lead] [--agent A] [--model M] [--effort E] [--prompt-file F] [--print] [--json]
+# 以下は Phase 2・3 で実装予定
+cos task start <task> --role <役割> | --retry-of S
+cos task resume <task>   # start と同じ引数
+cos task update <task> [--status S] [--note T] [--progress n/m] [--report FILE] [--json]
+cos task done <task> [--report FILE] [--note T] [--force] [--json]
+cos task clean <task> [--yes] [--keep-branch] [--force] [--json]
+```
+
+- `cos project new` は作業場所・`repos/`・`tasks/`・個別ルールの雛形・製品ルールのリンクを作り、`project.md` は無いときだけ作ります。`memory.toml` への追記は `--memory` のときだけです。
+- `cos task new` は `tasks/<task>/task.json` と `tasks/<task>/repos/<repo>/` の git worktree（ブランチ `task/<task>`）を作ります。worktree の元は作業場所の `repos/` 直下のリポジトリだけです。
+- `cos task start --role lead` は同じタスクで 1 つだけ起動でき、二重起動は終了コード `3` です。対応しないエージェントは終了コード `2`、エージェント CLI を起動できないときは `1` です（`cos start` の `2` とは異なります）。`lead` 以外の役割は Phase 2 まで終了コード `2` です。
+- `cos task show` と `cos task list` はリードの稼働（`lead_running` と `lead`：`running`・`pid`・`agent`・`started_at`）を表示時に調べて返します。
+- `cos task clean` は既定で削除の計画を示すだけで、`--yes` のときに worktree とマージ済みのブランチを消します。未コミット変更・未マージのコミット・稼働中のセッションがあると何も消さずに終了コード `4` です。
+- 状態は `planned`・`active`・`waiting`・`done`・`abandoned`・`cleaned` です。
+- `cos start --print --json` も同じ時期に追加します（`cos.launch-plan/1`）。
+
+---
+
 ## 環境変数
 
 | 変数名 | 既定値 | 役割と優先順 |
@@ -344,14 +380,14 @@ cos backup [--output PATH]
 | `1` | 想定外エラー・実行失敗 | `chat` / `learn`（`provider_error` 等） / `schedule run`（`backup` 失敗）の失敗、`SchemaError`、`BackupError`、`cos start` でのワークスペース準備失敗・Memory スコープ検証失敗・起動したエージェントの非 0 終了（結果不明として記録）など |
 | `2` | 設定誤り・未知コマンド・不正引数・不正 ID | 未知コマンド、引数パースエラー（`--global` と `--project` の併用等）、`config.toml` / `memory.toml` の欠落や検証エラー、未登録プロジェクト指定、削除済みの設定キー（`host`・`[orca]`）、廃止オプション（`--host`・`--worktree`・`--new`）、`cos start` 非対応エージェント（`hermes` など）、`ConfigError`（非 macOS での `schedule` や `backup` の既存ファイル衝突を含む）、存在しない知識 ID 等。`cos start` でエージェント CLI 自体を起動できなかった場合（`OSError`）も `2` |
 | `3` | ロック中 | Memory サブコマンドで他のプロセスが `WriterLock` を保持している場合（`LockBusy`）、`cos start` で同じ範囲（全体または同じプロジェクト）のオーケストレーターが起動中の場合 |
-| `4` | 予算・利用上限到達 | `cos learn` で日次トークン上限（`daily_token_budget`）またはプロバイダー利用上限（`usage_limit`）に達して停止した場合（`cos schedule run` が `learn` の終了コードを引き継ぐ場合を含む） |
+| `4` | 予算・利用上限到達（`cos learn`）／既存の状態との競合（`cos project`・`cos task`） | `cos project`・`cos task` では既存の `project.md`・タスクとの食い違いや `cos task clean` の削除拒否。`cos learn` で日次トークン上限（`daily_token_budget`）またはプロバイダー利用上限（`usage_limit`）に達して停止した場合（`cos schedule run` が `learn` の終了コードを引き継ぐ場合を含む） |
 
 ---
 
 ## 廃止・対象外コマンド
 
-以下の旧コマンド・周辺経路は 8 コア機能への集約に伴い削除済み・対象外です（`cos <name>` で実行すると未知コマンドとして終了コード `2` を返します）。
+以下の旧コマンド・周辺経路はコア機能への集約に伴い削除済み・対象外です（`cos <name>` で実行すると未知コマンドとして終了コード `2` を返します）。
 
-- セットアップ・プロジェクト操作：`cos setup`・`cos init`・`cos restart`・`cos project`
+- セットアップ：`cos setup`・`cos init`・`cos restart`（旧 `cos project` の生成ウィザードも廃止。現行の `cos project` は上のコマンド）
 - 旧オーケストレーター・周辺ホスト：起動先の選択（`cos start --host`）と Orca 起動・`herdr`・`background`・旧 `delegate` / `collect` / `verify` / `launch` / `hint`
 - 旧 Memory 経路：`cos ct`・`cos-memory` コマンド・`index.md`・旧 v1 経路

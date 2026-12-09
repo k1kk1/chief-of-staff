@@ -5,12 +5,12 @@ description: AI エージェントへの依頼と全セッションの記憶の�
 
 import { Aside, Card, CardGrid, Steps } from '@astrojs/starlight/components';
 
-**AI エージェントへの作業の依頼と 全セッションの記憶の再利用を 8 つのコア機能だけで行う `cos` コマンド**
+**AI エージェントへの作業の依頼と 全セッションの記憶の再利用を 10 のコア機能だけで行う `cos` コマンド**
 
 <Aside title="設計方針">
 - 内部設定・DB（`~/.cos/`）と人間向け作業場所・ルール（`~/COS/`）を明確に分離
-- 対話ウィザードや生成コマンドを持たず、設定ファイル原本（`config.toml`・`memory.toml`・`project.md`）を正とする
-- 機能は 8 つのコアコマンドに絞り、単一仕様でシンプルに保つ
+- 対話ウィザードを持たず、設定ファイル原本（`config.toml`・`memory.toml`・`project.md`）を正とする（`cos project new` は `project.md` が無いときだけ作り、既存は上書きしない）
+- 機能は 10 のコアコマンドに絞り、単一仕様でシンプルに保つ（`cos task` の `resume`・`update`・`done`・`clean` は実装予定）
 </Aside>
 
 ## 2つの機能
@@ -41,11 +41,11 @@ import { Aside, Card, CardGrid, Steps } from '@astrojs/starlight/components';
 | 区分 | 内容 |
 | --- | --- |
 | 対応エージェント | Claude Code・Codex・Pi・Antigravity（`cos start` の起動先。Antigravity は学習実行役には非対応、[詳細](integrations.mdx#antigravity-の現状)）。Hermes は会話入力元（`cos chat sync`）だけに対応し、起動先・学習実行役は非対応 |
-| 起動先 | `cos start` を実行したターミナル（Orca・herdr ではタブ・ペインを開いてその中で実行。`cos` は Orca・herdr を制御しない） |
-| コア機能 | `cos`/`start`・`status`・`chat sync\|view\|mcp`・`learn`・`knowledge list\|search\|add\|revoke`・`hook`・`schedule`・`backup` |
+| 起動先 | `cos start` を実行したターミナル（`cos` はホストを制御しない。Herdr App では herdr-plugins の連携層 `herdr-cos` がスペース・タブ・ペインを開いてその中で `cos` を実行。Orca などではタブ・ペインを開いてその中で実行） |
+| コア機能 | `cos`/`start`・`status`・`chat sync\|view\|mcp`・`learn`・`knowledge list\|search\|add\|revoke`・`hook`・`schedule`・`backup`・`project`・`task`（一部実装予定） |
 
 - 機能ごとの詳細：[連携](integrations.mdx)
-- 全 8 コアコマンドの詳細・環境変数・終了コード：[コマンドリファレンス](commands.mdx)
+- 全コアコマンドの詳細・環境変数・終了コード：[コマンドリファレンス](commands.mdx)
 
 ## 全体図
 

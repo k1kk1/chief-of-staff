@@ -1,11 +1,11 @@
 ---
 title: 仕組み
-description: ~/.cos と ~/COS の分離・ルール境界・8つのコアコマンド
+description: ~/.cos と ~/COS の分離・ルール境界・10 のコアコマンド
 ---
 
 import { Card, CardGrid } from '@astrojs/starlight/components';
 
-**`~/.cos/`（内部設定・DB）と `~/COS/`（作業場所・ルール）を分離し、`cos` を 8 つのコア機能に絞って単一仕様で動かす**
+**`~/.cos/`（内部設定・DB）と `~/COS/`（作業場所・ルール）を分離し、`cos` を 10 のコア機能に絞って単一仕様で動かす**
 
 <CardGrid>
 	<Card title="記憶">[取り込み・秘匿化・二分木と view・知識化](memory.mdx)</Card>
@@ -20,7 +20,7 @@ import { Card, CardGrid } from '@astrojs/starlight/components';
 | `~/COS/` | `COS_WORKSPACE` | 全体用 `AGENTS.md`（個別ルール）、`AGENTS.global.md`（製品ルールへのリンク）、`projects/<slug>/` |
 
 - `~/.cos/` にはプロジェクトフォルダ、個別ルール（`AGENTS.md`）、`tasks/` を置きません。置くのは製品ルールの原本だけです。旧 `~/.cos-memory` と `AI_COMPANION_HOME` フォールバックは使いません。
-- プロジェクト用作業場所 `~/COS/projects/<slug>/` には `AGENTS.md`（個別ルール）、`AGENTS.project.md`・`AGENTS.common.md`（製品ルールへのリンク）、`project.md`（プロジェクト登録・概要）、任意の利用者管理 `repos/` を置きます。
+- プロジェクト用作業場所 `~/COS/projects/<slug>/` には `AGENTS.md`（個別ルール）、`AGENTS.project.md`・`AGENTS.common.md`（製品ルールへのリンク）、`project.md`（プロジェクト登録・概要）、任意の利用者管理 `repos/`、タスク記録と worktree の `tasks/<task>/` を置きます。全体用タスクは `~/COS/tasks/<task>/` に置きます。
 
 ## ルール境界
 
@@ -29,7 +29,7 @@ import { Card, CardGrid } from '@astrojs/starlight/components';
 - 個別ルールの優先順は **「プロジェクト固有 > 共通」** の 2 層とし、安全境界や対象プロジェクトのルールと競合する場合は停止して利用者に確認します。
 - 製品は中立で、特定のエージェントやツールの用途制限・禁止や特定ワークフローの強制を製品ルール・コード・仕様へ持ち込みません。未実装の連携は「禁止」ではなく「未対応」として扱います。
 
-## 8つのコアコマンド
+## 10 のコアコマンド
 
 | コマンド | 役割 |
 | --- | --- |
@@ -41,6 +41,9 @@ import { Card, CardGrid } from '@astrojs/starlight/components';
 | `cos hook` | 会話入口・MCP 用最小フックの導入・状態確認・削除 |
 | `cos schedule` | macOS launchd による毎日の `backup` + `chat sync` + `learn` |
 | `cos backup` | `~/.cos/cos.sqlite3` の安全なバックアップを `~/.cos/backups/` へ作成 |
+| `cos project new \| list \| show` | プロジェクト用作業場所と `project.md` を無いときだけ作成し、登録内容・稼働・タスク件数を表示 |
+| `cos task new \| list \| show \| start \| resume \| update \| done \| clean`（`resume`・`update`・`done`・`clean` は実装予定） | タスク記録（`task.json`）と worktree の作成・タスクのセッションの起動と記録・状態と進捗の記録・承認後の片付け |
 
-- `cos setup`・`cos init`・`cos restart`・`cos project`・起動先の選択（`--host`）と Orca 起動・`herdr`/`background`・`cos ct`・旧 `delegate`/`collect`/`verify`/`launch`/`hint`・旧 v1 経路は削除・対象外です。
+- `cos setup`・`cos init`・`cos restart`・旧 `cos project`（生成ウィザード）・起動先の選択（`--host`）と Orca 起動・`herdr`/`background`（起動先としての旧ホスト）・`cos ct`・旧 `delegate`/`collect`/`verify`/`launch`/`hint`・旧 v1 経路は削除・対象外です。
 - 各コマンドの構文・オプション・環境変数・終了コードは [コマンドリファレンス](commands.mdx) にまとめています。
+- `cos project`・`cos task` はプロジェクトとタスクの決まった処理だけを受け持ち、Herdr App の画面操作は herdr-plugins の連携層 `herdr-cos` が `--json` の契約を介して行います。仕様の正本は リポジトリの `docs/orchestrator/cos-project-task-design.md` です。
