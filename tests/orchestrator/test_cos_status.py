@@ -6,7 +6,6 @@ import io
 import os
 from datetime import datetime, timezone
 from pathlib import Path
-import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -42,11 +41,10 @@ class StatusTest(unittest.TestCase):
         (self.workspace / "projects" / "beta" / "project.md").write_text(
             f"# Beta\n- ルート: {self.tmp / 'beta'}\n", encoding="utf-8")
         self.env = {"HOME": str(self.tmp), "COS_HOME": str(self.home), "COS_WORKSPACE": str(self.workspace)}
-        projects.place_rules(self.workspace, self.home)
-        projects.relink_all(self.workspace, self.home)
+        self.place_rules()
         self.allowed = [("alpha", (str(self.repo),)), ("beta", (str(self.tmp / "beta"),))]
         self.memory = {
-            "learn": Selection("learn", "pi", "provider/small", None, "review"),
+            "learn": Selection("learn", "pi", "provider/small", None, "functions"),
             "ct_summary": Selection("ct_summary", "apple-fm", "fm/system", "off", "builtin"),
             "_memory_config": str(self.home / "memory.toml"),
         }
@@ -55,6 +53,10 @@ class StatusTest(unittest.TestCase):
             "schedule: launchd=登録あり",
             "自動 schedule run: at=2026-11-28 07:00:00 JST exit_code=0",
         ]
+
+    def place_rules(self):
+        for slug in ("alpha", "beta"):
+            projects.prepare_workspace(self.workspace, projects.load(self.workspace, slug), self.home)
 
     def probes(self, **kw):
         base = dict(
@@ -92,7 +94,7 @@ class StatusTest(unittest.TestCase):
     def test_functions_show_sources_and_doc_fixes_without_cos_setup(self):
         text = self.show()
         self.assertIn("pi provider/big effort medium ← [default] agent + [agents.pi]", text)
-        self.assertIn("pi provider/small ← COS Memory 設定 [review]", text)
+        self.assertIn("pi provider/small ← [functions.learn]", text)
         self.assertIn("未設定（既定 apple-fm fm/system effort off）", text)
         self.assertIn(f"直し方: {self.home / 'config.toml'} に [functions.ct_summary]", text)
         self.assertNotIn("cos setup", text)
@@ -127,13 +129,9 @@ class StatusTest(unittest.TestCase):
         (beta / "AGENTS.project.md").symlink_to(other)
         (beta / "AGENTS.common.md").unlink()
         text = missing_section(self.show())
-        self.assertIn(f"製品ルール {glob} がリンクでなく実ファイルのコピー（内容は原本と同じ）", text)
-        self.assertIn(f"製品ルール {alpha / 'AGENTS.project.md'} がリンクでなく原本と内容が異なる実ファイル", text)
-        self.assertIn("AGENTS.project.md.bak（既にあれば .bak.N）に控えてから", text)
-        self.assertIn(f"製品ルール {alpha / 'AGENTS.common.md'} がリンク切れ", text)
-        self.assertIn(f"製品ルール {beta / 'AGENTS.project.md'} が原本でない場所を指すリンク（→ {other}）", text)
-        self.assertIn(f"製品ルール {beta / 'AGENTS.common.md'} が無い", text)
-        self.assertIn(f"cos start で {self.home / 'AGENTS.global.md'} へのリンクに張り直される", text)
+        for rule in (glob, *(folder / name for folder in (alpha, beta) for name in ("AGENTS.project.md", "AGENTS.common.md"))):
+            self.assertIn(f"製品ルール {rule} が原本 {self.home / rule.name} へのリンクでない", text)
+        self.assertIn("cos start --project beta で張り直される", text)
         self.assertNotIn("製品ルールの原本", text)
 
         (self.home / "AGENTS.common.md").unlink()
@@ -141,7 +139,7 @@ class StatusTest(unittest.TestCase):
         self.assertIn(f"製品ルールの原本 {self.home / 'AGENTS.common.md'} が無い", text)
         # Status itself repaired nothing (show() also asserts no file changed).
         self.assertTrue((alpha / "AGENTS.common.md").is_symlink())
-        projects.relink_all(self.workspace, self.home)
+        self.place_rules()
         self.assertNotIn("製品ルール", missing_section(self.show()))
 
     def test_status_writes_nothing_including_links(self):
@@ -223,25 +221,10 @@ class StatusTest(unittest.TestCase):
         self.assertIn("学習（learn）の pi が PATH に無い", text)
         self.assertIn("オーケストレーターの codex が PATH に無い", text)
 
-    def test_status_never_asks_orca_and_reports_removed_keys(self):
-        def no_orca(command, *args, **kwargs):
-            self.assertNotEqual(command[0], "orca")
-            return subprocess.CompletedProcess(command, 1, "", "")
-        (self.home / "config.toml").write_text(
-            '[default]\nagent = "pi"\nhost = "here"\n[orca]\nstale_tab = "x"\n', encoding="utf-8")
-        with patch("subprocess.run", side_effect=no_orca):
-            text = self.show(port_open=lambda host, port: True)
-        self.assertIn("[orca] was removed", text)
-        self.assertIn("delete the [orca] table", text)
-        self.assertNotIn("orca_session_id", text)
-
-    def test_dispatcher_status_routes_and_rejects_legacy_ingest_flag(self):
+    def test_dispatcher_routes_status(self):
         with patch("cos_orchestrator.status.main", return_value=0) as overview:
             self.assertEqual(dispatcher.main(["status"]), 0)
         overview.assert_called_once_with([])
-        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as caught:
-            dispatcher.main(["status", "--ingest"])
-        self.assertEqual(caught.exception.code, 2)
 
     def test_antigravity_orchestrator_is_supported_and_keeps_memory_choices(self):
         (self.home / "config.toml").write_text('[functions.default]\nagent = "antigravity"\n', encoding="utf-8")

@@ -1,8 +1,7 @@
-"""設定の読込と検証（詳細設計 §5）。検証に失敗したら ConfigError（終了コード 2）。"""
+"""memory.toml の読込と検証。知らない表・項目も含めて 検証に失敗したら ConfigError（終了コード 2）。"""
 
 from __future__ import annotations
 
-import json
 import os
 import stat
 import subprocess
@@ -10,11 +9,9 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-from .providers import EFFORTS
 from .util import normalize_cwd, normalize_path, path_within, sha256_hex
 
-ENV_HOME = "COS_MEMORY_HOME"
-COS_HOME_ENV = "COS_HOME"
+ENV_HOME = "COS_HOME"
 DEFAULT_HOME = "~/.cos"
 
 SCOPES = ("project", "global")
@@ -34,12 +31,6 @@ DEFAULT_SOURCES = {
         "root": "~/.gemini/antigravity-cli/brain",
         "globs": ["*/.system_generated/logs/transcript.jsonl"],
     },
-}
-
-DEFAULT_INGEST = {
-    "max_read_bytes": 8 * 1024 * 1024,
-    "max_line_bytes": 4 * 1024 * 1024,
-    "max_body_bytes": 4096,
 }
 
 
@@ -64,48 +55,26 @@ class SourceDef:
 
 
 @dataclass(frozen=True)
-class IngestDef:
-    max_read_bytes: int
-    max_line_bytes: int
-    max_body_bytes: int
-
-
-@dataclass(frozen=True)
 class ReviewDef:
-    provider: str
-    max_concurrent: int
-    daily_token_budget: int
-    judge_max_input_tokens: int
-    review_max_input_tokens: int
-    merge_max_input_tokens: int
-    models: tuple[tuple[str, str], ...]
-    effort: str = ""          # 空は実行役の既定
-
-    def model(self, tier: str) -> str:
-        if tier not in ("judge", "review", "merge"):
-            raise ValueError(f"未知の review tier: {tier}")
-        return dict(self.models)[tier]
+    """[review]：learn の 1 日のトークン上限と 1 回の入力の上限。"""
+    daily_token_budget: int = 200000
+    review_max_input_tokens: int = 4000
 
 
 @dataclass(frozen=True)
 class ConversationDef:
-    """[conversation]：会話木の入力元（明示指定のみ）と1行の上限。"""
-    hermes_db: str | None = None          # 入力 DB の絶対パス（読み取り専用で開く）
-    hermes_sources: tuple[str, ...] = ("local",)   # 取り込む sessions.source 提案値
-    claude_jsonl: str | None = None       # 明示指定された管理役 JSONL のみ
-    line_max_bytes: int = 512             # 葉・連結の1行の上限（作者の設計値 COS では未検証）
-    schedule_sync_limit: int = 5           # schedule run の ct sync 上限
+    """[conversation]：Hermes の会話 DB（読み取り専用で開く）と 取り込む sessions.source。"""
+    hermes_db: str | None = None
+    hermes_sources: tuple[str, ...] = ("local",)
 
 
 @dataclass(frozen=True)
 class Config:
     timezone: str
-    nice: int
     projects: tuple[ProjectDef, ...]
     access: str
     sources: tuple[SourceDef, ...]
-    ingest: IngestDef
-    review: ReviewDef
+    review: ReviewDef = ReviewDef()
     conversation: ConversationDef = ConversationDef()
 
     def source(self, agent_kind: str) -> SourceDef | None:
@@ -120,14 +89,8 @@ class Config:
     def project_ids(self) -> tuple[str, ...]:
         return tuple(p.id for p in self.projects)
 
-    def projects_hash(self) -> str:
-        """projects の指紋（§7.1 の再評価に使う meta.projects_hash）。"""
-        data = {"projects": [[p.id, sorted(p.paths), p.scope] for p in sorted(self.projects, key=lambda x: x.id)],
-                "access": self.access}
-        return sha256_hex(json.dumps(data, ensure_ascii=False, separators=(",", ":")))[:32]
-
     def resolve_project(self, cwd: object) -> tuple[ProjectDef, str] | None:
-        """cwd を許可 project へ解決する。パス要素単位の前方一致・複数一致は最長一致（§7.1）。
+        """cwd を許可 project へ解決する。パス要素単位の前方一致・複数一致は最長一致。
 
         戻り値は (project, 正規化した cwd)。解決できなければ None。
         """
@@ -153,16 +116,6 @@ class Config:
             return ProjectDef(pid, (root,), "project"), norm
         return best[1], norm
 
-    def log_project(self, agent_kind: str, native_id: str) -> ProjectDef | None:
-        """cwd が無いログの project。フルアクセス時だけ ログの安定 ID ごとに別 project にする（paths は空）。"""
-        if self.access != "full":
-            return None
-        return ProjectDef(log_project_id(agent_kind, native_id), (), "project")
-
-
-def log_project_id(agent_kind: str, native_id: str) -> str:
-    return "log-" + sha256_hex(f"{agent_kind}|{native_id}")[:16]
-
 
 @dataclass(frozen=True)
 class Paths:
@@ -175,19 +128,10 @@ class Paths:
     backups: Path
 
 
-def home_override(environ) -> str | None:
-    """環境変数で指定された home（COS_MEMORY_HOME 優先、次に COS_HOME、無ければ None）。"""
-    return environ.get(ENV_HOME) or environ.get(COS_HOME_ENV)
-
-
 def resolve_paths(env: dict | None = None) -> Paths:
-    """$COS_MEMORY_HOME（未設定時は $COS_HOME、既定 ~/.cos）から各パスを決める。"""
+    """$COS_HOME（既定 ~/.cos）から各パスを決める。"""
     environ = os.environ if env is None else env
-    override = home_override(environ)
-    if override:
-        raw = override
-    else:
-        raw = str(Path(environ.get("HOME", str(Path.home()))) / ".cos")
+    raw = environ.get(ENV_HOME) or str(Path(environ.get("HOME", str(Path.home()))) / ".cos")
     home = Path(os.path.abspath(os.path.expanduser(raw)))
     return Paths(
         home=home,
@@ -210,28 +154,35 @@ def validate_home(home: Path, *, create: bool = False) -> None:
         except FileExistsError:
             pass
         except OSError as exc:
-            raise ConfigError(f"COS_HOME / COS_MEMORY_HOME を作成できない: {exc}") from None
+            raise ConfigError(f"COS_HOME を作成できない: {exc}") from None
     try:
         info = home.lstat()
     except FileNotFoundError:
         raise ConfigError(f"ホームディレクトリ {home} が無い（docs/orchestrator/cos-orchestrator-setup.md を参照）") from None
     except OSError as exc:
-        raise ConfigError(f"COS_HOME / COS_MEMORY_HOME を確認できない: {exc}") from None
+        raise ConfigError(f"COS_HOME を確認できない: {exc}") from None
     if stat.S_ISLNK(info.st_mode):
-        raise ConfigError("COS_HOME / COS_MEMORY_HOME はシンボリックリンクにできない")
+        raise ConfigError("COS_HOME はシンボリックリンクにできない")
     if not stat.S_ISDIR(info.st_mode):
-        raise ConfigError("COS_HOME / COS_MEMORY_HOME はディレクトリでなければならない")
+        raise ConfigError("COS_HOME はディレクトリでなければならない")
     if hasattr(os, "getuid") and info.st_uid != os.getuid():
-        raise ConfigError("COS_HOME / COS_MEMORY_HOME の所有者が現在のユーザーではない")
+        raise ConfigError("COS_HOME の所有者が現在のユーザーではない")
     if info.st_mode & 0o077:
-        raise ConfigError("COS_HOME / COS_MEMORY_HOME に group/other 権限がある（内容を確認して mode 0700 にする）")
+        raise ConfigError("COS_HOME に group/other 権限がある（内容を確認して mode 0700 にする）")
 
 
-def _table(data: dict, key: str, where: str = "") -> dict:
+def _known(table: dict, allowed, where: str) -> dict:
+    unknown = sorted(set(table) - set(allowed))
+    if unknown:
+        raise ConfigError(f"{where} に知らない項目がある: {', '.join(unknown)}（使えるのは {', '.join(allowed)}）")
+    return table
+
+
+def _table(data: dict, key: str, allowed) -> dict:
     value = data.get(key, {})
     if not isinstance(value, dict):
-        raise ConfigError(f"[{where}{key}] は表（テーブル）でなければならない")
-    return value
+        raise ConfigError(f"[{key}] は表（テーブル）でなければならない")
+    return _known(value, allowed, f"[{key}]")
 
 
 def _positive_int(table: dict, key: str, default: int, where: str) -> int:
@@ -276,81 +227,32 @@ def _full_project_root(cwd: str) -> str | None:
 
 def parse_config(data: dict, *, require_projects: bool = True) -> Config:
     """tomllib で読んだ辞書を検証して Config にする。"""
-    if "herdr" in data:
-        raise ConfigError("[herdr] は廃止された設定です（memory.toml から削除してください）")
-    general = _table(data, "general")
-    timezone = general.get("timezone", "Asia/Tokyo")
-    if not isinstance(timezone, str) or not timezone:
-        raise ConfigError("general.timezone は文字列でなければならない")
-
-    nice = general.get("nice", 10)
-    if isinstance(nice, bool) or not isinstance(nice, int) or not 0 <= nice <= 19:
-        raise ConfigError(f"general.nice は 0..19 の整数でなければならない: {nice!r}")
+    _known(data, ("general", "projects", "access", "sources", "review", "conversation"), "memory.toml")
+    timezone = _str(_table(data, "general", ("timezone",)), "timezone", "Asia/Tokyo", "general.")
     projects = _parse_projects(data, require_projects)
-    access_table = _table(data, "access")
-    access = access_table.get("mode", "registered")
+    access = _table(data, "access", ("mode",)).get("mode", "registered")
     if access not in ("registered", "full"):
         raise ConfigError("access.mode は 'registered' / 'full' のいずれか")
-    sources = _parse_sources(data)
-    ingest = _parse_ingest(data)
-
-    review = _parse_review(data)
-    conversation = _parse_conversation(data)
-    return Config(timezone=timezone, nice=nice, projects=projects, access=access, sources=sources, ingest=ingest,
-                  review=review, conversation=conversation)
+    review = _table(data, "review", ("daily_token_budget", "review_max_input_tokens"))
+    return Config(
+        timezone=timezone, projects=projects, access=access, sources=_parse_sources(data),
+        review=ReviewDef(**{key: _positive_int(review, key, getattr(ReviewDef, key), "review.")
+                            for key in ("daily_token_budget", "review_max_input_tokens")}),
+        conversation=_parse_conversation(data))
 
 
 def _parse_conversation(data: dict) -> ConversationDef:
-    table = _table(data, "conversation")
+    table = _table(data, "conversation", ("hermes_db", "hermes_sources"))
     raw_db = table.get("hermes_db")
     hermes_db = None
     if raw_db is not None:
         if not isinstance(raw_db, str) or not raw_db.strip():
             raise ConfigError("conversation.hermes_db は空でない文字列でなければならない")
         hermes_db = os.path.abspath(os.path.expanduser(raw_db))
-    raw_claude = table.get("claude_jsonl")
-    claude_jsonl = None
-    if raw_claude is not None:
-        if not isinstance(raw_claude, str) or not raw_claude.strip():
-            raise ConfigError("conversation.claude_jsonl は空でない文字列でなければならない")
-        claude_jsonl = os.path.abspath(os.path.expanduser(raw_claude))
     sources = table.get("hermes_sources", list(ConversationDef.hermes_sources))
     if not isinstance(sources, list) or not sources or not all(isinstance(x, str) and x.strip() for x in sources):
         raise ConfigError("conversation.hermes_sources は空でない文字列の配列でなければならない")
-    return ConversationDef(
-        hermes_db=hermes_db,
-        hermes_sources=tuple(dict.fromkeys(sources)),
-        claude_jsonl=claude_jsonl,
-        line_max_bytes=_positive_int(table, "line_max_bytes", ConversationDef.line_max_bytes, "conversation."),
-        schedule_sync_limit=_positive_int(table, "schedule_sync_limit", ConversationDef.schedule_sync_limit, "conversation."),
-    )
-
-
-def _parse_review(data: dict) -> ReviewDef:
-    table = _table(data, "review")
-    provider = table.get("provider", "none")
-    if not isinstance(provider, str) or provider not in ("none", "fake", "pi", "codex", "claude", "apple-fm"):
-        raise ConfigError("review.provider は 'none' / 'fake' / 'pi' / 'codex' / 'claude' / 'apple-fm' のいずれか")
-    effort = table.get("effort", "")
-    if not isinstance(effort, str) or (effort and not effort.strip()):
-        raise ConfigError("review.effort は空または空白でない文字列でなければならない")
-    if effort and provider in EFFORTS and effort not in EFFORTS[provider]:
-        raise ConfigError(f"review.effort は {provider} では {' / '.join(EFFORTS[provider])} のいずれか")
-    limits = {name: _positive_int(table, name, default, "review.") for name, default in (
-        ("max_concurrent", 1), ("daily_token_budget", 200000), ("judge_max_input_tokens", 1500),
-        ("review_max_input_tokens", 4000), ("merge_max_input_tokens", 12000),
-    )}
-    models_table = _table(table, "models", "review.")
-    models = []
-    for tier in ("judge", "review", "merge"):
-        value = models_table.get(tier, "")
-        if not isinstance(value, str) or (value and not value.strip()):
-            raise ConfigError(f"review.models.{tier} は空または空白でない文字列でなければならない")
-        models.append((tier, value))
-    unknown = set(models_table) - {"judge", "review", "merge"}
-    if unknown:
-        raise ConfigError(f"未知の review.models tier: {sorted(unknown)}")
-    return ReviewDef(provider=provider, **limits, models=tuple(models), effort=effort)
+    return ConversationDef(hermes_db=hermes_db, hermes_sources=tuple(dict.fromkeys(sources)))
 
 
 def _parse_projects(data: dict, require_projects: bool = True) -> tuple[ProjectDef, ...]:
@@ -368,6 +270,7 @@ def _parse_projects(data: dict, require_projects: bool = True) -> tuple[ProjectD
         if pid in seen_ids:
             raise ConfigError(f"[[projects]] の id が重複している: {pid}")
         seen_ids.add(pid)
+        _known(item, ("id", "paths", "scope"), f"[[projects]] {pid}")
 
         scope = item.get("scope", "project")
         if scope not in SCOPES:
@@ -396,10 +299,7 @@ def _parse_projects(data: dict, require_projects: bool = True) -> tuple[ProjectD
 
 
 def _parse_sources(data: dict) -> tuple[SourceDef, ...]:
-    table = _table(data, "sources")
-    unknown = set(table) - set(SOURCE_KINDS)
-    if unknown:
-        raise ConfigError(f"未知のソース: {sorted(unknown)}（使えるのは {sorted(SOURCE_KINDS)}）")
+    table = _table(data, "sources", tuple(SOURCE_KINDS))
 
     sources: list[SourceDef] = []
     for name, kind in SOURCE_KINDS.items():
@@ -407,6 +307,7 @@ def _parse_sources(data: dict) -> tuple[SourceDef, ...]:
         section = table.get(name, {})
         if not isinstance(section, dict):
             raise ConfigError(f"[sources.{name}] は表でなければならない")
+        _known(section, ("enabled", "root", "globs"), f"[sources.{name}]")
         where = f"sources.{name}."
         root_raw = _str(section, "root", defaults["root"], where)
         try:
@@ -427,20 +328,6 @@ def _parse_sources(data: dict) -> tuple[SourceDef, ...]:
             globs=tuple(globs),
         ))
     return tuple(sources)
-
-
-def _parse_ingest(data: dict) -> IngestDef:
-    table = _table(data, "ingest")
-    ingest = IngestDef(
-        max_read_bytes=_positive_int(table, "max_read_bytes", DEFAULT_INGEST["max_read_bytes"], "ingest."),
-        max_line_bytes=_positive_int(table, "max_line_bytes", DEFAULT_INGEST["max_line_bytes"], "ingest."),
-        max_body_bytes=_positive_int(table, "max_body_bytes", DEFAULT_INGEST["max_body_bytes"], "ingest."),
-    )
-    if ingest.max_line_bytes > ingest.max_read_bytes:  # §5.1
-        raise ConfigError(
-            f"ingest.max_line_bytes（{ingest.max_line_bytes}）が ingest.max_read_bytes（{ingest.max_read_bytes}）を超えている"
-        )
-    return ingest
 
 
 def load_config(path: Path, *, require_projects: bool = True) -> Config:

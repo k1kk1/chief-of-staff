@@ -44,8 +44,7 @@ Done when: ページの条件が install.sh と一致し リンク切れが 0
 - 委任先エージェントや `~/COS/projects/<slug>/repos/` の運用ルールもここに書ける。
 ```
 
-- 製品ルール（`AGENTS.global.md`・`AGENTS.project.md`・`AGENTS.common.md`）は原本が `~/.cos` にあり、作業場所へシンボリックリンクで配置されます。個別ルール `AGENTS.md` は無ければ雛形が置かれ、製品ルールへの参照行が自動で追加されます。`cos` が利用者の内容を上書きすることはありません。`cos start` は起動した範囲に関係なく全作業場所の製品ルールをリンクに張り直すので、`~/COS` を別の Mac へ移してコピーになっていても、`cos status` で見つけて `cos start` を 1 回実行すれば直ります。
-- 旧 `AGENTS.local.md` や `RECOMMENDED.md` は自動参照しません。
+- 製品ルール（`AGENTS.global.md`・`AGENTS.project.md`・`AGENTS.common.md`）は原本が `~/.cos` にあり、作業場所へシンボリックリンクで配置されます。個別ルール `AGENTS.md` は無ければ雛形が置かれ、製品ルールへの参照行が自動で追加されます。`cos` が利用者の内容を上書きすることはありません。`~/COS` を別の Mac へ移してコピーになっていたら、`cos status` に出る `cos start` を実行すればリンクに戻ります。
 
 ## 記憶のたどり方
 

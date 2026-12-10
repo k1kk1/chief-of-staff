@@ -53,7 +53,6 @@ class Base(unittest.TestCase):
             "HOME": str(self.root),
             "COS_HOME": str(self.home),
             "COS_WORKSPACE": str(self.workspace),
-            "COS_MEMORY_HOME": str(self.home),
             "GIT_AUTHOR_NAME": "Synthetic",
             "GIT_AUTHOR_EMAIL": "synthetic@example.invalid",
             "GIT_COMMITTER_NAME": "Synthetic",
@@ -92,8 +91,7 @@ class Base(unittest.TestCase):
 
 class SingleSpecRulePlacementTest(Base):
     def test_global_places_product_symlink_and_user_rules(self):
-        placed = projects.place_rules(self.workspace, self.home)
-        self.assertEqual(placed, ["AGENTS.global.md", "AGENTS.md"])
+        self.assertEqual(projects.place_rules(self.workspace, self.home), [])
         product = self.workspace / "AGENTS.global.md"
         self.assertTrue(product.is_symlink())
         self.assertEqual(product.resolve(), (self.home / "AGENTS.global.md").resolve())
@@ -106,11 +104,12 @@ class SingleSpecRulePlacementTest(Base):
         # product reference is added once, without touching the rest.
         self.assertEqual(projects.place_rules(self.workspace, self.home), [])
         user_file.write_text("# owner custom\n", encoding="utf-8")
-        self.assertEqual(projects.place_rules(self.workspace, self.home), ["AGENTS.md"])
+        projects.place_rules(self.workspace, self.home)
         updated = user_file.read_text(encoding="utf-8")
         self.assertTrue(updated.startswith("# owner custom\n"))
         self.assertIn("AGENTS.global.md", updated)
-        self.assertEqual(projects.place_rules(self.workspace, self.home), [])
+        projects.place_rules(self.workspace, self.home)
+        self.assertEqual(user_file.read_text(encoding="utf-8"), updated)
         self.assert_cos_home_pure()
 
     def test_project_first_launch_places_product_symlink_and_user_rules(self):
@@ -120,8 +119,8 @@ class SingleSpecRulePlacementTest(Base):
         self.assertFalse((proj_dir / "AGENTS.project.md").exists())
         self.assertFalse((proj_dir / "AGENTS.md").exists())
 
-        prepared = projects.prepare_workspace(self.workspace, proj, self.home)
-        self.assertEqual(prepared, proj_dir)
+        self.assertEqual(projects.prepare_workspace(self.workspace, proj, self.home), [])
+        self.assertTrue((self.workspace / "AGENTS.global.md").is_symlink())
         product = proj_dir / "AGENTS.project.md"
         self.assertTrue(product.is_symlink())
         self.assertEqual(product.resolve(), (self.home / "AGENTS.project.md").resolve())
@@ -141,7 +140,7 @@ class SingleSpecRulePlacementTest(Base):
         (self.workspace / "AGENTS.md").write_text("# user customized common\n", encoding="utf-8")
         product.unlink()
         product.write_text("tampered", encoding="utf-8")
-        self.assertEqual(projects.place_scope_rules(proj_dir, "project", self.home), ["AGENTS.project.md", "AGENTS.md"])
+        self.assertEqual(projects.place_scope_rules(proj_dir, "project", self.home), [proj_dir / "AGENTS.project.md.bak"])
         self.assertTrue(product.is_symlink())
         self.assertIn("AGENTS.project.md", (proj_dir / "AGENTS.md").read_text(encoding="utf-8"))
         projects.prepare_workspace(self.workspace, proj, self.home)
@@ -157,9 +156,7 @@ class SingleSpecRulePlacementTest(Base):
         (self.workspace / "AGENTS.md").symlink_to(outside)
         (proj_dir / "AGENTS.md").symlink_to(self.root / "dangling-agents.md")
 
-        self.assertEqual(projects.place_scope_rules(self.workspace, "global", self.home), ["AGENTS.global.md"])
-        self.assertEqual(projects.place_scope_rules(proj_dir, "project", self.home),
-                         ["AGENTS.project.md", "AGENTS.common.md"])
+        projects.prepare_workspace(self.workspace, projects.load(self.workspace, "alpha"), self.home)
         self.assertEqual(outside.read_text(encoding="utf-8"), "# linked user rules\n")
         self.assertTrue((proj_dir / "AGENTS.md").is_symlink())
         self.assertFalse((self.root / "dangling-agents.md").exists())
@@ -178,49 +175,21 @@ class SingleSpecRulePlacementTest(Base):
         self.assertEqual(target.read_text(encoding="utf-8"), "do not touch")
         self.assertEqual((repo / "AGENTS.md").read_text(encoding="utf-8"), "owner repo rules")
 
-
-    def test_start_relinks_product_rules_of_every_workspace(self):
-        self.register("beta", "Beta")
-        self.register("alpha")  # memory.toml covers the started project
-        beta = projects.workspace_dir(self.workspace, "beta")
-        template = projects.HOME_TEMPLATE
-        # Leftovers of the old copy scheme outside the started project.
-        (self.workspace / "AGENTS.global.md").write_bytes((template / "AGENTS.global.md").read_bytes())
-        (beta / "AGENTS.project.md").write_bytes((template / "AGENTS.project.md").read_bytes())
-        (beta / "AGENTS.common.md").write_text("# owner edit\n", encoding="utf-8")
-        (beta / "AGENTS.common.md.bak").write_text("# earlier backup\n", encoding="utf-8")
-        (beta / "AGENTS.md").write_text("# beta rules\n", encoding="utf-8")
+    def test_start_links_product_rules_and_keeps_what_was_there(self):
+        self.register("alpha")
         alpha = projects.workspace_dir(self.workspace, "alpha")
-        (alpha / "AGENTS.project.md").write_text("# started project's edited copy\n", encoding="utf-8")
-
-        code, _, err, _ = self.run_cos(["--project", "alpha"])
-        self.assertEqual(code, 0, err)
-        for directory, names in ((self.workspace, ("AGENTS.global.md",)),
-                                 (beta, ("AGENTS.project.md", "AGENTS.common.md")),
-                                 (projects.workspace_dir(self.workspace, "alpha"),
-                                  ("AGENTS.project.md", "AGENTS.common.md"))):
-            for name in names:
-                with self.subTest(path=str(directory / name)):
-                    link = directory / name
-                    self.assertTrue(link.is_symlink())
-                    self.assertEqual(Path(os.readlink(link)), self.home / name)
-        # The identical copy is replaced without a backup; the edited one is kept, never overwriting a backup.
-        self.assertFalse((beta / "AGENTS.project.md.bak").exists())
-        self.assertEqual((beta / "AGENTS.common.md.bak").read_text(encoding="utf-8"), "# earlier backup\n")
-        self.assertEqual((beta / "AGENTS.common.md.bak.2").read_text(encoding="utf-8"), "# owner edit\n")
-        self.assertIn(f"{beta / 'AGENTS.common.md'} をリンクに張り直した（元の内容は {beta / 'AGENTS.common.md.bak.2'}", err)
-        self.assertIn(f"{self.workspace / 'AGENTS.global.md'} をリンクに張り直した", err)
-        self.assertIn(f"{alpha / 'AGENTS.project.md'} をリンクに張り直した（元の内容は {alpha / 'AGENTS.project.md.bak'}", err)
-        self.assertEqual((alpha / "AGENTS.project.md.bak").read_text(encoding="utf-8"), "# started project's edited copy\n")
-        # Another project's own AGENTS.md is not touched, and the next start changes nothing.
-        self.assertEqual((beta / "AGENTS.md").read_text(encoding="utf-8"), "# beta rules\n")
+        (self.workspace / "AGENTS.global.md").symlink_to(self.root / "gone.md")
+        (alpha / "AGENTS.common.md").write_text("# owner's file\n", encoding="utf-8")
+        (alpha / "AGENTS.common.md.bak").write_text("# earlier backup\n", encoding="utf-8")
+        for backups in (["AGENTS.common.md.bak", "AGENTS.common.md.bak.2"],) * 2:  # the second start changes nothing
+            code, _, err, _ = self.run_cos(["--project", "alpha"])
+            self.assertEqual(code, 0, err)
+            for link in (self.workspace / "AGENTS.global.md", alpha / "AGENTS.project.md", alpha / "AGENTS.common.md"):
+                self.assertEqual(Path(os.readlink(link)), self.home / link.name)
+            self.assertEqual(sorted(path.name for path in alpha.glob("*.bak*")), backups)
+        self.assertEqual((alpha / "AGENTS.common.md.bak").read_text(encoding="utf-8"), "# earlier backup\n")
+        self.assertEqual((alpha / "AGENTS.common.md.bak.2").read_text(encoding="utf-8"), "# owner's file\n")
         self.assertEqual(projects.rule_problems(self.workspace, self.home), [])
-        before = sorted(p.name for p in beta.iterdir())
-        code, _, err, _ = self.run_cos(["--global"])
-        self.assertEqual(code, 0, err)
-        self.assertNotIn("張り直した", err)
-        self.assertEqual(projects.relink_all(self.workspace, self.home), [])
-        self.assertEqual(sorted(p.name for p in beta.iterdir()), before)
         self.assert_cos_home_pure()
 
     def test_print_does_not_relink(self):
@@ -251,7 +220,6 @@ class SingleSpecRulePlacementTest(Base):
         (outside / "project.md").write_text(f"# Beta\n- ルート: {self.root / 'src' / 'alpha'}\n", encoding="utf-8")
         (self.workspace / "projects" / "beta").symlink_to(outside)
         self.assertEqual([p.slug for p in projects.registered(self.workspace)], ["alpha", "beta"])
-        # Another scope's start sweeps every workspace but skips the link.
         code, _, err, _ = self.run_cos(["--project", "alpha"])
         self.assertEqual(code, 0, err)
         self.assertEqual(sorted(p.name for p in outside.iterdir()), ["project.md"])
@@ -265,168 +233,19 @@ class SingleSpecRulePlacementTest(Base):
         self.assertEqual(run.started, [])
         self.assertEqual(sorted(p.name for p in outside.iterdir()), ["project.md"])
 
-    def test_concurrent_backups_never_share_a_name(self):
-        import threading
-        target = self.workspace / "AGENTS.common.md"
-        target.write_text("live", encoding="utf-8")
-        (self.workspace / "AGENTS.common.md.bak").write_text("existing", encoding="utf-8")
-        barrier, made = threading.Barrier(8), []
-
-        def worker(number):
-            barrier.wait()
-            made.append((number, projects._write_backup(target, f"edit {number}".encode(), os.stat(target))))
-
-        threads = [threading.Thread(target=worker, args=(n,)) for n in range(8)]
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            thread.join()
-        self.assertEqual(len({path for _, path in made}), 8)
-        for number, path in made:
-            self.assertEqual(path.read_text(encoding="utf-8"), f"edit {number}")
-        self.assertEqual((self.workspace / "AGENTS.common.md.bak").read_text(encoding="utf-8"), "existing")
-
-    def test_backup_name_taken_by_a_link_is_not_followed(self):
-        victim = self.root / "victim.md"
-        victim.write_text("keep", encoding="utf-8")
-        target = self.workspace / "AGENTS.global.md"
-        target.write_text("edited", encoding="utf-8")
-        (self.workspace / "AGENTS.global.md.bak").symlink_to(victim)
-        self.assertEqual(projects._write_backup(target, b"edited", os.stat(target)).name, "AGENTS.global.md.bak.2")
-        self.assertEqual(victim.read_text(encoding="utf-8"), "keep")
-
-    def race(self, name="AGENTS.global.md", *, after_state=None, after_backup=None):
-        """Relink one global rule, running the given callbacks inside the race windows."""
-        real_state, real_backup = projects.rule_state, projects._write_backup
-        fired = {"state": 0, "backup": 0}
-
-        def state(*args):
-            result = real_state(*args)
-            if after_state and fired["state"] == 0:
-                fired["state"] += 1
-                after_state(result)
-            return result
-
-        def backup(*args):
-            result = real_backup(*args)
-            if after_backup and fired["backup"] == 0:
-                fired["backup"] += 1
-                after_backup(result)
-            return result
-
-        with mock.patch.object(projects, "rule_state", state), mock.patch.object(projects, "_write_backup", backup):
-            return projects._link_product_rules(self.workspace, self.home, name)
-
-    def backups(self, name="AGENTS.global.md"):
-        return {p.name: p.read_text(encoding="utf-8") for p in self.workspace.glob(name + ".bak*")}
-
-    def test_edit_right_after_a_copy_is_judged_is_kept(self):
-        projects.deploy_product_rules(self.home)
-        target = self.workspace / "AGENTS.global.md"
-        target.write_bytes((self.home / "AGENTS.global.md").read_bytes())
-
-        def edit(state):
-            self.assertEqual(state, "copy")
-            target.write_text("# edited after the check\n", encoding="utf-8")
-
-        result = self.race(after_state=edit)
-        self.assertTrue(target.is_symlink())
-        self.assertEqual(result[0], "edited")
-        self.assertEqual(self.backups(), {"AGENTS.global.md.bak": "# edited after the check\n"})
-
-    def test_edit_after_the_backup_is_backed_up_again(self):
-        projects.deploy_product_rules(self.home)
-        target = self.workspace / "AGENTS.global.md"
-        target.write_bytes((self.home / "AGENTS.global.md").read_bytes())
-
-        def edit(_backup):
-            target.write_text("# edited after the backup\n", encoding="utf-8")
-
-        result = self.race(after_backup=edit)
-        self.assertTrue(target.is_symlink())
-        self.assertEqual(result[0], "edited")
-        self.assertEqual(list(self.backups().values()), ["# edited after the backup\n"])
-
-    def test_identical_copy_leaves_no_backup(self):
-        projects.deploy_product_rules(self.home)
-        target = self.workspace / "AGENTS.global.md"
-        target.write_bytes((self.home / "AGENTS.global.md").read_bytes())
-        self.assertEqual(projects._link_product_rules(self.workspace, self.home, "AGENTS.global.md"), ("copy", None))
-        self.assertEqual(self.backups(), {})
-
-    def test_file_appearing_where_none_was_is_kept(self):
-        projects.deploy_product_rules(self.home)
-        target = self.workspace / "AGENTS.global.md"
-
-        def create(state):
-            self.assertEqual(state, "missing")
-            target.write_text("# created meanwhile\n", encoding="utf-8")
-
-        result = self.race(after_state=create)
-        self.assertTrue(target.is_symlink())
-        self.assertEqual(result[0], "edited")
-        self.assertEqual(self.backups(), {"AGENTS.global.md.bak": "# created meanwhile\n"})
-
-    def test_link_turned_into_a_file_is_kept(self):
-        projects.deploy_product_rules(self.home)
-        target = self.workspace / "AGENTS.global.md"
-        target.symlink_to(self.root / "gone.md")
-
-        def replace(state):
-            self.assertEqual(state, "broken")
-            target.unlink()
-            target.write_text("# written over the link\n", encoding="utf-8")
-
-        result = self.race(after_state=replace)
-        self.assertTrue(target.is_symlink())
-        self.assertEqual(result[0], "edited")
-        self.assertEqual(self.backups(), {"AGENTS.global.md.bak": "# written over the link\n"})
-
-    def test_link_retargeted_meanwhile_is_rechecked(self):
-        projects.deploy_product_rules(self.home)
-        target = self.workspace / "AGENTS.global.md"
-        target.symlink_to(self.root / "gone.md")
-
-        def retarget(_state):
-            target.unlink()
-            target.symlink_to(self.home / "AGENTS.global.md")  # someone else fixed it
-
-        self.assertIsNone(self.race(after_state=retarget))
-        self.assertEqual(os.readlink(target), str(self.home / "AGENTS.global.md"))
-
-    def test_unreadable_other_project_warns_but_start_continues(self):
+    def test_unwritable_workspace_stops_the_start(self):
         if os.geteuid() == 0:
             self.skipTest("root ignores permissions")
-        self.register("beta", "Beta")
         self.register("alpha")
-        beta = projects.workspace_dir(self.workspace, "beta")
-        (beta / "AGENTS.project.md").write_text("old copy", encoding="utf-8")
-        beta.chmod(0o500)  # readable, not writable
-        self.addCleanup(beta.chmod, 0o700)
-        code, _, err, run = self.run_cos(["--project", "alpha"])
-        self.assertEqual(code, 0, err)
-        self.assertNotEqual(run.started, [])
-        self.assertIn(f"注意: 製品ルール {beta / 'AGENTS.project.md'} を張り直せなかった", err)
-        self.assertEqual((beta / "AGENTS.project.md").read_text(encoding="utf-8"), "old copy")
-        # The started scope itself is not skippable: an unwritable workspace stops the start.
         alpha = projects.workspace_dir(self.workspace, "alpha")
-        (alpha / "AGENTS.project.md").unlink()
         alpha.chmod(0o500)
         self.addCleanup(alpha.chmod, 0o700)
         code, _, err, run = self.run_cos(["--project", "alpha"])
-        self.assertEqual(code, 1)
+        self.assertEqual((code, run.started), (1, []))
         self.assertIn("nothing was started", err)
-        self.assertEqual(run.started, [])
-        # Unsearchable: status reports it as unreadable instead of missing.
-        beta.chmod(0o000)
-        problems = dict(projects.rule_problems(self.workspace, self.home))
-        self.assertIn(f"プロジェクトの作業場所 {beta} を読めない（権限など）", problems)
-        # A file that cannot be read is reported as unreadable, never guessed as an edit.
-        beta.chmod(0o700)
-        (beta / "AGENTS.project.md").chmod(0o000)
-        self.addCleanup((beta / "AGENTS.project.md").chmod, 0o600)
-        problems = dict(projects.rule_problems(self.workspace, self.home))
-        self.assertIn(f"製品ルール {beta / 'AGENTS.project.md'} を確認できない（権限など）", problems)
+        alpha.chmod(0o000)
+        self.assertIn(f"プロジェクトの作業場所 {alpha} を読めない（権限など）",
+                      dict(projects.rule_problems(self.workspace, self.home)))
 
     def test_print_writes_nothing_anywhere(self):
         self.register("beta", "Beta")
@@ -522,19 +341,16 @@ class RoutingAndDirectorySeparationTest(Base):
     def test_memory_unconfirmed_prompts_are_separated_by_cause(self):
         repo = self.register("alpha", "Alpha App")
         proj = projects.load(self.workspace, "alpha")
-        custom_memory_home = self.root / "mem-home"
-        env = {**self.env, "COS_MEMORY_HOME": str(custom_memory_home)}
+        env = self.env
 
         # 1. memory_id is None (unregistered or mismatched memory.toml)
         (self.home / "memory.toml").unlink()
         _, _, prompt_missing = orch_start.target(self.home, self.workspace, proj, env,
                                                  managed_entry=False, agent="pi")
-        self.assertIn(str(custom_memory_home / "memory.toml"), prompt_missing)
+        self.assertIn(str(self.home / "memory.toml"), prompt_missing)
         self.assertNotIn("~/.cos/memory.toml", prompt_missing)
 
-        # Restore memory.toml in custom COS_MEMORY_HOME so memory_id matches "alpha"
-        custom_memory_home.mkdir(parents=True, exist_ok=True)
-        (custom_memory_home / "memory.toml").write_text(
+        (self.home / "memory.toml").write_text(
             f'[[projects]]\nid = "alpha"\npaths = ["{repo}"]\nscope = "project"\n',
             encoding="utf-8",
         )
@@ -573,29 +389,17 @@ class RoutingAndDirectorySeparationTest(Base):
         self.assertIn("unknown table [start]", err)
         self.assertIn("docs/orchestrator/cos-orchestrator-setup.md", err)
 
-    def test_removed_host_and_orca_keys_stop_before_anything_is_placed(self):
+    def test_invalid_config_stops_before_anything_is_placed(self):
         self.register("alpha")
-        for text, expected in (('[default]\nagent = "pi"\nhost = "here"\n', "[default] host was removed"),
-                               ('[default]\nagent = "pi"\n[projects.alpha]\nhost = "orca"\n',
-                                "[projects.alpha] host was removed"),
-                               ('[default]\nagent = "pi"\n[orca]\nstale_tab = "old {title}"\n',
-                                "delete the [orca] table")):
-            for argv in (["--global"], ["--project", "alpha"], ["--global", "--print"]):
-                with self.subTest(text=text, argv=argv):
-                    (self.home / "config.toml").write_text(text, encoding="utf-8")
-                    code, out, err, run = self.run_cos(argv)
-                    self.assertEqual((code, out, run.started), (2, "", []))
-                    self.assertIn(expected, err)
-                    self.assertFalse((self.workspace / "AGENTS.md").exists())
-                    self.assertFalse((self.workspace / "projects" / "alpha" / "AGENTS.md").exists())
-                    self.assertFalse((self.home / "state").exists())
-
-    def test_retired_orca_options_are_rejected(self):
-        for option in (["--host", "here"], ["--worktree", "path:/w"], ["--new"]):
-            with self.subTest(option=option), contextlib.redirect_stderr(io.StringIO()), \
-                    self.assertRaises(SystemExit) as caught:
-                start.main(["--global", *option], env=self.env, run=FakeRun())
-            self.assertEqual(caught.exception.code, 2)
+        (self.home / "config.toml").write_text('[default]\nagent = "pi"\n[unknown]\nx = 1\n', encoding="utf-8")
+        for argv in (["--global"], ["--project", "alpha"], ["--global", "--print"]):
+            with self.subTest(argv=argv):
+                code, out, err, run = self.run_cos(argv)
+                self.assertEqual((code, out, run.started), (2, "", []))
+                self.assertIn("unknown table [unknown]", err)
+                self.assertFalse((self.workspace / "AGENTS.md").exists())
+                self.assertFalse((self.workspace / "projects" / "alpha" / "AGENTS.md").exists())
+                self.assertFalse((self.home / "state").exists())
 
     def test_antigravity_starts_like_other_agents_with_workspace_memory_plugin(self):
         self.register("alpha")

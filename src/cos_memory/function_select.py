@@ -1,18 +1,17 @@
-"""機能別の実行役の選択（AIDD-092）：~/.cos/config.toml の明示指定を旧 [review] より優先する。
+"""機能別の実行役の選択（~/.cos/config.toml の [functions]）。
 
-優先順（learn）：--provider > [functions.learn] > [functions.default] > 旧 [review] > 既定 pi/openai/gpt-6-luna。
-ct_summary は旧 [review] を引き継がず 既定 apple-fm。純粋な選択だけで モデルも実行役も起動しない。
-~/.cos/config.toml の [functions] は標準ライブラリだけで読む（Memory は cos_command / cos_orchestrator に依存しない 設定の形は両側で同じに保つ）。
+優先順：--provider > [functions.<機能>] > [functions.default] > 既定（learn は pi/openai/gpt-6-luna、ct_summary は apple-fm）。
+純粋な選択だけで モデルも実行役も起動しない。
+[functions] は標準ライブラリだけで読む（Memory は cos_command / cos_orchestrator に依存しない 設定の形は両側で同じに保つ）。
 """
 
 from __future__ import annotations
 
-import os
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import Config, ConfigError
+from .config import ConfigError, resolve_paths
 from .providers import DEFAULT_MODELS, PROVIDER_NAMES
 
 _FUNCTIONS = ("learn", "ct_summary")
@@ -27,20 +26,15 @@ _DEFAULT_AGENT = {"learn": "pi", "ct_summary": "apple-fm"}
 @dataclass(frozen=True)
 class Selection:
     function: str
-    provider: str            # pi / codex / claude / apple-fm（旧設定の none / fake はそのまま）
+    provider: str            # pi / codex / claude / apple-fm
     model: str | None
     effort: str | None
-    source: str              # override / functions / default / review / builtin
-
-
-def _cos_config_path() -> Path:
-    home = os.environ.get("COS_HOME")
-    return (Path(home) if home else Path(os.environ.get("HOME", str(Path.home()))) / ".cos") / "config.toml"
+    source: str              # override / functions / default / builtin
 
 
 def _load_functions(path) -> dict:
     """cos 設定の [functions] を読んで検証する。ファイルが無ければ空。壊れていれば ValueError。"""
-    path = _cos_config_path() if path is None else Path(path)
+    path = resolve_paths().home / "config.toml" if path is None else Path(path)
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -78,14 +72,7 @@ def _validate(functions: dict) -> None:
             raise ValueError(f"[functions.{name}] agent {entry['agent']!r} is not supported for {name}")
 
 
-def _legacy_review(cfg: Config) -> dict | None:
-    review = cfg.review
-    if review.provider not in PROVIDER_NAMES:
-        return None
-    return {"agent": review.provider, "model": review.model("review"), "effort": review.effort}
-
-
-def select_function(function: str, cfg: Config, *, provider: str | None = None, cos_config_path=None) -> Selection:
+def select_function(function: str, *, provider: str | None = None, cos_config_path=None) -> Selection:
     """learn / ct_summary の実行役を決める。cos 設定が壊れていれば ConfigError。"""
     if function not in _FUNCTIONS:
         raise ValueError(f"Memory が選ぶ機能は learn / ct_summary のみ: {function!r}")
@@ -103,18 +90,12 @@ def select_function(function: str, cfg: Config, *, provider: str | None = None, 
     common = functions.get(_COMMON, {}).get("agent")
     if common in PROVIDER_NAMES:  # Memory が動かせない共通 agent は読み飛ばす
         entries.append(("default", {"agent": common}))
-    legacy = _legacy_review(cfg) if function == "learn" else None
-    if legacy:
-        entries.append(("review", legacy))
 
     agent, source = _DEFAULT_AGENT[function], "builtin"
     for src, item in entries:
         if "agent" in item:
             agent, source = item["agent"], src
             break
-    if function == "learn" and source in ("review", "builtin") and cfg.review.provider in ("none", "fake"):
-        # 明示指定が無く 旧 [review] が none / fake なら 従来どおり実行役を起動しない（試験用 fake も維持）
-        return Selection(function, cfg.review.provider, None, None, "review")
     model = effort = None
     for _src, item in entries:  # 選ばれた agent を指す層だけが model / effort を与える
         if item.get("agent", agent) != agent:

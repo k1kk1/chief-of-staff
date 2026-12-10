@@ -19,7 +19,6 @@ const DEFAULTS: Record<EntryRole, EntryPolicy> = {
 type MemoryScope = {
   memory_scope?: string;
   memory_project?: string;
-  memory_home?: string;
   cos_home?: string;
   cos_workspace?: string;
   python?: string;
@@ -32,7 +31,6 @@ function resolveDir(pathStr: string): string {
 }
 
 type McpEntryInfo = {
-  memoryHome?: string;
   cosHome?: string;
   cosWorkspace?: string;
   memoryProject?: string;
@@ -43,13 +41,12 @@ type McpEntryInfo = {
 function readMcpEntry(filePath: string): McpEntryInfo | undefined {
   try {
     const mcp = JSON.parse(readFileSync(filePath, "utf8")) as {
-      mcpServers?: { [name: string]: { command?: unknown; args?: unknown; env?: { COS_MEMORY_HOME?: unknown; COS_HOME?: unknown; COS_WORKSPACE?: unknown } } };
+      mcpServers?: { [name: string]: { command?: unknown; args?: unknown; env?: { COS_HOME?: unknown; COS_WORKSPACE?: unknown } } };
     };
     const entry = mcp.mcpServers?.["cos-memory"];
     if (!entry) return undefined;
     const info: McpEntryInfo = {};
     const settings = entry.env;
-    if (typeof settings?.COS_MEMORY_HOME === "string" && settings.COS_MEMORY_HOME) info.memoryHome = settings.COS_MEMORY_HOME;
     if (typeof settings?.COS_HOME === "string" && settings.COS_HOME) info.cosHome = settings.COS_HOME;
     if (typeof settings?.COS_WORKSPACE === "string" && settings.COS_WORKSPACE) info.cosWorkspace = settings.COS_WORKSPACE;
     if (typeof entry.command === "string" && entry.command) info.python = entry.command;
@@ -100,7 +97,6 @@ function memoryScope(): MemoryScope {
   const home = resolveDir(process.env.COS_HOME || info.cosHome || join(homedir(), ".cos"));
   const workspace = resolveDir(process.env.COS_WORKSPACE || info.cosWorkspace || join(homedir(), "COS"));
   const extra = {
-    ...(info.memoryHome ? { memory_home: info.memoryHome } : {}),
     ...(info.python ? { python: info.python } : {}),
     cos_home: home,
     cos_workspace: workspace,
@@ -156,7 +152,6 @@ export default function (pi: ExtensionAPI) {
     const env = [
       ...(scope.cos_home ? [`COS_HOME=${scope.cos_home}`] : []),
       ...(scope.cos_workspace ? [`COS_WORKSPACE=${scope.cos_workspace}`] : []),
-      ...(scope.memory_home ? [`COS_MEMORY_HOME=${scope.memory_home}`] : []),
     ];
     return env.length
       ? pi.exec("env", [...env, python, ...args], options)
@@ -173,8 +168,7 @@ export default function (pi: ExtensionAPI) {
     pi.registerMcpServer("cos-memory", {
       command: pythonCommand(), args, cwd: process.cwd(),
       env: { ...(scope.cos_home ? { COS_HOME: scope.cos_home } : {}),
-        ...(scope.cos_workspace ? { COS_WORKSPACE: scope.cos_workspace } : {}),
-        ...(scope.memory_home ? { COS_MEMORY_HOME: scope.memory_home } : {}) },
+        ...(scope.cos_workspace ? { COS_WORKSPACE: scope.cos_workspace } : {}) },
     });
     mcpRegistered = true;
   };

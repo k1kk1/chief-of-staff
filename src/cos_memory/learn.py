@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import re
-import sqlite3
 import time
 import unicodedata
 from contextlib import closing
@@ -37,11 +36,10 @@ class LearnReport:
 
 
 def estimate_tokens(text: str) -> int:
-    """文字数 ÷ 3（詳細設計 §10.1）。"""
+    """文字数 ÷ 3。"""
     return ceil(len(text) / 3)
 
 
-DUPLICATE_RESPONSE = '{"action":"learn_none","proposals":[],"needs_evidence":[]}'
 PUBLISHED_MAX_ITEMS = 20
 _FENCE = re.compile(r"\A```(?:json)?[ \t]*\r?\n(?P<body>.*)\n[ \t]*```\Z", re.S)
 
@@ -57,7 +55,6 @@ class _Measured:
         self.elapsed_ms, self.input_tokens, self.output_tokens, self.called = 0, 0, 0, False
         self.error_kind: str | None = None
         self.usage_limit = False
-        self.duplicate = False        # 同じ要約が処理済み: Provider を呼ばず learn_none を返す
 
     def origin(self) -> tuple[str | None, str | None, str | None]:
         """公開する版へ残す（実行役名, モデル名, effort）。実際のモデルが分かればそれ 無ければ要求したモデル。"""
@@ -67,8 +64,6 @@ class _Measured:
                 getattr(inner, "effort", None))
 
     def complete(self, prompt: str) -> str:
-        if self.duplicate:
-            return DUPLICATE_RESPONSE
         self.called = True
         start = time.monotonic()
         self.input_tokens = estimate_tokens(prompt)
@@ -88,7 +83,7 @@ class _Measured:
 
 def run_chat_learn(db_path: Path | str, cfg: Config, provider: Provider, redactor, *,
                    log_id: str, start_seq: int, end_seq: int, retry_request_id: int | None = None) -> LearnReport:
-    """Learn one ready inclusive chat interval without creating or reading a digest row."""
+    """Learn one ready inclusive chat interval."""
     from .chat.segment import interval_id, render_segment
     report = LearnReport()
     interval = interval_id(log_id, start_seq, end_seq)
@@ -152,7 +147,7 @@ def run_chat_learn(db_path: Path | str, cfg: Config, provider: Provider, redacto
     measured = _Measured(provider)
     try:
         raw = measured.complete(input_text)
-        result = validate_response(strip_code_fence(raw), digest_id=interval, project_id=project_id,
+        result = validate_response(strip_code_fence(raw), evidence_id=interval, project_id=project_id,
                                    input_text=input_text, max_input_tokens=cfg.review.review_max_input_tokens)
         for proposal in result.proposals:
             if proposal.type == "memory" and proposal.target_id is not None:
@@ -247,8 +242,7 @@ def run_chat_candidate_learn(db_path: Path | str, cfg: Config, provider: Provide
                             view_candidate_id: str, view_message_ids_hash: str,
                             retry_request_id: int | None = None) -> LearnReport:
     """Learn from an already rendered, exact triage candidate (caller owns rendering)."""
-    from .chat.segment import MAX_SEGMENT_CHARS, ensure_schema
-    from .chat.candidate_view import ensure_schema as ensure_candidate_view_schema
+    from .chat.segment import MAX_SEGMENT_CHARS
     if (not isinstance(candidate_id, str) or not candidate_id or not isinstance(message_ids, (list, tuple))
             or not message_ids or any(not isinstance(item, str) or not item for item in message_ids)
             or len(set(message_ids)) != len(message_ids) or not isinstance(rendered_view, str)
@@ -258,8 +252,6 @@ def run_chat_candidate_learn(db_path: Path | str, cfg: Config, provider: Provide
     report = LearnReport()
     job_key = "candidate-job:" + sha256_hex(candidate_id)
     with closing(connect(db_path, create=False)) as conn:
-        ensure_schema(conn)
-        ensure_candidate_view_schema(conn)
         project = conn.execute("SELECT project FROM logs WHERE log_id=?", (log_id,)).fetchone()
         encoded_ids = json.dumps(list(message_ids), ensure_ascii=False, separators=(",", ":"))
         identities_hash = sha256_hex(encoded_ids)
@@ -271,11 +263,8 @@ def run_chat_candidate_learn(db_path: Path | str, cfg: Config, provider: Provide
             candidate = snapshot.get('candidate') if snapshot else None
             if candidate is not None and candidate.get('candidate_id') != candidate_id:
                 candidate = None
-        try:
-            view_record = conn.execute("SELECT candidate_id,message_ids_hash,rendered_view_hash,source_content_hash FROM chat_candidate_views WHERE candidate_id=?",
-                                       (candidate_id,)).fetchone()
-        except sqlite3.Error:
-            view_record = None
+        view_record = conn.execute("SELECT candidate_id,message_ids_hash,rendered_view_hash,source_content_hash FROM chat_candidate_views WHERE candidate_id=?",
+                                   (candidate_id,)).fetchone()
         current_view_hash = sha256_hex(rendered_view)
         id_marks = ",".join("?" for _ in message_ids)
         current_rows = conn.execute(f"""SELECT m.source_uid,b.body FROM messages m
@@ -313,8 +302,7 @@ def run_chat_candidate_learn(db_path: Path | str, cfg: Config, provider: Provide
             return report
         evidence = fingerprint = None
         if retry_request_id is None:
-            from .chat.requeue import ensure_schema as ensure_retry_schema, make_snapshot, binding
-            ensure_retry_schema(conn)
+            from .chat.requeue import binding, make_snapshot
             job = conn.execute('SELECT * FROM chat_learn_jobs WHERE job_id=?', (job_id,)).fetchone()
             evidence = make_snapshot(conn, job, candidate_override=dict(candidate))
             fingerprint = binding(conn, job, candidate_override=dict(candidate))
@@ -330,7 +318,7 @@ def run_chat_candidate_learn(db_path: Path | str, cfg: Config, provider: Provide
             return report
     measured = _Measured(provider)
     try:
-        result = validate_response(strip_code_fence(measured.complete(input_text)), digest_id=candidate_id,
+        result = validate_response(strip_code_fence(measured.complete(input_text)), evidence_id=candidate_id,
                                    project_id=project[0], input_text=input_text,
                                    max_input_tokens=cfg.review.review_max_input_tokens)
         for proposal in result.proposals:
@@ -409,7 +397,7 @@ def _flat(text: object) -> str:
 def revoked_section(conn, project_id: str, base: str, max_input_tokens: int) -> str:
     """取り消し済みの知識（文と最新の理由）を新しい順に最大5件 入力へ加える節。
 
-    digest を優先し 上限（max_input_tokens）を超える分は後ろの項目から減らす。
+    元の入力を優先し 上限（max_input_tokens）を超える分は後ろの項目から減らす。
     """
     rows = conn.execute(
         """SELECT m.statement AS text, a.note, a.approval_id FROM approvals a JOIN memory_entries m ON m.memory_id=a.knowledge_id

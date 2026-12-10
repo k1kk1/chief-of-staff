@@ -17,23 +17,22 @@
 | `~/.cos/` | `COS_HOME` | 設定・DB・内部データと製品ルールの原本 | `config.toml`、`memory.toml`、`cos.sqlite3`、`redact.key`、`lock`、`backups/`、`logs/`、`state/`、`AGENTS.global.md`、`AGENTS.project.md`、`AGENTS.common.md` |
 | `~/COS/` | `COS_WORKSPACE` | 人間向けの作業場所とルール | 全体用 `AGENTS.md`（個別ルール）、`AGENTS.global.md`（製品ルールへのリンク）、`projects/<slug>/`、全体用タスクの `tasks/<task>/`（`cos task --global` が作る・worktree なし） |
 
-- `~/.cos/` にはプロジェクトフォルダ・個別ルール（`AGENTS.md`）・`tasks/` を置かない。旧 `~/.cos-memory` / `AI_COMPANION_HOME` へのフォールバックは廃止する。
+- `~/.cos/` にはプロジェクトフォルダ・個別ルール（`AGENTS.md`）・`tasks/` を置かない。
 - プロジェクト用作業場所は `~/COS/projects/<slug>/` とし、`AGENTS.md`（個別ルール）、`AGENTS.project.md`・`AGENTS.common.md`（製品ルールへのリンク）、`project.md`（登録・概要）、任意の利用者管理 `repos/`、タスク記録と worktree の `tasks/<task>/`（`cos task new` が作る `task.json` と `worktrees/<repo>/`）を置く。作業場所と `project.md` は手で作るか `cos project new` で作る。
 
 ### 製品ルールと個別ルールの境界
 
 - **製品ルール（`AGENTS.global.md`・`AGENTS.project.md`・`AGENTS.common.md`・編集不可）**: 原本を `~/.cos` に置き、`cos` が各作業場所へ同名でシンボリックリンクを張る。書くのは COS の機能とルールの読み込みに関することだけとする。
 - **個別ルール（`AGENTS.md`・利用者が作成・編集）**: 各作業場所に置く利用者のルールで、進め方やプロジェクトの構成を定める。無ければ `cos` が雛形を置き、製品ルールへの参照行が無ければ追加する。利用者の内容は上書きしない。
-- `AGENTS.cos.md` は廃止した。旧方式からの移行はコマンド側では行わず、移行スキル `cos-rules-migration` の手順に従う。
 
 ## 3. 設計原則
 
-1. **機能を最小コアに絞る**: `cos` / `cos start`、`cos status`、`cos chat sync | view | mcp`、`cos learn`、`cos knowledge list | search | add | revoke`、`cos hook`、`cos schedule`、`cos backup`、`cos project new | list | show`、`cos task new | list | show | start | resume | update | done | clean` の 10 コア機能に集中し、それ以外の周辺機能・旧経路を残さない。
-2. **一意仕様で分岐と確認を無くす**: ルール配置の置換/追記二択や退避・回復分岐、対話セットアップ、ホストや旧バージョンの互換分岐を持たず、単一の決定的な仕様で実装する。
-3. **設定ファイル原本主義を守る**: `~/.cos/config.toml`、`~/.cos/memory.toml`、`~/COS/projects/<slug>/project.md` は原本ファイルを直接編集する（`cos setup`・`cos init`・`cos restart` 等は持たない）。`project.md` と作業場所は `cos project new` が無いときだけ作り、既存は上書きしない。`memory.toml` への追記は `cos project new --memory` を明示したときだけ行い、書く前に `~/.cos/backups/` へ控える。DB と `redact.key` は Memory コマンド初回実行時に自動初期化する。
-4. **テストも最小コアに絞る**: 単体テスト・Mock の自動 E2E・定量計測を 10 コアの仕様に合わせて維持し、廃止した分岐や互換経路のテストを残さない。
-5. **一時方針（開発中）**: 承認済みの変更では後方互換性を気にせず、壊れた配置物や旧版設定は無理に修復せず新版で再配置して解決する。
-6. **重複と残骸を残さない**: 既存機能・既存構造と役割が重なる仕組みを増やさず、未使用コードや廃止済み設定・スキーマ名残を整理して保つ。
+1. **機能を最小コアに絞る**: `cos` / `cos start`、`cos status`、`cos chat sync | view | mcp`、`cos learn`、`cos knowledge list | search | add | revoke`、`cos hook`、`cos schedule`、`cos backup`、`cos project new | list | show`、`cos task new | list | show | start | resume | update | done | clean` の 10 コア機能に集中し、それ以外の周辺機能を残さない。
+2. **一意仕様で分岐と確認を無くす**: ルール配置の選択、対話セットアップ、ホストごとの分岐を持たず、単一の決定的な仕様で実装する。
+3. **設定ファイル原本主義を守る**: `~/.cos/config.toml`、`~/.cos/memory.toml`、`~/COS/projects/<slug>/project.md` は原本ファイルを直接編集する（設定を生成・書き換えるコマンドは持たない）。`project.md` と作業場所は `cos project new` が無いときだけ作り、既存は上書きしない。`memory.toml` への追記は `cos project new --memory` を明示したときだけ行い、書く前に `~/.cos/backups/` へ控える。DB と `redact.key` は Memory コマンド初回実行時に自動初期化する。
+4. **テストも最小コアに絞る**: 単体テスト・Mock の自動 E2E・定量計測を 10 コアの仕様に合わせて維持し、消した仕様のテストを残さない。
+5. **後方互換のためのコードを書かない**: `cos` は開発中で、破壊的な変更を許す。仕様を変えたら、旧い設定・記録・DB・引数・出力を受け入れる・読み替える・直す・案内するコードは書かず、自分の環境のほうを一度だけ直す。知らない設定項目と版の違う DB は、何も変えずに誤りとして止める。会話と知識の DB は作り直せないため、消す・作り直す処理は入れない。
+6. **重複と残骸を残さない**: 既存機能・既存構造と役割が重なる仕組みを増やさず、使わなくなったコード・設定・表は同じ変更で消す。
 7. **未対応と禁止を混同しない**: あるエージェントやツールで自動起動・hook 連携などが未実装でも「禁止仕様」へ昇格させず、「未対応（手動設定または将来の対応対象）」として記す。製品が利用者の選択肢を狭めるのは安全境界に必要な場合に限る。
 
 ## 4. 外せない制約と開発検証

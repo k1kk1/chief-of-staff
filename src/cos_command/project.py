@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tomllib
 from typing import Callable, Mapping
 
@@ -89,10 +90,9 @@ def memory_id(project: projects.Project, directory: Path, allowed) -> str | None
 def describe(project: projects.Project, home: Path, workspace: Path, allowed) -> dict:
     directory = projects.workspace_dir(workspace, project.slug)
     lock = state.active_lock(home, scope="project", project=project.slug)
-    counts: dict[str, int] = {status: 0 for status in (*tasks.STATUSES, "legacy")}
+    counts = dict.fromkeys(tasks.STATUSES, 0)
     for entry in tasks.scan(workspace, project.slug)[0]:
-        key = "legacy" if entry.get("legacy") else str(entry.get("status"))
-        counts[key] = counts.get(key, 0) + 1
+        counts[entry["status"]] = counts.get(entry["status"], 0) + 1
     return {
         "slug": project.slug,
         "name": project.name,
@@ -210,8 +210,7 @@ def append_memory(env, slug: str, snippet: str, clock) -> dict:
     """Append snippet to memory.toml unless the ID is already there; another ID with the same path is a conflict.
 
     The file, its backups/ and the lock (<memory home>/state/locks/memory-toml.lock, re-read inside it) all
-    come from the same resolution as COS Memory (COS_MEMORY_HOME, else COS_HOME), so two homes never update
-    one memory.toml under different locks; the previous file is copied to
+    come from COS_HOME; the previous file is copied to
     backups/memory.toml.<YYYYMMDDTHHMMSS> (O_EXCL) first. A missing memory.toml is not created.
     """
     from cos_memory.config import ConfigError, parse_config, resolve_paths
@@ -298,7 +297,8 @@ def new(args, home: Path, workspace: Path, env, clock, run) -> int:
         for sub in ("repos", "tasks"):
             (directory / sub).mkdir(exist_ok=True)
         placeholder = existing or projects.Project(slug, args.name or slug, Path(root), registration)
-        projects.prepare_workspace(workspace, placeholder, home)
+        for backup in projects.prepare_workspace(workspace, placeholder, home):
+            print(f"{PROG}: 製品ルールの場所にあったものを {backup} に控えてリンクを張った", file=sys.stderr)
     except PermissionError as exc:
         raise CommandError("usage", str(exc)) from None
     except (OSError, ValueError) as exc:

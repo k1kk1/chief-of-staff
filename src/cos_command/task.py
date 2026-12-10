@@ -43,7 +43,7 @@ UPDATE_STATUSES = ("active", "waiting", "abandoned")
 UPDATE_MOVES = frozenset({("planned", "active"), ("waiting", "active"), ("active", "waiting")})
 ROLE = re.compile(r"[a-z][a-z0-9-]{0,31}\Z")
 PROGRESS = re.compile(r"(\d{1,9})/(\d{1,9})\Z")
-HOST_ENV = ("HC_TERMINAL_ID", "HERDR_PANE_ID", "ORCA_AGENT_SESSION_ID")
+HOST_ENV = ("HC_TERMINAL_ID", "ORCA_AGENT_SESSION_ID")
 MAX_EVENTS = 200  # events beyond this are dropped oldest first
 MAX_BRIEF_CHARS = 20000
 REPO_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}\Z")
@@ -160,10 +160,6 @@ def read_task(path: Path) -> dict:
 SUMMARY_KEYS = ("id", "scope", "project", "title", "status", "progress", "updated_at")
 
 
-def legacy_entry(scope: Scope, task_id: str) -> dict:
-    return {"id": task_id, "project": scope.slug, "path": scope.rel(scope.task_dir(task_id)), "legacy": True}
-
-
 def closed_by(task: dict) -> str | None:
     """What `done --closed-by` named when the task became done, else None; from the last status event."""
     if task.get("status") != "done":
@@ -173,11 +169,11 @@ def closed_by(task: dict) -> str | None:
 
 
 def summary(task: dict) -> dict:
-    return {**{key: task.get(key) for key in SUMMARY_KEYS}, "closed_by": closed_by(task), "legacy": False}
+    return {**{key: task.get(key) for key in SUMMARY_KEYS}, "closed_by": closed_by(task)}
 
 
 def scan(workspace: Path, slug: str | None, home: Path | None = None) -> tuple[list[dict], list[dict]]:
-    """(task summaries, problems) for one project's tasks/ or the global tasks/; folders without task.json are legacy.
+    """(task summaries, problems) for one project's tasks/ or the global tasks/; a folder without task.json is no task.
     With home, each summary also says whether its lead runs or was interrupted."""
     scope = Scope(workspace, projects.Project(slug, slug, Path("/"), Path("/")) if slug else None)
     base = scope.base / "tasks"
@@ -196,14 +192,12 @@ def scan(workspace: Path, slug: str | None, home: Path | None = None) -> tuple[l
             continue
         path = entry / TASK_FILE
         if not path.exists():
-            found.append(legacy_entry(scope, entry.name))
             continue
         try:
             task = read_task(path)
             found.append(summary(task))
             if home is not None:
-                lead = lead_state(home, task)
-                found[-1].update(lead=lead, lead_running=lead["running"], lead_interrupted=lead_interrupted(home, task))
+                found[-1].update(lead=lead_state(home, task), lead_interrupted=lead_interrupted(home, task))
         except (OSError, ValueError) as exc:
             problems.append({"project": slug, "task": entry.name, "path": str(path), "message": str(exc)})
     return found, problems
@@ -264,6 +258,11 @@ def with_running(home: Path, task: dict) -> list[dict]:
     return [{**entry, "running": session_running(home, task, entry.get("id")),
              "interrupted": interrupted(home, task, entry), "retry_chain": retry_chain(task, entry)}
             for entry in task.get("sessions", [])]
+
+
+def shown(home: Path, task: dict) -> dict:
+    """The task as every command returns it: task.json plus lead and the sessions' state, computed now."""
+    return {**task, "sessions": with_running(home, task), "lead": lead_state(home, task)}
 
 
 # --- writing ---------------------------------------------------------------------------------------------------
@@ -435,7 +434,7 @@ def parser() -> output.Parser:
     new.add_argument("--branch", help="ブランチ名（既定 task/<task>）")
     new.add_argument("--no-worktree", action="store_true", help="worktree を作らない")
     new.add_argument("--brief", metavar="FILE", help="依頼ファイルを tasks/<task>/brief.md に置く")
-    listing = sub.add_parser("list", prog=f"{PROG} list", allow_abbrev=False, help="タスクの一覧（task.json の無い旧タスクは legacy）")
+    listing = sub.add_parser("list", prog=f"{PROG} list", allow_abbrev=False, help="タスクの一覧")
     _scope_options(listing, required_text="省略時は全プロジェクトと全体用")
     listing.add_argument("--status", choices=STATUSES)
     from_env = "省略時は COS_TASK（cos が起動したセッションの中）"
@@ -528,9 +527,8 @@ def from_session(args, environ) -> None:
             args.global_ = True
 
 
-def _describe_human(task: dict, scope: Scope, lead: dict | None = None) -> str:
-    if task.get("legacy"):
-        return f"{task['id']}（旧タスク・task.json なし）: {scope.task_dir(task['id'])}"
+def _describe_human(task: dict, scope: Scope) -> str:
+    """task as `shown` returns it."""
     progress = task.get("progress") or {}
     lines = [f"{task['id']}: {task.get('title')}", f"- 状態: {task.get('status')}",
              f"- 場所: {scope.task_dir(task['id'])}"]
@@ -545,8 +543,8 @@ def _describe_human(task: dict, scope: Scope, lead: dict | None = None) -> str:
                         " 中断（終了の記録なし" + (f"・{session['ended_at']} に確認" if session.get("ended_at") else "") + "）"
                         if session.get("interrupted") else
                         f" 終了 {session['ended_at']}（exit {session['exit']}）" if session.get("ended_at") else ""))
-    if lead and lead["running"]:
-        lines.append(f"- リード稼働中（pid {lead['pid']}）")
+    if task["lead"]["running"]:
+        lines.append(f"- リード稼働中（pid {task['lead']['pid']}）")
     return "\n".join(lines)
 
 
@@ -609,6 +607,7 @@ def new(args, home: Path, scope: Scope, clock, run) -> int:
         raise CommandError("conflict" if "conflict" in codes else "io", f"worktree を作れなかった: {names}",
                            hint="作成済みのものは残している。原因を直して同じ引数で再実行すると失敗分だけ作る",
                            extra={"task": task})
+    task = shown(home, task)
     return output.emit(SCHEMA, {"created": created, "task": task}, as_json=args.json,
                        human=("作成した\n" if created else "既にある（変更なし）\n") + _describe_human(task, scope))
 
@@ -618,8 +617,7 @@ def _existing(scope: Scope, task_id: str, task_dir: Path, args, repos, branch, b
     path = task_dir / TASK_FILE
     scope.real_dir(task_dir)
     if not path.exists():
-        raise CommandError("conflict", f"{task_dir} は既にある（task.json の無い旧タスク）",
-                           hint="別のタスク ID を指定する（旧タスクは取り込まない）")
+        raise CommandError("conflict", f"{task_dir} は既にあり タスクでない（task.json が無い）", hint="別のタスク ID を指定する")
     try:
         task = read_task(path)
     except (OSError, ValueError) as exc:
@@ -656,33 +654,25 @@ def _write_brief(task_dir: Path, brief: bytes) -> None:
         raise CommandError("io", f"{task_dir / 'brief.md'} を書けない: {exc}") from None
 
 
-def load_existing(scope: Scope, task_id: str) -> tuple[Path, dict | None]:
+def load_existing(scope: Scope, task_id: str) -> dict:
     task_dir = scope.task_dir(check_task_id(task_id))
     if os.path.lexists(task_dir):
         scope.real_dir(task_dir)
-    if not task_dir.is_dir() or task_dir.is_symlink():
+    path = task_dir / TASK_FILE
+    if not path.exists():
         where = f"project {scope.slug}" if scope.slug else "全体"
         raise CommandError("not_found", f"{where} にタスク {task_id} が無い（{task_dir}）",
                            hint="cos task list で確かめる")
-    path = task_dir / TASK_FILE
-    if not path.exists():
-        return task_dir, None
     try:
-        return task_dir, read_task(path)
+        return read_task(path)
     except (OSError, ValueError) as exc:
         raise CommandError("io", f"{path} を読めない: {exc}") from None
 
 
 def show(args, home: Path, scope: Scope) -> int:
-    task_dir, task = load_existing(scope, args.task)
-    if task is None:
-        raise CommandError("conflict", f"{task_dir} は task.json の無い旧タスク", hint="cos task list では legacy として表示する")
-    lead = lead_state(home, task)
-    # lead and sessions[].running are computed here (never stored in task.json); lead_running repeats lead.running.
-    shown = {**task, "sessions": with_running(home, task), "lead": lead}
-    return output.emit(SCHEMA, {"lead_running": lead["running"], "lead_interrupted": lead_interrupted(home, task),
-                                "closed_by": closed_by(task), "task": shown},
-                       as_json=args.json, human=_describe_human(shown, scope, lead))
+    task = shown(home, load_existing(scope, args.task))
+    return output.emit(SCHEMA, {"lead_interrupted": lead_interrupted(home, task), "closed_by": closed_by(task), "task": task},
+                       as_json=args.json, human=_describe_human(task, scope))
 
 
 def list_tasks(args, home: Path, workspace: Path) -> int:
@@ -701,8 +691,8 @@ def list_tasks(args, home: Path, workspace: Path) -> int:
                 continue
             found.append(entry)
     lines = [f"{entry.get('project') or '全体'}/{entry['id']}: "
-             + ("旧タスク（task.json なし）" if entry.get("legacy") else f"{entry['status']} {entry.get('title')}"
-                + ("（リード中断）" if entry["lead_interrupted"] and entry["status"] in STARTABLE else ""))
+             + f"{entry['status']} {entry.get('title')}"
+             + ("（リード中断）" if entry["lead_interrupted"] and entry["status"] in STARTABLE else "")
              for entry in found]
     human = "\n".join(lines) or "タスク: なし"
     if problems:
@@ -770,12 +760,10 @@ def update(args, home: Path, scope: Scope, environ, clock, here: Path) -> int:
     target = "done" if finishing else args.status
     if not finishing and target is None and args.note is None and progress is None and args.report is None:
         raise CommandError("usage", "変える項目を指定する（--status・--note・--progress・--report）")
-    task_dir, task = load_existing(scope, args.task)
-    if task is None:
-        raise CommandError("conflict", f"{task_dir} は task.json の無い旧タスク")
+    task = load_existing(scope, args.task)
     report = _report_value(scope, task["id"], args.report, here) if args.report else None
     with meta_lock(home, scope, task["id"], clock):
-        _, task = load_existing(scope, task["id"])
+        task = load_existing(scope, task["id"])
         current, by, forced = task.get("status"), _by(f"cos task {args.action}", task, environ), False
         noticed = mark_interrupted(home, task, clock, by)
         if finishing and current == "done":  # already done: nothing to do
@@ -820,10 +808,10 @@ def update(args, home: Path, scope: Scope, environ, clock, here: Path) -> int:
             changed = True
         if changed:
             save(scope, task, clock)
-    lead = lead_state(home, task)
     following = str(next_report(scope, task, own["id"], own["role"])) if own is not None else None
-    return output.emit(SCHEMA, {"lead_running": lead["running"], "next_report": following, "task": task}, as_json=args.json,
-                       human=("記録した\n" if changed else "変更なし\n") + _describe_human(task, scope, lead)
+    task = shown(home, task)
+    return output.emit(SCHEMA, {"next_report": following, "task": task}, as_json=args.json,
+                       human=("記録した\n" if changed else "変更なし\n") + _describe_human(task, scope)
                        + (f"\n- 次に書く報告: {following}" if following else ""))
 
 
@@ -1019,11 +1007,9 @@ def _clean_human(plan: dict, executed: bool) -> str:
 def clean(args, home: Path, scope: Scope, environ, clock, run) -> int:
     """Show the plan; with --yes remove the worktrees and the merged branches, and nothing else."""
     def load() -> dict:
-        task_dir, task = load_existing(scope, args.task)
-        if task is None:
-            raise CommandError("conflict", f"{task_dir} は task.json の無い旧タスク")
+        task = load_existing(scope, args.task)
         if task["id"] != args.task or task.get("project") != scope.slug:  # its locks would be another task's
-            raise CommandError("conflict", f"{task_dir / TASK_FILE} の id・project が場所と合わないため何も消さない")
+            raise CommandError("conflict", f"{scope.task_dir(args.task) / TASK_FILE} の id・project が場所と合わないため何も消さない")
         return task
 
     def plan_of(task: dict) -> dict:
@@ -1321,9 +1307,7 @@ def start(args, home: Path, scope: Scope, environ, clock, launch, workspace: Pat
     command_name = f"cos task {args.action}"
     if not ROLE.fullmatch(args.role or ""):
         raise CommandError("usage", f"invalid role {args.role!r}", hint="英小文字で始まる英小文字・数字・ハイフン 32 文字まで")
-    task_dir, task = load_existing(scope, args.task)
-    if task is None:
-        raise CommandError("conflict", f"{task_dir} は task.json の無い旧タスク", hint="cos task new で作ったタスクだけ起動できる")
+    task = load_existing(scope, args.task)
     if task.get("status") not in allowed:
         raise CommandError("conflict", f"タスク {task['id']} は {task.get('status')} のため起動しない",
                            hint="cos task resume で active に戻して再開できる" if task.get("status") in REOPENABLE else None)
@@ -1414,8 +1398,8 @@ def start(args, home: Path, scope: Scope, environ, clock, launch, workspace: Pat
             _acquire(lead_lock, "二重起動のため何も起動・記録していない", "稼働中のリードのタブ・端末を使う")
             held.append(lead_lock)
         with meta_lock(home, scope, task["id"], clock):
-            _, task = load_existing(scope, task["id"])
-            if task is None or task.get("status") not in allowed:
+            task = load_existing(scope, task["id"])
+            if task.get("status") not in allowed:
                 raise CommandError("conflict", f"タスク {args.task} は起動できる状態でなくなった")
             _check_session(task, args.parent, "--parent")
             _check_session(task, args.retry_of, "--retry-of")
@@ -1457,7 +1441,7 @@ def start(args, home: Path, scope: Scope, environ, clock, launch, workspace: Pat
             code, note = None, str(exc)
         until = clock()
         with meta_lock(home, scope, task["id"], clock):
-            _, task = load_existing(scope, task["id"])
+            task = load_existing(scope, task["id"])
             if note is None:
                 matched = None
                 if agent == "codex" and not continued and not shared_cwd \
@@ -1488,6 +1472,6 @@ def start(args, home: Path, scope: Scope, environ, clock, launch, workspace: Pat
         raise CommandError("io", f"{plan.argv[0]} を起動できない: {note}")
     if code:
         raise CommandError("io", f"{plan.argv[0]} が終了コード {code} で終わった（記録済み: {record['id']}）")
-    return output.emit(SCHEMA, {"lead_running": lead_state(home, task)["running"], "task": task, "warnings": warnings},
+    return output.emit(SCHEMA, {"task": shown(home, task), "warnings": warnings},
                        as_json=args.json,
                        human=f"{task['id']} の {record['id']} が終了した")

@@ -1,7 +1,7 @@
 """Shared isolated test fixture helpers for COS Memory tests.
 
-All tests run under TemporaryDirectory with HOME, COS_HOME, COS_WORKSPACE, and
-COS_MEMORY_HOME isolated — real ~/.cos, ~/COS, and user session files are never touched.
+All tests run under TemporaryDirectory with HOME, COS_HOME, and COS_WORKSPACE
+isolated — real ~/.cos, ~/COS, and user session files are never touched.
 """
 from __future__ import annotations
 
@@ -26,6 +26,21 @@ PROJECT_A = "/synthetic/work/proj-a"
 PROJECT_B = "/synthetic/work/proj-b"
 
 
+class FakeProvider:
+    """固定の応答を返し 受け取った prompt を残す実行役。"""
+
+    name = "fake"
+    model = effort = last_model = last_usage = None
+
+    def __init__(self, response: str):
+        self.response = response
+        self.prompts: list[str] = []
+
+    def complete(self, prompt: str) -> str:
+        self.prompts.append(prompt)
+        return self.response
+
+
 class MemoryCase(unittest.TestCase):
     """Base test case providing an isolated COS_HOME / COS_WORKSPACE / source tree."""
 
@@ -47,14 +62,12 @@ class MemoryCase(unittest.TestCase):
             "HOME": str(self.user_home),
             "COS_HOME": str(self.home),
             "COS_WORKSPACE": str(self.workspace),
-            "COS_MEMORY_HOME": str(self.home),
             "CODEX_HOME": str(self.codex_root),
         })
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def write_config(self, projects: dict | None = None, *, ingest: dict | None = None,
-                     codex: bool = True, claude: bool = True, extra: str = "") -> Path:
+    def write_config(self, projects: dict | None = None, *, codex: bool = True, claude: bool = True, extra: str = "") -> Path:
         projects = self.default_projects if projects is None else projects
         lines = ["[general]", 'timezone = "UTC"', ""]
         for pid, paths in projects.items():
@@ -77,8 +90,6 @@ class MemoryCase(unittest.TestCase):
             'globs = ["*/*.jsonl", "*/*/subagents/agent-*.jsonl"]',
             "",
         ]
-        if ingest:
-            lines += ["[ingest]"] + [f"{k} = {v}" for k, v in ingest.items()] + [""]
         cfg_path = self.home / "memory.toml"
         cfg_path.write_text("\n".join(lines) + "\n" + extra, encoding="utf-8")
         return cfg_path

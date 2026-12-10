@@ -1,4 +1,4 @@
-"""毎朝の自動 learn（AIDD-052）：launchd の LaunchAgent を登録・解除し 自動実行の前処理（控えと世代管理）と状態表示を行う。
+"""毎朝の自動 learn：launchd の LaunchAgent を登録・解除し 自動実行の前処理（控えと世代管理）と状態表示を行う。
 
 本文は扱わない。ログへは件数・終了コードだけが出る。macOS（launchd）専用。
 """
@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .function_select import select_function
-from .config import COS_HOME_ENV, DEFAULT_HOME, ENV_HOME, Config, ConfigError, Paths, home_override
+from .config import DEFAULT_HOME, ENV_HOME, Config, ConfigError, Paths
 from .util import installed_script
 
 LABEL = "dev.chief-of-staff.learn"
@@ -30,7 +30,6 @@ LAUNCHCTL_TIMEOUT = 20
 AUTO_BACKUP_RE = re.compile(r"^auto-\d{8}T\d{6}Z\.sqlite3$")
 FM_PATH = "/usr/bin/fm"
 PROVIDER_COMMANDS = {"pi": "pi", "apple-fm": FM_PATH, "codex": "codex", "claude": "claude"}
-DEFAULT_HOUR, DEFAULT_MINUTE, DEFAULT_LIMIT = 7, 0, 10
 
 
 def plist_path() -> Path:
@@ -52,8 +51,7 @@ def plist_home(data: dict) -> Path:
             value = home + raw[1:]
         return Path(os.path.abspath(value))
 
-    override = home_override(env)
-    return expand(override or DEFAULT_HOME)
+    return expand(env.get(ENV_HOME) or DEFAULT_HOME)
 
 
 def log_path(paths: Paths) -> Path:
@@ -138,9 +136,7 @@ def check_ready(cfg: Config, path_dirs: list[str], provider: str | None = None) 
     """登録前の設定検査。足りなければ ConfigError。実行役の名前を返す。"""
     if not cfg.projects:
         raise ConfigError("許可 project が無い（memory.toml の [[projects]] を設定する）")
-    provider = provider or select_function("learn", cfg).provider
-    if provider in ("none", "fake") or provider not in PROVIDER_COMMANDS:
-        raise ConfigError("learn の実行役（~/.cos/config.toml の [functions.learn] か memory.toml の [review]）が none / fake のままでは自動の learn は動かない（pi / codex / claude / apple-fm を設定する）")
+    provider = provider or select_function("learn").provider
     if provider == "apple-fm":
         if not os.path.exists(FM_PATH):
             raise ConfigError(f"Apple FM の {FM_PATH} が無い")
@@ -153,13 +149,10 @@ def check_ready(cfg: Config, path_dirs: list[str], provider: str | None = None) 
 
 def build_plist(paths: Paths, path_dirs: list[str], hour: int, minute: int, limit: int) -> dict:
     script = installed_script()
-    cos_home = os.path.abspath(os.path.expanduser(os.environ.get(COS_HOME_ENV) or DEFAULT_HOME))
-    env = {"PATH": os.pathsep.join(path_dirs), "HOME": str(Path.home()), COS_HOME_ENV: cos_home}
+    env = {"PATH": os.pathsep.join(path_dirs), "HOME": str(Path.home()), ENV_HOME: str(paths.home)}
     if script is None:  # 開発時（src から動く）は PYTHONPATH と python3 -m で起動する
         env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
     program = [script] if script else [sys.executable, "-m", "cos_memory"]
-    if os.environ.get(ENV_HOME):
-        env[ENV_HOME] = str(paths.home)
     log = str(log_path(paths))
     return {
         "Label": LABEL,
@@ -339,45 +332,22 @@ def auto_backup_name() -> str:
 
 # --- 状態 ---------------------------------------------------------------------------------------------
 
-def last_learn(db: Path, timezone_name: str) -> str:
-    """DB の learn_run と互換 learn 実行ログのうち、時刻が新しい結果を表示する。"""
-    import sqlite3
+_LEARN_LINE = re.compile(r"^(\S+) command=learn exit=(-?\d+) (.*)$")
+
+
+def last_learn(logs: Path, timezone_name: str) -> str:
+    """write_run_log が残した実行ログのうち いちばん新しい learn の結果。"""
     from zoneinfo import ZoneInfo
-    zone = ZoneInfo(timezone_name)
-    candidates = []
-    try:
-        conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
+    for path in sorted(logs.glob("????-??-??.log"), reverse=True):
         try:
-            row = conn.execute(
-                "SELECT job_ref, input_tokens, output_tokens, elapsed_ms, recorded_at FROM audit_metrics "
-                "WHERE job_kind='learn_run' ORDER BY metric_id DESC LIMIT 1").fetchone()
-            if row:
-                ref, tin, tout, ms, at = row
-                timestamp = datetime.fromisoformat(at.replace("Z", "+00:00"))
-                candidates.append((timestamp, f"{ref} tokens={(tin or 0) + (tout or 0)} elapsed_ms={ms or 0}"))
-        finally:
-            conn.close()
-    except (sqlite3.Error, ValueError, TypeError):
-        pass
-    # write_run_log is the durable CLI result path for chat/v2 learning, including exit=0
-    # runs that intentionally create no audit_metrics learn_run row.
-    logs = db.parent / "logs"
-    for path in logs.glob("*.log"):
-        try:
-            for line in path.read_text(encoding="utf-8").splitlines():
-                match = re.match(r"^(\S+) command=learn exit=(-?\d+) (.*)$", line)
-                if not match:
-                    continue
-                at, code, fields = match.groups()
-                timestamp = datetime.fromisoformat(at.replace("Z", "+00:00"))
-                candidates.append((timestamp, f"exit_code={code} {fields}"))
+            found = [match for match in map(_LEARN_LINE.match, path.read_text(encoding="utf-8").splitlines()) if match]
+            if found:
+                at, code, fields = found[-1].groups()
+                when = datetime.fromisoformat(at).astimezone(ZoneInfo(timezone_name)).strftime("%Y-%m-%d %H:%M:%S %Z")
+                return f"前回の learn: at={when} exit_code={code} {fields}"
         except (OSError, ValueError):
             continue
-    if not candidates:
-        return "前回の learn: 記録なし"
-    timestamp, detail = max(candidates, key=lambda item: item[0])
-    when = timestamp.astimezone(zone).strftime("%Y-%m-%d %H:%M:%S %Z")
-    return f"前回の learn: at={when} {detail}"
+    return "前回の learn: 記録なし"
 
 
 def _registration(result: subprocess.CompletedProcess) -> str:
@@ -419,7 +389,7 @@ def status_lines(cfg: Config, paths: Paths) -> list[str]:
             lines.append(f"schedule: launchd={_registration(_launchctl('print', f'{_domain()}/{LABEL}'))}")
         except (OSError, subprocess.SubprocessError):
             lines.append("schedule: launchd=確認できない")
-    lines.append(last_learn(paths.db, cfg.timezone) if paths.db.exists() else "前回の learn: DB なし")
+    lines.append(last_learn(paths.logs, cfg.timezone))
     lines.append(last_run(paths, cfg.timezone))
     return lines
 

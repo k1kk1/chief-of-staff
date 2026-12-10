@@ -1,4 +1,4 @@
-"""Pure validation of structured reviewer responses (detailed design §10.3).
+"""Pure validation of structured reviewer responses.
 
 This module validates a response only. It does not call a provider, access the
 store, publish knowledge, or establish global-sharing eligibility.
@@ -39,12 +39,12 @@ class ReviewResult:
 def validate_response(
     raw_response: str,
     *,
-    digest_id: str,
+    evidence_id: str,
     project_id: str,
     input_text: str,
     max_input_tokens: int,
 ) -> ReviewResult:
-    """Validate JSON and bind every proposal to the supplied digest/project.
+    """Validate JSON and bind every proposal to the supplied evidence/project.
 
     ``max_input_tokens`` is enforced using the design's conservative
     chars/3 estimate. Global candidates are identified for a later eligibility
@@ -55,7 +55,7 @@ def validate_response(
     if (isinstance(max_input_tokens, bool) or not isinstance(max_input_tokens, int)
             or max_input_tokens < 1 or ceil(len(input_text) / 3) > max_input_tokens):
         raise InvalidReviewResponse("input_limit")
-    if not isinstance(digest_id, str) or not digest_id or not isinstance(project_id, str) or not project_id:
+    if not isinstance(evidence_id, str) or not evidence_id or not isinstance(project_id, str) or not project_id:
         raise InvalidReviewResponse("invalid_context")
     if not isinstance(raw_response, str):
         raise InvalidReviewResponse("invalid_response_type")
@@ -113,7 +113,7 @@ def validate_response(
         limit = MAX_MEMORY_CHARS if kind == "memory" else MAX_SKILL_CHARS
         if not isinstance(text, str) or not text or len(text) > limit:
             raise InvalidReviewResponse("invalid_candidate_text")
-        if not isinstance(refs, list) or refs != [digest_id]:
+        if not isinstance(refs, list) or refs != [evidence_id]:
             raise InvalidReviewResponse("evidence_mismatch")
         if (not isinstance(uncertainties, list)
                 or any(not isinstance(entry, str) for entry in uncertainties)):
@@ -124,7 +124,7 @@ def validate_response(
             scope=scope,
             summary=summary,
             candidate_text=text,
-            evidence_refs=(digest_id,),
+            evidence_refs=(evidence_id,),
             uncertainties=tuple(uncertainties),
             requires_global_eligibility=(scope == "global"),
         ))

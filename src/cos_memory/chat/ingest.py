@@ -25,7 +25,7 @@ def _utf8_limit(value, limit=4096):
 def _delegate_command(value):
     if not isinstance(value,str): return False
     command=value.lower()
-    return '--workspace' in command and ('cos delegate' in command or 'cos_orchestrator.delegate' in command or 'orca orchestration worker-start' in command)
+    return '--workspace' in command and 'orca orchestration worker-start' in command
 
 
 def _claude_message_content(value):
@@ -251,7 +251,7 @@ def _rows(agent: str, path: Path, hermes_sources=('local',), *, projects=(), ag_
         yield from _sqlite_session_rows(path,hermes_sources); return
     if agent=='pi':
         from .pi_jsonl import read
-        parsed,_,_=read(str(path),0,None,full=True,strict_header=True,include_empty=True)
+        parsed=read(path)
         raw_records={}
         for raw in path.read_bytes().splitlines()[1:]:
             try: item=json.loads(raw)
@@ -519,8 +519,6 @@ def _map_interval(start,end,seq_to_identity,identity_to_seq):
 
 
 def _rebase_chat_learning(conn,log_id,seq_to_identity,identity_to_seq):
-    from .segment import ensure_schema as ensure_segment_schema
-    ensure_segment_schema(conn)
     origins=conn.execute('SELECT knowledge_id,version,start_seq,end_seq FROM chat_knowledge_origins WHERE log_id=?',(log_id,)).fetchall()
     jobs=conn.execute('SELECT job_id,start_seq,end_seq,state,result FROM chat_learn_jobs WHERE log_id=?',(log_id,)).fetchall()
     if not origins and not jobs: return
@@ -595,8 +593,6 @@ def _rebase_chat_learning(conn,log_id,seq_to_identity,identity_to_seq):
 
 def _invalidate_changed_intervals(conn,log_id,identities):
     if not identities: return
-    from .segment import ensure_schema as ensure_segment_schema
-    ensure_segment_schema(conn)
     current={(row[1],row[2]):int(row[0]) for row in conn.execute('SELECT seq,source_id,source_uid FROM messages WHERE log_id=?',(log_id,))}
     changed={current[item] for item in identities if item in current}
     for row in conn.execute('SELECT knowledge_id,version,start_seq,end_seq FROM chat_knowledge_origins WHERE log_id=?',(log_id,)).fetchall():
@@ -729,32 +725,6 @@ def _project_for_cwd(cwd,projects):
     return next(iter(repo_matches)) if len(repo_matches)==1 else None
 
 
-def _judge_generation(fd: int, st: os.stat_result, wm) -> str | None:
-    if wm is None:
-        return "first"
-    if str(st.st_ino) != wm["ino"]:
-        return "ino"
-    if st.st_size < wm["committed_offset"]:
-        return "shrunk"
-    head_len = wm["head_len"]
-    if head_len > 0:
-        buf = b""
-        while len(buf) < head_len:
-            chunk = os.pread(fd, head_len - len(buf), len(buf))
-            if not chunk:
-                break
-            buf += chunk
-        if len(buf) < head_len or hashlib.sha256(buf).hexdigest() != wm["head_hash"]:
-            return "head"
-    return None
-
-
-def _latest_watermark(conn: sqlite3.Connection, source_id: str):
-    return conn.execute(
-        "SELECT * FROM watermarks WHERE source_id = ? ORDER BY generation DESC LIMIT 1", (source_id,)
-    ).fetchone()
-
-
 def _sqlite_source_signature(path):
     parts=[]
     for item in (Path(path),Path(str(path)+'-wal')):
@@ -803,7 +773,7 @@ def _sqlite_aux_state(path: Path) -> tuple[str | None, list[tuple[int, int, int,
     return json.dumps(parts, separators=(',', ':')), present
 
 
-def _read_stable_bytes(file: Path) -> tuple[bytes, str, tuple[int, int, int, int, int], bool, int]:
+def _read_fingerprint(file: Path) -> tuple[str, tuple[int, int, int, int, int], bool, int]:
     read_started_ns = time.time_ns()
     with file.open('rb') as stream:
         st_before = _stat_fields(os.fstat(stream.fileno()))
@@ -811,7 +781,7 @@ def _read_stable_bytes(file: Path) -> tuple[bytes, str, tuple[int, int, int, int
     after_ok, st_after = _optional_stat_tuple(file)
     fingerprint = hashlib.sha256(data).hexdigest()
     stable = after_ok and st_after == st_before and len(data) == st_before[2]
-    return data, fingerprint, st_before, stable, read_started_ns
+    return fingerprint, st_before, stable, read_started_ns
 
 
 def _projects_config_hash(agent: str, project, projects, hermes_sources=('local',)) -> str:
@@ -836,104 +806,20 @@ def _projects_config_hash(agent: str, project, projects, hermes_sources=('local'
     return hashlib.sha256(json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')).hexdigest()
 
 
-def _ensure_ingest_schema(conn: sqlite3.Connection) -> None:
-    store.ensure_schema(conn)
-    from .segment import ensure_schema as ensure_segment_schema
-    from .view import ensure_schema as ensure_view_schema
-    ensure_segment_schema(conn)
-    ensure_view_schema(conn)
-    conn.execute('CREATE TABLE IF NOT EXISTS chat_source_resume (source_key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, row_index INTEGER NOT NULL CHECK(row_index>=0))')
-    columns = {row[1] for row in conn.execute('PRAGMA table_info(chat_source_resume)')}
-    if 'prefix_hash' not in columns:
-        conn.execute('ALTER TABLE chat_source_resume ADD COLUMN prefix_hash TEXT')
-    conn.execute('''CREATE TABLE IF NOT EXISTS chat_source_sync_cache (
-        source_key TEXT PRIMARY KEY,
-        source_id TEXT NOT NULL,
-        agent TEXT NOT NULL,
-        st_dev INTEGER NOT NULL,
-        st_ino INTEGER NOT NULL,
-        st_size INTEGER NOT NULL,
-        st_mtime_ns INTEGER NOT NULL,
-        st_ctime_ns INTEGER NOT NULL,
-        checked_at_ns INTEGER NOT NULL,
-        fingerprint TEXT NOT NULL,
-        context_hash TEXT NOT NULL,
-        aux_signature TEXT NOT NULL,
-        antigravity_cwd TEXT,
-        native_sig TEXT NOT NULL,
-        generation INTEGER,
-        proof_json TEXT NOT NULL,
-        log_counts_json TEXT NOT NULL
-    )''')
-
-
-def _native_watermark_snapshot(conn: sqlite3.Connection, agent: str, resolved_path: Path, *, batch_ctx=None):
-    if agent not in ('codex', 'claude_code'):
-        return [], None, ''
-    if batch_ctx is not None:
-        tables = batch_ctx.tables
-        native = batch_ctx.native_by_key.get((agent, str(resolved_path)), [])
-    else:
-        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('log_sources','watermarks')")}
-        native = [
-            r for r in conn.execute('SELECT source_id,path FROM log_sources WHERE agent_kind=?', (agent,))
-            if Path(r[1]).expanduser().resolve() == resolved_path
-        ] if len(tables) == 2 else []
-    if len(tables) != 2 or not native:
-        return [], None, 'none'
-    if len(native) > 1:
-        return native, None, f'multi:{len(native)}'
-    native_id = native[0][0]
-    if batch_ctx is not None:
-        wm = batch_ctx.latest_watermark(native_id)
-    else:
-        wm = _latest_watermark(conn, native_id)
-    if wm is None:
-        return native, None, f'no_wm:{native_id}'
-    native_sig = json.dumps(
-        [
-            native_id,
-            int(wm['generation']),
-            str(wm['ino']),
-            str(wm['dev']),
-            int(wm['committed_offset']),
-            str(wm['head_hash']),
-            int(wm['head_len']),
-        ],
-        separators=(',', ':'),
-    )
-    return native, wm, native_sig
-
-
 class _SyncBatchContext:
-    """Immutable per-sync() lookups for config hash, native watermarks, and Antigravity summary DB."""
+    """Immutable per-sync() lookups for config hash and the Antigravity summary DB."""
 
-    def __init__(self, conn: sqlite3.Connection, projects, hermes_sources):
-        self.conn = conn
+    def __init__(self, projects, hermes_sources):
         self.projects = projects
         self.hermes_sources = hermes_sources
         self.default_context_hash = _projects_config_hash('pi', None, projects, hermes_sources)
         self.hermes_context_hash = _projects_config_hash('hermes', None, projects, hermes_sources)
-        self.tables = {
-            r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('log_sources','watermarks')")
-        }
-        self.native_by_key: dict[tuple[str, str], list] = {}
-        if len(self.tables) == 2:
-            for row in conn.execute("SELECT source_id,path,agent_kind FROM log_sources WHERE agent_kind IN ('codex','claude_code')"):
-                key = (row[2], str(Path(row[1]).expanduser().resolve()))
-                self.native_by_key.setdefault(key, []).append((row[0], row[1]))
-        self._watermarks: dict[str, object] = {}
         self._ag_uri_maps: dict[str, tuple[str, dict[str, str]]] = {}
 
     def context_hash(self, agent: str, project) -> str:
         if project is None:
             return self.hermes_context_hash if agent == 'hermes' else self.default_context_hash
         return _projects_config_hash(agent, project, self.projects, self.hermes_sources)
-
-    def latest_watermark(self, native_id: str):
-        if native_id not in self._watermarks:
-            self._watermarks[native_id] = _latest_watermark(self.conn, native_id)
-        return self._watermarks[native_id]
 
     def antigravity_cwd(self, summary_db: Path | None, conversation_id: str, aux_sig: str | None = None) -> str | None:
         if summary_db is None or not conversation_id or not summary_db.is_file():
@@ -1042,26 +928,6 @@ def _try_fast_skip(
                 if cur_cwd != cached['antigravity_cwd']:
                     return None, None
 
-    if agent in ('codex', 'claude_code'):
-        _, _, native_sig = _native_watermark_snapshot(conn, agent, resolved, batch_ctx=batch_ctx)
-        if native_sig != cached['native_sig']:
-            return None, None
-        gen_row = conn.execute('SELECT generation FROM chat_source_generation_state WHERE source_id=?', (source_id,)).fetchone()
-        cur_gen = None if gen_row is None else int(gen_row[0])
-        if cur_gen != cached['generation']:
-            return None, None
-        proof_row = conn.execute(
-            'SELECT native_source_id,generation,committed_offset,fingerprint FROM chat_source_generation_proofs WHERE source_id=?',
-            (source_id,),
-        ).fetchone()
-        cur_proof_json = (
-            'null'
-            if proof_row is None
-            else json.dumps([proof_row[0], int(proof_row[1]), int(proof_row[2]), proof_row[3]], separators=(',', ':'))
-        )
-        if cur_proof_json != cached['proof_json']:
-            return None, None
-
     try:
         log_counts = json.loads(cached['log_counts_json'])
     except ValueError:
@@ -1073,9 +939,9 @@ def _try_fast_skip(
     total = 0
     for log_id in ids:
         entry = log_counts[log_id]
-        if not isinstance(entry, list) or len(entry) != 3:
+        if not isinstance(entry, list) or len(entry) != 2:
             return None, None
-        expected_msg_count, expected_gen_count, expected_project = entry
+        expected_msg_count, expected_project = entry
         log_row = conn.execute('SELECT total,project FROM logs WHERE log_id=?', (log_id,)).fetchone()
         if log_row is None or log_row[1] != expected_project:
             return None, None
@@ -1093,18 +959,11 @@ def _try_fast_skip(
         leaf_count = int(conn.execute('SELECT COUNT(*) FROM chat_nodes WHERE log_id=? AND level=0', (log_id,)).fetchone()[0])
         if leaf_count != log_total:
             return None, None
-        if cached['generation'] is not None:
-            gen_count = int(conn.execute(
-                'SELECT COUNT(*) FROM chat_message_generations WHERE log_id=? AND source_id=? AND generation=?',
-                (log_id, source_id, int(cached['generation'])),
-            ).fetchone()[0])
-            if gen_count != expected_gen_count:
-                return None, None
         total += log_total
 
     if not file_clean:
-        prefetched = _read_stable_bytes(resolved)
-        _, fingerprint, fd_tuple, stable, read_started_ns = prefetched
+        prefetched = _read_fingerprint(resolved)
+        fingerprint, fd_tuple, stable, read_started_ns = prefetched
         if not stable or fd_tuple != cached_stat or fingerprint != cached['fingerprint']:
             return None, prefetched
         if _is_stat_clean(fd_tuple, read_started_ns, read_started_ns):
@@ -1147,7 +1006,6 @@ def _ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=No
     resume_key=f'{agent}:{resolved}'
     is_hermes_sqlite=agent=='hermes' and file.suffix in ('.db','.sqlite','.sqlite3')
     if _batch_ctx is None:
-        _ensure_ingest_schema(conn)
         context_hash=_projects_config_hash(agent,project,projects,hermes_sources)
     else:
         context_hash=_batch_ctx.context_hash(agent,project)
@@ -1160,15 +1018,9 @@ def _ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=No
         return fast_report
 
     if prefetched is None:
-        file_bytes, fingerprint, st_tuple, stat_stable, read_started_ns = _read_stable_bytes(resolved)
-    else:
-        file_bytes, fingerprint, st_tuple, stat_stable, read_started_ns = prefetched
+        prefetched = _read_fingerprint(resolved)
+    fingerprint, st_tuple, stat_stable, read_started_ns = prefetched
 
-    line_ranges={}; offset=0
-    if agent != 'hermes':
-        for line_no,raw_line in enumerate(file_bytes.splitlines(keepends=True),1):
-            line_ranges[line_no]=(offset,offset+len(raw_line)); offset+=len(raw_line)
-    byte_ranges_by_start={start:span for span in line_ranges.values() for start in (span[0],)}
     now=store.now()
     resume=conn.execute('SELECT fingerprint,row_index,prefix_hash FROM chat_source_resume WHERE source_key=?',(resume_key,)).fetchone()
 
@@ -1206,24 +1058,8 @@ def _ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=No
             conn.execute('INSERT OR REPLACE INTO chat_source_inventory VALUES (?,?)',(resume_key,sqlite_signature))
         else:
             conn.execute('DELETE FROM chat_source_inventory WHERE source_key=?',(resume_key,))
-    native, wm, native_sig = _native_watermark_snapshot(conn, agent, resolved, batch_ctx=_batch_ctx)
-    generation=None
-    if agent in ('codex','claude_code') and len(native)==1 and wm is not None:
-        with resolved.open('rb') as current:
-            st=os.fstat(current.fileno())
-            if _judge_generation(current.fileno(),st,wm) is None and hashlib.sha256(current.read()).hexdigest()==fingerprint:
-                generation=int(wm['generation'])
-    previous=conn.execute('SELECT generation FROM chat_source_generation_state WHERE source_id=?',(source_id,)).fetchone()
-    if agent in ('codex','claude_code') and generation is None and (native or previous) and conn.execute(
-            'SELECT 1 FROM messages WHERE source_id=? LIMIT 1', (source_id,)).fetchone():
-        conn.execute('DELETE FROM chat_source_generation_proofs WHERE source_id=?',(source_id,))
-        conn.execute('DELETE FROM chat_source_sync_cache WHERE source_key=?',(resume_key,))
-        conn.execute('RELEASE chat_ingest')
-        return {'log_id':None,'log_ids':[],'added':0,'total':0,'pending':max(1,len(rows))}
-    # A resume offset from a different or unproven generation is never reused.
-    same_generation = generation is None or previous is not None and previous[0]==generation
     resume_index=0
-    if same_generation and resume and resume[2] and 0 < int(resume[1]) <= len(rows):
+    if resume and 0 < int(resume[1]) <= len(rows):
         candidate=_prefix_hasher(rows,int(resume[1]))
         if _prefix_digest(candidate,int(resume[1])) == resume[2]: resume_index=int(resume[1])
     prefix_state=_prefix_hasher(rows,resume_index)
@@ -1237,21 +1073,12 @@ def _ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=No
                 conn.execute('INSERT INTO chat_source_resume(source_key,fingerprint,row_index,prefix_hash) VALUES (?,?,?,?) ON CONFLICT(source_key) DO UPDATE SET fingerprint=excluded.fingerprint,row_index=excluded.row_index,prefix_hash=excluded.prefix_hash',(resume_key,fingerprint,index,_prefix_digest(prefix_state,index)))
                 break
             log_id=f'session:{agent}:{session}'
-            if generation is not None and generation > 1:
-                uid=f'gen:{generation}:{uid}'
-                collision=conn.execute('SELECT generation FROM chat_message_generations WHERE log_id=? AND source_id=? AND source_uid=?',
-                                       (log_id,source_id,uid)).fetchone()
-                if collision is not None and collision[0] != generation:
-                    raise ValueError('chat source generation identity collision')
-                if collision is None and conn.execute('SELECT 1 FROM messages WHERE log_id=? AND source_id=? AND source_uid=?',
-                                                       (log_id,source_id,uid)).fetchone():
-                    raise ValueError('chat source generation identity unverified')
             # The session ID is the stable display title; cwd comes from source metadata.
             # Project is assigned only from an explicit ID or an allowed cwd match.
             row_project=project or _project_for_cwd(cwd,projects)
             conn.execute('INSERT OR IGNORE INTO logs(log_id,agent,project,title,cwd,created_at,updated_at) VALUES (?,?,?,?,?,?,?)',(log_id,agent,row_project,str(session),cwd,now,now))
-            conn.execute('UPDATE logs SET title=?,cwd=CASE WHEN ? IS NOT NULL THEN ? WHEN cwd=? THEN NULL ELSE cwd END,project=CASE WHEN ? IS NOT NULL THEN ? ELSE project END WHERE log_id=?',
-                         (str(session),cwd,cwd,str(session),row_project,row_project,log_id))
+            conn.execute('UPDATE logs SET cwd=COALESCE(?,cwd),project=COALESCE(?,project) WHERE log_id=?',
+                         (cwd,row_project,log_id))
             conn.execute('INSERT OR IGNORE INTO chat_sources(log_id,source_id,source_path,fingerprint) VALUES (?,?,?,?)',(log_id,source_id,str(file),fingerprint))
             safe=redactor.redact_text(body)[0]; body_id=store.put_body(conn,safe)
             existing=conn.execute('SELECT seq,body_id,byte_len,kind,occurred_at FROM messages WHERE log_id=? AND source_id=? AND source_uid=?',(log_id,source_id,uid)).fetchone()
@@ -1262,18 +1089,6 @@ def _ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=No
                 cur=type('Updated',(),{'rowcount':0})()
             else:
                 cur=conn.execute('INSERT OR IGNORE INTO messages(log_id,seq,kind,occurred_at,source_id,source_position,source_uid,body_id,byte_len) VALUES (?,(SELECT COALESCE(MAX(seq)+1,0) FROM messages WHERE log_id=?),?,?,?,?,?,?,?)',(log_id,log_id,kind,stamp,source_id,str(pos),uid,body_id,len(safe.encode())))
-            if agent == 'pi' and isinstance(pos,int):
-                byte_start=pos
-                byte_range=byte_ranges_by_start.get(byte_start)
-            elif agent != 'hermes' and isinstance(pos,int):
-                byte_range=line_ranges.get(pos)
-            else:
-                byte_range=None
-            if byte_range is not None:
-                conn.execute('INSERT OR REPLACE INTO chat_message_offsets VALUES (?,?,?,?,?)',
-                             (log_id,source_id,str(uid),byte_range[0],byte_range[1]))
-            if generation is not None:
-                conn.execute('INSERT OR REPLACE INTO chat_message_generations VALUES (?,?,?,?)', (log_id,source_id,uid,generation))
             added+=cur.rowcount; totals[log_id]=True
             raw_uid = rows[index][0]
             _advance_prefix_hash(prefix_state,(raw_uid,kind,stamp,body,pos,session,reference,cwd),index)
@@ -1329,26 +1144,6 @@ def _ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=No
         if pending == 0:
             conn.execute('DELETE FROM chat_source_resume WHERE source_key=?',(resume_key,))
         conn.execute('UPDATE chat_sources SET fingerprint=? WHERE source_id=?',(fingerprint,source_id))
-        # A byte offset is meaningful only when the chat snapshot and the native
-        # watermark are proven to describe the same file generation. Old rows are
-        # left intact, but cannot be learned while their identity is uncertain.
-        conn.execute('DELETE FROM chat_source_generation_proofs WHERE source_id=?',(source_id,))
-        if generation is not None:
-            conn.execute('INSERT OR REPLACE INTO chat_source_generation_state VALUES (?,?)',(source_id,generation))
-        proof_written=False
-        proof_json='null'
-        if generation is not None and not pending:
-            expected={(f'session:{agent}:{row[5]}', f'gen:{generation}:{row[0]}' if generation > 1 else str(row[0])) for row in rows}
-            actual={(r[0],str(r[1])) for r in conn.execute('SELECT log_id,source_uid FROM chat_message_generations WHERE source_id=? AND generation=?',(source_id,generation))}
-            with resolved.open('rb') as current:
-                st=os.fstat(current.fileno())
-                same=_judge_generation(current.fileno(),st,wm) is None and hashlib.sha256(current.read()).hexdigest()==fingerprint
-            if expected==actual and same:
-                conn.execute('INSERT INTO chat_source_generation_proofs VALUES (?,?,?,?,?)',
-                             (source_id,native[0][0],generation,wm['committed_offset'],fingerprint))
-                proof_written=True
-                proof_json=json.dumps([native[0][0],int(generation),int(wm['committed_offset']),fingerprint],separators=(',',':'))
-
         can_cache=(pending==0 and stat_stable)
         if is_hermes_sqlite:
             hermes_aux_after, _ = _sqlite_aux_state(resolved)
@@ -1368,13 +1163,6 @@ def _ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=No
         else:
             aux_signature_to_save=''
 
-        if agent in ('codex','claude_code'):
-            if generation is not None:
-                if not proof_written:
-                    can_cache=False
-            elif native or previous:
-                can_cache=False
-
         if can_cache:
             ids_sorted=sorted({f'session:{agent}:{row[5]}' for row in rows}) if resume_index else sorted(totals)
             log_counts={}
@@ -1383,14 +1171,10 @@ def _ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=No
                     'SELECT COUNT(*) FROM messages WHERE log_id=? AND source_id=?',
                     (lid,source_id),
                 ).fetchone()[0])
-                gen_count=int(conn.execute(
-                    'SELECT COUNT(*) FROM chat_message_generations WHERE log_id=? AND source_id=? AND generation=?',
-                    (lid,source_id,generation),
-                ).fetchone()[0]) if generation is not None else 0
                 proj_row=conn.execute('SELECT project FROM logs WHERE log_id=?',(lid,)).fetchone()
-                log_counts[lid]=[msg_count,gen_count,None if proj_row is None else proj_row[0]]
+                log_counts[lid]=[msg_count,None if proj_row is None else proj_row[0]]
             conn.execute(
-                'INSERT OR REPLACE INTO chat_source_sync_cache VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                'INSERT OR REPLACE INTO chat_source_sync_cache VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                 (
                     resume_key,
                     source_id,
@@ -1405,9 +1189,6 @@ def _ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=No
                     context_hash,
                     aux_signature_to_save,
                     None if ag_cwd is _UNSET else ag_cwd,
-                    native_sig,
-                    generation,
-                    proof_json,
                     json.dumps(log_counts,ensure_ascii=False,separators=(',',':')),
                 ),
             )
@@ -1426,8 +1207,6 @@ def ingest_file(conn,agent,path,redactor,*,project=None,projects=(),deadline=Non
 
 def _register_deferred_pi_source(conn, source_key, path):
     # Pi's bounded session header supplies membership without reading the log body.
-    from .segment import ensure_schema as ensure_segment_schema
-    ensure_segment_schema(conn)
     try:
         with Path(path).open('rb') as stream:
             header=json.loads(stream.readline(65537))
@@ -1445,16 +1224,14 @@ def _register_deferred_pi_source(conn, source_key, path):
 
 def sync(conn,sources,redactor,*,projects=(),time_budget_seconds=2.0,clock=time.monotonic,hermes_sources=('local',)):
     """Process source messages until budget expires; rotate the first source between invocations."""
-    _ensure_ingest_schema(conn)
     source_items=[(agent,path,f'{agent}:{Path(path).expanduser().resolve()}') for agent,path in sources]
     previous=None
     if source_items:
-        conn.execute('CREATE TABLE IF NOT EXISTS chat_sync_cursor (cursor_id INTEGER PRIMARY KEY CHECK(cursor_id=1), source_key TEXT NOT NULL)')
         previous=conn.execute('SELECT source_key FROM chat_sync_cursor WHERE cursor_id=1').fetchone()
         keys=[item[2] for item in source_items]
         start=(keys.index(previous[0])+1) % len(keys) if previous and previous[0] in keys else 0
         source_items=source_items[start:]+source_items[:start]
-    batch_ctx=_SyncBatchContext(conn,projects,hermes_sources)
+    batch_ctx=_SyncBatchContext(projects,hermes_sources)
     deadline=clock()+max(0.0,time_budget_seconds) if time_budget_seconds is not None else None
     reports=[]
     last_processed_key=None
@@ -1473,7 +1250,4 @@ def sync(conn,sources,redactor,*,projects=(),time_budget_seconds=2.0,clock=time.
     if source_items:
         from .links import resolve_candidates
         resolve_candidates(conn)
-    from .links import default_workspace_roots,reconcile_task_workspaces
-    for workspace_root in default_workspace_roots():
-        reconcile_task_workspaces(conn,workspace_root,redactor)
     return reports

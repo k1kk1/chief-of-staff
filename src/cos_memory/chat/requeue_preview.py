@@ -39,18 +39,13 @@ def _candidate_valid(conn: sqlite3.Connection, candidate: sqlite3.Row) -> bool:
             return False
         rows = conn.execute('SELECT seq,source_uid FROM messages WHERE log_id=? AND source_id=? AND seq BETWEEN ? AND ? ORDER BY seq',
                             (candidate['log_id'], candidate['source_id'], candidate['start_seq'], candidate['end_seq'])).fetchall()
-        if isinstance(candidate, dict) and candidate.get('selection') == 'exact_ids':
-            wanted = set(ids)
-            rows = [row for row in rows if row['source_uid'] in wanted]
-            return (bool(rows) and rows[0]['seq'] == candidate['start_seq'] and rows[-1]['seq'] == candidate['end_seq']
-                    and [r['source_uid'] for r in rows] == ids)
         return [r['source_uid'] for r in rows] == ids
     except (TypeError, ValueError):
         return False
 
 
 def preview(path: Path, outcome: str, since: str, evidence_db: Path | None = None) -> dict:
-    """Return conservative counts; no migrations, locks, providers, or data writes.
+    """Return conservative counts; no locks, providers, or data writes.
 
     A failed job without a newly identifiable failure audit has no recoverable
     execution time; it is reported separately and never included in targets.
@@ -66,38 +61,32 @@ def preview(path: Path, outcome: str, since: str, evidence_db: Path | None = Non
             backup = sqlite3.connect(Path(evidence_db).resolve().as_uri() + '?mode=ro', uri=True)
             backup.row_factory = sqlite3.Row
             backup.execute('PRAGMA query_only=ON')
-        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        required = {'chat_learn_jobs', 'audit_metrics', 'chat_triage_candidates', 'messages'}
-        if not required <= tables:
-            raise ValueError('chat learn audit schema unavailable; migration is not performed by preview')
         candidates = {}
         for candidate in conn.execute('SELECT * FROM chat_triage_candidates'):
             key = 'candidate-job:' + hashlib.sha256(candidate['candidate_id'].encode()).hexdigest()
             candidates.setdefault(key, []).append(candidate)
-        if {'chat_retry_requests', 'chat_retry_evidence'} <= tables:
-            for saved in conn.execute('''SELECT j.log_id,e.snapshot_json FROM chat_retry_evidence e
-                JOIN chat_retry_requests r ON r.request_id=e.request_id
-                JOIN chat_learn_jobs j ON j.job_id=r.job_id ORDER BY r.request_id DESC'''):
-                if saved['log_id'] in candidates:
-                    continue
-                try:
-                    snap = json.loads(saved['snapshot_json'])
-                    candidate = snap.get('candidate')
-                    if (isinstance(candidate, dict) and 'candidate-job:' + hashlib.sha256(candidate['candidate_id'].encode()).hexdigest() == saved['log_id']):
-                        candidates[saved['log_id']] = [candidate]
-                except (ValueError, TypeError, KeyError, AttributeError):
-                    continue
-        if 'chat_candidate_execution_evidence' in tables:
-            for saved in conn.execute('''SELECT j.log_id,e.snapshot_json FROM chat_candidate_execution_evidence e
-                JOIN chat_learn_jobs j ON j.job_id=e.job_id ORDER BY e.metric_id DESC'''):
-                if saved['log_id'] in candidates:
-                    continue
-                try:
-                    candidate = json.loads(saved['snapshot_json']).get('candidate')
-                    if (isinstance(candidate, dict) and 'candidate-job:' + hashlib.sha256(candidate['candidate_id'].encode()).hexdigest() == saved['log_id']):
-                        candidates[saved['log_id']] = [candidate]
-                except (ValueError, TypeError, KeyError, AttributeError):
-                    continue
+        for saved in conn.execute('''SELECT j.log_id,e.snapshot_json FROM chat_retry_evidence e
+            JOIN chat_retry_requests r ON r.request_id=e.request_id
+            JOIN chat_learn_jobs j ON j.job_id=r.job_id ORDER BY r.request_id DESC'''):
+            if saved['log_id'] in candidates:
+                continue
+            try:
+                snap = json.loads(saved['snapshot_json'])
+                candidate = snap.get('candidate')
+                if (isinstance(candidate, dict) and 'candidate-job:' + hashlib.sha256(candidate['candidate_id'].encode()).hexdigest() == saved['log_id']):
+                    candidates[saved['log_id']] = [candidate]
+            except (ValueError, TypeError, KeyError, AttributeError):
+                continue
+        for saved in conn.execute('''SELECT j.log_id,e.snapshot_json FROM chat_candidate_execution_evidence e
+            JOIN chat_learn_jobs j ON j.job_id=e.job_id ORDER BY e.metric_id DESC'''):
+            if saved['log_id'] in candidates:
+                continue
+            try:
+                candidate = json.loads(saved['snapshot_json']).get('candidate')
+                if (isinstance(candidate, dict) and 'candidate-job:' + hashlib.sha256(candidate['candidate_id'].encode()).hexdigest() == saved['log_id']):
+                    candidates[saved['log_id']] = [candidate]
+            except (ValueError, TypeError, KeyError, AttributeError):
+                continue
         recovered = {}
         if backup is not None:
             for item in backup.execute('SELECT * FROM chat_triage_candidates'):
@@ -141,26 +130,25 @@ def preview(path: Path, outcome: str, since: str, evidence_db: Path | None = Non
             expected = (job['state'] == 'completed' and job['result'] in ('learn_none', 'needs_evidence')
                         and audit is not None and audit['job_ref'] == base) if outcome == 'no_learn' else (
                             job['state'] == 'failed' and audit is not None and audit['job_ref'] == base + ':failed')
-            if {'chat_retry_requests', 'chat_retry_attempts'} <= tables:
-                latest = conn.execute("""SELECT a.metric_id,a.recorded_at,t.outcome,t.result FROM chat_retry_requests r
-                    JOIN chat_retry_attempts t ON t.request_id=r.request_id
-                    JOIN audit_metrics a ON a.job_kind='learn' AND a.job_ref='retry-attempt:' || t.attempt_id
-                    WHERE r.job_id=? ORDER BY a.metric_id DESC LIMIT 1""", (job['job_id'],)).fetchone()
-                if latest is not None and (audit is None or latest['metric_id'] > audit['metric_id']):
-                    audit = latest
-                    if outcome == 'failed':
-                        expected = latest['outcome'] == 'failed'
-                    else:
-                        try:
-                            payload = json.loads(latest['result'])
-                        except (ValueError, TypeError):
-                            payload = None
-                        expected = (latest['outcome'] == 'completed' and isinstance(payload, dict)
-                                    and payload.get('action') in ('learn_none', 'needs_evidence')
-                                    and payload.get('failed') == 0)
+            latest = conn.execute("""SELECT a.metric_id,a.recorded_at,t.outcome,t.result FROM chat_retry_requests r
+                JOIN chat_retry_attempts t ON t.request_id=r.request_id
+                JOIN audit_metrics a ON a.job_kind='learn' AND a.job_ref='retry-attempt:' || t.attempt_id
+                WHERE r.job_id=? ORDER BY a.metric_id DESC LIMIT 1""", (job['job_id'],)).fetchone()
+            if latest is not None and (audit is None or latest['metric_id'] > audit['metric_id']):
+                audit = latest
+                if outcome == 'failed':
+                    expected = latest['outcome'] == 'failed'
+                else:
+                    try:
+                        payload = json.loads(latest['result'])
+                    except (ValueError, TypeError):
+                        payload = None
+                    expected = (latest['outcome'] == 'completed' and isinstance(payload, dict)
+                                and payload.get('action') in ('learn_none', 'needs_evidence')
+                                and payload.get('failed') == 0)
             if not expected:
                 continue
-            if job['log_id'].startswith('candidate-job:') and 'chat_candidate_execution_evidence' in tables:
+            if job['log_id'].startswith('candidate-job:'):
                 history = conn.execute('''SELECT snapshot_json,source_binding FROM chat_candidate_execution_evidence
                     WHERE job_id=? AND metric_id=?''', (job['job_id'], audit['metric_id'])).fetchone()
                 if history:

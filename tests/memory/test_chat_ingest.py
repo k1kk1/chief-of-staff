@@ -11,12 +11,13 @@ from unittest import mock
 import cos_memory.chat.ingest as chat_ingest
 from cos_memory.chat.ingest import ingest_file
 from cos_memory.normalize.redact import Redactor
+from cos_memory.store.schema import create_schema
 
 
 class ChatIngestTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
-        self._saved_env={key:__import__('os').environ.get(key) for key in ('HOME','COS_HOME','COS_MEMORY_HOME','AI_COMPANION_HOME')}
+        self._saved_env={key:__import__('os').environ.get(key) for key in ('HOME','COS_HOME')}
         self.addCleanup(self._restore_env)
         isolated=Path(self.tmp.name)/'isolated-home'; isolated.mkdir()
         for key in self._saved_env: __import__('os').environ[key]=str(isolated)
@@ -24,6 +25,7 @@ class ChatIngestTests(unittest.TestCase):
         self.home_sentinel=self.external_home/'sentinel'; self.home_sentinel.write_text('unchanged')
         self.db=sqlite3.connect(':memory:'); self.db.row_factory=sqlite3.Row
         self.addCleanup(self.db.close)
+        create_schema(self.db)
         self.redactor=Redactor(b'x'*32)
 
     def _restore_env(self):
@@ -35,7 +37,7 @@ class ChatIngestTests(unittest.TestCase):
     def source(self, agent, text):
         p=Path(self.tmp.name)/f'{agent}.jsonl'; p.write_text(text,encoding='utf8'); return p
 
-    def test_session_metadata_columns_and_allowed_project_repair_are_idempotent(self):
+    def test_session_metadata_columns_and_allowed_project_are_idempotent(self):
         cwd=str(Path(self.tmp.name)/'repo'); Path(cwd).mkdir()
         allowed=SimpleNamespace(id='repo-project',paths=(cwd,))
         formats={
@@ -52,10 +54,6 @@ class ChatIngestTests(unittest.TestCase):
                 db.commit(); db.close()
             else: path=self.source(agent,payload)
             log=f'session:{agent}:{session}'
-            from cos_memory.chat.store import ensure_schema
-            ensure_schema(self.db)
-            # Simulate the historical swapped columns without disturbing any message data.
-            self.db.execute('INSERT INTO logs(log_id,agent,title,cwd,created_at,updated_at) VALUES (?,?,?,?,?,?)',(log,agent,cwd,session,'old','old'))
             ingest_file(self.db,agent,path,self.redactor,project='repo-project' if agent=='hermes' else None,projects=(allowed,))
             row=self.db.execute('SELECT title,cwd,project FROM logs WHERE log_id=?',(log,)).fetchone()
             self.assertEqual(tuple(row),(session,None if agent=='hermes' else cwd,'repo-project'),agent)
@@ -88,16 +86,13 @@ class ChatIngestTests(unittest.TestCase):
         unlinked=base/'elsewhere'; unlinked.mkdir()
         self.assertIsNone(_project_for_cwd(str(unlinked), (project,)))
 
-    def test_metadata_sync_repairs_only_evidenced_fields_and_preserves_refs_and_origins(self):
-        from cos_memory.chat.store import ensure_schema
-        from cos_memory.chat.segment import ensure_schema as ensure_segment_schema
-        ensure_schema(self.db); ensure_segment_schema(self.db)
+    def test_metadata_sync_updates_only_evidenced_fields_and_preserves_refs_and_origins(self):
         cwd=str(Path(self.tmp.name)/'repo'); Path(cwd).mkdir()
         project=SimpleNamespace(id='right-project',paths=(cwd,))
         path=self.source('claude_code',json.dumps({'type':'user','uuid':'u1','sessionId':'s1','cwd':cwd,'message':{'content':'kept body'}})+'\n')
         log='session:claude_code:s1'; now='now'
         self.db.execute('INSERT INTO logs(log_id,agent,project,title,cwd,created_at,updated_at) VALUES (?,?,?,?,?,?,?)',
-                        (log,'claude_code','wrong-project',cwd,'s1',now,now))
+                        (log,'claude_code','wrong-project','s1','/former/cwd',now,now))
         self.db.execute("INSERT INTO refs(source_log_id,source_seq,target_log_id,state,ref_type,candidate) VALUES (?,?,?,?,?,?)",
                         (log,0,'target','linked','delegate',None))
         self.db.execute('INSERT INTO chat_knowledge_origins VALUES (?,?,?,?,?)',('knowledge',1,log,0,0))
@@ -111,21 +106,13 @@ class ChatIngestTests(unittest.TestCase):
         unknown=self.source('claude_code',json.dumps({'type':'user','uuid':'u2','sessionId':'s2','message':{'content':'unknown'}})+'\n')
         other='session:claude_code:s2'
         self.db.execute('INSERT INTO logs(log_id,agent,project,title,cwd,created_at,updated_at) VALUES (?,?,?,?,?,?,?)',
-                        (other,'claude_code','user-project','user title','/user/kept',now,now))
+                        (other,'claude_code','user-project','s2','/user/kept',now,now))
         ingest_file(self.db,'claude_code',unknown,self.redactor,projects=(project,))
         self.assertEqual(tuple(self.db.execute('SELECT title,cwd,project FROM logs WHERE log_id=?',(other,)).fetchone()),('s2','/user/kept','user-project'))
         ambiguous=self.source('claude_code',json.dumps({'type':'user','uuid':'u2b','sessionId':'s2','cwd':cwd,'message':{'content':'ambiguous'}})+'\n')
         duplicate_roots=(project,SimpleNamespace(id='other-project',paths=(cwd,)))
         ingest_file(self.db,'claude_code',ambiguous,self.redactor,projects=duplicate_roots)
         self.assertEqual(tuple(self.db.execute('SELECT title,cwd,project FROM logs WHERE log_id=?',(other,)).fetchone()),('s2',cwd,'user-project'))
-
-        # Historical swapped columns without cwd metadata are recognizable by cwd=session ID.
-        legacy=self.source('claude_code',json.dumps({'type':'user','uuid':'u3','sessionId':'s3','message':{'content':'legacy'}})+'\n')
-        old='session:claude_code:s3'
-        self.db.execute('INSERT INTO logs(log_id,agent,project,title,cwd,created_at,updated_at) VALUES (?,?,?,?,?,?,?)',
-                        (old,'claude_code',None,'/former/cwd','s3',now,now))
-        ingest_file(self.db,'claude_code',legacy,self.redactor,projects=(project,))
-        self.assertEqual(tuple(self.db.execute('SELECT title,cwd,project FROM logs WHERE log_id=?',(old,)).fetchone()),('s3',None,None))
 
     def test_four_session_formats_are_idempotent_and_append_contiguous_sequences(self):
         fixtures={
@@ -149,8 +136,6 @@ class ChatIngestTests(unittest.TestCase):
             session='pi-s' if agent=='pi' else path.stem
             rows=self.db.execute('SELECT seq FROM messages WHERE log_id=? ORDER BY seq',(f'session:{agent}:{session}',)).fetchall()
             self.assertEqual([r[0] for r in rows],[0,1])
-            offset_count=self.db.execute("SELECT COUNT(*) FROM chat_message_offsets WHERE log_id=?",(f'session:{agent}:{session}',)).fetchone()[0]
-            self.assertEqual(offset_count,0 if agent=='hermes' else 2)
 
     def test_explicit_return_target_resolves_after_target_arrives(self):
         from cos_memory.chat.links import from_leaf, resolve_candidates
@@ -169,8 +154,6 @@ class ChatIngestTests(unittest.TestCase):
 
     def test_return_sender_session_id_links_to_exact_worker_log(self):
         from cos_memory.chat.links import from_leaf
-        from cos_memory.chat.store import ensure_schema
-        ensure_schema(self.db)
         self.db.execute("INSERT INTO logs(log_id,agent,title,created_at,updated_at) VALUES ('session:codex:worker-x','codex','worker','now','now')")
         payload=json.dumps({'type':'user','uuid':'r1','sessionId':'manager','sender_session_id':'worker-x','sender_agent':'codex','message':{'content':'worker returned'}})+'\n'
         path=self.source('claude_code',payload)
@@ -234,52 +217,6 @@ class ChatIngestTests(unittest.TestCase):
                             conversation=SimpleNamespace(hermes_db=str(hermes)))
         got={(agent,path.name) for agent,path in discover_sources(home,cfg)}
         self.assertEqual(got,{('codex','rollout-a.jsonl'),('claude_code','session.jsonl'),('pi','pi-session.jsonl'),('hermes','hermes.sqlite3')})
-
-    def test_generation_proof_requires_complete_matching_chat_and_native_snapshot(self):
-        import hashlib
-        from cos_memory.store.migrate import ensure_schema
-        ensure_schema(self.db)
-        p=self.source('claude_code', ''.join(json.dumps({'type':'user','uuid':f'u{i}','sessionId':'s','message':{'content':f'line {i}'}})+'\n' for i in range(2)))
-        raw=p.read_bytes(); st=p.stat()
-        self.db.execute("INSERT INTO log_sources(source_id,agent_kind,path) VALUES ('native','claude_code',?)", (str(p),))
-        self.db.execute("INSERT INTO watermarks VALUES ('native',1,?,?,?,?,?,'1','now')", (str(st.st_ino),str(st.st_dev),len(raw),hashlib.sha256(raw).hexdigest(),len(raw)))
-        ticks=iter((0.0,2.0))
-        ingest_file(self.db,'claude_code',p,self.redactor,deadline=1.0,clock=lambda:next(ticks,2.0))
-        self.assertIsNone(self.db.execute('SELECT 1 FROM chat_source_generation_proofs').fetchone())
-        ingest_file(self.db,'claude_code',p,self.redactor)
-        self.assertEqual(tuple(self.db.execute('SELECT native_source_id,generation,committed_offset FROM chat_source_generation_proofs').fetchone()), ('native',1,len(raw)))
-        p.write_text(json.dumps({'type':'user','uuid':'replacement','sessionId':'s','message':{'content':'new'}})+'\n')
-        ingest_file(self.db,'claude_code',p,self.redactor)
-        self.assertIsNone(self.db.execute('SELECT 1 FROM chat_source_generation_proofs').fetchone())
-
-    def test_native_replacement_keeps_old_messages_and_proves_new_generation(self):
-        import hashlib
-        from cos_memory.store.migrate import ensure_schema
-        ensure_schema(self.db)
-        for agent in ('claude_code','codex'):
-            def payload(uid):
-                if agent=='claude_code':
-                    return json.dumps({'type':'user','uuid':uid,'sessionId':'s','message':{'content':uid}})+'\n'
-                return json.dumps({'type':'session_meta','payload':{'session_id':'s'}})+'\n'+json.dumps({'type':'event_msg','payload':{'type':'user_message','id':uid,'message':uid}})+'\n'
-            p=self.source(agent,payload('old'))
-            self.db.execute('INSERT INTO log_sources(source_id,agent_kind,path) VALUES (?,?,?)',(agent,agent,str(p)))
-            def watermark(generation):
-                raw=p.read_bytes(); st=p.stat()
-                self.db.execute('INSERT INTO watermarks VALUES (?,?,?,?,?,?,?,?,?)',(agent,generation,str(st.st_ino),str(st.st_dev),len(raw),hashlib.sha256(raw).hexdigest(),len(raw),'1','now'))
-            watermark(1)
-            ingest_file(self.db,agent,p,self.redactor,project='p')
-            old=[row[0] for row in self.db.execute('SELECT source_uid FROM messages WHERE log_id=?',(f'session:{agent}:s',))]
-            self.assertTrue(old)
-            # Reusing an old native UID must still produce a separate stored identity.
-            p.write_text(payload('new') + payload('old'))
-            # Until native ingestion records the replacement, the old snapshot is untouched.
-            self.assertGreater(ingest_file(self.db,agent,p,self.redactor,project='p')['pending'],0)
-            watermark(2)
-            ingest_file(self.db,agent,p,self.redactor,project='p')
-            uids={row[0] for row in self.db.execute('SELECT source_uid FROM messages WHERE log_id=?',(f'session:{agent}:s',))}
-            self.assertTrue(set(old) <= uids)
-            self.assertTrue(any(uid.startswith('gen:2:') for uid in uids))
-            self.assertEqual(self.db.execute('SELECT generation FROM chat_source_generation_proofs WHERE native_source_id=?',(agent,)).fetchone()[0],2)
 
     def test_shared_hermes_membership_records_unvisited_session_before_deadline(self):
         from cos_memory.chat.segment import triage_intervals
@@ -439,8 +376,6 @@ class ChatIngestTests(unittest.TestCase):
         path=self.source('claude_code',json.dumps({'type':'user','uuid':'stable','sessionId':'history','message':{'content':'before'}})+'\n')
         report=ingest_file(self.db,'claude_code',path,self.redactor)
         log=report['log_id']
-        from cos_memory.chat.segment import ensure_schema
-        ensure_schema(self.db)
         self.db.execute("INSERT INTO chat_learn_jobs(log_id,start_seq,end_seq,state,result,created_at) VALUES(?,0,0,'completed','cached result','now')",(log,))
         self.db.execute("INSERT INTO chat_knowledge_origins VALUES('published-id',1,?,0,0)",(log,))
         path.write_text(json.dumps({'type':'user','uuid':'stable','sessionId':'history','message':{'content':'after'}})+'\n')
@@ -493,10 +428,9 @@ class ChatIngestTests(unittest.TestCase):
         leaf=self.db.execute('SELECT text FROM chat_nodes WHERE log_id=? AND level=0 AND node_index=?',(log,updated['seq'])).fetchone()
         self.assertIn('done',leaf['text'])
 
-    def test_sync_resume_resets_on_source_replacement_and_old_cursor_is_compatible(self):
+    def test_sync_resume_resets_on_source_replacement(self):
         from cos_memory.chat.ingest import sync
         path=self.source('claude_code',json.dumps({'type':'user','uuid':'old','sessionId':'replace','message':{'content':'old'}})+'\n')
-        self.db.execute('CREATE TABLE chat_sync_cursor (cursor_id INTEGER PRIMARY KEY CHECK(cursor_id=1), source_key TEXT NOT NULL)')
         self.db.execute('INSERT INTO chat_sync_cursor VALUES (1,?)',('claude_code:'+str(path.resolve()),))
         ticks=iter((0.0,0.0,0.0,2.0))
         sync(self.db,[('claude_code',path)],self.redactor,time_budget_seconds=1.0,clock=lambda:next(ticks,2.0))
@@ -529,8 +463,6 @@ class ChatIngestTests(unittest.TestCase):
 
     def test_failed_source_read_leaves_database_unchanged(self):
         p=self.source('pi','not a valid Pi session\n')
-        from cos_memory.chat.store import ensure_schema
-        ensure_schema(self.db)
         self.db.execute("INSERT INTO logs(log_id,agent,created_at,updated_at) VALUES ('kept','test','now','now')")
         self.db.commit()
         with self.assertRaises(ValueError): ingest_file(self.db,'pi',p,self.redactor)
@@ -538,9 +470,7 @@ class ChatIngestTests(unittest.TestCase):
         self.assertEqual(self.db.execute('SELECT COUNT(*) FROM messages').fetchone()[0],0)
 
     def test_references_are_bidirectional_and_uncertain_links_stay_unlinked(self):
-        from cos_memory.chat.store import ensure_schema
         from cos_memory.chat.links import attach,from_leaf,to_worker
-        ensure_schema(self.db)
         attach(self.db,'manager',4,target_log='worker',ref_type='delegate')
         attach(self.db,'manager',5,target_log=None,ref_type='delegate',candidate='workspace?')
         self.assertEqual(from_leaf(self.db,'manager',4)[0]['target_log_id'],'worker')
@@ -575,10 +505,9 @@ class ChatIngestTests(unittest.TestCase):
         import hashlib
         from cos_memory.chat.ingest import sync
         from cos_memory.chat.links import from_leaf
-        from cos_memory.chat.store import ensure_schema, put_body
+        from cos_memory.chat.store import put_body
         path = Path(self.tmp.name) / 'shared-source.jsonl'
         source_id = 'claude_code:' + hashlib.sha256(str(path.resolve()).encode()).hexdigest()[:24]
-        ensure_schema(self.db)
         self.db.execute("INSERT INTO logs(log_id,agent,project,title,created_at,updated_at,total) VALUES('session:claude_code:log-b','claude_code','p','b','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z',10)")
         bid_b = put_body(self.db, 'keep-log-b')
         self.db.execute("INSERT INTO messages VALUES('session:claude_code:log-b',0,'tool','2026-01-01T00:00:00Z',?,'1','tool:shared-call',?,?)",
@@ -633,13 +562,13 @@ class ChatIngestTests(unittest.TestCase):
                 tier2 = ingest_file(self.db, agent, path, self.redactor)
             self.assertEqual(tier2, {'log_id': expected_log, 'log_ids': [expected_log], 'added': 0, 'total': 1, 'pending': 0, 'unchanged': True})
 
-            # Promote checked_at_ns past racy window, then verify Tier 1 skips even _read_stable_bytes.
+            # Promote checked_at_ns past racy window, then verify Tier 1 skips even _read_fingerprint.
             aged_ns = base_ns + chat_ingest.RACY_WINDOW_NS + 5_000_000_000
             with mock.patch('cos_memory.chat.ingest.time.time_ns', return_value=aged_ns):
                 ingest_file(self.db, agent, path, self.redactor)
             with mock.patch('cos_memory.chat.ingest.time.time_ns', return_value=aged_ns + 100), \
                     mock.patch.object(chat_ingest, '_rows', side_effect=AssertionError('_rows should be skipped')), \
-                    mock.patch.object(chat_ingest, '_read_stable_bytes', side_effect=AssertionError('Tier 1 should not read file')):
+                    mock.patch.object(chat_ingest, '_read_fingerprint', side_effect=AssertionError('Tier 1 should not read file')):
                 tier1 = ingest_file(self.db, agent, path, self.redactor)
             self.assertEqual(tier1, {'log_id': expected_log, 'log_ids': [expected_log], 'added': 0, 'total': 1, 'pending': 0, 'unchanged': True})
 
@@ -723,35 +652,6 @@ class ChatIngestTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ingest_file(self.db, 'pi', bad_pi, self.redactor)
         self.assertIsNone(self.db.execute('SELECT 1 FROM chat_source_sync_cache WHERE source_key=?', (bad_key,)).fetchone())
-
-    def test_fast_skip_invalidates_on_native_watermark_or_proof_change(self):
-        import hashlib
-        from cos_memory.store.migrate import ensure_schema
-        ensure_schema(self.db)
-        path = self.source('claude_code', json.dumps({'type': 'user', 'uuid': 'u1', 'sessionId': 'wm-s', 'message': {'content': 'wm body'}}) + '\n')
-        raw = path.read_bytes()
-        st = path.stat()
-        source_id = 'claude_code:' + hashlib.sha256(str(path.resolve()).encode()).hexdigest()[:24]
-        self.db.execute("INSERT INTO log_sources(source_id,agent_kind,path) VALUES ('native-wm','claude_code',?)", (str(path),))
-        self.db.execute("INSERT INTO watermarks VALUES ('native-wm',1,?,?,?,?,?,'1','now')",
-                        (str(st.st_ino), str(st.st_dev), len(raw), hashlib.sha256(raw).hexdigest(), len(raw)))
-        ingest_file(self.db, 'claude_code', path, self.redactor)
-        self.assertIsNotNone(self.db.execute('SELECT 1 FROM chat_source_generation_proofs WHERE source_id=?', (source_id,)).fetchone())
-
-        with mock.patch.object(chat_ingest, '_rows', side_effect=AssertionError('_rows should be skipped')):
-            self.assertTrue(ingest_file(self.db, 'claude_code', path, self.redactor)['unchanged'])
-
-        # Deleting generation proof must invalidate fast-skip and restore proof.
-        self.db.execute('DELETE FROM chat_source_generation_proofs WHERE source_id=?', (source_id,))
-        res = ingest_file(self.db, 'claude_code', path, self.redactor)
-        self.assertNotIn('unchanged', res)
-        self.assertIsNotNone(self.db.execute('SELECT 1 FROM chat_source_generation_proofs WHERE source_id=?', (source_id,)).fetchone())
-
-        # Changing watermark committed_offset without touching file must invalidate fast-skip.
-        self.db.execute("UPDATE watermarks SET committed_offset=? WHERE source_id='native-wm' AND generation=1", (len(raw) + 10,))
-        mismatch = ingest_file(self.db, 'claude_code', path, self.redactor)
-        self.assertGreater(mismatch['pending'], 0)
-        self.assertIsNone(self.db.execute('SELECT 1 FROM chat_source_generation_proofs WHERE source_id=?', (source_id,)).fetchone())
 
     def test_fast_skip_invalidates_when_db_rows_missing(self):
         path = self.source('claude_code', json.dumps({'type': 'user', 'uuid': 'u1', 'sessionId': 'db-loss', 'message': {'content': 'restore me'}}) + '\n')

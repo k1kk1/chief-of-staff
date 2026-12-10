@@ -47,7 +47,7 @@ import { Aside, TabItem, Tabs } from '@astrojs/starlight/components';
 
 | 機能 | 内容 |
 | --- | --- |
-| 会話の取り込み | `cos chat sync`（設定された Hermes DB。旧 `main` は対象外） |
+| 会話の取り込み | `cos chat sync`（設定された Hermes DB） |
 | 学習・要約実行役 | 非対応（実行時依存にしない） |
 | 起動 | 非対応。`cos start` で指定すると「hermes は cos start 非対応（対応: codex, claude, pi, antigravity）」と表示して終了コード 2（何も配置・起動・記録しない） |
 
@@ -59,7 +59,7 @@ import { Aside, TabItem, Tabs } from '@astrojs/starlight/components';
 | 会話の取り込み | `cos chat sync`（既定有効の `[sources.antigravity]`、`~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript.jsonl`、`conversation_summaries.db` の `workspace_uris` から fail-closed で `cwd` 解決） |
 | 起動 | `cos start --agent antigravity`（または設定の agent）で `agy --prompt-interactive <最初の指示>` を前面で起動 |
 | 記憶入口 | 作業場所の `.agents/plugins/cos-memory/`（`cos-memory` MCP と `SessionStart` / `PreInvocation` hook）を `cos start` が配置 |
-| 未対応・未実装 | `cos learn` / `ct_summary` の実行役は非対応、`cos hook` は現在未実装（禁止ではなく未対応） |
+| 未対応 | `cos learn` / `ct_summary` の実行役と `cos hook` |
 
 </TabItem>
 </Tabs>
@@ -71,10 +71,10 @@ import { Aside, TabItem, Tabs } from '@astrojs/starlight/components';
 | 起動 | `cos` / `cos start` を実行したターミナルでエージェント CLI を前面で起動（`claude`・`codex`・`pi`・`antigravity`）。同じ範囲の二重起動は OS 排他ロックで拒否（終了コード 3） |
 | 作業場所 | `~/COS/` または `~/COS/projects/<slug>/` |
 | Orca | タブ・ペインを開いてその中で `cos start` を実行する。`cos` は Orca を制御しない |
-| Herdr App | cos-herdr-app の連携層 `herdr-cos` がスペース・タブ・ペインを開き、その中で `cos start`・`cos task start` を実行する（`project new|open`・`task new|open`・`worker start|close`・`status`・`task wait|send-back|done|resume|clean`・`setup`・コマンドパレット 1 項目とダイアログ・手で閉じたタブの記録は cos-herdr-app で実装済み、`--focus`・止まったタブの入れ直しは実装予定）。`cos` のコアは Herdr App を制御・問い合わせしない |
+| Herdr App | cos-herdr-app の連携層 `herdr-cos` がスペース・タブ・ペインを開き、その中で `cos start`・`cos task start` を実行する（`project new|open`・`task new|open`・`worker start|close`・`status`・`task wait|send-back|done|resume|clean`・`setup`・コマンドパレット 1 項目とダイアログ・手で閉じたタブの記録）。`cos` のコアは Herdr App を制御・問い合わせしない |
 | タブ名 | `cos` は付けない。Herdr App では `herdr-cos` が自動で付ける。それ以外は任意で個別ルール（`AGENTS.md`）やスクリプトで付ける |
 
-- 起動先の選択（旧 `--host`）・Orca 起動・`herdr` および `background` ホスト（`cos start` の起動先としての旧ホスト）はコア機能の対象外です。TUI の `herdr` の連携層は未対応です。
+- 起動先の選択はありません。TUI の `herdr` の連携層は未対応です。
 - 実ログでの取込や実エージェントでのフック・MCP 動作は実機環境での確認が必要です。
 
 ### 作業場所単位の MCP / hook と代替読込
@@ -91,8 +91,8 @@ import { Aside, TabItem, Tabs } from '@astrojs/starlight/components';
   - **初回の確認**：Antigravity が作業フォルダの信頼（「Do you trust the contents of this project?」）と `cos-memory` MCP ツールの許可を利用者に確認します。
   - **範囲の保護**：Antigravity は作業フォルダから Git ルートまでの上位 `.agents/` も読むため、プロジェクト用の起動で上位に COS Memory plugin がある場合は何も起動せず終了コード 1 で止まります。
   - **会話取り込み（`cos chat sync`）**：既定有効の `[sources.antigravity]` で `~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript.jsonl` を取り込み、`conversation_summaries.db` の `workspace_uris` から fail-closed で `cwd` を解決します。
-- **未実装・非対応のまま**：
-  - `cos learn` / `ct_summary` の実行役は非対応で、`cos hook` は現在未実装です（禁止ではなく未対応、`[functions.default]` に `antigravity` を指定した場合も、学習・要約実行時は読み飛ばされます）。
+- **未対応**：
+  - `cos learn` / `ct_summary` の実行役と `cos hook` です（`[functions.default]` に `antigravity` を指定した場合も、学習・要約実行時は読み飛ばされます）。
   - `--continue` / `--resume` で会話を再開したときは `SessionStart` が発火しないため、view は注入されません（delta と MCP は使えます）。
 
 ## Orca での動き
@@ -114,7 +114,7 @@ flowchart TB
 ### Worker worktree での COS Memory 利用
 
 - `cos start` が記憶入口を配置するのはオーケストレーターの作業場所（`~/COS/` または `~/COS/projects/<slug>/`）のみで、Worker の子 worktree には設定を書き込みません。
-- Claude Code・Codex・Pi の Worker から同じプロジェクトの記憶（`memory_*`）を参照したい場合は、利用者が明示的に `cos hook install {claude,codex,pi}` を端末で 1 回実行すると、個人設定へ `cwd` 解決の project scope（fail-closed）と `worker` 入口が登録されます（未登録ディレクトリや曖昧一致では空を返し、`cos start` 作業場所では重複を抑止します）。Antigravity Worker は `cos hook` 未実装のため、委任文で必要な要点・出所を渡して補います。
+- Claude Code・Codex・Pi の Worker から同じプロジェクトの記憶（`memory_*`）を参照したい場合は、利用者が明示的に `cos hook install {claude,codex,pi}` を端末で 1 回実行すると、個人設定へ `cwd` 解決の project scope（fail-closed）と `worker` 入口が登録されます（未登録ディレクトリや曖昧一致では空を返し、`cos start` 作業場所では重複を抑止します）。Antigravity Worker は `cos hook` に未対応のため、委任文で必要な要点・出所を渡して補います。
 
 ### 返却の受け取り
 

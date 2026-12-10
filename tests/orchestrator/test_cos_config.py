@@ -2,10 +2,8 @@
 from __future__ import annotations
 
 from pathlib import Path
-import re
 import tempfile
 import unittest
-from unittest.mock import patch
 
 from cos_command import functions as fn
 from cos_memory import config as mem_config, function_select
@@ -35,31 +33,17 @@ class ConfigSchemaTests(unittest.TestCase):
             concrete.write_text(example.read_text(encoding="utf-8").replace('"<agent ID>"', '"pi"'), encoding="utf-8")
             loaded = config.load(concrete)
             self.assertEqual(loaded["default"]["agent"], "pi")
-            self.assertNotIn("orca", loaded)
-
-    def test_removed_host_and_orca_keys_name_what_to_delete(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "config.toml"
-            for bad, expected in (
-                ('[default]\nagent = "pi"\nhost = "here"\n', "[default] host was removed"),
-                ('[projects.alpha]\nagent = "pi"\nhost = "orca"\n', "[projects.alpha] host was removed"),
-                ('[orca]\nstale_tab = "old {title}"\n', "delete the [orca] table"),
-                ('[start]\nhost = "here"\n', "unknown table [start]"),
-            ):
-                with self.subTest(bad=bad):
-                    path.write_text(bad, encoding="utf-8")
-                    with self.assertRaisesRegex(ValueError, re.escape(expected)):
-                        config.load(path)
 
     def test_invalid_schema_and_agents_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "config.toml"
             for bad in (
-                '[delegate]\nagent = "pi"\n',
                 '[unexpected]\nagent = "pi"\n',
+                '[default]\nagent = "pi"\nunknown = "x"\n',
+                '[projects.alpha]\nagent = "pi"\nunknown = "x"\n',
                 '[default]\nmodel = "m"\n',
                 '[agents]\npi = "m"\n',
-                '[agents.pi]\nhost = "orca"\n',
+                '[agents.pi]\nunknown = "x"\n',
             ):
                 with self.subTest(bad=bad):
                     path.write_text(bad, encoding="utf-8")
@@ -99,16 +83,15 @@ class OrchestratorConfigAndFunctionsTests(unittest.TestCase):
         self.assertEqual(config.resolve_function(cfg, "orchestrator", project_ids=["p"], agent="pi").agent, "pi")
 
         # [default] agent=pi does not leak into learn / ct_summary.
-        legacy = config.load(self.write('[default]\nagent = "pi"\n[agents.pi]\nmodel = "m"\neffort = "high"\n'))
-        self.assertEqual((config.resolve_function(legacy, "orchestrator").agent,
-                          config.resolve_function(legacy, "orchestrator").model), ("pi", "m"))
+        cfg = config.load(self.write('[default]\nagent = "pi"\n[agents.pi]\nmodel = "m"\neffort = "high"\n'))
+        self.assertEqual((config.resolve_function(cfg, "orchestrator").agent,
+                          config.resolve_function(cfg, "orchestrator").model), ("pi", "m"))
         for mem_fn in ("learn", "ct_summary"):
             with self.assertRaises(ValueError):
-                config.resolve_function(legacy, mem_fn)
+                config.resolve_function(cfg, mem_fn)
 
-    def test_removed_delegate_and_invalid_functions_rejected_everywhere(self):
+    def test_invalid_functions_rejected_everywhere(self):
         for bad in (
-            '[functions.delegate]\nagent = "codex"\n',
             '[functions.bogus]\nagent = "pi"\n',
             '[functions.learn]\nagent = "hermes"\n',
             '[functions.default]\nagent = "hermes"\n',
@@ -122,8 +105,7 @@ class OrchestratorConfigAndFunctionsTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     config.load(self.path)
                 with self.assertRaises(mem_config.ConfigError):
-                    mem_cfg = mem_config.parse_config({"projects": [{"id": "a", "paths": ["/tmp/a"]}]})
-                    function_select.select_function("learn", mem_cfg, cos_config_path=self.path)
+                    function_select.select_function("learn", cos_config_path=self.path)
 
     def test_hermes_orchestrator_rejected_but_empty_agent_table_loads(self):
         with self.assertRaisesRegex(ValueError, "not supported for orchestrator"):
@@ -133,16 +115,14 @@ class OrchestratorConfigAndFunctionsTests(unittest.TestCase):
         self.assertEqual(config.resolve_function(cfg, "orchestrator").agent, "pi")
 
     def test_antigravity_allowed_for_orchestrator_and_default_only(self):
-        mem_none = mem_config.parse_config({"projects": [{"id": "a", "paths": ["/tmp/a"]}]})
-        mem_codex = mem_config.parse_config({"projects": [{"id": "a", "paths": ["/tmp/a"]}], "review": {"provider": "codex"}})
         for table in ('[functions.default]\nagent = "antigravity"\n',
                       '[functions.orchestrator]\nagent = "antigravity"\n'):
             with self.subTest(table=table):
                 cfg = config.load(self.write(table))
                 self.assertEqual(config.resolve_function(cfg, "orchestrator").agent, "antigravity")
-                self.assertEqual(function_select.select_function("learn", mem_none, cos_config_path=self.path).provider, "none")
-                self.assertEqual(function_select.select_function("learn", mem_codex, cos_config_path=self.path).provider, "codex")
-                self.assertEqual(function_select.select_function("ct_summary", mem_none, cos_config_path=self.path).provider, "apple-fm")
+                for function, provider in (("learn", "pi"), ("ct_summary", "apple-fm")):
+                    picked = function_select.select_function(function, cos_config_path=self.path)
+                    self.assertEqual((picked.provider, picked.source), (provider, "builtin"))
 
     def test_memory_entry_policy_defaults_and_validation(self):
         defaults = config.load(self.path.with_name("missing.toml"))

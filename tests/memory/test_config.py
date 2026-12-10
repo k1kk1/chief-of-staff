@@ -1,4 +1,4 @@
-"""Tests for COS Memory config, COS_HOME / COS_MEMORY_HOME path separation, and auto-init."""
+"""Tests for COS Memory config, COS_HOME paths, and auto-init."""
 from __future__ import annotations
 
 import os
@@ -12,6 +12,7 @@ from unittest import mock
 import helpers
 from cos_memory import config
 from cos_memory.config import ConfigError
+from cos_memory.store.schema import SCHEMA_VERSION
 
 
 def parse(text: str):
@@ -24,9 +25,6 @@ MINIMAL = '[[projects]]\nid = "a"\npaths = ["/work/a"]\n'
 class ValidationTest(unittest.TestCase):
     def test_minimal_config_defaults_and_conversation_settings(self):
         cfg = parse(MINIMAL)
-        self.assertEqual(cfg.ingest.max_read_bytes, 8 * 1024 * 1024)
-        self.assertEqual(cfg.ingest.max_line_bytes, 4 * 1024 * 1024)
-        self.assertEqual(cfg.ingest.max_body_bytes, 4096)
         self.assertEqual(cfg.project_ids(), ("a",))
         self.assertEqual(cfg.enabled_kinds(), ("codex", "claude_code", "antigravity"))
         ag = cfg.source("antigravity")
@@ -34,12 +32,8 @@ class ValidationTest(unittest.TestCase):
         self.assertTrue(ag.enabled)
         self.assertTrue(ag.root.endswith(".gemini/antigravity-cli/brain"))
         self.assertEqual(ag.globs, ("*/.system_generated/logs/transcript.jsonl",))
-        self.assertEqual(cfg.nice, 10)
-        self.assertEqual(cfg.review.provider, "none")
         self.assertEqual(cfg.review.daily_token_budget, 200000)
-        self.assertEqual(cfg.conversation.schedule_sync_limit, 5)
-        cfg2 = parse(MINIMAL + "[conversation]\nschedule_sync_limit = 30\n")
-        self.assertEqual(cfg2.conversation.schedule_sync_limit, 30)
+        self.assertEqual(cfg.review.review_max_input_tokens, 4000)
         cfg_ag = parse(
             MINIMAL
             + '[sources.antigravity]\nenabled = false\nroot = "/tmp/ag-brain"\nglobs = ["custom/*.jsonl"]\n'
@@ -49,43 +43,25 @@ class ValidationTest(unittest.TestCase):
         self.assertFalse(ag_off.enabled)
         self.assertEqual(ag_off.root, "/tmp/ag-brain")
         self.assertEqual(ag_off.globs, ("custom/*.jsonl",))
-        for bad in (0, -1, 1.5, '"30"', "true"):
-            with self.assertRaises(ConfigError):
-                parse(MINIMAL + f"[conversation]\nschedule_sync_limit = {bad}\n")
 
-    def test_review_nice_and_project_validation(self):
-        configured = parse(MINIMAL + '[general]\nnice = 0\n[review]\nprovider = "fake"\ndaily_token_budget = 17\n'
-                           '[review.models]\nreview = "model-x"\n')
-        self.assertEqual((configured.nice, configured.review.provider, configured.review.model("review")),
-                         (0, "fake", "model-x"))
+    def test_review_and_project_validation(self):
+        self.assertEqual(parse(MINIMAL + '[review]\ndaily_token_budget = 17\n').review.daily_token_budget, 17)
         for bad in ("", "[general]\ntimezone = 'UTC'\n", "projects = []\n",
                     '[[projects]]\nid = "a"\npaths = []\n',
                     '[[projects]]\nid = "a"\npaths = ["relative/dir"]\n',
                     '[[projects]]\nid = "a"\npaths = ["/x"]\n[[projects]]\nid = "a"\npaths = ["/y"]\n',
                     '[[projects]]\nid = "a"\npaths = ["/work/app/"]\n[[projects]]\nid = "b"\npaths = ["/work/other/../app"]\n',
                     '[[projects]]\nid = "a"\npaths = ["/x"]\nscope = "team"\n',
-                    MINIMAL + "[ingest]\nmax_read_bytes = 1000\nmax_line_bytes = 2000\n",
+                    MINIMAL + "[review]\ndaily_token_budget = 0\n",
                     MINIMAL + '[sources.cursor]\nenabled = true\n',
                     MINIMAL + '[sources.codex]\nglobs = ["/abs/*.jsonl"]\n',
-                    MINIMAL + '[review]\nprovider = "openai"\n'):
+                    MINIMAL + '[unknown]\nx = 1\n',
+                    MINIMAL + 'unknown = 1\n',
+                    MINIMAL + '[general]\nunknown = 1\n',
+                    MINIMAL + '[review]\nunknown = 1\n',
+                    MINIMAL + '[sources.codex]\nunknown = 1\n'):
             with self.subTest(bad=bad), self.assertRaises(ConfigError):
                 parse(bad)
-
-    def test_obsolete_herdr_section_is_rejected_without_rejecting_other_unparsed_sections(self):
-        with self.assertRaises(ConfigError) as ctx:
-            parse(MINIMAL + '[herdr]\nenabled = true\ncommand = "herdr"\n')
-        self.assertIn("[herdr]", str(ctx.exception))
-
-        with tempfile.TemporaryDirectory() as temp:
-            cfg_path = Path(temp) / "memory.toml"
-            cfg_path.write_text(MINIMAL + '[herdr]\nenabled = false\n', encoding="utf-8")
-            with self.assertRaises(ConfigError) as file_ctx:
-                config.load_config(cfg_path)
-            self.assertIn("[herdr]", str(file_ctx.exception))
-
-            cfg_path.write_text(MINIMAL + "[mask]\nmax_lines = 40\n[curator]\nstale_days = 90\n", encoding="utf-8")
-            cfg = config.load_config(cfg_path)
-            self.assertEqual(cfg.project_ids(), ("a",))
 
 
 class ProjectResolutionTest(unittest.TestCase):
@@ -106,7 +82,7 @@ class ProjectResolutionTest(unittest.TestCase):
 
 
 class PathsTest(unittest.TestCase):
-    def test_single_cos_home_default_and_explicit_memory_home_override(self):
+    def test_single_cos_home_default_and_override(self):
         with mock.patch.dict(os.environ, {"HOME": "/home/tester"}, clear=True):
             paths = config.resolve_paths({})
         self.assertEqual(str(paths.home), "/home/tester/.cos")
@@ -116,22 +92,6 @@ class PathsTest(unittest.TestCase):
         cos_only = config.resolve_paths({"HOME": "/home/tester", "COS_HOME": "/tmp/cos-dir"})
         self.assertEqual(str(cos_only.home), "/tmp/cos-dir")
         self.assertEqual((cos_only.config.name, cos_only.db.name), ("memory.toml", "cos.sqlite3"))
-
-        override = config.resolve_paths({"COS_HOME": "/tmp/cos-dir", "COS_MEMORY_HOME": "/tmp/isolated-mem"})
-        self.assertEqual(str(override.home), "/tmp/isolated-mem")
-        self.assertEqual((override.config.name, override.db.name), ("memory.toml", "cos.sqlite3"))
-
-    def test_legacy_env_and_dot_cos_memory_dir_are_ignored(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            legacy = root / ".cos-memory"
-            legacy.mkdir()
-            (legacy / "companion.sqlite3").write_bytes(b"synthetic")
-            env = {"HOME": str(root), "AI_COMPANION_HOME": str(root / "ai-comp")}
-            paths = config.resolve_paths(env)
-            self.assertEqual(paths.home.resolve(), (root / ".cos").resolve())
-            self.assertEqual(paths.db.name, "cos.sqlite3")
-            self.assertEqual(paths.config.name, "memory.toml")
 
     def test_validate_home_rejects_insecure_mode_and_symlink(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -160,7 +120,7 @@ class AutoInitAndCliConfigTest(helpers.MemoryCase):
 
         self.write_config(projects={})
         for invalid in ('[[projects]]\nid = "a"\npaths = []\n',
-                        MINIMAL + "[ingest]\nmax_read_bytes = 10\nmax_line_bytes = 20\n"):
+                        MINIMAL + "[unknown]\nx = 1\n"):
             (self.home / "memory.toml").write_text(invalid, encoding="utf-8")
             code, _, err = self.cli("knowledge", "list")
             self.assertEqual(code, 2)
@@ -180,7 +140,7 @@ class AutoInitAndCliConfigTest(helpers.MemoryCase):
         self.assertEqual(stat.S_IMODE(db_path.stat().st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(key_path.stat().st_mode), 0o600)
         self.assertEqual(len(key_path.read_bytes()), 32)
-        self.assertEqual(self.scalar("SELECT value FROM meta WHERE key = 'schema_version'"), "15")
+        self.assertEqual(self.scalar("SELECT value FROM meta WHERE key = 'schema_version'"), str(SCHEMA_VERSION))
         # Never creates AGENTS.md or projects/ under COS_HOME.
         self.assertFalse((self.home / "AGENTS.md").exists())
         self.assertFalse((self.home / "projects").exists())

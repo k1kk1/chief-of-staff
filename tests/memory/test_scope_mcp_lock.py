@@ -204,46 +204,6 @@ class ScopeMCPLockTest(helpers.MemoryCase):
         self.assertNotIn("isError", replies[1]["result"])
         self.assertEqual(self._version_and_mode()[1], "wal")
 
-    def test_old_schema_is_not_migrated_without_the_lock(self):
-        from cos_memory.store.migrate import SCHEMA_VERSION
-        self._set_version(SCHEMA_VERSION - 1)
-        with db.WriterLock(self.lock):
-            code, _ = self._serve(_lines(INIT), wait=0.1)
-            self.assertEqual(code, 1)
-            self.assertEqual(self._version_and_mode()[0], SCHEMA_VERSION - 1)
-        code, replies = self._serve(_lines(INIT, CALL))
-        self.assertEqual(code, 0)
-        self.assertNotIn("isError", replies[1]["result"])
-        self.assertEqual(self._version_and_mode()[0], SCHEMA_VERSION)
-
-    def test_concurrent_migration_is_waited_for_and_not_repeated(self):
-        from cos_memory import cli
-        from cos_memory.config import resolve_paths
-        from cos_memory.store.migrate import SCHEMA_VERSION
-        self._set_version(SCHEMA_VERSION - 1)
-        backups = self.home / "backups"
-        before = len(list(backups.glob("*.sqlite3"))) if backups.exists() else 0
-        holder = db.WriterLock(self.lock).__enter__()
-        migrated = threading.Event()
-
-        def other_process_migrates():
-            try:
-                time.sleep(0.3)
-                cli._open_db(resolve_paths()).close()  # migrates (with backup) while holding the lock
-                migrated.set()
-            finally:
-                holder.__exit__(None, None, None)
-
-        worker = threading.Thread(target=other_process_migrates)
-        worker.start()
-        code, replies = self._serve(_lines(INIT, CALL), wait=10)
-        worker.join(PROC_TIMEOUT)
-        self.assertTrue(migrated.is_set())
-        self.assertEqual(code, 0)
-        self.assertNotIn("isError", replies[1]["result"])
-        self.assertEqual(self._version_and_mode(), (SCHEMA_VERSION, "wal"))
-        self.assertEqual(len(list(backups.glob("*.sqlite3"))), before + 1)  # one migration, one backup
-
     def test_default_lock_wait_is_ten_seconds_for_startup_and_tool_calls(self):
         self.assertEqual(scope_mcp.LOCK_WAIT_SECONDS, 10.0)
         self.assertEqual(scope_mcp._LockedServer(mock.Mock(), self.lock).wait, 10.0)

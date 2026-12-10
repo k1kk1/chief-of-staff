@@ -47,18 +47,14 @@ def memory_startup_fallback(scope: str, project: str | None, *, env: Mapping[str
     try:
         cfg = config.load(config.config_path(env))
         policy = config.memory_entry_policy(cfg, role)
-        paths = memory_paths(None if env is None else dict(env))
-        cli_env = {**(os.environ if env is None else env), "COS_MEMORY_HOME": str(paths.home)}
+        cli_env = {**(os.environ if env is None else env), "COS_HOME": str(config.cos_home(env))}
         run([sys.executable, "-m", "cos_memory", "chat", "sync"], check=True,
             text=True, capture_output=True, env=cli_env)
         call = mcp_call or (lambda name, args: _mcp_call(
-            "", name, args, memory_scope=scope, memory_project=project, memory_home=str(paths.home)))
+            name, args, memory_scope=scope, memory_project=project, env=cli_env))
         need_logs = bool(policy["view"] or (policy["map"] and policy["map_limit"]))
         limit = min(int(policy["map_limit"]), 20) if policy["map"] and policy["map_limit"] else 20
         logs = call("memory_logs", {"limit": limit}) if need_logs else []
-        if isinstance(logs, dict):
-            logs = logs.get("logs", logs.get("items", []))
-        logs = [item for item in logs if isinstance(item, dict)] if isinstance(logs, list) else []
         sections = ["COS Memory prompt fallback（この入口はprompt内のみ・非永続）"]
         if policy["map"]:
             map_text = _render_map(logs, int(policy["map_limit"]))
@@ -68,12 +64,8 @@ def memory_startup_fallback(scope: str, project: str | None, *, env: Mapping[str
             latest = next((item for item in logs if isinstance(item.get("total"), int) and item["total"] > 0), None)
             if latest and isinstance(latest.get("log_id"), str):
                 value = call("memory_view", {"log": latest["log_id"], "budget": 9_000})
-                if isinstance(value, dict) and "content" in value:
-                    value = value["content"]
-                if isinstance(value, dict):
-                    value = value.get("text", "")
-                if isinstance(value, str) and value and not value.startswith('{"error"'):
-                    sections.append(value[:9_000])
+                if value.get("text"):
+                    sections.append(value["text"][:9_000])
         sections.append(f"{MEMORY_TOOLS} で範囲内の記憶を確認する。")
         return "\n\n".join(sections)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, TypeError):
@@ -261,7 +253,6 @@ def verify_project_memory(workdir: Path, agent: str, memory_id: str | None,
              "codex": (".codex/config.toml", ".codex/hooks.json"),
              "antigravity": tuple(str(ANTIGRAVITY_PLUGIN / name) for name in ("mcp_config.json", "hooks.json")),
              }.get(agent, ())
-    memory_home = str(memory_paths(None if env is None else dict(env)).home)
     cos_home = str(config.cos_home(env))
     cos_workspace = str(config.cos_workspace(env))
     expected_args = ["-m", "cos_memory.chat.scope_mcp", "--scope", "project", "--project", known_id]
@@ -272,7 +263,6 @@ def verify_project_memory(workdir: Path, agent: str, memory_id: str | None,
             if isinstance(args, list) and "cos_memory.chat.scope_mcp" in args:
                 settings_env = value.get("env")
                 if (args != expected_args or not isinstance(settings_env, dict)
-                        or settings_env.get("COS_MEMORY_HOME") != memory_home
                         or settings_env.get("COS_HOME") != cos_home
                         or ("COS_WORKSPACE" in settings_env and settings_env.get("COS_WORKSPACE") != cos_workspace)):
                     raise ValueError(f"既存 MCP の scope が一致しない。{guidance}")
@@ -281,7 +271,6 @@ def verify_project_memory(workdir: Path, agent: str, memory_id: str | None,
                     if (not isinstance(child, dict) or child.get("args") != expected_args
                             or child.get("command") != sys.executable
                             or not isinstance(child.get("env"), dict)
-                            or child["env"].get("COS_MEMORY_HOME") != memory_home
                             or child["env"].get("COS_HOME") != cos_home
                             or ("COS_WORKSPACE" in child["env"] and child["env"].get("COS_WORKSPACE") != cos_workspace)):
                         raise ValueError(f"既存 MCP の scope が一致しない。{guidance}")
@@ -298,7 +287,6 @@ def verify_project_memory(workdir: Path, agent: str, memory_id: str | None,
                 valid = (tokens.count("--memory-scope") == 1 and tokens.count("--memory-project") == 1
                          and tokens[tokens.index("--memory-scope") + 1] == "project"
                          and tokens[tokens.index("--memory-project") + 1] == known_id
-                         and f"COS_MEMORY_HOME={memory_home}" in tokens
                          and f"COS_HOME={cos_home}" in tokens
                          and (not any(tok.startswith("COS_WORKSPACE=") for tok in tokens)
                               or f"COS_WORKSPACE={cos_workspace}" in tokens))
@@ -334,19 +322,17 @@ def managed_memory_config(workdir: Path, agent: str, *, project: str | None,
     if not install and not workdir.exists():
         return MemoryEntryStatus()
     scope = "project" if project else "full"
-    memory_home = memory_paths(None if env is None else dict(env)).home
     command = sys.executable
     mcp_args = ["-m", "cos_memory.chat.scope_mcp", "--scope", scope]
     if project:
         mcp_args += ["--project", memory_project or project]
     cos_home = config.cos_home(env)
     cos_workspace = config.cos_workspace(env)
-    mcp_env = {"COS_MEMORY_HOME": str(memory_home), "COS_HOME": str(cos_home), "COS_WORKSPACE": str(cos_workspace)}
+    mcp_env = {"COS_HOME": str(cos_home), "COS_WORKSPACE": str(cos_workspace)}
 
     role = "project" if project else "global"
     if agent == "codex":
-        hook_command = ["env", f"COS_MEMORY_HOME={memory_home}", f"COS_HOME={cos_home}",
-                        f"COS_WORKSPACE={cos_workspace}", command, "-m",
+        hook_command = ["env", f"COS_HOME={cos_home}", f"COS_WORKSPACE={cos_workspace}", command, "-m",
                         "cos_memory.chat.entry", "--hook", "--agent", "codex", "--entry-role", role,
                         "--memory-scope", scope]
         if project:
@@ -373,8 +359,7 @@ def managed_memory_config(workdir: Path, agent: str, *, project: str | None,
             # Antigravity also loads plugins from ancestors up to the Git root: a wider scope would leak in.
             raise MemoryScopeError(f"上位フォルダの Antigravity COS Memory plugin（{', '.join(map(str, inherited))}）"
                                    "も読み込まれるため project の範囲を保てない")
-        hook_command = ["env", f"COS_MEMORY_HOME={memory_home}", f"COS_HOME={cos_home}",
-                        f"COS_WORKSPACE={cos_workspace}", command, "-m",
+        hook_command = ["env", f"COS_HOME={cos_home}", f"COS_WORKSPACE={cos_workspace}", command, "-m",
                         "cos_memory.chat.entry", "--hook", "--agent", "antigravity", "--entry-role", role,
                         "--memory-scope", scope]
         if project:
@@ -389,8 +374,7 @@ def managed_memory_config(workdir: Path, agent: str, *, project: str | None,
     if install:
         install_mcp(workdir, command=command, args=mcp_args, env=mcp_env, mcp_path=mcp_path)
         if kind == "claude":
-            hook_command = ["env", f"COS_MEMORY_HOME={memory_home}", f"COS_HOME={cos_home}",
-                            f"COS_WORKSPACE={cos_workspace}", command, "-m",
+            hook_command = ["env", f"COS_HOME={cos_home}", f"COS_WORKSPACE={cos_workspace}", command, "-m",
                             "cos_memory.chat.entry", "--hook", "--agent", "claude_code", "--entry-role", role,
                             "--memory-scope", scope]
             if project:

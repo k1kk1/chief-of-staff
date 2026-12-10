@@ -54,23 +54,6 @@ def _record_estimated_usage(conn: sqlite3.Connection, usage_date: str, tokens: i
     conn.execute("INSERT INTO chat_summary_estimated_usage VALUES (?,?) ON CONFLICT(usage_date) DO UPDATE SET tokens=tokens+excluded.tokens",
                  (usage_date, tokens))
 
-DDL = (
-    "CREATE TABLE IF NOT EXISTS chat_nodes (log_id TEXT NOT NULL REFERENCES logs(log_id), level INTEGER NOT NULL, node_index INTEGER NOT NULL, text TEXT NOT NULL, method TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(log_id,level,node_index))",
-    "CREATE TABLE IF NOT EXISTS chat_views (log_id TEXT NOT NULL REFERENCES logs(log_id), budget INTEGER NOT NULL, total INTEGER NOT NULL, nodes TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(log_id,budget))",
-    "CREATE TABLE IF NOT EXISTS chat_summary_usage (usage_date TEXT PRIMARY KEY, tokens INTEGER NOT NULL DEFAULT 0)",
-)
-
-
-def ensure_schema(conn: sqlite3.Connection) -> None:
-    for sql in DDL:
-        conn.execute(sql)
-    conn.execute("CREATE TABLE IF NOT EXISTS chat_summary_estimated_usage (usage_date TEXT PRIMARY KEY, tokens INTEGER NOT NULL DEFAULT 0)")
-    conn.execute("""CREATE TABLE IF NOT EXISTS chat_summary_attempts (
-        attempt_id INTEGER PRIMARY KEY, usage_date TEXT NOT NULL, scope TEXT NOT NULL,
-        scope_id TEXT NOT NULL, interval_start INTEGER, interval_end INTEGER,
-        outcome TEXT NOT NULL, failure_kind TEXT NOT NULL, usage_state TEXT NOT NULL,
-        input_tokens INTEGER, output_tokens INTEGER, reserved_tokens INTEGER NOT NULL)""")
-
 
 def _clear_callback_usage(callback: Callable) -> bool:
     try:
@@ -139,7 +122,6 @@ def _persist(conn, log_id, level, index, text, method):
 
 
 def _ensure_leaves(conn, log_id):
-    from .ingest import get_body
     rows = conn.execute("SELECT seq,kind,body_id FROM messages WHERE log_id=? ORDER BY seq", (log_id,)).fetchall()
     for seq, kind, body_id in rows:
         old = conn.execute("SELECT 1 FROM chat_nodes WHERE log_id=? AND level=0 AND node_index=?", (log_id, seq)).fetchone()
@@ -162,7 +144,6 @@ def build_view(conn: sqlite3.Connection, log_id: str, budget: int, *, lower: int
     """
     if budget <= 0:
         raise ValueError("budget must be positive")
-    ensure_schema(conn)
     if not saved_nodes_only:
         _ensure_leaves(conn, log_id)
     total = conn.execute("SELECT COUNT(*) FROM messages WHERE log_id=?", (log_id,)).fetchone()[0]

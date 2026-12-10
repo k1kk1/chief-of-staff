@@ -52,7 +52,7 @@ def local_day_start_utc(timezone_name: str, now_utc: str) -> str:
     return midnight.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
 
-# --- ハッシュと ID（詳細設計 §6.1・§7.3） ------------------------------------------
+# --- ハッシュと ID------------------------------------------
 
 def sha256_hex(data: str | bytes) -> str:
     if isinstance(data, str):
@@ -81,7 +81,7 @@ def path_within(path: str, root: str) -> bool:
 
 
 def strip_file_uri(value: str) -> str:
-    """file:// URI は file:// を外し 百分率エンコードを復号する。それ以外はそのまま（§7.5）。"""
+    """file:// URI は file:// を外し 百分率エンコードを復号する。それ以外はそのまま。"""
     if value.startswith("file://"):
         try:
             return unquote(urlsplit(value).path)
@@ -91,7 +91,7 @@ def strip_file_uri(value: str) -> str:
 
 
 def normalize_cwd(value: object) -> str | None:
-    """ログの cwd を照合用に正規化する。絶対パスでなければ None（大文字小文字・symlink は扱わない §7.5）。"""
+    """ログの cwd を照合用に正規化する。絶対パスでなければ None（大文字小文字・symlink は扱わない）。"""
     if not isinstance(value, str) or not value:
         return None
     path = strip_file_uri(value)
@@ -107,7 +107,7 @@ def normalize_cwd(value: object) -> str | None:
     return norm
 
 
-# --- 起動コマンド（COS-009）------------------------------------------------------
+# --- 起動コマンド ------------------------------------------------------
 
 def installed_script(name: str = "cos") -> str | None:
     """導入済み（uv tool / pipx / pip）の cos コマンドの絶対パス。PYTHONPATH で src から動いている開発時は None。

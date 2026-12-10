@@ -51,8 +51,8 @@ class Base(unittest.TestCase):
         self.home.mkdir(mode=0o700)
         self.workspace.mkdir()
         self.env = {**os.environ, "HOME": str(self.root), "COS_HOME": str(self.home),
-                    "COS_WORKSPACE": str(self.workspace), "COS_MEMORY_HOME": str(self.home), **GIT_ENV}
-        for key in ("HC_TERMINAL_ID", "HERDR_PANE_ID", "ORCA_AGENT_SESSION_ID"):
+                    "COS_WORKSPACE": str(self.workspace), **GIT_ENV}
+        for key in ("HC_TERMINAL_ID", "ORCA_AGENT_SESSION_ID"):
             self.env.pop(key, None)
 
     def upstream(self, name: str) -> Path:
@@ -182,7 +182,7 @@ class ProjectTests(Base):
         shown = self.json_call(project, ["show", "alpha"])
         self.assertEqual(shown["project"]["slug"], "alpha")
         self.assertEqual(shown["project"]["tasks"], {"planned": 0, "active": 0, "waiting": 0, "done": 0,
-                                                     "abandoned": 0, "cleaned": 0, "legacy": 0})
+                                                     "abandoned": 0, "cleaned": 0})
         self.assertNotIn("created", shown)
         self.assertIsNone(shown["memory_snippet"])
         self.assertEqual(self.json_call(project, ["show", "missing"], expect=2)["error"]["code"], "not_found")
@@ -212,6 +212,7 @@ class TaskTests(Base):
         self.assertEqual(result["schema"], "cos.task/1")
         self.assertIs(result["created"], True)
         record = result["task"]
+        self.assertIs(record.pop("lead")["running"], False)  # computed now, not in task.json
         self.assertEqual(set(record), TASK_KEYS)
         self.assertEqual((record["id"], record["scope"], record["project"], record["status"]), ("t1", "project", "alpha", "planned"))
         self.assertEqual((record["progress"], record["report"], record["sessions"]),
@@ -297,27 +298,26 @@ class TaskTests(Base):
         plan = self.json_call(task, ["start", "g1", "--global", "--agent", "pi", "--print"])
         self.assertEqual((plan["lock"], plan["cwd"]), ("task-_global--g1.lock", str(self.workspace / "tasks" / "g1")))
 
-    def test_legacy_list_and_show(self):
-        legacy = self.directory / "tasks" / "old-task"
-        legacy.mkdir()
-        (legacy / "spec.md").write_text("old\n", encoding="utf-8")
-        self.json_call(task, ["new", "t4", "--project", "alpha", "--brief", str(legacy / "spec.md")])
+    def test_list_and_show_ignore_folders_that_are_not_tasks(self):
+        notes = self.directory / "tasks" / "my-notes"
+        notes.mkdir()
+        (notes / "spec.md").write_text("notes\n", encoding="utf-8")
+        self.json_call(task, ["new", "t4", "--project", "alpha", "--brief", str(notes / "spec.md")])
         listing = self.json_call(task, ["list", "--project", "alpha"])
         self.assertEqual(listing["schema"], "cos.task-list/1")
         by_id = {entry["id"]: entry for entry in listing["tasks"]}
-        self.assertEqual(by_id["old-task"], {"id": "old-task", "project": "alpha", "path": "tasks/old-task", "legacy": True})
-        self.assertIs(by_id["t4"]["legacy"], False)
-        self.assertIs(by_id["t4"]["lead_running"], False)
+        self.assertNotIn("my-notes", by_id)
+        self.assertIs(by_id["t4"]["lead"]["running"], False)
         self.assertTrue({"id", "scope", "project", "title", "status", "progress", "updated_at"} <= set(by_id["t4"]))
         self.assertEqual(self.json_call(task, ["list", "--status", "active"])["tasks"], [])
-        self.assertEqual(self.json_call(task, ["show", "old-task", "--project", "alpha"], expect=4)["error"]["code"], "conflict")
-        self.assertEqual(self.json_call(task, ["new", "old-task", "--project", "alpha"], expect=4)["error"]["code"], "conflict")
+        self.assertEqual(self.json_call(task, ["show", "my-notes", "--project", "alpha"], expect=2)["error"]["code"], "not_found")
+        self.assertEqual(self.json_call(task, ["new", "my-notes", "--project", "alpha"], expect=4)["error"]["code"], "conflict")
         self.assertEqual(self.json_call(task, ["show", "nope", "--project", "alpha"], expect=2)["error"]["code"], "not_found")
         shown = self.json_call(task, ["show", "t4"], cwd=self.directory)  # project taken from the folder
         self.assertEqual(shown["task"]["project"], "alpha")
-        self.assertIs(shown["lead_running"], False)
         self.assertIs(shown["task"]["lead"]["running"], False)
-        self.assertEqual((self.directory / "tasks" / "t4" / "brief.md").read_text(), "old\n")
+        self.assertEqual((self.directory / "tasks" / "t4" / "brief.md").read_text(), "notes\n")
+        self.assertEqual([path.name for path in notes.iterdir()], ["spec.md"])
 
     def test_start_lead_records_session_and_refuses_second_lead(self):
         self.json_call(task, ["new", "t5", "--project", "alpha", "--title", "Lead"])
@@ -377,7 +377,7 @@ class TaskTests(Base):
             shown = self.json_call(task, ["show", "t6", "--project", "alpha"])
         self.assertEqual(code, 3, err)
         self.assertEqual(shown["task"]["sessions"], [])
-        self.assertIs(shown["lead_running"], True)
+        self.assertIs(shown["task"]["lead"]["running"], True)
         self.assertIs(shown["task"]["lead"]["running"], True)
         self.assertNotIn("lead", json.loads((self.directory / "tasks" / "t6" / "task.json").read_text()))
 
@@ -423,20 +423,6 @@ class ReviewRegressionTests(Base):
         result = self.json_call(task, ["new", "t3", "--project", "p"], expect=4, run=run)
         self.assertEqual(result["task"]["worktrees"][0]["state"], "failed")
         self.assertEqual(list(self.outside.iterdir()), [])
-
-    def test_memory_lock_and_file_come_from_the_same_home(self):
-        memory_home = self.root / "memory-home"
-        memory_home.mkdir(mode=0o700)
-        original = '[[projects]]\nid = "other"\npaths = ["/nowhere"]\n'
-        (memory_home / "memory.toml").write_text(original, encoding="utf-8")
-        self.env["COS_MEMORY_HOME"] = str(memory_home)
-        result = self.json_call(project, ["new", "p", "--memory"])
-        self.assertIs(result["memory"]["appended"], True)
-        self.assertEqual(Path(result["memory"]["backup"]).parent, memory_home / "backups")
-        self.assertTrue((memory_home / "state" / "locks" / "memory-toml.lock").exists())
-        self.assertFalse((self.home / "state" / "locks" / "memory-toml.lock").exists())
-        self.assertFalse((self.home / "memory.toml").exists())
-        self.assertEqual(result["project"]["memory_id"], "p")
 
     def test_omitted_branch_is_compared_as_the_default(self):
         self.json_call(task, ["new", "t4", "--project", "p", "--branch", "custom"])
@@ -496,7 +482,7 @@ class ReviewRegressionTests(Base):
         shown = self.json_call(task, ["show", "t8", "--project", "p"])["task"]
         self.assertEqual((shown["status"], shown["sessions"]), ("planned", []))  # nothing ran, nothing changed
         self.assertEqual(shown["events"][-1]["kind"], "launch-failed")
-        self.assertIs(self.json_call(task, ["show", "t8", "--project", "p"])["lead_running"], False)
+        self.assertIs(self.json_call(task, ["show", "t8", "--project", "p"])["task"]["lead"]["running"], False)
         self.assertEqual(self.json_call(task, ["start", "t8", "--project", "p", "--agent", "hermes"], expect=2)["error"]["code"],
                          "unsupported_agent")
 

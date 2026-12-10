@@ -15,8 +15,8 @@
 ## 確認範囲と限界
 
 - 確認対象：上記参照版の gist・pi-optchat の LICENSE・通知・会話木とプロンプトに関連するコードおよび資料
-- COS 側：`src/cos_memory/chat/view.py`・`candidate_view.py`・`src/cos_memory/conversation/tree.py`・`src/cos_memory/conversation/view.py:6-9,69-82`・関連する要約指示と会話木資料・`docs/orchestrator/memory-v2.md`
-- 共通する設計：`src/cos_memory/chat/view.py` と `src/cos_memory/conversation/view.py:6-9,69-82` は兄弟ノードの相対年齢を計算し 優先する組を選ぶ OptChat §3.2 と pi-optchat の `src/core/memory.ts` に同じ計算と選択方針がある COS は独自の保存と要約処理を使う
-- 確認した原文引用：`docs/orchestrator/memory-v2.md` §4.4 の規則に OptChat §5 の英文の一部を掲載していたため 日本語の要約に置換 既存の原典リンクは維持
+- COS 側：`src/cos_memory/chat/view.py`・`candidate_view.py`・関連する要約指示と会話木資料（`memory-v2.md` は Git 履歴）
+- 共通する設計：`src/cos_memory/chat/view.py` は兄弟ノードの相対年齢を計算し 優先する組を選ぶ OptChat §3.2 と pi-optchat の `src/core/memory.ts` に同じ計算と選択方針がある COS は独自の保存と要約処理を使う
+- 確認した原文引用：`memory-v2.md`（Git 履歴） §4.4 の規則に OptChat §5 の英文の一部を掲載していたため 日本語の要約に置換 既存の原典リンクは維持
 - 類似を確認した案：同書 §7.2 の以前の日本語規則案は OptChat のプロンプトと構成・順序が近かった 機能要件への書き換え後も類似が残ったため 推奨プロンプト案を削除し道具の用途に置換 以前の内容は Git 履歴に残る
 - 未検証：全ファイル・全履歴の網羅的な照合と OptChat 原案の利用条件の判断

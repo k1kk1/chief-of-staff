@@ -16,11 +16,14 @@ from unittest.mock import Mock, patch
 
 from cos_command import start as cos_start
 from cos_memory.chat import entry
-from cos_memory.chat.entry import claude_settings, get_context, hook_mode, hook_output, log_id, mcp_config
-from cos_orchestrator import projects, start as orch_start
+from cos_memory.chat.entry import claude_settings, get_context, hook_mode, hook_output, log_id
+from cos_orchestrator import start as orch_start
 
 ROOT = Path(__file__).resolve().parents[2]
 EXTENSION = (ROOT / "src" / "cos_memory" / "chat" / "cos-memory.ts").as_uri()
+
+
+GLOBAL = {"entry_role": "global", "memory_scope": "full"}
 
 
 class MemoryEntryUnitTest(unittest.TestCase):
@@ -32,7 +35,6 @@ class MemoryEntryUnitTest(unittest.TestCase):
             "HOME": str(home),
             "COS_HOME": str(home / ".cos"),
             "COS_WORKSPACE": str(home / "COS"),
-            "COS_MEMORY_HOME": str(home / ".cos"),
         })
         self._env.start()
         self.addCleanup(self._env.stop)
@@ -59,7 +61,7 @@ class MemoryEntryUnitTest(unittest.TestCase):
             self.assertEqual(output, {"hookSpecificOutput": {"hookEventName": event_name, "additionalContext": "synthetic"}})
 
         with TemporaryDirectory() as tmp:
-            precompact = hook_output({"agent": "claude_code", "session_id": "s", "hook_event_name": "PreCompact"},
+            precompact = hook_output({"agent": "claude_code", "session_id": "s", "hook_event_name": "PreCompact", **GLOBAL},
                                      run=self._run, mcp_call=lambda *_a: [], state_home=Path(tmp))
             self.assertIn("memory_view", precompact)
 
@@ -96,7 +98,7 @@ class MemoryEntryUnitTest(unittest.TestCase):
             return subprocess.CompletedProcess(argv, 0, stdout="<memory>view</memory>" if "view" in argv else "", stderr="")
 
         with TemporaryDirectory() as tmp:
-            got = get_context({"agent": "claude_code", "session_id": "s-1"}, run=run,
+            got = get_context({"agent": "claude_code", "session_id": "s-1", **GLOBAL}, run=run,
                               mcp_call=lambda *_a: [], state_home=Path(tmp))
         self.assertEqual(got, "<memory>view</memory>")
         self.assertEqual(calls[0][-2:], ["chat", "sync"])
@@ -104,8 +106,6 @@ class MemoryEntryUnitTest(unittest.TestCase):
         self.assertEqual(log_id("pi", "session"), "session:pi:session")
         settings = claude_settings(["python3", "-m", "cos_memory.chat.entry", "--hook", "--agent", "claude_code"])
         self.assertEqual(set(settings["hooks"]), {"SessionStart", "UserPromptSubmit", "PreCompact"})
-        self.assertEqual(mcp_config("session:claude_code:s")["mcpServers"]["cos-memory"]["args"],
-                         ["-m", "cos_memory", "chat", "mcp", "--log", "session:claude_code:s"])
 
     def test_delta_cursor_resequence_concurrency_and_entry_policy(self):
         with TemporaryDirectory() as temp:
@@ -119,13 +119,13 @@ class MemoryEntryUnitTest(unittest.TestCase):
             self._make_db(db, rows)
             zoomed = []
 
-            def mcp(_own, name, args):
+            def mcp(name, args):
                 if name == "memory_logs":
                     return [{"log_id": "other", "total": 2}, {"log_id": "session:pi:self", "total": 1}]
                 zoomed.append((args["log"], args["id"]))
                 return {"content": {"text": f"body-at-{args['id']}"}}
 
-            event = {"agent": "pi", "session_id": "self", "mode": "full"}
+            event = {"agent": "pi", "session_id": "self", "mode": "full", **GLOBAL}
             get_context(event, run=self._run, mcp_call=mcp, state_home=root, database=db)
             event["mode"] = "delta"
             conn = sqlite3.connect(db)
@@ -177,13 +177,13 @@ class MemoryEntryUnitTest(unittest.TestCase):
             fetched = []
             worker_prompt = "You are a dispatched worker.\nNever use a local question prompt.\n" + "x" * 5_000
 
-            def mcp(_own, name, args):
+            def mcp(name, args):
                 if name == "memory_logs":
                     return [{"log_id": f"session:claude_code:w{n}", "total": 5} for n in range(30)]
                 fetched.append(args["log"])
                 return {"content": {"text": worker_prompt}}
 
-            event = {"agent": "claude_code", "session_id": "self", "hook_event_name": "UserPromptSubmit"}
+            event = {"agent": "claude_code", "session_id": "self", "hook_event_name": "UserPromptSubmit", **GLOBAL}
             delta = get_context(event, run=self._run, mcp_call=mcp, state_home=root, database=db)
         lines = delta.splitlines()
         self.assertEqual(lines[0], entry.DELTA_HEADER)
@@ -234,7 +234,6 @@ class OrchestratorMemoryWiringTest(unittest.TestCase):
                 mcp = json.loads((proj_work / mcp_rel).read_text(encoding="utf-8"))["mcpServers"]["cos-memory"]
                 self.assertEqual(mcp["args"], ["-m", "cos_memory.chat.scope_mcp", "--scope", "project", "--project", "memory-alpha"])
                 self.assertEqual(mcp["env"], {
-                    "COS_MEMORY_HOME": str(self.cos_home),
                     "COS_HOME": str(self.cos_home),
                     "COS_WORKSPACE": str(self.cos_ws),
                 })
@@ -257,7 +256,7 @@ class OrchestratorMemoryWiringTest(unittest.TestCase):
             orch_start.verify_project_memory(claude_work, "claude", "memory-alpha", self.env)
         local_settings.unlink()
         (claude_work / ".claude" / "settings.json").write_text(json.dumps({
-            "hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": f"COS_HOME={self.cos_home} COS_MEMORY_HOME={self.cos_home} COS_WORKSPACE=/wrong/ws python3 -m cos_memory.chat.entry --memory-scope project --memory-project memory-alpha"}]}]}
+            "hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": f"COS_HOME={self.cos_home} COS_WORKSPACE=/wrong/ws python3 -m cos_memory.chat.entry --memory-scope project --memory-project memory-alpha"}]}]}
         }), encoding="utf-8")
         with self.assertRaises(ValueError):
             orch_start.verify_project_memory(claude_work, "claude", "memory-alpha", self.env)
@@ -425,7 +424,7 @@ if (mcpEmpty.length !== 1 || !mcpEmpty[0].includes("memory-alpha")) {{
             (project / ".pi").mkdir(parents=True)
             (project / ".pi" / "mcp.json").write_text(json.dumps({"mcpServers": {"cos-memory": {
                 "args": ["-m", "cos_memory.chat.scope_mcp", "--scope", "project", "--project", "memory-alpha"],
-                "env": {"COS_HOME": str(cos_home), "COS_WORKSPACE": str(cos_ws), "COS_MEMORY_HOME": str(cos_home)},
+                "env": {"COS_HOME": str(cos_home), "COS_WORKSPACE": str(cos_ws)},
             }}}), encoding="utf-8")
             result = subprocess.run(
                 ["node", "--experimental-strip-types", "--input-type=module", "-e", script],
@@ -523,7 +522,7 @@ if (servers[0].command !== "/global/python" ||
                 "type": "stdio",
                 "command": "/global/python",
                 "args": ["-m", "cos_memory.chat.scope_mcp", "--scope", "cwd"],
-                "env": {"COS_MEMORY_HOME": str(root / ".cos")},
+                "env": {"COS_HOME": str(root / ".cos")},
             }}}), encoding="utf-8")
             worktree = root / "worktree"
             worktree.mkdir()
@@ -583,7 +582,6 @@ class WorkerCwdEntryTest(unittest.TestCase):
             "HOME": str(self.home),
             "COS_HOME": str(self.cos_home),
             "COS_WORKSPACE": str(self.root / "COS"),
-            "COS_MEMORY_HOME": str(self.cos_home),
         })
         self._env.start()
         self.addCleanup(self._env.stop)
@@ -596,9 +594,6 @@ class WorkerCwdEntryTest(unittest.TestCase):
             return subprocess.CompletedProcess(argv, 0, stdout="<memory>VIEW</memory>" if "view" in argv else "", stderr="")
 
         seen_scopes = []
-
-        def mcp_call(own, name, args):
-            return []
 
         with patch("cos_memory.chat.entry._mcp_call", side_effect=lambda *a, **kw: (seen_scopes.append(kw), [])[1]):
             # Worker UserPromptSubmit with default delta=off never runs chat sync.
@@ -652,7 +647,7 @@ class WorkerCwdEntryTest(unittest.TestCase):
                                                      encoding="utf-8")
             db_path = self.root / "delta.sqlite"
             MemoryEntryUnitTest._make_db(db_path, [("other", 0, "2026-01-01T00:00:00Z", "src", "uid-1")])
-            with patch("cos_memory.chat.entry._mcp_call", side_effect=lambda *a, **kw: (seen_scopes.append(kw), [{"log_id": "other", "total": 1}] if a[1] == "memory_logs" else {"content": {"text": "d"}})[1]):
+            with patch("cos_memory.chat.entry._mcp_call", side_effect=lambda *a, **kw: (seen_scopes.append(kw), [{"log_id": "other", "total": 1}] if a[0] == "memory_logs" else {"content": {"text": "d"}})[1]):
                 delta = get_context({
                     "agent": "claude_code",
                     "session_id": "s3",

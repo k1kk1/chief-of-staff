@@ -1,4 +1,4 @@
-"""Interval-based learn input from the shared chat tree (decoupled from legacy digest/ingest)."""
+"""Interval-based learn input from the shared chat tree."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
@@ -11,47 +11,6 @@ import sqlite3
 MAX_SEGMENT_CHARS = 4000
 _CORRECTION = re.compile(r"違う|そうではなく|間違|\bno,|\bactually\b|\binstead\b", re.IGNORECASE)
 _FATAL = re.compile(r"fatal|panic|traceback", re.IGNORECASE)
-
-
-def ensure_schema(conn: sqlite3.Connection) -> None:
-    conn.execute("""CREATE TABLE IF NOT EXISTS chat_learn_jobs (
-        job_id INTEGER PRIMARY KEY, log_id TEXT NOT NULL, start_seq INTEGER NOT NULL,
-        end_seq INTEGER NOT NULL, state TEXT NOT NULL, result TEXT, created_at TEXT NOT NULL,
-        UNIQUE(log_id,start_seq,end_seq), CHECK(start_seq <= end_seq))""")
-    conn.execute("""CREATE TABLE IF NOT EXISTS chat_learn_proposals (
-        proposal_id TEXT PRIMARY KEY, job_id INTEGER NOT NULL REFERENCES chat_learn_jobs(job_id),
-        knowledge_id TEXT, version INTEGER, scope TEXT NOT NULL, summary TEXT NOT NULL,
-        candidate_text TEXT NOT NULL, state TEXT NOT NULL, created_at TEXT NOT NULL)""")
-    conn.execute("""CREATE TABLE IF NOT EXISTS chat_knowledge_origins (
-        knowledge_id TEXT NOT NULL, version INTEGER NOT NULL, log_id TEXT NOT NULL,
-        start_seq INTEGER NOT NULL, end_seq INTEGER NOT NULL,
-        PRIMARY KEY(knowledge_id,version,log_id,start_seq,end_seq),
-        CHECK(start_seq <= end_seq))""")
-    conn.execute("""CREATE TABLE IF NOT EXISTS chat_origin_history (
-        history_id INTEGER PRIMARY KEY, knowledge_id TEXT NOT NULL, version INTEGER NOT NULL,
-        log_id TEXT NOT NULL, start_seq INTEGER NOT NULL, end_seq INTEGER NOT NULL,
-        reason TEXT NOT NULL, message_ids_json TEXT NOT NULL, message_ids_hash TEXT NOT NULL,
-        recorded_at TEXT NOT NULL,
-        UNIQUE(knowledge_id,version,log_id,start_seq,end_seq,reason,message_ids_hash))""")
-    conn.execute("""CREATE TABLE IF NOT EXISTS chat_source_sessions (
-        source_key TEXT NOT NULL, log_id TEXT NOT NULL, PRIMARY KEY(source_key,log_id))""")
-    conn.execute("""CREATE TABLE IF NOT EXISTS chat_source_inventory (
-        source_key TEXT PRIMARY KEY, signature TEXT NOT NULL)""")
-    conn.execute("""CREATE TABLE IF NOT EXISTS chat_message_generations (
-        log_id TEXT NOT NULL, source_id TEXT NOT NULL, source_uid TEXT NOT NULL,
-        generation INTEGER NOT NULL, PRIMARY KEY(log_id,source_id,source_uid))""")
-    conn.execute("""CREATE TABLE IF NOT EXISTS chat_source_generation_state (
-        source_id TEXT PRIMARY KEY, generation INTEGER NOT NULL)""")
-    conn.execute("""CREATE TABLE IF NOT EXISTS chat_source_generation_proofs (
-        source_id TEXT PRIMARY KEY, native_source_id TEXT NOT NULL, generation INTEGER NOT NULL,
-        committed_offset INTEGER NOT NULL, fingerprint TEXT NOT NULL)""")
-    conn.execute("""CREATE TABLE IF NOT EXISTS chat_triage_candidates (
-        candidate_id TEXT PRIMARY KEY, log_id TEXT NOT NULL, agent TEXT NOT NULL,
-        source_id TEXT NOT NULL, generation INTEGER NOT NULL,
-        start_seq INTEGER NOT NULL, end_seq INTEGER NOT NULL,
-        message_ids_json TEXT NOT NULL, message_ids_hash TEXT NOT NULL,
-        UNIQUE(log_id,source_id,generation,message_ids_hash),
-        CHECK(start_seq <= end_seq))""")
 
 
 def interval_id(log_id: str, start_seq: int, end_seq: int) -> str:
@@ -69,7 +28,6 @@ def render_segment(conn: sqlite3.Connection, log_id: str, start_seq: int, end_se
                         (log_id, start_seq, end_seq)).fetchall()
     if [int(r[0]) for r in rows] != list(range(start_seq, end_seq + 1)):
         raise ValueError("interval is not fully present")
-    ensure_schema(conn)
     result: list[tuple[int, str]] = []
     pos = start_seq
     while pos <= end_seq:
@@ -317,9 +275,8 @@ def _chat_tree_intervals(conn: sqlite3.Connection, log_id: str, agent: str, proj
 
 
 def triage_intervals(conn: sqlite3.Connection, log_id: str, projects, *, pending_sources=()) -> tuple[list[tuple[int, int]], list[str]]:
-    """Map triage segments to exact chat sequence ranges without constructing digests."""
+    """Map triage segments to exact chat sequence ranges ."""
     del projects
-    ensure_schema(conn)
     log = conn.execute("SELECT agent,title,project FROM logs WHERE log_id=?", (log_id,)).fetchone()
     if log is None:
         return [], ["chat_log_missing"]
@@ -328,7 +285,6 @@ def triage_intervals(conn: sqlite3.Connection, log_id: str, projects, *, pending
 
 def extract_triage_candidates(conn: sqlite3.Connection, log_id: str, projects, *, pending_sources=()) -> tuple[list[dict], list[str]]:
     """Persist and return candidates with exact ordered message identities and source lineage."""
-    ensure_schema(conn)
     intervals, errors = triage_intervals(conn, log_id, projects, pending_sources=pending_sources)
     if errors:
         conn.execute("DELETE FROM chat_triage_candidates WHERE log_id=?", (log_id,))
@@ -375,13 +331,11 @@ def record_origin(conn: sqlite3.Connection, knowledge_id: str, version: int, log
                   start_seq: int, end_seq: int) -> None:
     if start_seq < 0 or end_seq < start_seq:
         raise ValueError("invalid inclusive sequence interval")
-    ensure_schema(conn)
     conn.execute("INSERT OR IGNORE INTO chat_knowledge_origins VALUES (?,?,?,?,?)",
                  (knowledge_id, version, log_id, start_seq, end_seq))
 
 
 def read_origins(conn: sqlite3.Connection, knowledge_id: str, version: int) -> list[tuple[str, int, int]]:
-    ensure_schema(conn)
     return [tuple(row) for row in conn.execute(
         "SELECT log_id,start_seq,end_seq FROM chat_knowledge_origins WHERE knowledge_id=? AND version=? ORDER BY log_id,start_seq,end_seq",
         (knowledge_id, version))]

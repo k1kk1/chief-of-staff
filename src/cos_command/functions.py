@@ -27,7 +27,7 @@ class Choice:
     agent: str
     model: str | None
     effort: str | None
-    source: str  # override / functions / default / review
+    source: str  # override / functions / default
 
 
 def validate(functions: dict | None) -> dict:
@@ -56,12 +56,11 @@ def validate(functions: dict | None) -> dict:
 
 
 def resolve(function: str, *, functions: dict | None = None, common_agent: str | None = None,
-            agents: dict | None = None, review: dict | None = None,
+            agents: dict | None = None,
             override: dict | None = None) -> Choice:
     """Resolve agent/model/effort for one function.
 
-    Precedence (agent): override > [functions.<f>] > [functions.default] > `common_agent` argument
-    ([default]) > Memory [review] (learn only).
+    Precedence (agent): override > [functions.<f>] > [functions.default] > `common_agent` argument ([default]).
     """
     if function not in FUNCTIONS:
         raise ValueError(f"unsupported function {function!r}")
@@ -78,11 +77,6 @@ def resolve(function: str, *, functions: dict | None = None, common_agent: str |
         entries.append(("default", {"agent": explicit}))
     if common_agent is not None and (open_ids or common_agent in allowed):
         entries.append(("default", {"agent": common_agent}))
-    if function == "learn" and review:
-        legacy = {k: review[k] for k in ("provider", "model", "effort") if review.get(k)}
-        if "provider" in legacy:
-            legacy["agent"] = legacy.pop("provider")
-        entries.append(("review", legacy))
 
     agent = source = None
     for src, item in entries:
@@ -102,11 +96,7 @@ def resolve(function: str, *, functions: dict | None = None, common_agent: str |
         model = model or item.get("model")
         effort = effort or item.get("effort")
     if function == "orchestrator":
-        legacy_agent = (agents or {}).get(agent) or {}
-        model = model or legacy_agent.get("model")
-        effort = effort or legacy_agent.get("effort")
+        settings = (agents or {}).get(agent) or {}
+        model = model or settings.get("model")
+        effort = effort or settings.get("effort")
     return Choice(function, agent, model, effort, source)
-
-
-def resolve_all(**kwargs) -> dict[str, Choice]:
-    return {name: resolve(name, **kwargs) for name in FUNCTIONS}

@@ -6,12 +6,12 @@ description: サポート範囲外のエージェント・起動先に関する�
 import { Aside } from '@astrojs/starlight/components';
 
 <Aside title="コア機能との関係">
-`cos` 本体のコア機能は **いまのターミナルでの起動**、および **Claude Code・Codex・Pi・Antigravity（加えて会話取込に対応した Hermes）** に絞られています。`cos` は Orca・Herdr App などのホストを制御せず（Herdr App の画面操作は cos-herdr-app の連携層 `herdr-cos` が受け持つ）、旧資料で検討されていた起動先の選択やパック自動導入はコア機能の対象外です。
+`cos` 本体のコア機能は **いまのターミナルでの起動**、および **Claude Code・Codex・Pi・Antigravity（加えて会話取込に対応した Hermes）** に絞られています。`cos` は Orca・Herdr App などのホストを制御せず（Herdr App の画面操作は cos-herdr-app の連携層 `herdr-cos` が受け持つ）、起動先の選択やパックの自動導入は持ちません。
 </Aside>
 
 ## 現在の基本構成
 
-- **起動先**：`cos start` を実行したターミナル（Orca ではタブ・ペインを開いてその中で実行し、タブ名を付けるなら個別ルールやスクリプトで任意に付ける。Herdr App では `herdr-cos` が開いて名前を付ける〔`project new|open`・`task new|open`・`worker start|close`・`status`・`task wait|send-back|done|resume|clean`・`setup`・コマンドパレット 1 項目とダイアログ・手で閉じたタブの記録は cos-herdr-app で実装済み、`--focus`・止まったタブの入れ直しは実装予定〕）
+- **起動先**：`cos start` を実行したターミナル（Orca ではタブ・ペインを開いてその中で実行し、タブ名を付けるなら個別ルールやスクリプトで任意に付ける。Herdr App では `herdr-cos` が開いて名前を付ける〔`project new|open`・`task new|open`・`worker start|close`・`status`・`task wait|send-back|done|resume|clean`・`setup`・コマンドパレット 1 項目とダイアログ・手で閉じたタブの記録〕）
 - **ルール配置**：`cos` / `cos start` が製品ルールの原本を `~/.cos` にコピーし、`~/COS/` または `~/COS/projects/<slug>/` へ同名でシンボリックリンクを張る
 - **ローカルのカスタム**：返答形式・委任先・手順の好みは `~/COS/AGENTS.md`・`~/COS/projects/<slug>/AGENTS.md`（個別ルール）に利用者が書く
 

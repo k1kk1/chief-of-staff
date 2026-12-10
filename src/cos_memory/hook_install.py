@@ -18,7 +18,7 @@ MARKER = "cos-memory-managed-hook-v1"
 ENTRY_MODULE = "cos_memory.chat.entry"
 COS_PI_ASSET_SUFFIX = "/cos_memory/chat/cos-memory.ts"
 SUPPORTED_MCP_PATHS = (".mcp.json", ".claude.json", ".pi/mcp.json", ".pi/agent/mcp.json")
-_COS_ENV_KEYS = ("COS_HOME", "COS_MEMORY_HOME", "COS_WORKSPACE")
+_COS_ENV_KEYS = ("COS_HOME", "COS_WORKSPACE")
 _DIR_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0)
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 

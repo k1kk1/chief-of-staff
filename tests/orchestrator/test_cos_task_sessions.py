@@ -204,7 +204,7 @@ class UpdateDoneTests(Sessions):
         before = self.task_json.read_bytes()
         again = self.update("--status", "waiting", "--note", "判断待ち")
         self.assertEqual(self.task_json.read_bytes(), before)
-        self.assertIs(again["lead_running"], False)
+        self.assertIs(again["task"]["lead"]["running"], False)
         for bad in ("3/2", "a/b", "-1/2"):
             with self.subTest(progress=bad):
                 self.assertEqual(self.update("--progress", bad, expect=2)["error"]["code"], "usage")
