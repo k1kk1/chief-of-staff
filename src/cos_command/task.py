@@ -486,7 +486,7 @@ def parser() -> output.Parser:
     clean.add_argument("--yes", action="store_true", help="計画を実行する（付けなければ何も消さない）")
     clean.add_argument("--keep-branch", action="store_true", help="ブランチを消さない")
     clean.add_argument("--force", action="store_true",
-                       help="未コミットの変更・未マージのコミットがある worktree も消す（未マージのブランチは残す）")
+                       help="未マージのコミットがある worktree も消す（未マージのブランチは残す。未コミットの変更があれば止まる）")
     return top
 
 
@@ -907,6 +907,23 @@ def _unmerged(run, source: Path, revisions: list[str]) -> int:
     return int(_checked(run, "-C", str(source), "rev-list", "--count", *revisions, "--not", "HEAD", "--"))
 
 
+def _content_merged(run, source: Path, revisions: list[str]) -> bool:
+    """Whether the HEAD of repos/<repo> already has every file each revision changed, as that revision has it: a
+    squash or rebase merge left the commits unmerged by history, but their content is there. A file HEAD changed
+    again later counts as not merged. Reads only (merge-tree would write objects)."""
+    for revision in revisions:
+        found = _git(run, "-C", str(source), "merge-base", "HEAD", revision)
+        if found.returncode:  # no common history
+            return False
+        base = found.stdout.strip()
+        changed = [name for name in _checked(run, "-C", str(source), "diff", "--name-only", "--no-renames", "-z",
+                                             base, revision, "--").split("\0") if name]
+        if changed and _git(run, "--literal-pathspecs", "-C", str(source), "diff", "--quiet", "--no-renames",
+                            "HEAD", revision, "--", *changed).returncode:
+            return False
+    return True
+
+
 def _rescue_name(run, source: Path, branch: str) -> str:
     """A free branch name for commits that only a detached worktree HEAD holds."""
     name, number = f"{branch}-detached", 2
@@ -923,7 +940,7 @@ def clean_plan(run, home: Path, scope: Scope, task: dict, *, keep_branch: bool, 
             "branches": branches, "blocked_by": blocked}
     if status == "cleaned":
         worktrees += [{"repo": entry.get("repo"), "path": entry.get("path"), "branch": entry.get("branch"),
-                       "dirty": False, "unmerged_commits": 0, "action": "already_removed"}
+                       "dirty": False, "unmerged_commits": 0, "content_merged": False, "action": "already_removed"}
                       for entry in task.get("worktrees", []) if entry.get("state") == "removed"]
         return plan
     if status != "done":
@@ -938,23 +955,25 @@ def clean_plan(run, home: Path, scope: Scope, task: dict, *, keep_branch: bool, 
             raise CommandError("conflict", f"{path} は削除済みの記録なのに存在するため何も消さない")
         has_branch = _git(run, "-C", str(source), "rev-parse", "--verify", "--quiet", ref).returncode == 0
         ahead = _unmerged(run, source, [ref]) if has_branch else 0
-        dirty, unmerged, rescue = False, ahead, None
+        dirty, unmerged, rescue, merged = False, ahead, None, False
         if exists:
             dirty = _is_dirty(run, scope, task, path)
             # The worktree may be on another branch or detached: its own HEAD counts too.
             head = _checked(run, "-C", str(path), "rev-parse", "--verify", "HEAD").strip()
             unmerged = _unmerged(run, source, [head, *([ref] if has_branch else [])])
-            # Commits no ref would hold once the worktree is gone get a branch, so --force loses no commit.
+            merged = bool(unmerged) and _content_merged(run, source, [head, *([ref] if has_branch else [])])
+            # Commits no ref would hold once the worktree is gone get a branch, so removing it loses no commit.
             if int(_checked(run, "-C", str(source), "rev-list", "--count", head, "--not", "--branches", "--tags",
                             "--remotes", "HEAD", "--")):
                 rescue = {"repo": repo, "branch": _rescue_name(run, source, entry["branch"]), "commit": head,
                           "action": "create"}
-            if dirty and not force:
+            if dirty:  # --force never discards uncommitted changes
                 blocked.append({"kind": "dirty", "repo": repo})
-            if unmerged and not force:
+            if unmerged and not merged and not force:
                 blocked.append({"kind": "unmerged", "repo": repo})
         worktrees.append({"repo": repo, "path": entry["path"], "branch": entry["branch"], "dirty": dirty,
-                          "unmerged_commits": unmerged, "action": "remove" if exists else "already_removed"})
+                          "unmerged_commits": unmerged, "content_merged": merged,
+                          "action": "remove" if exists else "already_removed"})
         if has_branch:
             elsewhere = any(branch == ref and not _same(where, path) and os.path.realpath(where) != os.path.realpath(path)
                             for where, branch in _registered(run, source))
@@ -989,7 +1008,8 @@ def _clean_human(plan: dict, executed: bool) -> str:
     lines = [f"{plan['task']}: " + ("片付けた" if executed else "片付けの計画（まだ何も消していない）")]
     for item in plan["worktrees"]:
         notes = (["未コミットの変更あり"] if item["dirty"] else []) + (
-            [f"未マージのコミット {item['unmerged_commits']}"] if item["unmerged_commits"] else [])
+            [f"未マージのコミット {item['unmerged_commits']}"
+             + ("（内容は取り込み済み）" if item.get("content_merged") else "")] if item["unmerged_commits"] else [])
         lines.append(f"- worktree {item['path']}: {actions[item['action']]}" + (f"（{'・'.join(notes)}）" if notes else ""))
     for item in plan["branches"]:
         lines.append(f"- ブランチ {item['repo']} {item['branch']}: {actions[item['action']]}"
@@ -1024,11 +1044,15 @@ def clean(args, home: Path, scope: Scope, environ, clock, run) -> int:
         task = load()
         plan = plan_of(task)
         if plan["blocked_by"]:
-            only_git = all(entry["kind"] in ("dirty", "unmerged") for entry in plan["blocked_by"])
+            kinds = {entry["kind"] for entry in plan["blocked_by"]}
+            only_git = kinds <= {"dirty", "unmerged"}
+            hints = ((["未コミットの変更はコミットするか、要らなければ worktree で捨ててから再実行する（--force でも消さない）"]
+                      if "dirty" in kinds else [])
+                     + (["未マージのコミットは repos/ の HEAD へ取り込むか、--force で worktree だけ消す（未マージのブランチは残る）"]
+                        if "unmerged" in kinds else []))
             raise CommandError("dirty" if only_git else "conflict",
                                "何も消していない: " + "・".join(_blocked_text(entry) for entry in plan["blocked_by"]),
-                               hint="変更をコミットして repos/ の HEAD へ取り込むか、--force で worktree だけ消す"
-                                    "（未マージのブランチは残る）" if only_git else None,
+                               hint="。".join(hints) if only_git else None,
                                extra={"plan": plan})
         by = _by("cos task clean", task, environ)
         mark_interrupted(home, task, clock, by)
@@ -1043,7 +1067,8 @@ def clean(args, home: Path, scope: Scope, environ, clock, run) -> int:
         for item in plan["worktrees"]:
             entry, path, source = entries[item["repo"]], scope.abs(item["path"]), scope.base / "repos" / item["repo"]
             if any(os.path.realpath(where) == os.path.realpath(path) for where, _ in _registered(run, source)):
-                done = _git(run, "-C", str(source), "worktree", "remove", *(["--force"] if args.force else []), str(path))
+                # Never --force: a worktree that became dirty after the plan makes Git refuse, and nothing is lost.
+                done = _git(run, "-C", str(source), "worktree", "remove", str(path))
                 if done.returncode:
                     raise CommandError("io", f"{item['path']} を消せない: {_tail(done)}", extra={"task": task},
                                        hint="消し終えた分は task.json に記録済み。原因を直して再実行すると残りを消す")

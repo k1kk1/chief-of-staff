@@ -92,7 +92,7 @@
    - `new`：`tasks/<task>/task.json`（`status: planned`）を作り、作業場所の `repos/` 直下のリポジトリから `git worktree add` で `tasks/<task>/worktrees/<repo>/`（ブランチ `task/<task>`）を作る。`repos/<repo>` の checkout は変えない。同じ引数の再実行は既存を返して未作成の worktree だけ作り、食い違えば終了コード 4。途中の失敗は作成済みを残して `state: failed` と記録する。
    - `start`・`resume`：作業フォルダへ移り、最初の指示（リードは `brief.md`、ワーカーは担当の依頼、次に書く報告のパスなど）を作り、エージェントを子プロセスとして前面で動かし、起動と終了を `task.json` の `sessions[]` に記録する。`--role lead` はタスクごとのロック `task-<slug>--<task>.lock`（`flock`・最大2秒待機・`O_CLOEXEC`）を記録の前に取り、取れなければ何も記録せず終了コード 3。ルールと記憶入口の配置は行わない（`cos start` の受け持ち）。`resume` は `done`・`cleaned` からも `active` に戻し、片付け後は同じ場所に worktree を作り直す。`--guide-file`（`cos start` は `--prompt-file`）で呼び出し元が手順などを最初の指示に足せる。
    - `update`・`done`：状態（`planned → active ⇄ waiting → done → cleaned`、任意の状態から `abandoned`）と進捗・報告の場所を記録する。報告はセッションごとに残し、タスクの `report` はリードの最新を指す。記録を閉じずに終わったセッションは、次の書き込みで中断と記録する。`done` はリードの稼働中なら終了コード 4（`--force` で記録だけ完了）。何も削除しない。
-   - `clean`：既定は削除の計画だけを示し、`--yes` で worktree を削除してマージ済みのブランチだけを消す。完了していないタスク・未コミット変更・未マージのコミット・稼働中のセッション（リードとワーカー）があれば何も消さずに終了コード 4。`--force` でも未マージのブランチは消さない。
+   - `clean`：既定は削除の計画だけを示し、`--yes` で worktree を削除してマージ済みのブランチだけを消す。完了していないタスク・未コミット変更・未マージのコミット・稼働中のセッション（リードとワーカー）があれば何も消さずに終了コード 4。squash・rebase で内容が取り込み済みなら未マージでも止めない。`--force` は未マージのコミットだけを無視し、未コミット変更と未マージのブランチは消さない。
    - すべて `--json`（`cos.project/1`・`cos.task/1`・`cos.task-list/1`・`cos.launch-plan/1`・`cos.clean-plan/1`・`cos.error/1`）を持つ。コアはホストに問い合わせず、ホストの識別子（`HC_TERMINAL_ID` など）は値のまま `host_env` に記録するだけで動作を変えない。
    - 動作・JSON 契約・`task.json`・終了コード・ロックの詳細は [`cos project`・`cos task` 基本設計](cos-project-task-design.md) を正とする。
 
