@@ -115,7 +115,7 @@ worktree の決まり
 | `cos task start --retry-of`・`retry_chain` | 2（記録と `show` の計算だけ） | — |
 | `cos task new --no-worktree` | 1 | `cos.task/1` |
 | `cos task update --worktree` | 3 | — |
-| `cos start --print --json`・`cos start --prompt-file` | 1・3 | `cos.launch-plan/1` |
+| `cos start --print --json`・`cos start --prompt-file`・`cos start --resume` | 1・3 | `cos.launch-plan/1` |
 | `cos status --json` | 2 | 形は Phase 2 で本書に追記 |
 
 対象の決め方（`cos task` 共通）
@@ -252,6 +252,7 @@ worktree の決まり
 - `--agent`・`--model`・`--effort`：起動するエージェント（4 種 `cos start` と同じ）
 - `--prompt-file <file>`：このセッションへの依頼 最初の指示に入れ `briefs/<session>-<role>.md` に控えて `sessions[].brief` に記録する
 - `--guide-file <file>`：最初の指示の末尾に足す手順など（複数可 順に足す） 依頼ではないので控えない 連携層が役割ごとの手順を渡すのに使う コアは中身を解釈しない
+- `--new`（`resume` だけ）：会話を引き継がず 同じエージェントの新しい会話で始める（`resume` の項）
 - `--print`：起動・ロック・記録をせず起動内容だけを出す（`--json` で `cos.launch-plan/1`）
 
 エージェントの決め方
@@ -326,7 +327,7 @@ worktree の決まり
 - 同じ役割の直前のセッションに `conversation_id` があり 同じエージェントなら その会話を再開する（claude `--resume <id>`・pi `--session-id <id>`・codex `codex resume <id>`） 新しいセッションの `conversation_id` は同じ値 最初の指示は再開の旨・進捗のメモ・次に書く報告・`--prompt-file`・`--guide-file` の内容（8 章の 1 行を含む）だけ
 - 再開の前に その会話がエージェント自身の保存先にあるかを確かめる（claude：`<CLAUDE_CONFIG_DIR または ~/.claude>/projects/*/<id>.jsonl` codex：`<CODEX_HOME または ~/.codex>/sessions`・`archived_sessions` の `rollout-*<id>.jsonl` pi：`<PI_CODING_AGENT_DIR または ~/.pi/agent>/sessions/*/*_<id>.jsonl`） 無ければ（起動直後に閉じて何も保存されなかったなど）新しい会話で起動し `warnings[]` に `{"code": "conversation_missing", "agent", "session", "conversation_id", "hint"}` を出す（stderr にも 1 行） 新しい会話の `conversation_source` は claude・pi では `assigned` codex では終了後の照合による
 - 保存先を起動前に確かめられないときは 確かめずにその ID で再開する（pi で `PI_CODING_AGENT_SESSION_DIR` か 利用者・プロジェクトの設定の `sessionDir` があるとき pi は無い ID なら同じ ID で新しいセッションを作る）
-- 会話を再開できないとき（`conversation_id` がない・エージェントが違う・antigravity・会話が見つからない）は新しく起動し 最初の指示に再開であること・前のセッション ID・`progress.note`・前のセッションの報告の内容を入れる
+- `--new` のときと 会話を再開できないとき（`conversation_id` がない・エージェントが違う・antigravity・会話が見つからない）は新しい会話で起動し 最初の指示に再開であること・前のセッション ID・`progress.note`・前のセッションの報告の内容・最初の依頼（ワーカーは担当の依頼）を入れる
 - ルールの除外（8 章）は `resume` にも付ける（Claude Code は付けずに再開すると除いたルールを読み直す）
 - `events` の `session` に `resumed`（前のセッション ID）と `conversation`（会話を再開したか）を記録する
 
@@ -558,7 +559,10 @@ worktree の決まり
 - `cos start --prompt-file <file>`（複数可）：最初の指示の末尾に足す内容 `prompt` に入る 読めなければ `usage`（2） `--attach`・`--release` とは併用できない
 - `lock_state`：オーケストレーターのロックについて上と同じ形（`{"held": false}` か `{"held": true, "pid", "agent", "started_at"}`）
 - `supported_agents`：上と同じ
-- `rules`・`resume`・`warnings`・`session_lock` は持たない（オーケストレーターは作業場所のルールを読むのが正しいため）
+- `record.conversation_id`・`record.conversation_source`：起動する会話（8.2 取り方はタスクのセッションと同じ）
+- `resume`：`--resume` のとき `{"from": "<直前の起動の started_at か null>", "conversation": <会話を続けるか>}` 付けなければ `null`
+- `warnings`：`--resume` で続ける会話がないとき `[{"code": "conversation_missing", "agent", "conversation_id", "hint"}]`（ID の記録がなければ `conversation_id` は `null`） ほかは `[]`
+- `rules`・`session_lock` は持たない（オーケストレーターは作業場所のルールを読むのが正しいため）
 
 `cos.clean-plan/1`
 
@@ -737,6 +741,9 @@ stateDiagram-v2
 | antigravity | 未対応（`null` のまま） | — | 新しく起動する |
 
 - codex の照合は 同じタスクで同じ作業フォルダのセッションが起動時か終了時に稼働していたら行わない（取り違えを避ける） ほかのセッションに記録済みの ID は使わない
+- オーケストレーター（`cos start`）も同じ取り方で 起動記録 `~/.cos/state/launches/*.json` の `conversation_id`・`conversation_source` に残す
+- `cos start --resume`：同じ範囲（全体・プロジェクト）の直前の起動記録（エージェント CLI を起動できなかった `failed` は除く）の会話を続ける エージェントは直前と同じで `--agent` で変えたら新しい会話 会話 ID がない・保存先に見つからないときは新しい会話で起動して `conversation_missing` を出す（stderr にも 1 行）
+- 続けるときの最初の指示は 再開の旨と `--prompt-file` の内容だけ 範囲のロックと配置は `--resume` なしと同じ
 - 記録の取り込み（COS Memory）には影響しない
 
 ## 9. 段階計画と完了条件

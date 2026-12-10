@@ -459,6 +459,13 @@ def target(home: Path, workspace: Path, project: projects.Project | None,
     return GLOBAL_TITLE, workspace, prompt
 
 
+def resumed_prompt(project: projects.Project | None) -> str:
+    """The first prompt of a continued conversation, which already has the entry prompt."""
+    where = f"プロジェクト {project.name}（{project.slug}）" if project else "全体"
+    return (f"cos start --resume でこの会話を再開した（{where}のオーケストレーター）。"
+            "途中だった作業があれば今の状態を確かめて短く伝え、利用者の依頼を待つ。")
+
+
 def route(home: Path, workspace: Path, cwd: Path, *, prog: str = "start") -> str | None:
     """Pick the orchestrator for cwd: a registered project slug, or None for 全体."""
     kind, project = projects.find_for_path(home, workspace, cwd)

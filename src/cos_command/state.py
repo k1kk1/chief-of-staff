@@ -85,7 +85,8 @@ def _write(path: Path, record: dict) -> None:
 
 
 def begin(home: Path, *, agent: str, command: list[str], now: datetime | None = None,
-          scope: str | None = None, project: str | None = None) -> Path:
+          scope: str | None = None, project: str | None = None, conversation_id: str | None = None,
+          conversation_source: str | None = None) -> Path:
     """Create the record before launching; raises OSError when it cannot be saved."""
     now = now or datetime.now(timezone.utc)
     directory = launches_dir(home)
@@ -104,20 +105,22 @@ def begin(home: Path, *, agent: str, command: list[str], now: datetime | None = 
         record["scope"] = scope
     if project is not None:
         record["project"] = project
+    record.update(conversation_id=conversation_id, conversation_source=conversation_source)
     _write(path, record)
     return path
 
 
 def finish(path: Path, **fields) -> dict:
-    """Merge the outcome (result, note) into the record."""
+    """Merge the outcome (result, note, a matched conversation) into the record."""
     record = json.loads(Path(path).read_text(encoding="utf-8"))
     record.update({key: value for key, value in fields.items() if value is not None})
     _write(Path(path), record)
     return record
 
 
-def last(home: Path, *, scope: str | None = None, project: str | None = None) -> dict | None:
-    """Newest readable record matching scope/project (or newest overall when both omitted)."""
+def last(home: Path, *, scope: str | None = None, project: str | None = None, ran: bool = False) -> dict | None:
+    """Newest readable record matching scope/project (or newest overall when both omitted). ran: skip launches whose
+    agent CLI never started, so what they recorded is no conversation."""
     directory = launches_dir(home)
     if not directory.is_dir():
         return None
@@ -131,6 +134,8 @@ def last(home: Path, *, scope: str | None = None, project: str | None = None) ->
         if scope is not None and (record.get("scope") != scope or record.get("project") != project):
             continue
         if scope is None and project is not None and record.get("project") != project:
+            continue
+        if ran and record.get("result") == FAILED:
             continue
         return record
     return None

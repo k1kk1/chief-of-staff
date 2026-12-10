@@ -163,6 +163,7 @@ cos status
 cos                         # カレントディレクトリに応じて全体用またはプロジェクト用を起動
 cos start --global          # 全体用（~/COS/）を起動
 cos start --project <slug>  # プロジェクト用（~/COS/projects/<slug>/）を起動
+cos start --project <slug> --resume  # 直前の会話の続きから起動（続けられなければ警告して新しい会話）
 cos start --agent codex     # 起動するエージェントをこの回だけ指定
 cos start --prompt-file f.md  # 最初の指示の末尾にファイルの内容を足す（複数可）
 cos start --print           # 起動や配置を行わず、起動コマンドと渡される指示内容だけを確認
@@ -189,6 +190,7 @@ cos task start fix-login-20261209 --project my-project   # リードをいまの
 cos task start fix-login-20261209 --project my-project --role impl --parent s1 --prompt-file impl.md  # ワーカーを担当の依頼つきで起動（同時に複数可）
 cos task update fix-login-20261209 --progress 2/5 --note "実装中"  # 進捗の記録
 cos task resume fix-login-20261209 --project my-project  # 中断・完了・片付け後のタスクを会話の続きから再開
+cos task resume fix-login-20261209 --project my-project --new  # 会話を引き継がず新しい会話で再開
 cos task done fix-login-20261209                         # 完了の記録（何も削除しない）
 cos task clean fix-login-20261209                        # 削除の計画を表示（何も消さない）
 cos task clean fix-login-20261209 --yes                  # 計画を確認・承認した後に worktree とマージ済みブランチを削除
@@ -197,7 +199,7 @@ cos task clean fix-login-20261209 --yes                  # 計画を確認・承
 1. **作成**：`cos task new` が `tasks/<task>/task.json` と `tasks/<task>/worktrees/<repo>/`（ブランチ `task/<task>`）を作ります。`repos/<repo>` の checkout は変わりません。同じ引数の再実行は既存を返し、引数が食い違うと終了コード 4 です。`--global` の全体用タスクは `~/COS/tasks/<task>/` に記録だけを作ります。
 2. **起動**：`cos task start` が worktree へ移り、最初の指示を作ってエージェントを起動し、起動と終了を記録します。リードには `brief.md` の内容、ワーカーには `--prompt-file` の内容（担当の依頼）が入り、担当の依頼の控えは `briefs/<セッション>-<役割>.md` に残ります。リードはタスクごとに 1 つで、動いているときは何も記録せず終了コード 3 で止まります。ワーカーは `--role <役割>`（例：`impl`・`review`）で起動し、同じタスクでいくつでも同時に動かせます。`--parent <セッション ID>` で起動元、`--retry-of <セッション ID>` で再試行の元を記録します。
 3. **進捗**：起動したエージェントには `COS_TASK`・`COS_PROJECT`・`COS_SESSION`・`COS_ROLE` が渡り、セッションの中では `cos task update --progress 2/5 --note "…"`・`--report <file>`・`--status waiting` をタスク ID なしで実行できます（最初の指示にも使い方が入ります）。状態は `planned`→`active`、`active`⇄`waiting`、どこからでも `abandoned` に移せます。報告は `reports/<セッション>-<役割>-<回数>.md`（例：`reports/s1-lead-1.md`）に、書くたびに分けて残します。次に書くパスは最初の指示に入り、`cos task update` の結果にも出ます。タスクの `report` はリードの最新の報告を指し、ワーカーの報告は `sessions[].report` に残ります。
-4. **再開**：`cos task resume` が状態を `active` に戻し（`done`・`cleaned` からも。`abandoned` は不可）、同じ役割の直前のセッションの会話を続きから開きます（claude は `--resume`、pi は同じ `--session-id`、codex は `codex resume`）。記録した会話が保存先に見つからないとき（起動直後に閉じたなど）は新しい会話で起動し、そのことを警告（`conversation_missing`）に出します。会話 ID がないとき（antigravity など）も新しく起動し、最初の指示に再開であること・進捗のメモ・前の報告の内容を入れます。片付け後は同じ場所に worktree を作り直してから起動します（ブランチが残っていればそれを使い、なければ `repos/` の今の HEAD から作ります。作り直せなければ何も変えません）。タブを閉じたなどで記録を閉じずに終わったセッションは「中断」と表示され、次に記録するコマンドが気づいた時刻で閉じます。`--agent` を省くと前のセッションと同じエージェントを使います。
+4. **再開**：`cos task resume` が状態を `active` に戻し（`done`・`cleaned` からも。`abandoned` は不可）、同じ役割の直前のセッションの会話を続きから開きます（claude は `--resume`、pi は同じ `--session-id`、codex は `codex resume`）。記録した会話が保存先に見つからないとき（起動直後に閉じたなど）は新しい会話で起動し、そのことを警告（`conversation_missing`）に出します。会話 ID がないとき（antigravity など）も新しく起動し、最初の指示に再開であること・進捗のメモ・前の報告の内容を入れます。片付け後は同じ場所に worktree を作り直してから起動します（ブランチが残っていればそれを使い、なければ `repos/` の今の HEAD から作ります。作り直せなければ何も変えません）。タブを閉じたなどで記録を閉じずに終わったセッションは「中断」と表示され、次に記録するコマンドが気づいた時刻で閉じます。`--agent` を省くと前のセッションと同じエージェントを使います。会話が長くなったときなどは `--new` を付けると、同じエージェントの新しい会話に依頼・前の報告・進捗のメモを渡して始めます。
 5. **完了**：`cos task done` が `active`・`waiting` から完了を記録します。リードが動いているときは終了コード 4 で、`--force` で記録だけ完了にできます。
 6. **片付け**：`cos task clean` は既定で削除の計画だけを表示します。確認して承認した後に `--yes` で worktree を消し、マージ済みのブランチだけを削除します。完了していないタスク・未コミット変更・未マージのコミット・稼働中のセッション（リードとワーカー）があると何も消さずに終了コード 4 で止まります。マージ済みかは `repos/<repo>` の今の HEAD で判断するので、GitHub で取り込んだときは先に `repos/<repo>` を更新します。squash や rebase で取り込んだものは、内容が HEAD に入っていれば `--force` なしで worktree を消します（ブランチは残ります）。内容が違うまま worktree だけ消すときは `--force` を使います（ブランチは残り、どのブランチにもないコミットは `<ブランチ>-detached` に退避します）。未コミットの変更は `--force` でも消さないので、コミットするか自分で捨ててから実行します。タスクの記録・`repos/`・会話ログと知識は消えません。
 

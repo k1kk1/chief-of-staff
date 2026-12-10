@@ -43,7 +43,7 @@ cos <command> --help  # コマンド・サブコマンド単位のヘルプを�
 
 ```sh
 cos [start] [--project SLUG | --global] \
-    [--agent AGENT] [--model MODEL] [--effort EFFORT] [--prompt-file FILE]... [--print]
+    [--agent AGENT] [--model MODEL] [--effort EFFORT] [--resume] [--prompt-file FILE]... [--print]
 ```
 
 ### オプション一覧
@@ -55,6 +55,7 @@ cos [start] [--project SLUG | --global] \
 | `--agent <id>` | `--agent` > `[projects.<slug>]` > `[functions.orchestrator]` > `[functions.default]` > `[default] agent` | 使用するエージェント ID を指定（`claude`・`codex`・`pi`） |
 | `--model <id>` | `--model` > `[functions.orchestrator]` > `[agents.<agent>]` > エージェント既定 | 使用モデルを指定 |
 | `--effort <level>` | `--effort` > `[functions.orchestrator]` > `[agents.<agent>]` | 推論強度を指定（モデルが指定されている場合のみ有効） |
+| `--resume` | 無効（新しい会話で起動） | 同じ範囲の直前の会話を、直前と同じエージェントで続ける |
 | `--prompt-file <file>` | なし（複数可） | 最初の指示の末尾にファイルの内容を足す |
 | `--print` | 無効 | 起動やファイル配置を行わず、起動コマンドとプロンプトを JSON で出力 |
 
@@ -65,6 +66,7 @@ cos [start] [--project SLUG | --global] \
 - **起動先はいまのターミナルだけ**：エージェント CLI を `cos start` を実行したターミナルで前面実行します。起動先の選択（旧 `--host`）、Orca の制御（タブ名付け・Orca タブ単位の二重起動判定・古いタブの付け替え・旧 `--worktree` / `--new`）はありません。Orca・herdr ではタブ・ペインを開いてその中で `cos start` を実行し、タブ名を付けたい場合は任意で個別ルール（`AGENTS.md`）やスクリプトで付けます。
 - **対応エージェント**：`claude`・`codex`・`pi`・`antigravity` の 4 種です（`antigravity` は `agy --prompt-interactive` で起動し、記憶入口を作業場所の `.agents/plugins/cos-memory/` に置きます）。`hermes` は `--agent`・設定のどちらで指定しても何も配置・起動・記録せず「hermes は cos start 非対応（対応: codex, claude, pi, antigravity）」と表示して終了コード `2` になります（Hermes の会話ログは `cos chat sync` で引き続き取り込めます）。
 - **同じ範囲の二重起動は拒否（終了コード `3`）**：エージェントを確認した直後、ルール配置・Memory 設定配置・起動記録より前に、範囲ごとの OS 排他ロック（`~/.cos/state/locks/global.lock` または `project-<slug>.lock`、`flock`）を取ります。同じ範囲で `cos start` が起動中なら、何も配置・記録せず起動中の `pid`・`agent`・開始時刻を表示して終了コード `3` で止まります。全体用とプロジェクト用、別のプロジェクト同士は並行して起動できます。ロックはエージェント終了と起動記録の確定まで保持され、異常終了でも OS が解放するため手で消す必要はありません（起動したエージェントへロックは継承されません）。`--print` はロックを取りません。
+- **会話の続きから起動（`--resume`）**：起動履歴に残した会話 ID で、全体用・プロジェクトごとの直前の会話を続けます。会話 ID がない（antigravity など）・会話が見つからないときは、警告を出して新しい会話で起動します。`--agent` で別のエージェントにしたときも新しい会話です。`--print --json` の `resume.conversation` で、どちらになるかが分かります。
 - **製品ルールのリンクは全作業場所で確認**：起動した範囲に関係なく、全体用と登録済み全プロジェクトの製品ルール（`AGENTS.global.md`・`AGENTS.project.md`・`AGENTS.common.md`）を `~/.cos` の原本へのリンクに張り直します（実ファイルのコピー・リンク切れ・別の場所を指すリンクが対象）。原本と内容の異なる実ファイルは空いている `<名前>.bak`（`.bak.2` 以降）に控えてから張り直し、張り直した場所を標準エラーに表示します。`~/COS/projects/` 配下の実ディレクトリでない作業場所（シンボリックリンク等）には書きません。起動していないプロジェクトを権限などで張り直せないときは注意を表示して起動を続けます。他のプロジェクトの個別ルール `AGENTS.md` には触れません。
 - **削除済みの設定キー**：`~/.cos/config.toml` に `host`（`[default]`・`[projects.<slug>]`）や `[orca]` テーブルが残っていると、消すべきキーを示して終了コード `2` になります。
 
@@ -342,7 +344,7 @@ cos task new [<task>] [--project <slug> | --global] [--title T] [--repo NAME]...
 cos task list [--project <slug> | --global] [--status S] [--json]
 cos task show [<task>] [--project <slug> | --global] [--json]
 cos task start <task> [--project <slug> | --global] [--role R] [--parent S] [--retry-of S] [--agent A] [--model M] [--effort E] [--prompt-file F] [--guide-file F]... [--print] [--json]
-cos task resume <task>   # start と同じ引数
+cos task resume <task> [--new]   # ほかは start と同じ引数
 cos task update [<task>] [--status active|waiting|abandoned] [--note T] [--progress n/m] [--report FILE] [--json]
 cos task done [<task>] [--report FILE] [--note T] [--closed-by W] [--force] [--json]
 cos task clean <task> [--project <slug> | --global] [--yes] [--keep-branch] [--force] [--json]
@@ -370,7 +372,7 @@ cos task clean <task> [--project <slug> | --global] [--yes] [--keep-branch] [--f
 - 会話 ID：claude・pi は起動前に `cos` が決めて `--session-id` で渡し（`assigned`）、codex は終了後にセッションログ（`~/.codex/sessions/`）から照合します（`matched`）。antigravity は未対応です。
 - 再開の引数：claude `--resume <id>`、pi `--session-id <id>`、codex `codex resume <id>`。ルールを外す引数も付け直します。
 - 記録した会話が各エージェントの保存先に見つからないとき（起動直後に閉じたなど）は新しい会話で起動し、`warnings` に `conversation_missing` を出します。保存先を前もって確かめられないとき（pi で保存先を設定で変えている場合）はその ID で再開します。
-- 会話 ID がないときは新しく起動し、最初の指示に再開であること・進捗のメモ・前の報告の内容を入れます。`--agent` を省くと前のセッションのエージェントを使います。
+- `--new` を付けたときと会話 ID がないときは新しい会話で起動し、最初の指示に再開であること・進捗のメモ・前の報告・最初の依頼の内容を入れます。`--agent` を省くと前のセッションのエージェントを使います。
 </TabItem>
 <TabItem label="記録">
 - `cos task update` は状態（`planned`→`active`、`active`⇄`waiting`、どこからでも `abandoned`）・`--note`・`--progress n/m`・`--report` を記録します。不正な遷移は終了コード `2`、同じ値の再実行は何も変えません。

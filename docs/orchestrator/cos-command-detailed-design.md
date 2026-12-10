@@ -39,7 +39,7 @@ Orca・herdr などの端末アプリの中で使うときは、利用者がタ�
 
 ## 5. 設定と状態
 - Config正本: `COS_HOME/config.toml`。厳密schema検証。削除済みの `host`（`[default]`・`[projects.<slug>]`）と `[orca]` テーブルは消すべきキーを示す設定誤り（終了コード 2）とし、読み替えない。
-- 起動履歴正本: `COS_HOME/state/`。一回の起動を一記録とし、開始時刻、agent、command（最初の指示は含めない）、scope/project、結果を保持。記録ごとに別ファイルで部分書込を避ける。
+- 起動履歴正本: `COS_HOME/state/`。一回の起動を一記録とし、開始時刻、agent、command（最初の指示は含めない）、scope/project、会話 ID、結果を保持。記録ごとに別ファイルで部分書込を避ける。
 - 未照合委任の正本はTask Workspace内verify記録がない状態。別途完了状態を複製せず、start prompt用一覧を都度読み出す。
 - Knowledge DBはMemory既存設定・DBの管理に委譲。dispatcherは本番DBの初期化を暗黙実行しない。
 
