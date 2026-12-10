@@ -10,6 +10,8 @@ import sys
 from datetime import datetime
 from typing import TextIO
 
+from .store import LAST_MESSAGE_AT, UTC_MS
+
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-03-26", "2024-11-05")
 
 TOOLS = [
@@ -106,14 +108,17 @@ class MemoryMCP:
             except ValueError: date = row[0]
             return {"date": date}
         if name == "memory_logs":
-            sql = "SELECT l.log_id,l.agent,l.project,l.title,l.created_at,l.updated_at,l.total, (SELECT n.text FROM chat_nodes n WHERE n.log_id=l.log_id AND n.level=0 ORDER BY n.node_index DESC LIMIT 1) latest FROM logs l WHERE 1=1"
+            sql = f"SELECT l.log_id,l.agent,l.project,l.title,l.created_at,{LAST_MESSAGE_AT} updated_at,l.total, (SELECT n.text FROM chat_nodes n WHERE n.log_id=l.log_id AND n.level=0 ORDER BY n.node_index DESC LIMIT 1) latest FROM logs l WHERE 1=1"
             params = []
             if self.scope != "full": sql += " AND ((? != '' AND l.log_id=?) OR (? IS NOT NULL AND l.project=?))"; params += [self.own_log, self.own_log, self.project, self.project]
             for key, column in (("project", "project"), ("agent", "agent")):
                 if args.get(key): sql += f" AND l.{column}=?"; params.append(args[key])
-            if args.get("since"): sql += " AND l.updated_at>=?"; params.append(args["since"])
+            if args.get("since"):
+                since = self.conn.execute(f"SELECT {UTC_MS.format('?')}", (args["since"],)).fetchone()[0]
+                if since is None: raise ValueError("since must be an ISO 8601 date or time")
+                sql += f" AND {LAST_MESSAGE_AT}>=?"; params.append(since)
             if args.get("query"): sql += " AND (l.title LIKE ? OR l.log_id LIKE ?)"; params += [f"%{args['query']}%"]*2
-            sql += " ORDER BY l.updated_at DESC LIMIT ?"; params.append(min(max(int(args.get("limit", 50)), 1), 200))
+            sql += " ORDER BY updated_at DESC,l.log_id LIMIT ?"; params.append(min(max(int(args.get("limit", 50)), 1), 200))
             result = []
             for row in self.conn.execute(sql, params):
                 item = dict(row)

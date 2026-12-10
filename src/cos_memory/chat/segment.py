@@ -8,6 +8,8 @@ from pathlib import Path
 import re
 import sqlite3
 
+from .store import LAST_MESSAGE_AT
+
 MAX_SEGMENT_CHARS = 4000
 _CORRECTION = re.compile(r"違う|そうではなく|間違|\bno,|\bactually\b|\binstead\b", re.IGNORECASE)
 _FATAL = re.compile(r"fatal|panic|traceback", re.IGNORECASE)
@@ -252,14 +254,9 @@ def _chat_tree_intervals(conn: sqlite3.Connection, log_id: str, agent: str, proj
                 continue
         events.append({"event_id": f"chat:{seq}", "kind": kind_map[row["kind"]],
                        "payload": {"text": row["text"]}, "seq": seq, "occurred_at": row["occurred_at"]})
-    latest = max((row["occurred_at"] for row in rows if row["occurred_at"]), default=None)
-    close_unfinished = False
-    if latest:
-        try:
-            stamp = datetime.fromisoformat(latest.replace("Z", "+00:00"))
-            close_unfinished = stamp <= datetime.now(timezone.utc) - timedelta(minutes=30)
-        except ValueError:
-            pass
+    latest = conn.execute(f"SELECT {LAST_MESSAGE_AT} FROM logs l WHERE l.log_id=?", (log_id,)).fetchone()[0]
+    close_unfinished = latest is not None and (
+        datetime.fromisoformat(latest) <= datetime.now(timezone.utc) - timedelta(minutes=30))
     decisions = _segment_events(events, agent, session_project_id=project,
                                 resolve_project=lambda _: project, close_unfinished=close_unfinished)
     intervals, errors = [], []

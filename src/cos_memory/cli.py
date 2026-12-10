@@ -340,6 +340,7 @@ def _run_chat_learn_cli(paths: Paths, cfg: Config, provider, redactor: Redactor,
                                pending as pending_retries, request_reason, request_snapshot,
                                source_identity)
     from .chat.segment import extract_triage_candidates, triage_intervals
+    from .chat.store import LAST_MESSAGE_AT
     from .chat.view import (MAX_SUMMARY_CALLS_PER_LEARN, MAX_VISITS_PER_LIMIT,
                             SummaryNotInvoked, build_view)
     from .learn import LearnReport, run_chat_candidate_learn, run_chat_learn
@@ -364,7 +365,8 @@ def _run_chat_learn_cli(paths: Paths, cfg: Config, provider, redactor: Redactor,
             return LearnReport(stopped="idle")
         placeholders = ",".join("?" for _ in projects)
         logs = conn.execute(
-            f"SELECT log_id,total FROM logs WHERE project IN ({placeholders}) AND total>0 ORDER BY updated_at DESC,log_id",
+            f"SELECT l.log_id,l.total FROM logs l WHERE l.project IN ({placeholders}) AND l.total>0 "
+            f"ORDER BY {LAST_MESSAGE_AT} DESC,l.log_id",
             projects,
         ).fetchall() if projects else []
         if not logs and not retry_rows:

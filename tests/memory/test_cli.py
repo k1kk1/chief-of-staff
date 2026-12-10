@@ -308,8 +308,7 @@ class SummaryTelemetryCliTest(helpers.MemoryCase):
         self.ok("chat", "sync")
 
         with self.db() as conn:  # 要約が要る会話を列の先頭に置く
-            conn.execute("UPDATE logs SET updated_at=CASE WHEN log_id LIKE '%:long-%' "
-                         "THEN '2026-01-02T00:00:00Z' ELSE '2026-01-01T00:00:00Z' END")
+            conn.execute("UPDATE messages SET occurred_at='2026-01-02T00:00:00.000Z' WHERE log_id LIKE '%:long-%'")
 
         def learn(limit):
             primary, fallback = self._make_fm_pair(AppleFmTimeout("timed out"), fallback_usage=(1, 0),
@@ -339,18 +338,36 @@ class SummaryTelemetryCliTest(helpers.MemoryCase):
         self.assertEqual(report.stopped, "waiting_fold")
         self.assertEqual(self._attempts(), [("failure", "provider_error", "unknown", None, None)])
 
-    def test_run_chat_learn_cli_learns_most_recently_updated_session_first(self):
-        for session in ("a-old", "b-new", "c-old"):
+    def test_learn_and_memory_logs_order_sessions_by_last_message_not_ingest_time(self):
+        from cos_memory.chat.mcp import MemoryMCP
+
+        # 会話の新しい順。文字列のまま比べると時差・小数秒・Z の有無で順番が狂う組み合わせにする
+        last_message = {"d-zulu": "2026-01-02T00:00:01Z", "a-fraction": "2026-01-02T00:00:00.500Z",
+                        "c-plain": "2026-01-02T00:00:00", "e-offset": "2026-01-02T08:00:00+09:00",
+                        "b-undated": None}
+        expected = [f"session:claude_code:{name}" for name in last_message]
+        for session in last_message:
             self._stage_candidate_session(session, body_len=20)
         self.write_config()
         self.ok("chat", "sync")
         with self.db() as conn:
-            conn.execute("UPDATE logs SET updated_at=CASE WHEN log_id LIKE '%b-new' "
-                         "THEN '2026-01-02T00:00:00Z' ELSE '2026-01-01T00:00:00Z' END")
-        self.assertEqual(self._run_learn_cli().processed, 1)
+            for index, (session, stamp) in enumerate(last_message.items()):
+                log_id = f"session:claude_code:{session}"
+                # 取り込みは会話と逆の順 最後のメッセージには時刻が無い
+                conn.execute("UPDATE logs SET updated_at=? WHERE log_id=?", (f"2026-02-0{index + 1}T00:00:00+00:00", log_id))
+                conn.execute("UPDATE messages SET occurred_at=CASE seq WHEN 0 THEN ? ELSE '' END WHERE log_id=?", (stamp, log_id))
+        server = MemoryMCP(self.db(), own_log="", scope="full")
+        self.assertEqual([item["log_id"] for item in server.call("memory_logs", {})], expected)
+        self.assertEqual([item["log_id"] for item in server.call("memory_logs", {"since": "2026-01-02T09:00:00+09:00"})],
+                         expected[:3])
+
+        with self.db() as conn:  # 時刻の無い会話は次の利用者の発言でだけ区切りが閉じる
+            conn.execute("UPDATE messages SET kind='user' WHERE log_id=?", (expected[-1],))
+        for _ in expected:
+            self.assertEqual(self._run_learn_cli().processed, 1)
         self.assertEqual([row[0] for row in self.q(
-            "SELECT c.log_id FROM audit_metrics a JOIN chat_triage_candidates c ON a.job_ref='candidate:'||c.candidate_id")],
-            ["session:claude_code:b-new"])
+            "SELECT c.log_id FROM audit_metrics a JOIN chat_triage_candidates c ON a.job_ref='candidate:'||c.candidate_id "
+            "ORDER BY a.metric_id")], expected)
 
     def test_run_chat_learn_cli_learns_mixed_source_interval_once_and_keeps_other_candidates(self):
         def record(uid, kind, minute):

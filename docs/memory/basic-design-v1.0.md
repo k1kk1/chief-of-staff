@@ -66,7 +66,7 @@
 
 **会話木の枝から学習入力を作り project の知識を公開**
 
-1. 増分取込と選別で学習対象の木の枝を選択 更新の新しい会話から進め 会話の中は古い枝から
+1. 増分取込と選別で学習対象の木の枝を選択 最後のメッセージが新しい会話から進め 会話の中は古い枝から
 2. 木の枝を最大4,000文字で描画 要約が不足する枝は次回に残し 次の枝へ進む
 3. 実行役が知識候補または学習なしを返し 検証を通った project の memory を承認待ちなしで公開
 4. 知識の版・実行役・モデル・根拠（ログと区間 またはメッセージ ID の並び）を記録し 一覧や参照に使う
@@ -95,6 +95,7 @@
 
 - `cos chat mcp --log <log ID>`：標準入出力の MCP サーバー
 - 道具：`memory_view`・`memory_zoom`・`memory_date`・`memory_logs`・`memory_search`・`memory_origin`
+- `memory_logs` の並び・`updated_at`・`since` は会話の最後のメッセージの時刻（UTC）を使う 取り込みの時刻は使わない
 - MCP の view は要約 Provider を呼ばず 保存済みの行や暫定行を使用
 - MCP サーバーの起動・`initialize`・`tools/list` は書き手のロックを取らない（ロック外は WAL と版の確認だけ DB の作成・WAL への切替時のみ取得） 道具の呼出しはロックを最大 10 秒待ち 取れなければ道具のエラーを返して接続を保つ（同時の `cos chat sync` やエージェントの再起動で切断しない）
 - `cos hook`：`claude`・`codex`・`pi` 向けに会話入口と `cos-memory` MCP（既定は `cwd` 解決 project scope・fail-closed・`worker` 役割）の最小フックを導入・状態確認・削除する（個人設定の変更は明示的な `cos hook install | uninstall` 実行時のみ。`cos start` 作業場所設定がある場合は二重注入を抑止し、`delta=off` の `UserPromptSubmit` では不要な `chat sync` を行わない）

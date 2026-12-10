@@ -236,7 +236,7 @@ def _render_map(logs: list[dict], limit: int) -> str:
     lines = [f"<conversation map count={len(rows)}>"]
     for item in rows:
         fields = (item.get("log_id", "?"), item.get("agent", "?"), item.get("title") or "(untitled)",
-                  item.get("updated_at", "?"), item.get("total", 0))
+                  item.get("updated_at") or "?", item.get("total", 0))
         safe = [" ".join(str(value).replace("\r", " ").replace("\n", " ").split()) for value in fields]
         lines.append(f"- {safe[0]} | {safe[1]} | {safe[2]} | updated={safe[3]} | T={safe[4]}")
     lines.append("</conversation map>")
