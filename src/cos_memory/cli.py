@@ -93,7 +93,19 @@ def _write_backup(conn, dest: Path) -> None:
     os.chmod(dest, 0o600)
 
 
+def _refuse_symlink(paths: Paths) -> None:
+    if paths.db.is_symlink():
+        raise ConfigError(f"DB パスがシンボリックリンクのため開かない: {paths.db}")
+
+
+def _db_ready(paths: Paths) -> bool:
+    """同じ版の DB があれば True、まだ無ければ False。シンボリックリンクと版の違いは例外で止める。"""
+    _refuse_symlink(paths)
+    return paths.db.exists() and check_schema(paths.db)
+
+
 def _create_db(paths: Paths) -> None:
+    _refuse_symlink(paths)
     conn = connect(paths.db, create=True)
     try:
         os.chmod(paths.db, 0o600)
@@ -104,16 +116,10 @@ def _create_db(paths: Paths) -> None:
 
 def _open_db(paths: Paths, *, query_only: bool = False):
     """DB を開く。まだ無ければ作り、版が違えば何も変えずに SchemaError。query_only でなければ呼び出し側がロックを持つ。"""
-    if paths.db.is_symlink():
-        raise ConfigError(f"DB パスがシンボリックリンクのため開かない: {paths.db}")
-
-    def ready() -> bool:
-        return paths.db.exists() and check_schema(paths.db)
-
-    if not ready():
+    if not _db_ready(paths):
         if query_only:
             with WriterLock(paths.lock):
-                if not ready():
+                if not _db_ready(paths):
                     _create_db(paths)
         else:
             _create_db(paths)
@@ -121,11 +127,10 @@ def _open_db(paths: Paths, *, query_only: bool = False):
 
 
 def _open_for_backup(paths: Paths) -> sqlite3.Connection:
-    """控えのために読み取りだけで開く（版は問わない）。"""
+    """控えのために、既にある DB を読み取りだけで開く（版は問わない。無くても作らない）。"""
+    _refuse_symlink(paths)
     if not paths.db.exists():
-        with WriterLock(paths.lock):
-            if not paths.db.exists():
-                _create_db(paths)
+        raise ConfigError(f"控える DB がまだ無い: {paths.db}")
     return sqlite3.connect(paths.db.resolve().as_uri() + "?mode=ro", uri=True, timeout=5.0)
 
 
@@ -934,19 +939,23 @@ def cmd_schedule_run(args: argparse.Namespace) -> int:
     paths = resolve_paths()
     _require_config(paths, require_projects=True)
     schedule.rotate_log(schedule.log_path(paths))
-    conn = _open_for_backup(paths)
-    try:
-        if not paths.backups.exists():
-            paths.backups.mkdir(mode=0o700)
-        dest = paths.backups / schedule.auto_backup_name()
-        _write_backup(conn, dest)
-    except Exception as exc:  # noqa: BLE001
-        print(f"schedule run: 控えに失敗したため learn を実行しない: {type(exc).__name__}", file=sys.stderr)
-        return EXIT_ERROR
-    finally:
-        conn.close()
-    removed = schedule.prune_backups(paths.backups)
-    print(f"schedule run: backup={dest.name} pruned={len(removed)}")
+    # 版の違う DB はここで止める（控えの整理まで進むと、使える控えが毎日 1 つずつ減る）。
+    if _db_ready(paths):
+        conn = _open_for_backup(paths)
+        try:
+            if not paths.backups.exists():
+                paths.backups.mkdir(mode=0o700)
+            dest = paths.backups / schedule.auto_backup_name()
+            _write_backup(conn, dest)
+        except Exception as exc:  # noqa: BLE001
+            print(f"schedule run: 控えに失敗したため learn を実行しない: {type(exc).__name__}", file=sys.stderr)
+            return EXIT_ERROR
+        finally:
+            conn.close()
+        removed = schedule.prune_backups(paths.backups)
+        print(f"schedule run: backup={dest.name} pruned={len(removed)}")
+    else:
+        print("schedule run: DB がまだ無いため控えを作らない")
     chat_sync_code = cmd_chat_sync(argparse.Namespace())
     learn_code = cmd_learn(argparse.Namespace(limit=args.limit, provider=None, model=None, effort=None))
     return learn_code if learn_code != EXIT_OK else chat_sync_code

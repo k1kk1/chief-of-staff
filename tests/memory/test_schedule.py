@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import plistlib
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -200,6 +201,7 @@ class RunTest(ScheduleBase):
     def test_schedule_run_executes_backup_chat_sync_and_learn_in_order(self):
         self.configure_provider()
         self.stage_conversation()
+        self.ok("chat", "sync")
         # Seed old backups so pruning to 7 is verified.
         (self.home / "backups").mkdir(exist_ok=True)
         old = [f"auto-2026010{i}T000000Z.sqlite3" for i in range(1, 9)]
@@ -219,6 +221,7 @@ class RunTest(ScheduleBase):
 
     def test_backup_failure_aborts_learn_and_lock_returns_3(self):
         self.configure_provider()
+        self.ok("chat", "sync")
         with mock.patch("cos_memory.cli._write_backup", side_effect=OSError("disk")):
             code, _, _ = self.cli("schedule", "run")
         self.assertEqual(code, 1)
@@ -229,6 +232,47 @@ class RunTest(ScheduleBase):
         with WriterLock(self.home / "lock"):
             self.assertEqual(self.cli("schedule", "run")[0], 3)
         self.assertEqual(json.loads((self.home / "logs" / "schedule-run.json").read_text())["exit_code"], 3)
+
+    def seed_auto_backups(self):
+        backups = self.home / "backups"
+        backups.mkdir(exist_ok=True)
+        for day in range(1, 15):
+            (backups / f"auto-202601{day:02d}T000000Z.sqlite3").write_bytes(b"x")
+        return lambda: sorted(p.name for p in backups.iterdir())
+
+    def test_symlinked_db_is_not_created_and_backups_are_kept(self):
+        self.configure_provider()
+        names = self.seed_auto_backups()
+        before = names()
+        target = self.root / "elsewhere" / "cos.sqlite3"
+        target.parent.mkdir()
+        (self.home / "cos.sqlite3").symlink_to(target)
+        for argv in (("schedule", "run"), ("backup",)):
+            with self.subTest(argv=argv):
+                code, _, err = self.cli(*argv)
+                self.assertEqual(code, 2, err)
+                self.assertIn("シンボリックリンク", err)
+                self.assertFalse(target.exists())
+                self.assertEqual(names(), before)
+        (self.home / "cos.sqlite3").unlink()
+        self.assertEqual(self.cli("backup")[0], 2)
+        self.assertFalse((self.home / "cos.sqlite3").exists())
+        self.assertEqual(names(), before)
+
+    def test_db_of_another_version_stops_before_pruning_backups(self):
+        self.configure_provider()
+        self.ok("chat", "sync")
+        conn = sqlite3.connect(self.home / "cos.sqlite3")
+        conn.execute("UPDATE meta SET value='0' WHERE key='schema_version'")
+        conn.commit()
+        conn.close()
+        names = self.seed_auto_backups()
+        before = names()
+        code, _, err = self.cli("schedule", "run")
+        self.assertEqual(code, 1)
+        self.assertIn("DB は変えていない", err)
+        self.assertEqual(names(), before)
+        self.assertFalse(self.pi_log.exists())
 
     def test_config_error_and_plist_home(self):
         self.configure_provider("bogus")

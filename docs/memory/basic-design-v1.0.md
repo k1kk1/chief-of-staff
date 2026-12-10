@@ -30,9 +30,9 @@
 | 設定原本 | `~/.cos/memory.toml`（許可プロジェクト・ソース・予算） |
 
 - `COS_HOME`（既定 `~/.cos/`）に `config.toml`、`memory.toml`、`cos.sqlite3`、`redact.key`、`lock`、`backups/`、`logs/`、`state/` のみを置く
-- DB の表は `src/cos_memory/store/schema.sql` 1 つで定義し、版は `meta.schema_version` に持つ。版の違う DB は何も変えずに止めて知らせる（移行する処理は持たない。`cos backup` だけは版を問わず控えを作る）
+- DB の表は `src/cos_memory/store/schema.sql` 1 つで定義し、版は `meta.schema_version` に持つ。版の違う DB は何も変えずに止めて知らせる（移行する処理は持たない。`cos backup` だけは版を問わず控えを作る。`cos schedule run` は控えの作成と整理の前に止まる）
 - `memory.toml` の知らない表・項目は設定の誤り（終了コード 2）とする
-- DB（`cos.sqlite3`）と `redact.key` は Memory コマンド（`cos chat sync`、`cos learn`、`cos knowledge`、`cos backup`）の初回実行時に欠落していれば自動初期化する
+- DB（`cos.sqlite3`）と `redact.key` は Memory コマンド（`cos chat sync`、`cos learn`、`cos knowledge`）の初回実行時に欠落していれば自動初期化する。`cos backup` は既にある DB を控えるだけで、無ければ作らずに止まる
 - オーケストレーターの作業場所（`~/COS/`・`~/COS/projects/<slug>/`）と設定・DB 格納場所（`~/.cos/`）は分離する
 - project 登録解除後も保存済みの会話と知識を保持する
 
