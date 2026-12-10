@@ -32,13 +32,11 @@ class CoreCliContractTest(helpers.MemoryCase):
             self.assertIn(core, out)
 
     def test_chat_view_and_chat_mcp_and_version(self):
-        from cos_memory.chat.store import ensure_schema, put_body
-        from cos_memory.chat.view import _ensure_leaves, ensure_schema as ensure_view_schema
+        from cos_memory.chat.store import put_body
+        from cos_memory.chat.view import _ensure_leaves
         self.write_config()
         self.ok("chat", "sync")
         conn = self.db()
-        ensure_schema(conn)
-        ensure_view_schema(conn)
         now = "2026-01-01T00:00:00+00:00"
         conn.execute("INSERT INTO logs(log_id,agent,project,title,created_at,updated_at,total) "
                      "VALUES ('session:pi:test','pi','proj-a','synthetic',?,?,1)", (now, now))
@@ -80,10 +78,6 @@ class CoreCliContractTest(helpers.MemoryCase):
         self.assertEqual(replies[0]["result"]["serverInfo"]["name"], "cos-memory")
         self.assertIn("synthetic chat view", json.loads(replies[1]["result"]["content"][0]["text"])["text"])
 
-        with mock.patch("cos_memory.chat.links.reconcile_task_workspaces", return_value=0) as rec:
-            self.assertEqual(self.cli("chat", "sync")[0], 0)
-        self.assertEqual(rec.call_count, 1)
-
         ver = self.cli("--version")
         self.assertEqual(ver[0], 0)
         self.assertIn(__version__, ver[1] + ver[2])
@@ -92,11 +86,10 @@ class CoreCliContractTest(helpers.MemoryCase):
         self.assertEqual(self.cli("chat", "mcp", "--log", "session:pi:test")[0], 2)
 
     def test_chat_view_reserves_before_provider_and_tracks_daily_usage_in_cos_sqlite3(self):
-        from cos_memory.chat.store import ensure_schema, put_body
+        from cos_memory.chat.store import put_body
         self.write_config()
         self.ok("chat", "sync")
         conn = self.db()
-        ensure_schema(conn)
         now = "2026-01-01T00:00:00+00:00"
         conn.execute("INSERT INTO logs(log_id,agent,title,created_at,updated_at,total) "
                      "VALUES ('session:pi:cached','pi','synthetic',?,?,2)", (now, now))
@@ -197,7 +190,7 @@ class CoreCliContractTest(helpers.MemoryCase):
             os.makedirs(cos_dir, mode=0o700)
             with open(os.path.join(cos_dir, "memory.toml"), "w", encoding="utf-8") as fh:
                 fh.write('[general]\ntimezone = "UTC"\n[[projects]]\nid = "a"\npaths = ["/tmp/a"]\n')
-            env = {**os.environ, "COS_HOME": cos_dir, "COS_MEMORY_HOME": cos_dir,
+            env = {**os.environ, "COS_HOME": cos_dir, 
                    "PYTHONPATH": str(helpers.REPO / "src")}
             for args, expected in ((["--version"], 0), (["knowledge", "list"], 0), (["init"], 2)):
                 proc = subprocess.run([sys.executable, "-m", "cos_memory", *args], env=env,
@@ -224,13 +217,12 @@ class SummaryTelemetryCliTest(helpers.MemoryCase):
 
     def _run_learn_cli(self, *, primary_factory=None, make_provider_fn=None):
         from cos_memory.config import load_config, resolve_paths
-        from cos_memory.review.provider import FakeProvider
 
         self.write_config()
         paths = resolve_paths()
         cfg = load_config(paths.config)
         redactor = cli._redactor(paths)
-        learn_provider = FakeProvider(json.dumps({"action": "learn_none", "proposals": [], "needs_evidence": []}))
+        learn_provider = helpers.FakeProvider(json.dumps({"action": "learn_none", "proposals": [], "needs_evidence": []}))
         with contextlib.ExitStack() as stack:
             if primary_factory is not None:
                 stack.enter_context(mock.patch("cos_memory.chat.apple_fm.AppleFmProvider", side_effect=primary_factory))

@@ -1,4 +1,4 @@
-"""Provider のテキスト入出力契約。外部接続は OD-04 決定後に別途実装する。"""
+"""実行役（Provider）の共通の形・失敗の種類と、名前からの作成。"""
 
 from __future__ import annotations
 
@@ -46,38 +46,9 @@ class ProviderNoResponse(ProviderError):
 from ..providers import DEFAULT_EFFORTS, DEFAULT_MODELS, EFFORTS, PROVIDER_NAMES, resolve_selection  # noqa: F401
 
 
-class FakeProvider:
-    """テスト専用の固定応答 Provider。通信・永続化・prompt 解釈を行わない。"""
-
-    name = "fake"
-    model = None
-    effort = None
-    last_model = None
-    last_usage = None
-
-    def __init__(self, response: str):
-        if not isinstance(response, str):
-            raise TypeError("fake response は文字列でなければならない")
-        self.response = response
-        self.prompts: list[str] = []
-
-    def complete(self, prompt: str) -> str:
-        if not isinstance(prompt, str):
-            raise TypeError("prompt は文字列でなければならない")
-        self.prompts.append(prompt)
-        return self.response
-
-
-
-def make_provider(name: str, *, fake_response: str | None = None, model: str | None = None,
-                  effort: str | None = None, purpose: str = "learn") -> Provider | None:
+def make_provider(name: str, *, model: str | None = None, effort: str | None = None,
+                  purpose: str = "learn") -> Provider:
     """設定名から Provider を作る。purpose で learn / 会話要約の指示を選ぶ。"""
-    if name == "none":
-        return None
-    if name == "fake":
-        if fake_response is None:
-            raise ValueError("fake provider にはテストから固定 response を渡す必要がある")
-        return FakeProvider(fake_response)
     if purpose not in {"learn", "conversation_summary"}:
         raise ValueError("未知の Provider purpose")
     model, effort = resolve_selection(name, model, effort)

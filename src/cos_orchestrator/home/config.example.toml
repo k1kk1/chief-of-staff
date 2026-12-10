@@ -16,7 +16,7 @@ agent = "<agent ID>"  # cos start が起動するエージェント（"pi" / "co
 
 # 機能ごとの実行役（learn・ct_summary は pi/codex/claude/apple-fm、orchestrator は pi/codex/claude/antigravity）
 # 優先順: 機能別指定 > [functions.default] > [default]（orchestrator のみ）
-# 未指定: orchestrator は [default] の agent、learn・ct_summary は memory.toml の [review] または既定
+# 未指定: orchestrator は [default] の agent、learn は pi（openai/gpt-6-luna）、ct_summary は apple-fm
 # [functions.default]
 # agent = "<agent ID>"  # その機能が実行できない agent は無視される（例: antigravity は learn に使えない）
 # [functions.learn]

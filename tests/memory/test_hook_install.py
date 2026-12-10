@@ -88,14 +88,14 @@ class HookInstallTest(unittest.TestCase):
 
     def test_codex_mcp_uninstall_preserves_unmarked_or_user_edited_tables(self):
         command, args = "/synthetic/python", ["-m", "cos_memory.chat.scope_mcp", "--scope", "full"]
-        env = {"COS_MEMORY_HOME": "/synthetic/memory"}
+        env = {"COS_HOME": "/synthetic/memory"}
         preexisting = Path(self.tmp.name) / "preexisting"
         preexisting.mkdir()
         config = preexisting / ".codex/config.toml"
         config.parent.mkdir()
         config.write_text('[mcp_servers."cos-memory"]\ncommand = "/synthetic/python"\n'
                           'args = ["-m", "cos_memory.chat.scope_mcp", "--scope", "full"]\n'
-                          'env = { COS_MEMORY_HOME = "/synthetic/memory" }\n', encoding="utf-8")
+                          'env = { COS_HOME = "/synthetic/memory" }\n', encoding="utf-8")
         install_codex_mcp(preexisting, command=command, args=args, env=env, managed=True)
         self.assertNotIn(hook_install.MARKER, config.read_text())
         self.assertFalse(uninstall_codex_mcp(preexisting, command=command, args=args, env=env))
@@ -120,7 +120,7 @@ class HookInstallTest(unittest.TestCase):
                 operation("codex", home=self.home)
         with self.assertRaises(InstallError):
             install_codex_mcp(home=self.home, command="python3", args=["-m", "cos_memory.chat.scope_mcp", "--scope", "full"],
-                              env={"COS_MEMORY_HOME": "/synthetic"})
+                              env={"COS_HOME": "/synthetic"})
         self.assertEqual(list(external.iterdir()), [])
 
     def test_codex_project_mcp_toml_is_appended_and_conflicts_are_rejected(self):
@@ -130,7 +130,7 @@ class HookInstallTest(unittest.TestCase):
         path.write_text(original, encoding="utf-8")
         command, args = "/synthetic/🐟/python", ["-m", "cos_memory.chat.scope_mcp", "--scope", "project",
                                                      "--project", "alpha"]
-        env = {"COS_HOME": "/synthetic/cos", "COS_MEMORY_HOME": "/synthetic/🐟/memory"}
+        env = {"COS_HOME": "/synthetic/🐟/cos", "COS_WORKSPACE": "/synthetic/work"}
         for _ in range(2):
             self.assertEqual(install_codex_mcp(self.project, command=command, args=args, env=env), path.resolve())
         self.assertTrue(status_codex_mcp(self.project, command=command, args=args, env=env))
@@ -155,7 +155,7 @@ class HookInstallTest(unittest.TestCase):
         config.write_text(original, encoding="utf-8")
         command = ["/synthetic/python", "-m", "cos_memory.chat.entry", "--hook", "--agent", "codex"]
         mcp_args = ["-m", "cos_memory.chat.scope_mcp", "--scope", "full"]
-        env = {"COS_MEMORY_HOME": "/synthetic/memory"}
+        env = {"COS_HOME": "/synthetic/memory"}
         self.assertEqual(install("codex", home=self.home, hook_command=command),
                          (self.home / ".codex/hooks.json").resolve())
         self.assertEqual(install_codex_mcp(home=self.home, command="/synthetic/python", args=mcp_args,
@@ -294,7 +294,7 @@ class HookInstallTest(unittest.TestCase):
                                    "other": "preserve"}), encoding="utf-8")
         command, args = "/synthetic/python", ["-m", "cos_memory.chat.scope_mcp", "--scope", "project",
                                                    "--project", "alpha"]
-        env = {"COS_MEMORY_HOME": "/synthetic/memory"}
+        env = {"COS_HOME": "/synthetic/memory"}
         for _ in range(2):
             self.assertEqual(install_mcp(self.project, command=command, args=args, env=env), path.resolve())
         self.assertTrue(status_mcp(self.project, command=command, args=args, env=env))
@@ -334,7 +334,7 @@ class HookInstallTest(unittest.TestCase):
             "mcpServers": {"user-server": {"type": "stdio", "command": "keep", "args": []}},
         }), encoding="utf-8")
         command, args = "/synthetic/python", ["-m", "cos_memory.chat.scope_mcp", "--scope", "cwd"]
-        env = {"COS_MEMORY_HOME": "/synthetic/cos"}
+        env = {"COS_HOME": "/synthetic/cos"}
         install_mcp(self.home, command=command, args=args, env=env, mcp_path=".claude.json")
         self.assertTrue(status_mcp(self.home, command=command, args=args, env=env, mcp_path=".claude.json"))
         installed = json.loads(path.read_text())
@@ -343,7 +343,7 @@ class HookInstallTest(unittest.TestCase):
         self.assertEqual(installed["mcpServers"]["cos-memory"]["args"], args)
 
         # Updating env strips stale COS_HOME if omitted while preserving user env keys.
-        install_mcp(self.home, command=command, args=args, env={"COS_MEMORY_HOME": "/new/cos"}, mcp_path=".claude.json")
+        install_mcp(self.home, command=command, args=args, env={"COS_HOME": "/new/cos"}, mcp_path=".claude.json")
         self.assertTrue(uninstall_mcp(self.home, mcp_path=".claude.json"))
         after = json.loads(path.read_text())
         self.assertEqual(after["userID"], "u-123")
@@ -383,8 +383,8 @@ class HookInstallTest(unittest.TestCase):
         self.assertEqual(json.loads(settings_path.read_text())["extensions"], [str(user_ext), str(new_ext)])
 
         command, args = "/synthetic/python", ["-m", "cos_memory.chat.scope_mcp", "--scope", "cwd"]
-        install_mcp(self.home, command=command, args=args, env={"COS_MEMORY_HOME": "/mem"}, mcp_path=".pi/agent/mcp.json")
-        self.assertTrue(status_mcp(self.home, command=command, args=args, env={"COS_MEMORY_HOME": "/mem"},
+        install_mcp(self.home, command=command, args=args, env={"COS_HOME": "/mem"}, mcp_path=".pi/agent/mcp.json")
+        self.assertTrue(status_mcp(self.home, command=command, args=args, env={"COS_HOME": "/mem"},
                                    mcp_path=".pi/agent/mcp.json"))
         self.assertTrue(uninstall_mcp(self.home, mcp_path=".pi/agent/mcp.json"))
         self.assertTrue(uninstall("pi", home=self.home, pi_asset=new_ext))
@@ -396,12 +396,12 @@ class HookInstallTest(unittest.TestCase):
         cfg.write_text('model = "keep"\n', encoding="utf-8")
         install_codex_mcp(home=self.home, command="/old/python",
                           args=["-m", "cos_memory.chat.scope_mcp", "--scope", "full"],
-                          env={"COS_MEMORY_HOME": "/old"}, managed=True)
+                          env={"COS_HOME": "/old"}, managed=True)
         with cfg.open("a", encoding="utf-8") as fh:
             fh.write('\n[after]\nkeep = 1\n')
         install_codex_mcp(home=self.home, command="/new/python",
                           args=["-m", "cos_memory.chat.scope_mcp", "--scope", "cwd"],
-                          env={"COS_MEMORY_HOME": "/new"}, managed=True)
+                          env={"COS_HOME": "/new"}, managed=True)
         text = cfg.read_text(encoding="utf-8")
         self.assertIn("--scope\", \"cwd\"", text)
         self.assertIn("/new/python", text)
@@ -413,13 +413,13 @@ class HookInstallTest(unittest.TestCase):
         self.assertNotIn("cos-memory", restored)
 
     def test_inspect_hook_and_mcp_detect_broken_executables_and_scope(self):
-        hook_cmd = ["env", "COS_MEMORY_HOME=/mem", "/nonexistent/python", "-m",
+        hook_cmd = ["env", "COS_HOME=/mem", "/nonexistent/python", "-m",
                     "cos_memory.chat.entry", "--hook", "--agent", "claude_code",
                     "--entry-role", "worker", "--memory-scope", "cwd", "--global-hook"]
         install("claude", home=self.home, hook_command=hook_cmd)
         install_mcp(self.home, command="/nonexistent/python",
                     args=["-m", "cos_memory.chat.scope_mcp", "--scope", "cwd"],
-                    env={"COS_MEMORY_HOME": "/mem"}, mcp_path=".claude.json")
+                    env={"COS_HOME": "/mem"}, mcp_path=".claude.json")
         h_info = inspect_hook("claude", home=self.home)
         m_info = inspect_mcp("claude", home=self.home)
         self.assertTrue(h_info["installed"])

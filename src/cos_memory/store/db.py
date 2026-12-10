@@ -1,4 +1,4 @@
-"""接続・PRAGMA・書き込みトランザクション・書き手のロック（詳細設計 §6・§7.3）。
+"""接続・PRAGMA・書き込みトランザクション・書き手のロック。
 
 DB への書き込みはこのモジュールの write_transaction 経由だけ。
 """
@@ -26,7 +26,7 @@ class LockBusy(Exception):
 
 
 class DatabaseMissing(Exception):
-    """DB がまだ無い（init が要る）。"""
+    """DB がまだ無い。"""
 
 
 def connect(path: Path | str, *, query_only: bool = False, create: bool = True) -> sqlite3.Connection:
@@ -54,7 +54,7 @@ def connect(path: Path | str, *, query_only: bool = False, create: bool = True) 
 
 @contextmanager
 def write_transaction(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
-    """BEGIN IMMEDIATE … COMMIT。例外ならすべて戻す（確定 BD-03）。"""
+    """BEGIN IMMEDIATE … COMMIT。例外ならすべて戻す。"""
     conn.execute("BEGIN IMMEDIATE")
     try:
         yield conn

@@ -15,6 +15,7 @@ from cos_memory.chat.ingest import discover_sources, get_body, ingest_file, sync
 from cos_memory.chat.mcp import MemoryMCP
 from cos_memory.config import load_config
 from cos_memory.normalize.redact import Redactor
+from cos_memory.store.schema import create_schema
 
 
 def _write_summary_db(db_path: Path, rows: list[tuple[str, list[str]]]) -> None:
@@ -42,6 +43,7 @@ class AntigravityIngestUnitTests(helpers.MemoryCase):
         self.ag_base = self.user_home / ".gemini" / "antigravity-cli"
         self.ag_brain = self.ag_base / "brain"
         self.redactor = Redactor(b"k" * 32)
+        create_schema(self.db())
 
     def _stage_transcript(self, conv_id: str, lines: list[dict | str]) -> Path:
         path = self.ag_brain / conv_id / ".system_generated" / "logs" / "transcript.jsonl"
@@ -157,9 +159,6 @@ class AntigravityIngestUnitTests(helpers.MemoryCase):
         delegate_body = get_body(conn, log_id, 4)
         self.assertIn("Delegating work.", delegate_body)
         self.assertIn("orca orchestration worker-start", delegate_body)
-
-        offsets = conn.execute("SELECT COUNT(*) FROM chat_message_offsets WHERE log_id=?", (log_id,)).fetchone()[0]
-        self.assertEqual(offsets, 7)
 
         # Idempotent second run keeps identical count and order.
         second = ingest_file(conn, "antigravity", path, self.redactor, projects=(proj_a,))

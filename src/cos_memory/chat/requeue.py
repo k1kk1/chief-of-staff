@@ -7,63 +7,7 @@ import sqlite3
 
 from ..util import now_iso
 
-
-def ensure_schema(conn):
-    request_sql = """CREATE TABLE {name} (
-        request_id INTEGER PRIMARY KEY, job_id INTEGER NOT NULL REFERENCES chat_learn_jobs(job_id),
-        metric_id INTEGER NOT NULL REFERENCES audit_metrics(metric_id), outcome TEXT NOT NULL,
-        source_binding TEXT NOT NULL, source_identity TEXT NOT NULL, failed_time_unknown INTEGER NOT NULL,
-        requested_at TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending',
-        UNIQUE(job_id,metric_id), UNIQUE(source_identity,metric_id), CHECK(state IN ('pending','completed')))"""
-    attempt_sql = """CREATE TABLE {name} (
-        attempt_id INTEGER PRIMARY KEY, request_id INTEGER NOT NULL REFERENCES {parent}(request_id),
-        outcome TEXT NOT NULL, result TEXT, recorded_at TEXT NOT NULL)"""
-    exists = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='chat_retry_requests'").fetchone()
-    old_unique = False
-    if exists:
-        for index in conn.execute('PRAGMA index_list(chat_retry_requests)').fetchall():
-            if index[2] and not index[4]:
-                cols = [r[2] for r in conn.execute('PRAGMA index_info(' + '"' + index[1].replace('"','""') + '"' + ')')]
-                old_unique |= cols == ['source_identity']
-    if old_unique:
-        # Rebuild both FK-linked tables atomically; preserve every row and id.
-        conn.execute('SAVEPOINT migrate_chat_retry')
-        try:
-            conn.execute(request_sql.format(name='chat_retry_requests_new'))
-            conn.execute(attempt_sql.format(name='chat_retry_attempts_new', parent='chat_retry_requests_new'))
-            conn.execute('INSERT INTO chat_retry_requests_new SELECT * FROM chat_retry_requests')
-            conn.execute('INSERT INTO chat_retry_attempts_new SELECT * FROM chat_retry_attempts')
-            conn.execute('DROP TABLE chat_retry_attempts')
-            conn.execute('DROP TABLE chat_retry_requests')
-            conn.execute('ALTER TABLE chat_retry_requests_new RENAME TO chat_retry_requests')
-            conn.execute('ALTER TABLE chat_retry_attempts_new RENAME TO chat_retry_attempts')
-            conn.execute('RELEASE migrate_chat_retry')
-        except BaseException:
-            conn.execute('ROLLBACK TO migrate_chat_retry')
-            conn.execute('RELEASE migrate_chat_retry')
-            raise
-    elif not exists:
-        conn.execute(request_sql.format(name='chat_retry_requests'))
-        conn.execute(attempt_sql.format(name='chat_retry_attempts', parent='chat_retry_requests'))
-    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS chat_retry_one_pending ON chat_retry_requests(source_identity) WHERE state='pending'")
-    conn.execute('''CREATE TABLE IF NOT EXISTS chat_retry_evidence (
-        request_id INTEGER PRIMARY KEY REFERENCES chat_retry_requests(request_id),
-        snapshot_json TEXT NOT NULL)''')
-    conn.execute("CREATE TRIGGER IF NOT EXISTS chat_retry_evidence_no_update BEFORE UPDATE ON chat_retry_evidence BEGIN SELECT RAISE(ABORT,'retry evidence is immutable'); END")
-    conn.execute("CREATE TRIGGER IF NOT EXISTS chat_retry_evidence_no_delete BEFORE DELETE ON chat_retry_evidence BEGIN SELECT RAISE(ABORT,'retry evidence is immutable'); END")
-    conn.execute('''CREATE TABLE IF NOT EXISTS chat_candidate_execution_evidence (
-        metric_id INTEGER PRIMARY KEY REFERENCES audit_metrics(metric_id),
-        job_id INTEGER NOT NULL REFERENCES chat_learn_jobs(job_id),
-        source_binding TEXT NOT NULL, snapshot_json TEXT NOT NULL)''')
-    conn.execute("CREATE TRIGGER IF NOT EXISTS chat_candidate_evidence_no_update BEFORE UPDATE ON chat_candidate_execution_evidence BEGIN SELECT RAISE(ABORT,'candidate evidence is immutable'); END")
-    conn.execute("CREATE TRIGGER IF NOT EXISTS chat_candidate_evidence_no_delete BEFORE DELETE ON chat_candidate_execution_evidence BEGIN SELECT RAISE(ABORT,'candidate evidence is immutable'); END")
-
-
-def _selected_rows(rows, candidate):
-    if isinstance(candidate, dict) and candidate.get('selection') == 'exact_ids':
-        wanted = set(json.loads(candidate['message_ids_json']))
-        return [row for row in rows if row['source_uid'] in wanted]
-    return rows
+SNAPSHOT_VERSION = 3
 
 
 def binding(conn, job, candidate_override=None):
@@ -83,7 +27,6 @@ def binding(conn, job, candidate_override=None):
         metadata = [c['candidate_id'], c['log_id'], c['source_id'], c['generation'], c['start_seq'], c['end_seq'], c['message_ids_json'], c['message_ids_hash']]
         rows = conn.execute('SELECT m.seq,m.source_id,m.source_uid,m.body_id,b.body FROM messages m JOIN message_bodies b ON b.body_id=m.body_id WHERE m.log_id=? AND m.source_id=? AND m.seq BETWEEN ? AND ? ORDER BY m.seq',
                             (c['log_id'], c['source_id'], c['start_seq'], c['end_seq'])).fetchall()
-        rows = _selected_rows(rows, c)
     else:
         metadata = [job['log_id'], job['start_seq'], job['end_seq']]
         rows = conn.execute('SELECT m.seq,m.source_id,m.source_uid,m.body_id,b.body FROM messages m JOIN message_bodies b ON b.body_id=m.body_id WHERE m.log_id=? AND m.seq BETWEEN ? AND ? ORDER BY m.seq',
@@ -107,7 +50,6 @@ def source_identity(conn, job, candidate_override=None):
         log_id = c['log_id']
         rows = conn.execute('SELECT source_id,source_uid,body_id FROM messages WHERE log_id=? AND source_id=? AND seq BETWEEN ? AND ? ORDER BY seq',
                             (log_id,c['source_id'],c['start_seq'],c['end_seq'])).fetchall()
-        rows = _selected_rows(rows, c)
     else:
         log_id = job['log_id']
         rows = conn.execute('SELECT source_id,source_uid,body_id FROM messages WHERE log_id=? AND seq BETWEEN ? AND ? ORDER BY seq',
@@ -136,30 +78,21 @@ def make_snapshot(conn, job, candidate_override=None):
     log = conn.execute('SELECT project,agent FROM logs WHERE log_id=?', (log_id,)).fetchone()
     if log is None or not log['project'] or (candidate is not None and candidate['agent'] != log['agent']):
         return None
-    rows = conn.execute('''SELECT m.seq,m.source_id,m.source_uid,g.generation,b.body FROM messages m
-        LEFT JOIN chat_message_generations g ON g.log_id=m.log_id AND g.source_id=m.source_id AND g.source_uid=m.source_uid
+    rows = conn.execute('''SELECT m.seq,m.source_id,m.source_uid,b.body FROM messages m
         LEFT JOIN message_bodies b ON b.body_id=m.body_id
         WHERE m.log_id=? AND m.seq BETWEEN ? AND ? AND (? IS NULL OR m.source_id=?) ORDER BY m.seq''',
         (log_id,start,end,source,source)).fetchall()
-    if candidate is not None:
-        rows = _selected_rows(rows, candidate)
     if not rows or any(not r['source_id'] or not r['source_uid'] or r['body'] is None for r in rows):
         return None
-    source_ids = sorted({r['source_id'] for r in rows})
     lineage = []
-    for source_id in source_ids:
+    for source_id in sorted({r['source_id'] for r in rows}):
         registered = conn.execute('SELECT source_path FROM chat_sources WHERE log_id=? AND source_id=?', (log_id, source_id)).fetchone()
-        state = conn.execute('SELECT generation FROM chat_source_generation_state WHERE source_id=?', (source_id,)).fetchone()
-        proof = conn.execute('SELECT native_source_id,generation FROM chat_source_generation_proofs WHERE source_id=?', (source_id,)).fetchone()
-        if not registered or not registered[0] or (log['agent'] in ('codex', 'claude_code') and not proof):
+        if not registered or not registered[0]:
             return None
-        if proof and (any(r['generation'] != proof['generation'] for r in rows if r['source_id'] == source_id)
-                      or (candidate is not None and candidate['generation'] != proof['generation'])):
-            return None
-        lineage.append([source_id, registered[0], list(state) if state else None, list(proof) if proof else None])
-    messages = [[r['seq'], r['source_id'], r['source_uid'], r['generation'],
+        lineage.append([source_id, registered[0]])
+    messages = [[r['seq'], r['source_id'], r['source_uid'],
                  hashlib.sha256(r['body'].encode()).hexdigest()] for r in rows]
-    return {'version':2, 'log_id':log_id, 'project':log['project'], 'agent':log['agent'],
+    return {'version':SNAPSHOT_VERSION, 'log_id':log_id, 'project':log['project'], 'agent':log['agent'],
             'start_seq':start, 'end_seq':end, 'candidate':candidate, 'messages':messages, 'lineage':lineage}
 
 
@@ -169,7 +102,7 @@ def request_snapshot(conn, request_id):
         return None
     try:
         value = json.loads(row[0])
-        return value if isinstance(value, dict) and value.get('version') == 2 else None
+        return value if isinstance(value, dict) and value.get('version') == SNAPSHOT_VERSION else None
     except (ValueError, TypeError):
         return None
 
@@ -189,7 +122,6 @@ def capture_candidate_evidence(conn, job_id, metric_id, snapshot, fingerprint):
 
 def enqueue(conn, preview_result, outcome):
     """Caller owns writer lock and transaction; insertion is idempotent per audit."""
-    ensure_schema(conn)
     added = 0
     for job_id, metric_id in preview_result['job_metrics'].items():
         job = conn.execute('SELECT * FROM chat_learn_jobs WHERE job_id=?', (job_id,)).fetchone()
@@ -234,7 +166,6 @@ def enqueue(conn, preview_result, outcome):
 
 
 def pending(conn):
-    ensure_schema(conn)
     return conn.execute("""SELECT r.*,j.log_id,j.start_seq,j.end_seq FROM chat_retry_requests r
         JOIN chat_learn_jobs j ON j.job_id=r.job_id WHERE r.state='pending' ORDER BY r.request_id""").fetchall()
 
@@ -254,27 +185,20 @@ def request_reason(conn, request_id, job_id, projects=None):
         if current != req['source_binding']:
             return 'retry_source_changed'
         source = candidate['source_id'] if candidate else None
-        rows = conn.execute('''SELECT m.seq,m.source_id,m.source_uid,g.generation,b.body FROM messages m
-            LEFT JOIN chat_message_generations g ON g.log_id=m.log_id AND g.source_id=m.source_id AND g.source_uid=m.source_uid
+        rows = conn.execute('''SELECT m.seq,m.source_id,m.source_uid,b.body FROM messages m
             LEFT JOIN message_bodies b ON b.body_id=m.body_id
             WHERE m.log_id=? AND m.seq BETWEEN ? AND ? AND (? IS NULL OR m.source_id=?) ORDER BY m.seq''',
             (snap['log_id'],snap['start_seq'],snap['end_seq'],source,source)).fetchall()
-        if candidate is not None:
-            rows = _selected_rows(rows, candidate)
         if any(r['body'] is None for r in rows):
             return 'retry_source_changed'
-        messages = [[r['seq'], r['source_id'], r['source_uid'], r['generation'],
+        messages = [[r['seq'], r['source_id'], r['source_uid'],
                      hashlib.sha256(r['body'].encode()).hexdigest()] for r in rows]
         if messages != snap['messages']:
-            return 'retry_source_generation_changed'
-        for source_id, expected_path, expected_state, expected_proof in snap['lineage']:
+            return 'retry_source_changed'
+        for source_id, expected_path in snap['lineage']:
             registered = conn.execute('SELECT source_path FROM chat_sources WHERE log_id=? AND source_id=?', (snap['log_id'], source_id)).fetchone()
             if not registered or registered[0] != expected_path:
                 return 'retry_source_missing'
-            state = conn.execute('SELECT generation FROM chat_source_generation_state WHERE source_id=?', (source_id,)).fetchone()
-            proof = conn.execute('SELECT native_source_id,generation FROM chat_source_generation_proofs WHERE source_id=?', (source_id,)).fetchone()
-            if (list(state) if state else None) != expected_state or (list(proof) if proof else None) != expected_proof:
-                return 'retry_source_generation_changed'
         return None
     except (KeyError, TypeError, ValueError, sqlite3.Error):
         return 'invalid_retry_evidence'

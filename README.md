@@ -5,7 +5,7 @@
 2つの機能で構成
 
 - COS オーケストレーター：依頼を整理して作業エージェントへ渡し 戻った結果を完了条件と照らして報告
-- COS Memory：Codex・Claude Code・Pi・Hermes の会話ログを取り込み 二分木と知識にして次の作業へ渡す
+- COS Memory：Codex・Claude Code・Pi・Antigravity・Hermes の会話ログを取り込み 二分木と知識にして次の作業へ渡す
 
 ## 必要なもの
 
@@ -16,7 +16,7 @@
 
 ## 導入
 
-1コマンドで公開コマンド `cos` が入り `PYTHONPATH` なしでどこからでも動く（uv がなければ `brew install uv`）。旧 `cos-memory` 実行スクリプトは廃止され、実行時互換性はありません。
+1コマンドで公開コマンド `cos` が入り `PYTHONPATH` なしでどこからでも動く（uv がなければ `brew install uv`）。
 
 `cos` がまだ無い端末では、chief-of-staff を作業場所 `~/COS/projects/chief-of-staff/repos/chief-of-staff` に clone してから導入します。
 
@@ -35,13 +35,13 @@ cos --help
 
 `COS_HOME`（既定 `~/.cos`）は現在のユーザーが所有するディレクトリとし、権限を `0700` にしてください。新規作成は `mkdir -m 700 ~/.cos` で行えます。既存ディレクトリは内容を確認してから権限を変更してください。
 
-以下の設定例の `[review] provider = "pi"` を使う場合は、Pi CLI の導入とサブスクリプション認証が必要です。
+学習の実行役の既定は Pi（`openai/gpt-6-luna`）で、Pi CLI の導入とサブスクリプション認証が必要です。
 
 `cos hook install claude` は `~/.claude/settings.json` に書き込み、`cos schedule install` は `~/Library/LaunchAgents/` に書き込み launchd に登録します。
 
 ## はじめての設定（設定ファイル原本主義）
 
-`cos` は対話セットアップ（`cos setup` / `cos init`）を持たず、原本ファイルを直接編集して設定します（`cos project new` は `project.md` が無いときだけ作り、既存は上書きしません）。DB（`~/.cos/cos.sqlite3`）と鍵（`~/.cos/redact.key`）は `cos chat sync` や `cos learn` などの Memory コマンド初回実行時に自動初期化されます。
+`cos` は対話セットアップを持たず、原本ファイルを直接編集して設定します（`cos project new` は `project.md` が無いときだけ作り、既存は上書きしません）。DB（`~/.cos/cos.sqlite3`）と鍵（`~/.cos/redact.key`）は `cos chat sync` や `cos learn` などの Memory コマンド初回実行時に自動初期化されます。
 
 1. `~/.cos/config.toml` を作成（原本例：[`src/cos_orchestrator/home/config.example.toml`](src/cos_orchestrator/home/config.example.toml)）：
 
@@ -62,7 +62,6 @@ paths = ["~/COS/projects/my-project"]
 scope = "project"
 
 [review]
-provider = "pi"
 daily_token_budget = 200000
 ```
 
@@ -139,10 +138,9 @@ cos backup                                           # DB バックアップ
 
 Memory の仕様書の参照順（上ほど優先。概要は Memory 要件定義書を置き換えない）
 
-1. [Memory 要件定義書](docs/memory/requirements-v1.3.md)（本文 v2.0）
-2. [基本設計書](docs/memory/basic-design-v1.0.md)（本文 v2.2）
-3. [詳細設計書](docs/memory/detailed-design-v1.0.md)（本文 v1.6・履歴参照）
-4. [Design Rationale](docs/memory/design-rationale-v1.3.md)（本文 v1.5 要件定義書の付録Aの正本・設計根拠）
+1. [Memory 要件定義書](docs/memory/requirements-v1.3.md)
+2. [基本設計書](docs/memory/basic-design-v1.0.md)
+3. [Design Rationale](docs/memory/design-rationale-v1.3.md)（設計根拠の参考記録）
 
 引き継ぎ時の注意
 

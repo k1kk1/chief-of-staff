@@ -21,7 +21,6 @@ from . import config, projects
 from .start import UNKNOWN
 
 LABELS = {"orchestrator": "オーケストレーター", "learn": "学習（learn）", "ct_summary": "会話木の要約"}
-ORDER = ("orchestrator", "learn", "ct_summary")
 MEMORY_FUNCTIONS = ("learn", "ct_summary")
 FM_PATH = "/usr/bin/fm"
 FM_DEFAULT_URL = "http://127.0.0.1:1976/v1"
@@ -61,13 +60,13 @@ def _memory_choices(cos_config: Path, env: Mapping[str, str]) -> dict:
     if not paths.config.is_file():
         return {name: f"{UNKNOWN}（COS Memory の設定 {paths.config} が無い）" for name in MEMORY_FUNCTIONS}
     try:
-        cfg = load_config(paths.config, require_projects=False)
+        load_config(paths.config, require_projects=False)
     except (ConfigError, OSError) as exc:
-        return {name: f"{UNKNOWN}（{paths.config}: {exc}）" for name in MEMORY_FUNCTIONS}
+        return {name: f"{UNKNOWN}（{exc}）" for name in MEMORY_FUNCTIONS}
     found = {}
     for name in MEMORY_FUNCTIONS:
         try:
-            found[name] = select_function(name, cfg, cos_config_path=cos_config)
+            found[name] = select_function(name, cos_config_path=cos_config)
         except (ConfigError, ValueError) as exc:
             found[name] = f"{UNKNOWN}（{exc}）"
     found["_memory_config"] = str(paths.config)
@@ -125,15 +124,13 @@ def orchestrator_row(cfg: dict, function: str, config_file: Path) -> Row:
 def memory_row(function: str, picked, memory_config: str | None, cos_config: Path) -> Row:
     if isinstance(picked, str):
         return Row(function, None, None, None, picked,
-                   fix=f"{memory_config or '~/.cos/memory.toml'} を作成（参照: {SETUP_DOC}）")
+                   fix=f"{memory_config or '~/.cos/memory.toml'} を作成・修正（参照: {SETUP_DOC}）")
     allowed = "|".join(sorted(function_choice.AGENTS_BY_FUNCTION[function]))
     if picked.source == "builtin":
         return Row(function, picked.provider, picked.model, picked.effort, "", unset=True,
                    fix=f"{cos_config} に [functions.{function}] agent = \"<{allowed}>\" を設定")
     source = {"override": "--provider", "functions": f"[functions.{function}]",
-              "default": "[functions.default]",
-              "review": f"COS Memory 設定 [review]（{memory_config or '~/.cos/memory.toml'}）"
-              }.get(picked.source, picked.source)
+              "default": "[functions.default]"}.get(picked.source, picked.source)
     return Row(function, picked.provider, picked.model, picked.effort, source)
 
 

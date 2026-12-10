@@ -2,10 +2,8 @@
 
 **会話から得た経験を出所とともに残し 次のセッションで再利用するための要件**
 
-> **版**：v2.0（単一仕様・8 コア機能整理の反映）  
-> **位置づけ**：COS Memory の利用者要件の正本（8 コア機能・設定ファイル原本主義に準拠）  
-> **更新日**：2026-12-01  
-> **優先関係**：新しいオーナー決定を旧資料の記述より優先
+> **位置づけ**：COS Memory の利用者要件の正本  
+> **更新日**：2026-12-10
 
 ## 目的
 
@@ -37,9 +35,9 @@
 
 ## 配置と設定ファイル原本主義
 
-- **`~/.cos/`（`COS_HOME`）**：設定・DB・内部データ（`config.toml`、`memory.toml`、`cos.sqlite3`、`redact.key`、`lock`、`backups/`、`logs/`、`state/`）と製品ルールの原本（`AGENTS.global.md`・`AGENTS.project.md`・`AGENTS.common.md`）。旧 `~/.cos-memory` と `AI_COMPANION_HOME` へのフォールバックは廃止する
+- **`~/.cos/`（`COS_HOME`）**：設定・DB・内部データ（`config.toml`、`memory.toml`、`cos.sqlite3`、`redact.key`、`lock`、`backups/`、`logs/`、`state/`）と製品ルールの原本（`AGENTS.global.md`・`AGENTS.project.md`・`AGENTS.common.md`）
 - **`~/COS/`（`COS_WORKSPACE`）**：人間向けのオーケストレーター作業場所とルール（`AGENTS.md`＝個別ルール、`AGENTS.global.md` 等＝製品ルールへのリンク、`projects/<slug>/`）
-- `~/.cos/memory.toml` は利用者が原本を直接編集する（`cos init`・`cos setup`・`cos project` は廃止）
+- `~/.cos/memory.toml` は利用者が原本を直接編集する（追記するのは `cos project new --memory` を明示したときだけ）
 - DB（`~/.cos/cos.sqlite3`）と `redact.key`（`~/.cos/redact.key`）は Memory コマンドの初回実行時に欠落していれば自動初期化する
 
 ## 機能別要件
@@ -48,11 +46,9 @@
 
 **管理役を経由しない会話も含む セッション単位の記録**
 
-- Pi・Claude Code・Codex・Hermes の対象会話の取り込み オーケストレーターの会話は再起動をまたいで同じログとして参照可能
-- 人の入力・エージェントの返答・道具の呼び出しと結果・委任と返却の記録 道具の結果は原ログの位置も参照可能
+- Pi・Claude Code・Codex・Antigravity・Hermes の対象会話の取り込み オーケストレーターの会話は再起動をまたいで同じログとして参照可能
+- 人の入力・エージェントの返答・道具の呼び出しと結果・委任と返却の記録
 - 原ログの出所と秘匿化済み本文の保存 原ログがなくなった後も保存済み本文の参照が可能 再同期による同一発言の重複なし
-
-Hermes の旧会話 `main` は取り込み対象外 今後の対象会話は取り込み対象
 
 ### project の識別と範囲
 
@@ -90,7 +86,7 @@ Hermes の旧会話 `main` は取り込み対象外 今後の対象会話は取�
 
 **会話木を根拠とした知識の整理**
 
-- 会話木の枝から事実・判断・再利用できる手順を整理 学習不要の場合は知識を作らず終了（旧 digest フォールバックは廃止）
+- 会話木の枝から事実・判断・再利用できる手順を整理 学習不要の場合は知識を作らず終了
 - 公開知識には出所（ログと区間）と対象範囲を記録
 - 事前の人の承認待ちを挟まない公開と公開後の確認
 
@@ -98,7 +94,7 @@ Hermes の旧会話 `main` は取り込み対象外 今後の対象会話は取�
 
 **公開済み知識は既定で保持 取り消しは本人の指示による実施**
 
-- `cos knowledge list | search | add | revoke` による一覧・検索・手動追加・理由付き取り消し（未実装の `reject` や冗長な `rollback`/`history` 分岐は対象外）
+- `cos knowledge list | search | add | revoke` による一覧・検索・手動追加・理由付き取り消し
 - 取り消し後の利用対象からの除外と学習時の再提案抑制 エージェントの判断だけによる取り消しなし
 
 ### 実行と利用枠
@@ -109,22 +105,17 @@ Hermes の旧会話 `main` は取り込み対象外 今後の対象会話は取�
 - 学習の日次上限は 200,000 トークン 上限到達時の停止
 - 会話木の要約は学習と別枠の日次 200,000 トークン 上限到達時の要約停止
 
-## 現状と未決定
+## 未検証と未決定
 
-実装の確認状況と整理方針
-
-- 会話同期・view・MCP・学習・知識操作・日次実行の実装あり 実ログと実エージェントでの動作には未検証項目あり
-- 旧 CLI および互換経路（`cos init`・`cos ct`・`discover`/`ingest`/`run`/`triage`/`replay`/`skills setup`/`start codex`/`migration_v2`/`~/.cos-memory` フォールバック・`judge-reject`・`knowledge rollback/history`・`hook context`）は削除済み
-- 学習の実行役としての Hermes は未対応 オーナー許可は実装済みを意味しない
+- 実ログと実エージェントでの動作には未検証項目あり
+- 学習の実行役としての Hermes は未対応
 
 未決定・要確認
 
 - 会話木の更新時点：起動のたびか開き直し時だけか
 - 各エージェントの実際の入口・ログ形式・実行環境での対応範囲
-- 出所を特定できない既存知識の扱いと由来の参照可能範囲
 
 ## 関連資料
 
-- [基本設計](basic-design-v1.0.md)：構成・データ・8 コアへの対応設計
+- [基本設計](basic-design-v1.0.md)：構成・データ・機能ごとの設計
 - [設計根拠](design-rationale-v1.3.md)：過去の設計判断と推奨案の参考記録（確定要件ではない）
-- [COS Memory v2 仕様](../orchestrator/memory-v2.md)：会話木・入力・由来の詳細資料（推奨案・未検証事項を含む）

@@ -1,14 +1,12 @@
 """Minimal reader for Pi's documented JSONL session format."""
 from __future__ import annotations
 
-import hashlib
 import json
-import os
 from pathlib import Path
 
 
 class PiSessionFormatError(ValueError):
-    """Invalid session tree, changed imported branch, or ambiguous active leaf."""
+    """Invalid session header or tree, or ambiguous active leaf."""
 
 
 def _message_text(content) -> str:
@@ -21,50 +19,19 @@ def _message_text(content) -> str:
     return ""
 
 
-def _fingerprint(data: bytes, st, complete_end: int, leaf: str | None) -> str:
-    base = f"{st.st_dev}:{st.st_ino}"
-    digest = hashlib.sha256(data[:complete_end]).hexdigest()
-    return base + "|" + digest + "|" + json.dumps(leaf, separators=(",", ":"))
-
-
-def _previous_state(value: str | None):
-    if not value:
-        return None, None, None
-    try:
-        base, digest, leaf_json = value.split("|", 2)
-        leaf = json.loads(leaf_json)
-        if not isinstance(leaf, (str, type(None))):
-            return None, None, None
-        return base, digest, leaf
-    except (ValueError, json.JSONDecodeError):
-        return None, None, None
-
-
-def read(path: str, offset: int, previous_fingerprint: str | None, *, full: bool = False,
-         leaf_id: str | None = None, strict_header: bool = False, include_empty: bool = False):
-    """Return (session, entry-id, role, timestamp, text, byte-position) rows."""
+def read(path: Path) -> list[tuple[str, str, str, str, str, int]]:
+    """(session, entry-id, role, timestamp, text, byte-position) rows of the session's only branch."""
     data = Path(path).read_bytes()
-    st = os.stat(path)
-    start = 0 if full else max(0, offset)
-    if start > len(data):
-        start = 0
-    prior_base, prior_digest, prior_leaf = _previous_state(previous_fingerprint)
-    base = f"{st.st_dev}:{st.st_ino}"
-    if full or prior_base != base or hashlib.sha256(data[:start]).hexdigest() != prior_digest:
-        start = 0
-
     complete_end = data.rfind(b"\n") + 1
     if complete_end == 0:
-        return [], start, _fingerprint(data, st, 0, None)
+        return []
     first_end = data.find(b"\n")
     try:
         header = json.loads(data[:first_end]) if first_end >= 0 else None
     except (UnicodeDecodeError, json.JSONDecodeError):
         header = None
     if not isinstance(header, dict) or header.get("type") != "session" or not isinstance(header.get("id"), str) or not header["id"]:
-        if strict_header:
-            raise PiSessionFormatError("invalid or missing Pi session header")
-        return [], start, _fingerprint(data, st, complete_end, None)
+        raise PiSessionFormatError("invalid or missing Pi session header")
 
     entries = {}
     positions = {}
@@ -96,40 +63,27 @@ def read(path: str, offset: int, previous_fingerprint: str | None, *, full: bool
     if not leaves:
         if entries:
             raise PiSessionFormatError("session tree has no leaf")
-        return [], complete_end, _fingerprint(data, st, complete_end, None)
-    if leaf_id is None:
-        if len(leaves) != 1:
-            raise PiSessionFormatError("Pi session has multiple branch leaves; specify --pi-leaf ENTRY_ID")
-        selected_leaf = leaves[0]
-    else:
-        if leaf_id not in leaves:
-            raise PiSessionFormatError("--pi-leaf must identify a current leaf entry")
-        selected_leaf = leaf_id
+        return []
+    if len(leaves) != 1:
+        raise PiSessionFormatError("Pi session has multiple branch leaves")
 
     reverse_path = []
     seen = set()
-    cursor = selected_leaf
+    cursor = leaves[0]
     while cursor is not None:
         if cursor in seen:
             raise PiSessionFormatError("cycle in session entry parentId graph")
         seen.add(cursor)
         reverse_path.append(cursor)
         cursor = entries[cursor][1]
-    selected_path = list(reversed(reverse_path))
-    if prior_leaf is not None and prior_leaf not in selected_path:
-        raise PiSessionFormatError("selected Pi branch differs from already imported history; import a new source/session")
-    fp = _fingerprint(data, st, complete_end, selected_leaf)
     rows = []
-    for uid in selected_path:
-        if positions[uid] < start:
-            continue
+    for uid in reversed(reverse_path):
         rec, _ = entries[uid]
         if rec.get("type") != "message":
             continue
         msg = rec.get("message")
         if not isinstance(msg, dict) or msg.get("role") not in ("user", "assistant"):
             continue
-        text = _message_text(msg.get("content"))
-        if text.strip() or include_empty:
-            rows.append((header["id"], uid, msg["role"], rec.get("timestamp") or "1970-01-01T00:00:00.000Z", text, positions[uid]))
-    return rows, complete_end, fp
+        rows.append((header["id"], uid, msg["role"], rec.get("timestamp") or "1970-01-01T00:00:00.000Z",
+                     _message_text(msg.get("content")), positions[uid]))
+    return rows

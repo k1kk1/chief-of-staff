@@ -11,23 +11,6 @@ MAX_VIEW_CHARS = 4000
 MAX_NODE_BYTES = 512
 
 
-def ensure_schema(conn: sqlite3.Connection) -> None:
-    conn.execute("""CREATE TABLE IF NOT EXISTS chat_candidate_nodes (
-        candidate_id TEXT NOT NULL, message_hash TEXT NOT NULL, level INTEGER NOT NULL,
-        node_index INTEGER NOT NULL, text TEXT NOT NULL, method TEXT NOT NULL,
-        PRIMARY KEY(candidate_id,message_hash,level,node_index))""")
-    conn.execute("CREATE TABLE IF NOT EXISTS chat_summary_usage (usage_date TEXT PRIMARY KEY, tokens INTEGER NOT NULL DEFAULT 0)")
-    conn.execute("CREATE TABLE IF NOT EXISTS chat_summary_estimated_usage (usage_date TEXT PRIMARY KEY, tokens INTEGER NOT NULL DEFAULT 0)")
-    conn.execute("""CREATE TABLE IF NOT EXISTS chat_candidate_views (
-        candidate_id TEXT PRIMARY KEY, message_ids_hash TEXT NOT NULL,
-        rendered_view_hash TEXT NOT NULL, source_content_hash TEXT NOT NULL DEFAULT '')""")
-    columns = {row[1] for row in conn.execute("PRAGMA table_info(chat_candidate_views)")}
-    if "source_content_hash" not in columns:
-        conn.execute("ALTER TABLE chat_candidate_views ADD COLUMN source_content_hash TEXT NOT NULL DEFAULT ''")
-    from .view import ensure_schema as ensure_summary_schema
-    ensure_summary_schema(conn)
-
-
 def _clean(text: str) -> str:
     return " ".join(text.split())
 
@@ -238,14 +221,6 @@ def _bind_view(conn: sqlite3.Connection, candidate_id: str, message_ids_hash: st
             "text": text, "chars": len(text), "warnings": warnings}
 
 
-def verify_candidate_view_binding(conn: sqlite3.Connection, *, candidate_id: str,
-                                  message_ids_hash: str, view_hash: str) -> bool:
-    """Check that these exact view bytes are the latest generated candidate view."""
-    row = conn.execute("""SELECT message_ids_hash,rendered_view_hash FROM chat_candidate_views
-        WHERE candidate_id=?""", (candidate_id,)).fetchone()
-    return bool(row and row[0] == message_ids_hash and row[1] == view_hash)
-
-
 def build_candidate_view(conn: sqlite3.Connection, candidate: dict, *, budget: int = MAX_VIEW_CHARS,
                          summarize: Callable[[list[str]], tuple[str, int]] | None = None,
                          reserve_tokens: Callable[[list[str]], int] | None = None,
@@ -263,7 +238,6 @@ def build_candidate_view(conn: sqlite3.Connection, candidate: dict, *, budget: i
     if not message_ids or any(not isinstance(uid, str) for uid in message_ids):
         raise ValueError("candidate has no exact message identity set")
     # Resolve the candidate from durable candidate state, never a caller-supplied broad range.
-    ensure_schema(conn)
     # A binding applies only to the most recently generated view; revoke it before
     # any work so an interrupted or failed render cannot leave stale view authority.
     conn.execute("DELETE FROM chat_candidate_views WHERE candidate_id=?", (candidate_id,))

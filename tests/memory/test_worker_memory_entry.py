@@ -8,13 +8,12 @@ import os
 import subprocess
 import sys
 import unittest
-from pathlib import Path
 from unittest import mock
 
 import helpers
 from cos_command import dispatcher
 from cos_memory.chat import mcp, scope_mcp, store
-from cos_memory.chat.view import _ensure_leaves, ensure_schema as ensure_view_schema
+from cos_memory.chat.view import _ensure_leaves
 from cos_memory.store import db
 
 
@@ -79,10 +78,6 @@ class ScopeMCPCwdTest(helpers.MemoryCase):
         )
         self.ok("chat", "sync")
         conn = self.db()
-        store.ensure_schema(conn)
-        ensure_view_schema(conn)
-        conn.execute("CREATE TABLE IF NOT EXISTS chat_knowledge_origins("
-                     "knowledge_id TEXT, version INTEGER, log_id TEXT, start_seq INTEGER, end_seq INTEGER)")
         now = "2026-01-01T00:00:00+00:00"
         for lid, pid, text in (
             ("session:claude_code:a1", "alpha", "alpha secret finding"),

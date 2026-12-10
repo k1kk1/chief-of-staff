@@ -1,19 +1,19 @@
 from contextlib import closing
 import json
-import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
+from helpers import FakeProvider
 from cos_memory.chat.segment import read_origins
 from cos_memory.chat.store import put_body
-from cos_memory.chat.view import build_view, ensure_schema as ensure_view_schema
+from cos_memory.chat.view import build_view
 from cos_memory.learn import run_chat_learn
 from cos_memory.normalize.redact import Redactor
-from cos_memory.review.provider import FakeProvider, ProviderError
+from cos_memory.review.provider import ProviderError
 from cos_memory.store.db import connect as _raw_connect
-from cos_memory.store.migrate import ensure_schema
+from cos_memory.store.schema import create_schema
 
 
 def connect(path):
@@ -26,9 +26,7 @@ class ChatLearnTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.path = Path(self.tmp.name) / 'chat.db'
         with connect(self.path) as db:
-            ensure_schema(db)
-            ensure_view_schema(db)
-            db.execute("INSERT INTO projects VALUES ('p','[]','project','now')")
+            create_schema(db)
             db.execute("INSERT INTO logs(log_id,agent,project,title,created_at,updated_at,total) VALUES ('log','pi','p','test','now','now',16)")
             for seq in range(16):
                 body = ('message-%02d ' % seq) + ('x' * 490)
@@ -39,9 +37,9 @@ class ChatLearnTests(unittest.TestCase):
         self.cfg = SimpleNamespace(review=SimpleNamespace(review_max_input_tokens=10000, daily_token_budget=100000), timezone='UTC')
         self.redactor = Redactor(b'x' * 32)
 
-    def response(self, digest):
+    def response(self, evidence):
         return json.dumps({'action':'propose_memory','proposals':[{'type':'memory','target_id':None,'scope':'p',
-            'summary':'test','candidate_text':'Stable synthetic finding.', 'evidence_refs':[digest], 'uncertainties':[]}],
+            'summary':'test','candidate_text':'Stable synthetic finding.', 'evidence_refs':[evidence], 'uncertainties':[]}],
             'needs_evidence':[]})
 
     def test_fold_wait_then_reuse_summary_and_publish_origin_without_digest(self):
@@ -50,7 +48,6 @@ class ChatLearnTests(unittest.TestCase):
         self.assertEqual(first.stopped, 'waiting_fold')
         self.assertEqual(provider.prompts, [])
         with connect(self.path) as db:
-            self.assertIsNone(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fold_queue'").fetchone())
             calls = []
             view = build_view(
                 db, 'log', 4000,
@@ -61,7 +58,6 @@ class ChatLearnTests(unittest.TestCase):
             self.assertEqual(view['summary_warnings'], [])
             self.assertEqual(db.execute("SELECT method FROM chat_nodes WHERE log_id='log' AND level=1 AND node_index=0").fetchone()[0], 'summary')
             self.assertGreater(db.execute("SELECT COUNT(*) FROM chat_nodes WHERE log_id='log' AND level>=1 AND method='summary'").fetchone()[0], 0)
-            self.assertIsNone(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fold_queue'").fetchone())
             # Cached nodes are retained and used by the subsequent segment render.
             from cos_memory.chat.segment import interval_id
             interval = interval_id('log', 0, 15)
@@ -71,11 +67,9 @@ class ChatLearnTests(unittest.TestCase):
         self.assertEqual(result.published, 1)
         self.assertIn('\nlog_id: log\ninterval: [0,15]\nchat_tree:', provider.prompts[0])
         self.assertIn('0+2|folded summary', provider.prompts[0])
-        self.assertNotIn('digest:', provider.prompts[0])
         with connect(self.path) as db:
             knowledge = db.execute("SELECT memory_id,version FROM memory_entries WHERE status='published'").fetchone()
             self.assertEqual(read_origins(db, knowledge['memory_id'], knowledge['version']), [('log',0,15)])
-            self.assertEqual(db.execute("SELECT COUNT(*) FROM digests").fetchone()[0], 0)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM audit_metrics WHERE job_ref LIKE 'chat-job:%'").fetchone()[0], 1)
 
     def test_new_skill_is_published_with_chat_origin(self):
@@ -124,7 +118,6 @@ class ChatLearnTests(unittest.TestCase):
         with connect(self.path) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM memory_entries").fetchone()[0], 0)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM chat_knowledge_origins").fetchone()[0], 0)
-            self.assertEqual(db.execute("SELECT COUNT(*) FROM digests").fetchone()[0], 0)
 
     def test_retry_failed_interval_preserves_job_and_records_publication(self):
         from cos_memory.chat.requeue import enqueue
@@ -211,13 +204,12 @@ class ChatLearnTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT COUNT(*) FROM memory_entries WHERE scope='global'").fetchone()[0], 0)
 
     def test_learn_cli_is_noop_when_nothing_to_learn(self):
-        import helpers
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             mem = root / 'cos'
             mem.mkdir(mode=0o700)
-            (mem / 'memory.toml').write_text('[[projects]]\nid = "p"\npaths = ["/tmp/p"]\n[review]\nprovider = "pi"\n', encoding='utf-8')
-            env = {**__import__('os').environ, 'HOME': str(root), 'COS_HOME': str(mem), 'COS_MEMORY_HOME': str(mem)}
+            (mem / 'memory.toml').write_text('[[projects]]\nid = "p"\npaths = ["/tmp/p"]\n', encoding='utf-8')
+            env = {**__import__('os').environ, 'HOME': str(root), 'COS_HOME': str(mem)}
             with __import__('unittest').mock.patch.dict(__import__('os').environ, env):
                 out = __import__('io').StringIO()
                 with __import__('contextlib').redirect_stdout(out):

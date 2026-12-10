@@ -1,11 +1,6 @@
 # `cos project`・`cos task` 基本設計と JSON 契約
 
 > **位置づけ**：`cos project`・`cos task` の仕様の正本（コア機能 9・10）と ホスト連携層へ渡す JSON 契約
-> 出典：2026-12-09 オーナー承認の設計「COS プロジェクト・タスク操作のコア化と Herdr App 連携」と未決事項 24 件の決定（すべて推奨どおり）
-> 実装の状態：Phase 1 で実装済み：`cos project new|list|show`・`cos task new|list|show`・`cos task start --role lead`・`cos task new --no-worktree`・`cos start --print --json`
-> Phase 2 で実装済み：`cos task start --role <役割>`・`--parent`・`--retry-of`・`cos task resume|update|done`・セッションのロック・タスクのセッションのルールの除外（8 章）
-> Phase 3 で実装済み：`cos task clean`・中断の記録・`done`・`cleaned` からの `resume`・セッションごとの報告と担当の依頼
-> 実装予定：`cos status --json`（Phase 2）・`cos task update --worktree`（Phase 3）（各コマンドの Phase は 3 章）
 
 **プロジェクトとタスクの作成・worktree・起動・状態記録は `cos` のコアが決定的に行い Herdr App などの画面操作は連携層が コアの `--json` だけを使って行う**
 
@@ -42,7 +37,7 @@
 ホストの対応状況
 
 - Herdr App：連携層 `herdr-cos` で対応（cos-herdr-app）
-- Orca：連携層は未対応（本設計の対象外） `cos start` と `cos task` の `--no-worktree` は Orca のタブ・ペインの中でも使える
+- Orca：連携層は未対応 `cos start` と `cos task` の `--no-worktree` は Orca のタブ・ペインの中でも使える
 - TUI の `herdr`・素の端末：連携層は未対応 `cos task` は端末から直接使える
 
 ## 2. 配置
@@ -61,9 +56,9 @@
     reports/<session>-<role>-<n>.md  報告（書くたびに新しいファイル セッションが書く）
     worktrees/<repo>/        git worktree（cos task new が作る）
 ~/COS/tasks/<task>/          全体用タスク（worktree は作らない）
-~/.cos/state/locks/            COS_MEMORY_HOME があればその下の state/locks/
-  global.lock                既存（全体用オーケストレーター）
-  project-<slug>.lock        既存（プロジェクト用オーケストレーター）
+~/.cos/state/locks/
+  global.lock                全体用オーケストレーター
+  project-<slug>.lock        プロジェクト用オーケストレーター
   task-<slug>--<task>.lock         リードのロック
   task-<slug>--<task>.s<N>.lock    セッション s<N> のロック（役割を問わず 稼働の判定用）
   task-<slug>--<task>.meta.lock    task.json 更新のロック
@@ -74,7 +69,7 @@
 
 名前の規則
 
-- slug：既存どおり `[a-z0-9][a-z0-9._-]{0,63}`
+- slug：`[a-z0-9][a-z0-9._-]{0,63}`
 - タスク ID：`[a-z0-9]+(-[a-z0-9]+)*` で 64 文字以内（連続したハイフンを持たないため `<slug>--<task>` を右端の `--` で一意に分けられる）
 - 全体用の `_global`：slug は `_` で始まらないためプロジェクトと重ならない
 - 役割名：`[a-z][a-z0-9-]{0,31}` `lead` は予約
@@ -88,35 +83,28 @@ worktree の決まり
 - `repos/<repo>` 自体の checkout とブランチを変えない（`git worktree add` だけを使う）
 - 主リポジトリ：`project.md` の `- ルート:` が `repos/` 直下を指すときのそのリポジトリ
 
-旧タスクと既存の記録
+タスクでないフォルダ
 
-- `task.json` のない `tasks/<task>/`（旧 `~/COS/tasks/<slug>/` を含む）は移動・変換しない
-- `cos task list` は旧タスクを `legacy: true` として表示だけする（取り込みコマンドは持たない）
-- `context/` は作らない
+- `tasks/` の中の `task.json` のないフォルダは タスクとして扱わず（一覧・件数に出さない） 触らない
 
 ## 3. コマンド
 
 **すべて `--json` を持ち 人向けの表示は `--json` なしのときだけ出す**
 
-| コマンド | Phase | 出力（`--json`） |
-| --- | --- | --- |
-| `cos project new <slug>` | 1 | `cos.project/1` |
-| `cos project list` | 1 | `cos.project-list/1` |
-| `cos project show <slug>` | 1 | `cos.project/1` |
-| `cos task new [<task>]` | 1 | `cos.task/1` |
-| `cos task list` | 1 | `cos.task-list/1` |
-| `cos task show <task>` | 1 | `cos.task/1` |
-| `cos task start <task> --role lead` | 1 | `--print --json` のとき `cos.launch-plan/1` |
-| `cos task start <task> --role <役割>` | 2 | 同上 |
-| `cos task resume <task>` | 2 | 同上 |
-| `cos task update <task>` | 2 | `cos.task/1` |
-| `cos task done <task>` | 2 | `cos.task/1` |
-| `cos task clean <task>` | 3 | `cos.clean-plan/1` |
-| `cos task start --retry-of`・`retry_chain` | 2（記録と `show` の計算だけ） | — |
-| `cos task new --no-worktree` | 1 | `cos.task/1` |
-| `cos task update --worktree` | 3 | — |
-| `cos start --print --json`・`cos start --prompt-file`・`cos start --resume` | 1・3 | `cos.launch-plan/1` |
-| `cos status --json` | 2 | 形は Phase 2 で本書に追記 |
+| コマンド | 出力（`--json`） |
+| --- | --- |
+| `cos project new <slug>` | `cos.project/1` |
+| `cos project list` | `cos.project-list/1` |
+| `cos project show <slug>` | `cos.project/1` |
+| `cos task new [<task>]` | `cos.task/1` |
+| `cos task list` | `cos.task-list/1` |
+| `cos task show <task>` | `cos.task/1` |
+| `cos task start <task>` | `--print --json` のとき `cos.launch-plan/1` 終了後は `cos.task/1` |
+| `cos task resume <task>` | 同上 |
+| `cos task update <task>` | `cos.task/1` |
+| `cos task done <task>` | `cos.task/1` |
+| `cos task clean <task>` | `cos.clean-plan/1` |
+| `cos start --print --json` | `cos.launch-plan/1` |
 
 対象の決め方（`cos task` 共通）
 
@@ -159,7 +147,7 @@ worktree の決まり
 - 同じ `id` があれば何もしない
 - 別の `id` が同じ path を持つ：`conflict`（4）
 - `memory.toml` がない：`usage`（2）原本を作るよう `hint` に示す
-- 書く前に原本を `<データディレクトリ>/backups/memory.toml.<YYYYMMDDTHHMMSS>` へ控える（データディレクトリは `COS_MEMORY_HOME` 無ければ `COS_HOME` 既定 `~/.cos`）
+- 書く前に原本を `<COS_HOME>/backups/memory.toml.<YYYYMMDDTHHMMSS>` へ控える
 - `memory-toml.lock` を取り 読み直してから一時ファイルからの `rename` で書く
 - `--memory` なし：追記すべき `[[projects]]` を人向け表示と `memory_snippet` に出す
 
@@ -170,7 +158,7 @@ worktree の決まり
 - `show`：未登録は `not_found`（2）
 - オーケストレーターの稼働：`project-<slug>.lock` を待たずに試して判定 `pid`・`agent`・`started_at` は `cos start` の記録から取る参考情報
 - `memory_id`：`memory.toml` の `[[projects]]` のうち作業場所を path に含むもの（最長一致）の `id` なければ `null`
-- `tasks`：`task.json` の `status` ごとの件数と `legacy` の件数
+- `tasks`：`task.json` の `status` ごとの件数
 
 ### 3.3 `cos task new [<task>]`
 
@@ -215,7 +203,7 @@ worktree の決まり
 - `task.json` があり 引数（対象・`--repo`・`--base`・`--branch`・`--no-worktree`・`--title`）が一致：既存を返し `created: false` `state` が `failed` の worktree だけ作る
 - 再実行の `--repo` は記録済みのリポジトリの並びと完全に一致する必要がある（一部だけ・追加はどちらも食い違い）
 - 引数の食い違い：`conflict`（4）で何も変えない
-- `tasks/<task>/` があり `task.json` がない（旧タスク）：`conflict`（4）
+- `tasks/<task>/` があり `task.json` がない：`conflict`（4）
 - 既存の `brief.md` と `--brief` の内容が異なる：`conflict`（4）
 - worktree の場所にパスが既にある・ブランチが既にある（他で使われている）：`conflict`（4）
 - 連携層は競合のとき自動で番号を付けない
@@ -230,10 +218,10 @@ worktree の決まり
 ### 3.4 `cos task list`・`cos task show <task>`
 
 - 読み取りのみ
-- `list`：`--status <状態>` で絞り込める 旧タスクは `{"id", "project", "path", "legacy": true}` だけを返す（`project` は全体用では `null` 全プロジェクトの一覧で区別するため）
-- `show`：未作成は `not_found`（2）旧タスクは `conflict`（4）
-- リードの稼働：リードのロックを待たずに試して `lead_running` と `task.lead` に入れる（表示時に計算し `task.json` には書かない）
-- `task.lead`：`{"running", "pid", "agent", "started_at"}` 稼働していなければ `running: false` で他は `null`
+- `list`：`--status <状態>` で絞り込める `project` は全体用では `null`
+- `show`：未作成（`task.json` がない）は `not_found`（2）
+- リードの稼働：リードのロックを待たずに試して `lead` に入れる（表示時に計算し `task.json` には書かない）
+- `lead`：`{"running", "pid", "agent", "started_at"}` 稼働していなければ `running: false` で他は `null`
 - `show` の `task.sessions[].running`：セッションのロック（5 章）を待たずに試して計算する（`task.json` には書かない）
 - `show` の `task.sessions[].interrupted`：記録を閉じずに終わったセッション（タブを閉じた・端末が落ちたなど） ロックが外れているのに `ended_at` が `null` か 中断と記録済みなら `true` 読み取りでは `task.json` を書かない
 - `list`・`show` の `lead_interrupted`：いちばん新しいリードのセッションが中断しているか 状態は変えない（完了とみなさない）
@@ -333,7 +321,7 @@ worktree の決まり
 
 `host_env`
 
-- `HC_TERMINAL_ID`・`HERDR_PANE_ID`・`ORCA_AGENT_SESSION_ID` のうち設定されているものを値のまま記録する
+- `HC_TERMINAL_ID`・`ORCA_AGENT_SESSION_ID` のうち設定されているものを値のまま記録する
 - コアはこの値で動作を変えない
 
 `--retry-of`
@@ -352,7 +340,6 @@ worktree の決まり
   - リードのセッションと セッションの外からの実行：タスクの `report`（リードの最新の報告）を書き換える
   - `lead` 以外のセッション（`COS_SESSION` で分かる）：タスクの `report` は変えない
   - どのセッションでも そのセッションの `sessions[].report` と `events`（`report`・`session`・`role`）に残す 過去の報告は `events` を順にたどる
-- `--worktree <path>`：外部の worktree を記録だけ足す（Phase 3）
 
 決まり
 
@@ -363,7 +350,7 @@ worktree の決まり
 - 不正な状態遷移・値：`usage`（2）
 - `done` は `cos task done` `cleaned` は `cos task clean` だけが書く
 - `events` の `kind`：`status`・`note`・`progress`・`report` `by` は `COS_TASK`・`COS_PROJECT` がこのタスクのとき `cos task update (s2)` の形で `COS_SESSION` を添える
-- 出力：`cos.task/1`（`lead_running`・`next_report`・`task.json`） `next_report` はセッションの中から実行したとき そのセッションが次に書く報告の絶対パス それ以外は `null`
+- 出力：`cos.task/1`（`next_report`・`task`） `next_report` はセッションの中から実行したとき そのセッションが次に書く報告の絶対パス それ以外は `null`
 
 ### 3.7 `cos task done <task>`
 
@@ -425,9 +412,9 @@ worktree の決まり
 共通の決まり
 
 - 注意や進行の表示は stderr に出す
-- `schema` の末尾の数字は互換性を壊す変更でだけ上げる
+- 形を変えるときは 連携層（cos-herdr-app）も同じ変更で直す（古い形は残さない）
 - 連携層は知らない `schema` を受けたら止まる
-- 連携層は知らないフィールドを無視する（フィールドの追加は互換性を壊さない）
+- 連携層は知らないフィールドを無視する
 - パスは `cos.project/1` の `project.workspace`・`root` と `repos[].path` だけ絶対パス `task.json` 由来のパスは作業場所からの相対
 - 日時は ISO 8601 のタイムゾーン付き
 - `--json` なしの人向け表示は契約に含めない
@@ -473,7 +460,7 @@ worktree の決まり
    "repos": [{"name": "chief-of-staff", "path": "/Users/u/COS/projects/chief-of-staff/repos/chief-of-staff"}],
    "memory_id": "chief-of-staff",
    "orchestrator": {"running": true, "pid": 4242, "agent": "claude", "started_at": "2026-12-09T09:00:00+09:00"},
-   "tasks": {"planned": 0, "active": 1, "waiting": 0, "done": 3, "abandoned": 0, "cleaned": 2, "legacy": 12}},
+   "tasks": {"planned": 0, "active": 1, "waiting": 0, "done": 3, "abandoned": 0, "cleaned": 2}},
  "memory_snippet": null}
 ```
 
@@ -493,20 +480,19 @@ worktree の決まり
 `cos.task/1`
 
 ```json
-{"schema": "cos.task/1", "ok": true, "created": false, "lead_running": true,
+{"schema": "cos.task/1", "ok": true, "created": false,
  "task": {"...": "task.json 全体", "lead": {"running": true, "pid": 5151, "agent": "claude", "started_at": "…"}}}
 ```
 
 - `created`：`task new` のときだけ
-- `lead_running`：`show`・`update`・`done`・`start`・`resume`（終了後）で返す
 - `warnings`：`start`・`resume`（終了後）で返す（`cos.launch-plan/1` と同じ形）
-- `task.lead`：`show` で返す 表示時に計算し `task.json` には書かない
+- `task.lead`：リードの稼働（3.4） どのコマンドでも返す前に計算し `task.json` には書かない
 - `lead_interrupted`・`closed_by`：`show` で返す（3.4）
 - `next_report`：`update`・`done` で返す（3.6）
-- `task.sessions[].running`・`task.sessions[].interrupted`・`task.sessions[].retry_chain`：`show` のときだけ計算して足す（3.4）
+- `task.sessions[].running`・`task.sessions[].interrupted`・`task.sessions[].retry_chain`：`task.lead` と同じく計算して足す（3.4）
 
 ```json
-{"schema": "cos.task/1", "ok": true, "lead_running": true,
+{"schema": "cos.task/1", "ok": true,
  "task": {"…": "task.json",
    "lead": {"running": true, "pid": 5151, "agent": "claude", "started_at": "…"},
    "sessions": [{"id": "s1", "role": "lead", "running": true, "interrupted": false, "retry_chain": 0, "…": "…"},
@@ -518,9 +504,8 @@ worktree の決まり
 ```json
 {"schema": "cos.task-list/1", "ok": true,
  "tasks": [{"id": "…", "scope": "project", "project": "…", "title": "…", "status": "active",
-   "progress": {"done": 2, "total": 5, "note": "…"}, "updated_at": "…", "lead_running": true, "lead_interrupted": false, "closed_by": null,
-   "lead": {"running": true, "pid": 5151, "agent": "claude", "started_at": "…"}, "legacy": false},
-   {"id": "old-task", "project": "chief-of-staff", "path": "tasks/old-task", "legacy": true}]}
+   "progress": {"done": 2, "total": 5, "note": "…"}, "updated_at": "…", "lead_interrupted": false, "closed_by": null,
+   "lead": {"running": true, "pid": 5151, "agent": "claude", "started_at": "…"}}]}
 ```
 
 `cos.launch-plan/1`（`cos task start|resume --print --json`）
@@ -670,13 +655,13 @@ stateDiagram-v2
 
 | ロック | 取るコマンド | 保持する間 | 取れないとき |
 | --- | --- | --- | --- |
-| `global.lock`・`project-<slug>.lock` | `cos start`（既存） | エージェントの終了と記録の確定まで | `locked`（3） |
+| `global.lock`・`project-<slug>.lock` | `cos start` | エージェントの終了と記録の確定まで | `locked`（3） |
 | `task-<slug>--<task>.lock` | `cos task start --role lead`・`cos task resume --role lead` | 記録の前から エージェントの終了と記録の確定まで | 何も記録せず `locked`（3） |
 | `task-<slug>--<task>.s<N>.lock` | `cos task start`・`cos task resume`（役割を問わず各セッション） | セッションの記録から エージェントの終了と記録の確定まで | 何も記録せず `locked`（3）（ID は毎回新しいので通常は起きない） |
 | `task-<slug>--<task>.meta.lock` | `task.json` を書くすべてのコマンド | 読み直し → 書き込みの間だけ（worktree の作成・作り直し・削除を含む） | 最大 2 秒待って `locked`（3） |
 | `memory-toml.lock` | `cos project new --memory` | 読み直し → 書き込みの間だけ | 最大 2 秒待って `locked`（3） |
 
-- すべて `<データディレクトリ>/state/locks/`（`COS_MEMORY_HOME` 無ければ `COS_HOME` 既定 `~/.cos`）の `flock` で 異常終了では OS が解放する
+- すべて `<COS_HOME>/state/locks/`の `flock` で 異常終了では OS が解放する
 - ロックの fd は子プロセスへ継承させない（`O_CLOEXEC`）
 - `--print` と読み取りのコマンドはロックを取らず 稼働の判定はロックを待たずに試す
 - ワーカー（`lead` 以外）はリードのロックを取らず セッションのロックだけを持つ（稼働の判定用 同時起動は止めない）
@@ -746,52 +731,11 @@ stateDiagram-v2
 - 続けるときの最初の指示は 再開の旨と `--prompt-file` の内容だけ 範囲のロックと配置は `--resume` なしと同じ
 - 記録の取り込み（COS Memory）には影響しない
 
-## 9. 段階計画と完了条件
+## 9. 未検証事項
 
-Phase 1：プロジェクト作成とタスク作成
-
-- コア：`cos project new|list|show`・`cos task new|list|show`（`--no-worktree` を含む）・最小の `cos task start --role lead`（作業フォルダへの移動・最初の指示・リードのロック・セッションの記録）・`cos start --print --json`
-- 連携層：`herdr-cos project new|open`・`herdr-cos task new|open`（リードは `tab.new` で起動）・Mod のパレットに 4 操作
-
-Phase 1 の完了条件
-
-1. `./check.sh` が通る（新規の単体テストを含む）
-2. 一時ディレクトリの `COS_HOME`・`COS_WORKSPACE` と一時 Git リポジトリで次を自動テストで確認する
-   - `cos project new` の 2 回目の実行で何も変わらない
-   - 既存の `project.md` を上書きしない
-   - `cos task new` が `tasks/<task>/worktrees/<repo>` に worktree と `task/<task>` ブランチを作る
-   - 同じ引数の再実行で worktree を作り直さず 引数の食い違いで終了コード 4
-   - worktree 作成の途中失敗で作成済みのものを消さず 失敗した worktree を `state: failed` と記録する
-   - 同じタスクの `cos task start --role lead` の二重起動が終了コード 3 で止まる
-   - `repos/<repo>` の checkout とブランチが変わらない
-   - `--json` の出力が 4 章の形に合う
-3. `herdr-cos` の単体テストが通る（cos-herdr-app）
-4. Herdr App での実機確認（本番スペースに影響しない名前で）
-5. Pi が上位フォルダの `AGENTS.md` を読むかの確認結果の記録
-6. 本番 `~/.cos`・`memory.toml` が変わっていないことの確認
-
-Phase 2：起動・状態・ワーカー
-
-- `cos task start` の役割つき起動と `cos task resume|update|done`（実装済み）
-- セッションのロックと `sessions[].running`・ルールの除外（8.1）・会話 ID（8.2）・`lock_state`・`warnings`（実装済み）
-- `cos status --json`
-- 連携層：`herdr-cos worker start`・`herdr-cos status`・`herdr-cos task done|resume`・`routing.toml`（cos-herdr-app で実装済み。`--focus`・止まったタブの入れ直しは後回し）
-- 会話 ID の取得方法の検証
-- 完了条件：リードとワーカー 2 つが 1 つのタブで動き `herdr-cos status` に状態が出る 同じタスクのリードの二重起動が終了コード 3 で止まる
-
-Phase 3：片付けと切り替え
-
-- `cos task clean`・中断の記録・`done`・`cleaned` からの `resume`・セッションごとの報告と担当の依頼（実装済み）
-- 連携層：`herdr-cos task clean`・`task wait`・`task done --close`・`worker close`・手で閉じたタブの記録・役割ごとの手順（cos-herdr-app で実装済み）
-- `--retry-of` の記録と `retry_chain`（実装済み）
-- `cos task update --worktree`（Orca 併用 `--no-worktree` は Phase 1 で提供済み）
-- 完了条件：未コミット変更・未マージのコミット・稼働中セッションがあると何も消さずに止まる 削除はオーナー承認後のみ
-
-## 10. 未検証事項
-
-- 同梱の pi 拡張（`cos-task-rules.ts`）を `cos task start` から渡したときに 作業場所の `AGENTS.md` が system prompt から消えること（段 0 では同じ処理の試験用拡張で確認済み）
+- 同梱の pi 拡張（`cos-task-rules.ts`）を `cos task start` から渡したときに 作業場所の `AGENTS.md` が system prompt から消えること（同じ処理の試験用拡張では確認済み）
 - codex の会話 ID の照合が実際のセッションログで一致すること
 - pi で `--session-id` を渡して再開したとき モデルが前の会話を覚えていること
-- 実エージェントでの hook・MCP の動作（既存の未検証事項のまま）
+- 実エージェントでの hook・MCP の動作
 
-確認済み（Phase 2 段 0 2026-12-09）：Pi は上位フォルダの `AGENTS.md` を読む・claude の `claudeMdExcludes` は `--settings` の JSON で効き 再開時も付ける必要がある・codex と antigravity は作業場所の `AGENTS.md` を読まない・claude と pi は渡した ID で会話を保存する・`cos task start` で包んでも Herdr App がエージェントと状態を認識する
+確認済み（2026-12-09）：Pi は上位フォルダの `AGENTS.md` を読む・claude の `claudeMdExcludes` は `--settings` の JSON で効き 再開時も付ける必要がある・codex と antigravity は作業場所の `AGENTS.md` を読まない・claude と pi は渡した ID で会話を保存する・`cos task start` で包んでも Herdr App がエージェントと状態を認識する

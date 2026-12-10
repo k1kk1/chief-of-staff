@@ -5,16 +5,14 @@ import unittest
 
 from cos_memory.chat import store
 from cos_memory.chat.mcp import MemoryMCP, serve
+from cos_memory.store.schema import create_schema
 
 
 class ChatMCPTests(unittest.TestCase):
     def setUp(self):
         self.db = sqlite3.connect(':memory:')
         self.addCleanup(self.db.close)
-        store.ensure_schema(self.db)
-        from cos_memory.chat.view import ensure_schema as ensure_view_schema
-        ensure_view_schema(self.db)
-        self.db.executescript('''CREATE TABLE knowledge_origins(knowledge_id TEXT,version INTEGER,origin TEXT,created_at TEXT);''')
+        create_schema(self.db)
         for log, project in [('own', 'p1'), ('worker', 'p1'), ('outside', 'p2')]:
             self.db.execute('INSERT INTO logs(log_id,agent,project,title,cwd,created_at,updated_at,total) VALUES(?,?,?, ?,NULL,?,?,1)', (log,'pi',project,log,'2025-01-01T00:00:00','2025-01-01T00:00:00'))
             body = store.put_body(self.db, f'hello {log}')
@@ -24,8 +22,7 @@ class ChatMCPTests(unittest.TestCase):
         self.db.execute("INSERT INTO refs VALUES('own',0,'outside','linked','delegate',NULL)")
         self.db.execute("INSERT INTO refs VALUES('own',0,NULL,'unlinked','return','unknown-session')")
         self.db.execute("INSERT INTO refs VALUES('own',0,NULL,'unlinked','delegate','/synthetic/private/workspace')")
-        self.db.execute("INSERT INTO knowledge_origins VALUES('k',1,'old-origin','now')")
-        self.db.execute('CREATE TABLE chat_knowledge_origins(knowledge_id TEXT,version INTEGER,log_id TEXT,start_seq INTEGER,end_seq INTEGER)')
+        self.db.execute("INSERT INTO knowledge_origins VALUES('by-hand',1,'manual','owner',NULL,'now',NULL,NULL,NULL)")
         self.db.execute("INSERT INTO chat_knowledge_origins VALUES('safe',1,'worker',0,1)")
         self.db.execute("INSERT INTO chat_knowledge_origins VALUES('leak',1,'outside',0,0)")
         long_body = store.put_body(self.db, 'x' * 25010)
@@ -95,7 +92,7 @@ class ChatMCPTests(unittest.TestCase):
         self.assertEqual(self.server.call('memory_view',{'log':'outside'}), {'error':'範囲外'})
         self.assertEqual(self.server.call('memory_date',{'log':'outside','id':0}), {'error':'範囲外'})
         self.assertEqual(self.server.call('memory_search',{'query':'hello','log':'outside'}), {'error':'範囲外'})
-        self.assertEqual(self.server.call('memory_origin',{'knowledge_id':'k'}), {'error':'出所の形式は未対応'})
+        self.assertEqual(self.server.call('memory_origin',{'knowledge_id':'by-hand'}), [])
         self.assertEqual(self.server.call('memory_origin',{'knowledge_id':'safe'}), [{'log_id':'worker','start_seq':0,'end_seq':1,'version':1}])
         self.assertEqual(self.server.call('memory_origin',{'knowledge_id':'leak'}), {'error':'範囲外'})
         zoom=self.server.call('memory_zoom',{'log':'own','id':0,'n':1})

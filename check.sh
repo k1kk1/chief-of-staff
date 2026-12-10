@@ -9,7 +9,6 @@ cleanup() { local s=$?; trap - EXIT HUP INT TERM; rm -rf -- "$TEST_ROOT"; exit "
 trap cleanup EXIT
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 
-unset COS_MEMORY_HOME
 export HOME="$TEST_ROOT/home" COS_HOME="$TEST_ROOT/cos" COS_WORKSPACE="$TEST_ROOT/workspace" CODEX_HOME="$TEST_ROOT/codex"
 mkdir -p "$HOME" "$COS_HOME" "$COS_WORKSPACE"
 

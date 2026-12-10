@@ -1,6 +1,5 @@
 """redact：秘匿化（§8.1）の単体試験と「保存前に必ず適用」の確認（AT-06 の合否は P2）。"""
 
-import json
 import re
 import unittest
 
@@ -112,22 +111,6 @@ class RulesTest(unittest.TestCase):
         out, n = redactor().redact_text(text, limit=2)
         self.assertEqual((out, n), (OVERFLOW_TEXT, 3))
         self.assertNotIn("example.invalid", out)
-
-    def test_redact_payload_walks_nested_values_and_counts(self):
-        payload = {"text": f"a {SK}", "items": [{"x": "b@c.invalid"}, "plain"], "n": 3, "flag": True, "none": None}
-        out, hits = redactor().redact_payload(payload)
-        self.assertEqual(hits, 2)
-        self.assertEqual(out["n"], 3)
-        self.assertIs(out["flag"], True)
-        self.assertIsNone(out["none"])
-        self.assertNotIn(SK, json.dumps(out))
-        self.assertEqual(out["items"][1], "plain")
-
-    def test_redact_payload_limit_is_shared_across_values(self):
-        payload = {"a": "x@y.invalid z@y.invalid", "b": "w@y.invalid v@y.invalid"}
-        out, hits = redactor().redact_payload(payload, limit=3)
-        self.assertGreater(hits, 3)
-        self.assertIn(OVERFLOW_TEXT, json.dumps(out))
 
     def test_key_file_must_be_long_enough(self):
         import tempfile

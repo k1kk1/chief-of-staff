@@ -1,12 +1,9 @@
-"""秘匿化（Stage 0 詳細設計 §8.1）。P1 から 保存前に必ず適用する。
+"""秘匿化。会話と知識を保存する前に必ず適用する。
 
-検出する種類（規則表は RULES 版は REDACTION_VERSION）
+検出する種類（規則表は RULES）
   private_key / auth_header / url_credential / jwt / token / secret_assignment / email
 置換：[REDACTED:<種類>:<HMAC-SHA256 の先頭 8 文字>]（同じ値の出現を追跡できるが元へは戻せない）
-鍵：init が作る $COS_MEMORY_HOME/redact.key（乱数 32 バイト 権限 0600 DB とは別のファイル）
-
-規則を変えたら REDACTION_VERSION を上げる（parser_version に含まれ 再取込（replay）の対象になる §7.5）。
-  版 2：左境界にログへ残ったエスケープ（リテラルの \\n \\t など）の直後を足した・Authorization の二次時間を解消した
+鍵：最初の Memory コマンドが作る $COS_HOME/redact.key（乱数 32 バイト 権限 0600 DB とは別のファイル）
 
 正規表現の作り方（病的な入力でも入力長に比例する時間で終わらせる）
   - 隣り合う部分の文字クラスが重ならないようにする 重なる所は所有量指定（*+ ++ {m,}+）で後戻りを無くす
@@ -20,10 +17,8 @@ import hmac
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
-REDACTION_VERSION = "2"
-MAX_HITS_PER_EVENT = 20          # これを超える検出のイベントは保存せず quarantine（redaction_overflow）へ
+MAX_HITS_PER_EVENT = 20          # limit の標準値
 TAG_LENGTH = 8
 OVERFLOW_TEXT = "[REDACTED:overflow]"   # 検出が上限を超えたときの本文の代わり（原文は返さない）
 
@@ -35,7 +30,7 @@ def _left_boundary(word_chars: str) -> str:
     """左境界：直前が語の一部でない または ログに残ったエスケープの直後。
 
     ツール出力などが JSON 文字列のまま残ると 改行や空白が 2 文字のリテラル（\\n \\t \\r \\f \\v・\\uXXXX・\\xXX）になり
-    直後の秘密の前が英数字（n や t）に見えて境界にならない。これを境界として扱う（版 2）。
+    直後の秘密の前が英数字（n や t）に見えて境界にならない。これを境界として扱う。
     lookbehind は固定幅のため 幅ごとに分けて並べる。
     """
     return (
@@ -145,7 +140,7 @@ RULES: tuple[Rule, ...] = (
 def load_key(path: Path | str) -> bytes:
     key = Path(path).read_bytes()
     if len(key) < 16:
-        raise ValueError("redact.key が短すぎる（init で作り直す）")
+        raise ValueError("redact.key が短すぎる")
     return key
 
 
@@ -156,10 +151,6 @@ class Redactor:
         if not key:
             raise ValueError("HMAC 鍵が空")
         self._key = key
-
-    @classmethod
-    def from_file(cls, path: Path | str) -> "Redactor":
-        return cls(load_key(path))
 
     def tag(self, value: str) -> str:
         digest = hmac.new(self._key, value.encode("utf-8", "surrogatepass"), hashlib.sha256).hexdigest()
@@ -214,25 +205,6 @@ class Redactor:
             pos = e
         parts.append(text[pos:])
         return "".join(parts), hits
-
-    def redact_payload(self, payload: Any, limit: int | None = MAX_HITS_PER_EVENT) -> tuple[Any, int]:
-        """辞書・配列の中のすべての文字列値へ適用する。戻り値は (置換後, 検出数の合計)。"""
-        total = 0
-
-        def walk(value: Any) -> Any:
-            nonlocal total
-            if isinstance(value, str):
-                remaining = None if limit is None else max(limit - total, 0)
-                new, hits = self.redact_text(value, remaining)
-                total += hits
-                return new
-            if isinstance(value, dict):
-                return {k: walk(v) for k, v in value.items()}
-            if isinstance(value, list):
-                return [walk(v) for v in value]
-            return value
-
-        return walk(payload), total
 
 
 def _value_span(rule: Rule, m: re.Match[str]) -> tuple[int, int] | None:

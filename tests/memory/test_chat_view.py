@@ -2,14 +2,14 @@ import sqlite3
 import unittest
 
 from cos_memory.chat import store
-from cos_memory.chat.view import build_view, ensure_schema
+from cos_memory.chat.view import build_view
+from cos_memory.store.schema import create_schema
 
 
 class ChatViewTests(unittest.TestCase):
     def setUp(self):
         self.db = sqlite3.connect(":memory:")
-        store.ensure_schema(self.db)
-        ensure_schema(self.db)
+        create_schema(self.db)
         now = store.now()
         self.db.execute("INSERT INTO logs(log_id,agent,created_at,updated_at,total) VALUES ('session:pi:test','pi',?,?,0)", (now, now))
 
@@ -184,8 +184,7 @@ class ChatViewTests(unittest.TestCase):
         self.addCleanup(lambda: os.path.exists(path) and os.unlink(path))
         self.db.close()
         self.db = sqlite3.connect(path)
-        store.ensure_schema(self.db)
-        ensure_schema(self.db)
+        create_schema(self.db)
         now = store.now()
         self.db.execute("INSERT INTO logs(log_id,agent,created_at,updated_at,total) VALUES ('session:pi:test','pi',?,?,0)", (now, now))
         for i in range(4):
@@ -204,12 +203,6 @@ class ChatViewTests(unittest.TestCase):
         schema = " ".join(r[1] for r in self.db.execute("PRAGMA table_info(chat_summary_attempts)"))
         self.assertNotIn("prompt", schema.lower())
         self.assertNotIn("response", schema.lower())
-
-    def test_old_v2_schema_migrates_audit_table_idempotently(self):
-        self.db.execute("DROP TABLE chat_summary_attempts")
-        ensure_schema(self.db)
-        ensure_schema(self.db)
-        self.assertIsNotNone(self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='chat_summary_attempts'").fetchone())
 
     def test_local_provider_crash_keeps_reservation_and_daily_limit_blocks_retry(self):
         from datetime import date

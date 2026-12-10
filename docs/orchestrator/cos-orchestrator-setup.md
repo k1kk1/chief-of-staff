@@ -13,7 +13,7 @@
 | `~/COS/projects/<slug>/` | — | プロジェクト用作業場所（`project.md`、`AGENTS.md`＝個別ルール、`AGENTS.project.md`・`AGENTS.common.md`＝製品ルールへのリンク、任意の `repos/`、タスク記録と worktree の `tasks/<task>/`） |
 | `~/COS/tasks/<task>/` | — | 全体用タスクの記録（worktree は作らない） |
 
-- `~/.cos/` にはプロジェクトフォルダ・`tasks/`・利用者の個別ルール（`AGENTS.md`）は置きません。置くのは製品ルールの原本だけです。旧 `~/.cos-memory` / `AI_COMPANION_HOME` フォールバックは使用しません。
+- `~/.cos/` にはプロジェクトフォルダ・`tasks/`・利用者の個別ルール（`AGENTS.md`）は置きません。置くのは製品ルールの原本だけです。
 
 ## 1. 導入：`cos`
 
@@ -31,17 +31,16 @@ cos --help
 
 - `uv` がない場合は `pipx install [--editable] <パス>` または `python3 -m pip install --user [-e] <パス>`
 - 更新：`uv tool install --reinstall <同じパス>`（`--editable` なら不要）
-- 旧 `cos-memory` スクリプトは廃止済みです。
 
 `COS_HOME`（既定 `~/.cos`）は現在のユーザーが所有するディレクトリとし、権限を `0700` にしてください。新規作成は `mkdir -m 700 ~/.cos` で行えます。既存ディレクトリは内容を確認してから権限を変更してください。
 
-以下の設定例の `[review] provider = "pi"` を使う場合は、Pi CLI の導入とサブスクリプション認証が必要です。
+学習の実行役の既定は Pi（`openai/gpt-6-luna`）で、Pi CLI の導入とサブスクリプション認証が必要です。
 
 `cos hook install claude|codex|pi` は利用者が明示的に実行したときだけ個人設定（`claude`: `~/.claude/settings.json` と `~/.claude.json`、`codex`: `~/.codex/hooks.json` と `~/.codex/config.toml`、`pi`: `~/.pi/agent/settings.json` と `~/.pi/agent/mcp.json`）へ書き込みます（`cos start` からは個人設定を変更しません）。`cos schedule install` は `~/Library/LaunchAgents/` に書き込み launchd に登録します。
 
 ## 2. 設定ファイルの作成（原本主義）
 
-`cos` には対話セットアップや設定生成コマンド（`cos setup` / `cos init`）を置かず、以下の原本ファイルを直接作成・編集します。例外としてプロジェクト用作業場所と `project.md` は `cos project new` でも作れます（無いときだけ作り、既存は上書きしません。2.3）。DB（`~/.cos/cos.sqlite3`）と `redact.key`（`~/.cos/redact.key`）は `cos chat sync` や `cos learn` などの Memory コマンド初回実行時に自動初期化されます。
+`cos` には対話セットアップや設定生成コマンドを置かず、以下の原本ファイルを直接作成・編集します。例外としてプロジェクト用作業場所と `project.md` は `cos project new` でも作れます（無いときだけ作り、既存は上書きしません。2.3）。DB（`~/.cos/cos.sqlite3`）と `redact.key`（`~/.cos/redact.key`）は `cos chat sync` や `cos learn` などの Memory コマンド初回実行時に自動初期化されます。どちらの設定ファイルも、知らない表や項目があると設定の誤り（終了コード 2）で止まります。
 
 ### 2.1 `~/.cos/config.toml`（端末ごとのオーケストレーター設定）
 
@@ -64,6 +63,7 @@ agent = "claude"  # cos start が起動するエージェント（"claude", "cod
 # agent = "codex"
 
 # 機能ごとの実行役（learn・ct_summary は pi/codex/claude/apple-fm、orchestrator は pi/codex/claude/antigravity）
+# 未指定の learn は pi の openai/gpt-6-luna、ct_summary は apple-fm
 # [functions.learn]
 # agent = "pi"
 # model = "openai/gpt-6-luna"
@@ -75,7 +75,6 @@ agent = "claude"  # cos start が起動するエージェント（"claude", "cod
 # ~/.cos/memory.toml — COS Memory の設定
 [general]
 timezone = "Asia/Tokyo"
-nice = 10
 
 # 取り込みと学習を許可するプロジェクト（ここに記載した paths 配下の会話のみ対象）
 # cos project new <slug> --memory が作業場所の [[projects]] を追記する（2.3）
@@ -95,9 +94,7 @@ root = "~/.claude/projects"
 globs = ["*/*.jsonl", "*/*/subagents/agent-*.jsonl"]
 
 [review]
-provider = "pi"                 # pi / codex / claude / apple-fm / none
-max_concurrent = 1
-daily_token_budget = 200000     # 1日の上限（200,000 トークン）
+daily_token_budget = 200000     # 学習の1日の上限（200,000 トークン）
 ```
 
 ### 2.3 `~/COS/projects/<slug>/project.md`（プロジェクト登録）
@@ -145,16 +142,11 @@ cos status
 | `AGENTS.md` | 個別ルール | 可 | 各作業場所 |
 
 - 配置は `cos start` が行います。製品ルールの原本を `~/.cos` にコピーし（差分があれば更新）、各作業場所へ同名でシンボリックリンクを張ります。個別ルール `AGENTS.md` が無ければ雛形を作成し（上書きしません）、製品ルールへの参照行が無ければ追加します。`AGENTS.md` がシンボリックリンクの場合は触りません。
-- 製品ルールのリンクは、起動した範囲に関係なく全体用 `~/COS/` と登録済み全プロジェクトの `~/COS/projects/<slug>/` について毎回確認し、実ファイル・リンク切れ・別の場所を指すリンクを原本へのリンクに張り直します（個別ルール `AGENTS.md` を確認・作成するのは起動した範囲と全体用だけです）。原本と内容の異なる実ファイルは `AGENTS.<scope>.md.bak`（既にあれば `.bak.2` 以降。名前は排他的に確保し、既存の控えを上書きしません）に控えてから張り直し、張り直した場所を起動時に表示します。対象は全体用と `~/COS/projects/` 配下の実ディレクトリだけで、シンボリックリンクの作業場所（外部を指す等）には書きません（そのプロジェクトの `cos start` も配置前に止まります）。起動していないプロジェクトが権限などで張り直せないときは注意を表示して起動を続け、起動する範囲で失敗したときは起動しません。
-- `cos status` は全体用と各登録プロジェクトの製品ルールごとに、リンクでない（コピー／内容が異なる）・リンク切れ・別の場所を指す・無い・確認できない（権限など）・`~/.cos` の原本が無い、およびシンボリックリンクの作業場所・読めない作業場所を「足りないもの」に直し方とともに表示します（読み取り専用で、何も張り直しません）。正常なら何も出ません。
-- 製品ルールは作業場所へコピーしません。`~/COS` を `cp -L`・`rsync -L`・同期ツールなどで別の Mac へ移すとリンクが実ファイルになることがあるため、移した後は `cos status` で確認し、出ていれば `cos start` を 1 回実行します。
+- 製品ルールのリンクは、正しければ何もせず、違う場所を指していれば張り直し、リンク以外のものがあれば `AGENTS.<scope>.md.bak`（既にあれば `.bak.2` 以降）に控えてから張ります。控えた場所は起動時に表示します。対象は全体用と起動するプロジェクトです。`~/COS/projects/` 配下の実ディレクトリでない作業場所（シンボリックリンクなど）には書かず、そのプロジェクトの `cos start` は配置前に止まります。
+- `cos status` は全体用と各登録プロジェクトについて、原本へのリンクでない製品ルール・原本が無い・シンボリックリンクの作業場所・読めない作業場所を「足りないもの」に直し方とともに表示します（読み取り専用）。
+- 製品ルールは作業場所へコピーしません。`~/COS` を `cp -L`・`rsync -L`・同期ツールなどで別の Mac へ移すとリンクが実ファイルになることがあるため、移した後は `cos status` で確認し、出ていれば示された `cos start` を実行します。
 - 製品ルールに書くのは COS の機能とルールの読み込みに関することだけです。プロジェクトの構成や進め方は個別ルールに書きます。
 - 対象プロジェクトの `<project_root>/AGENTS.md`・`CLAUDE.md` は `cos` が作成・改変しません。
-- 旧方式（`AGENTS.md` が製品ルールのコピー、個別ルールは `AGENTS.cos.md`）からの移行はコマンド側では行いません。移行スキル `cos-rules-migration`（リポジトリの `skills/cos-rules-migration/SKILL.md`）の手順に従います。
-  - Claude Code：`mkdir -p ~/.claude/skills && ln -s <chief-of-staff>/skills/cos-rules-migration ~/.claude/skills/` で個人スキルに入れ、「COS のルールを新方式に移行して」と頼みます。
-  - Codex・pi・Antigravity など：各ツールの個人スキル置き場へ同じ directory をリンクするか、エージェントに「`<chief-of-staff>/skills/cos-rules-migration/SKILL.md` を読んで、その手順で COS のルールを移行して」と頼みます（SKILL.md は通常の Markdown なので、どのエージェントでも読めます）。
-  - スキルは事前の控え（`~/.cos/backups/rules-migration-<日付>/`）、旧 `AGENTS.md` の判定、`AGENTS.cos.md` の引き継ぎ、旧製品ルールの安全境界の引き継ぎ確認、製品ルールのリンク化（コピーしない）、`cos status` と `ls -l` による事後確認を行います。
-
 - 個別ルールの内容は利用者が自由に書きます。製品側では運用ルールを定めません。
 
 ## 4. 起動：`cos` / `cos start`
@@ -169,22 +161,21 @@ cos start --prompt-file f.md  # 最初の指示の末尾にファイルの内容
 cos start --print           # 起動や配置を行わず、起動コマンドと渡される指示内容だけを確認
 ```
 
-- `cos start` はルールと記憶入口（hook・MCP）を配置し、最初の指示を作り、**いまのターミナル**でエージェントを起動します。起動先を選ぶ設定やオプション（旧 `--host`・`--worktree`・`--new`）はありません。
+- `cos start` はルールと記憶入口（hook・MCP）を配置し、最初の指示を作り、**いまのターミナル**でエージェントを起動します。起動先を選ぶ設定やオプションはありません。
 - `cos` のコアは Orca・Herdr App などのホストを制御しません。Orca などでは、タブ・ペインを開いてその中で `cos start` を実行します。タブ名を付けたい場合は、任意で個別ルール（`AGENTS.md`）や利用者のスクリプトで行います。
 - Herdr App では cos-herdr-app の連携層 `herdr-cos` を使います。`herdr-cos project open <slug>` がプロジェクトのスペースとオーケストレーターのタブ（中で `cos start --project <slug>`）を開き、名前も自動で付けます。`herdr-cos` の導入と使い方は [cos-herdr-app](https://github.com/k1kk1/cos-herdr-app) の README、手順と Orca との違いは [Herdr App での COS 利用](https://github.com/k1kk1/cos-herdr-app/blob/main/docs/operation.md)、依頼ごとの動きの図解は [cos と Herdr App 連携](https://github.com/k1kk1/cos-herdr-app/blob/main/docs/guide.html) を参照してください。
 - 同じ範囲（全体、または同じプロジェクト）の `cos start` は同時に 1 つだけです。起動中にもう一度実行すると、何も配置・記録せずに範囲ロック使用中と表示して終了コード 3 で止まります（全体と各プロジェクト、別のプロジェクト同士は並行して起動できます）。ロックは `~/.cos/state/locks/` にあり、エージェントが終了すれば（異常終了でも）自動で解放されるため手で消す必要はありません。`cos status` では起動中の範囲が通常起動時は「稼働中（pid=… agent=…、情報は参考）」、その他のロック保持中は「範囲ロック使用中（起動または登録操作）」と表示されます。
-- `cos start` が起動できるエージェントは `claude`・`codex`・`pi`・`antigravity` です。`hermes` を指定すると「hermes は cos start 非対応（対応: codex, claude, pi, antigravity）」と表示して終了コード 2 で止まります（Hermes の会話ログは `cos chat sync` で引き続き取り込めます）。
+- `cos start` が起動できるエージェントは `claude`・`codex`・`pi`・`antigravity` です。`hermes` を指定すると「hermes は cos start 非対応（対応: codex, claude, pi, antigravity）」と表示して終了コード 2 で止まります（Hermes の会話ログは `cos chat sync` で取り込めます）。
 - Antigravity は `cos start --agent antigravity`（または設定の agent）で `agy` を起動します。記憶入口は作業場所の `.agents/plugins/cos-memory/` に置かれ、`~/.gemini/` の個人設定は変更しません。初回は Antigravity が作業フォルダの信頼と `cos-memory` MCP ツールの許可を確認します。
-- 以前の設定に `host`（`[default]`・`[projects.<slug>]`）や `[orca]` テーブル（`stale_tab` など）が残っていると、設定誤り（終了コード 2）として消すべきキーを表示します。該当の行・テーブルを `~/.cos/config.toml` から削除してください。
 - 開いたチャットに依頼を書くと、オーケストレーターが依頼を整理して作業担当へ委任し、返却を照合して報告します（整理の型は個別ルールで任意に指定できます。例：Goal・Context・Constraints・Done when）。
 
 ## 5. タスクの作成・起動・完了・片付け：`cos task`
 
-`cos task` はタスクの記録（`task.json`）と worktree を作り、タスクのセッションを起動・再開して状態と進捗を記録します。委任の判断と返却の照合はこれまでどおりオーケストレーターが個別ルールとスキルで行います。`update --worktree` は Phase 3 で実装予定で、それまでは使えません。仕様は [`cos project`・`cos task` 基本設計](cos-project-task-design.md) を正とします。
+`cos task` はタスクの記録（`task.json`）と worktree を作り、タスクのセッションを起動・再開して状態と進捗を記録します。委任の判断と返却の照合はオーケストレーターが個別ルールとスキルで行います。仕様は [`cos project`・`cos task` 基本設計](cos-project-task-design.md) を正とします。
 
 ```sh
 cos task new fix-login-20261209 --project my-project --title "ログイン修正" --brief brief.md  # 記録と worktree を作る
-cos task list --project my-project                       # 状態・進捗の一覧（task.json のない旧タスクは legacy）
+cos task list --project my-project                       # 状態・進捗の一覧
 cos task show fix-login-20261209 --project my-project    # 1 件の詳細・リードと各セッションの稼働
 cos task start fix-login-20261209 --project my-project   # リードをいまのターミナルで起動（--role lead が既定）
 cos task start fix-login-20261209 --project my-project --role impl --parent s1 --prompt-file impl.md  # ワーカーを担当の依頼つきで起動（同時に複数可）
@@ -214,8 +205,8 @@ cos task clean fix-login-20261209 --yes                  # 計画を確認・承
 
 - `cos task start|resume --print --json` は起動計画（`cos.launch-plan/1`）を返し、リードのロックの状態（`lock_state`）・外すルール（`rules`）・警告（`warnings`）を含みます。`cos start --print --json` も `lock_state` を返します。
 - Herdr App では cos-herdr-app の `herdr-cos` がタブとペインを開いて、その中で上の `cos task` を実行します。完了の待ち合わせ（`herdr-cos task wait`）・完了にして閉じる（`task done --close`）・片付け（`task clean`）もここにあります。役割ごとの手順は `herdr-cos` が `--guide-file`・`--prompt-file` で最初の指示に足すので、端末から直接起動したセッションには入りません。
-- Orca など別の場所に worktree を置く場合は `--no-worktree` で作ります。外部の worktree を `cos task update --worktree <path>` で記録に足すのは Phase 3 です。
-- `task.json` のない既存のタスクフォルダは移行されず、`cos task list` に `legacy` として表示されるだけです。
+- Orca など別の場所に worktree を置く場合は `--no-worktree` で作ります。
+- `tasks/` の中の `task.json` のないフォルダは、タスクとして扱わず、触りません。
 
 ## 6. 記憶の同期・学習・知識・定期実行
 
@@ -237,7 +228,7 @@ cos backup                                           # SQLite DB を ~/.cos/back
   - `cos hook install {claude,codex,pi}`（`--project-dir` 省略）を一度実行すると、個人設定に `worker` 入口フックと `cos-memory` MCP（`--scope cwd`）が登録されます。Orca Worker や通常セッションでは実行時 `cwd` から `memory.toml` の `[[projects]]`（path 最長一致 → git common-dir 一意一致）を解決してその project 範囲だけを参照し、未登録ディレクトリや複数 project に跨がる曖昧な位置では空範囲（fail-closed）になります。
   - `worker` 既定ポリシー（`delta = false`）では `UserPromptSubmit` ごとに `cos chat sync` を走らせません。また `cos start` が配置した作業場所設定があるフォルダでは global hook 側が自動で重複注入を抑止します。
   - `cos hook status {claude,codex,pi}` で hook と MCP の登録状態・scope・実行パス切れ（`uv tool` 再インストール後など）を確認でき、`cos hook uninstall {claude,codex,pi}` で利用者の既存設定を残したまま COS 管理分だけを外せます。
-  - 注意：セッション開始直後は自セッションのログが未取込のため `view` が空になることがあり、Worker では主に `memory_search` / `memory_logs` / `memory_zoom` での過去参照が有効です。また秘匿化後の過去会話が対象エージェントのモデル入力へ流れる点に留意してください。Antigravity は現在 `cos hook` 未実装のため、`cos start --agent antigravity` の作業場所 plugin（`.agents/plugins/cos-memory/`）または依頼文でのコンテキスト受け渡しを利用してください。
+  - 注意：セッション開始直後は自セッションのログが未取込のため `view` が空になることがあり、Worker では主に `memory_search` / `memory_logs` / `memory_zoom` での過去参照が有効です。また秘匿化後の過去会話が対象エージェントのモデル入力へ流れる点に留意してください。Antigravity は `cos hook` に未対応のため、`cos start --agent antigravity` の作業場所 plugin（`.agents/plugins/cos-memory/`）または依頼文でのコンテキスト受け渡しを利用してください。
 - 取り消された知識は以後の起動に含まれず、次の `learn` でも再提案されません。
 - 自動学習は許可プロジェクトの会話内容をサブスクリプション内の実行役へ送ります。日次上限（`daily_token_budget`、既定 200,000 トークン）に達すると停止し、翌日に再開します。
 

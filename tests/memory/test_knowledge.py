@@ -8,8 +8,9 @@ from types import SimpleNamespace
 
 import helpers
 from cos_memory.normalize.redact import Redactor
-from cos_memory.store import db, migrate
+from cos_memory.store import db
 from cos_memory.store.knowledge import add_manual, publish_chat_candidate, revoke, validate_skill
+from cos_memory.store.schema import create_schema
 
 REDACTOR = Redactor(b"test-key-for-knowledge-redaction")
 
@@ -20,9 +21,7 @@ class KnowledgeStoreTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.conn = db.connect(Path(self.tmp.name) / "db")
         self.addCleanup(self.conn.close)
-        migrate.ensure_schema(self.conn)
-        self.conn.execute("INSERT INTO projects VALUES('p','[]','project','now')")
-        self.conn.execute("INSERT INTO projects VALUES('other','[]','project','now')")
+        create_schema(self.conn)
 
     def _proposal(self, *, kind="memory", scope="p", text="fact", summary="summary", target_id=None):
         return SimpleNamespace(type=kind, target_id=target_id, scope=scope, summary=summary, candidate_text=text)

@@ -47,7 +47,7 @@ description: 用語とよくある疑問
 
 - **使い方**：`cos start --agent antigravity` で `agy` を起動（[連携](integrations.mdx#antigravity-の現状)）
 - **対応済み**：`cos start` の起動と記憶入口（`.agents/plugins/cos-memory/`）、`cos chat sync` での `transcript.jsonl` 取込
-- **非対応・未実装**：`cos learn` / `ct_summary` の実行役は非対応、`cos hook` は現在未実装（禁止ではなく未対応）
+- **未対応**：`cos learn` / `ct_summary` の実行役と `cos hook`
 
 </details>
 
@@ -62,7 +62,7 @@ description: 用語とよくある疑問
 <details>
 <summary>設定やプロジェクト登録はどう行うか</summary>
 
-- `~/.cos/config.toml`、`~/.cos/memory.toml`、`~/COS/projects/<slug>/project.md` を直接編集します（`cos setup`・`cos init` は廃止。`cos project new` は `project.md` が無いときだけ作る予定のコマンド）
+- `~/.cos/config.toml`、`~/.cos/memory.toml`、`~/COS/projects/<slug>/project.md` を直接編集します（`cos project new` は `project.md` が無いときだけ作ります）
 - 確認は `cos status` で行います
 
 </details>

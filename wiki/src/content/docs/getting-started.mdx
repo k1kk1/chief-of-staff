@@ -8,7 +8,7 @@ import { Aside, Steps } from '@astrojs/starlight/components';
 **`cos` を導入し、`~/.cos/` の設定ファイル原本を作って `cos project new` でプロジェクトを登録すればすぐに使える**
 
 <Aside title="設定ファイル原本主義">
-`cos` には対話セットアップや設定生成コマンド（`cos setup` / `cos init`）はありません。プロジェクトの追加は `cos project new` で行います（`project.md` は無いときだけ作り、既存は上書きしません）。以下の原本例をコピーして編集し、`cos status` で状態を確認します。DB（`~/.cos/cos.sqlite3`）と鍵（`~/.cos/redact.key`）は `cos chat sync` や `cos learn` などの Memory コマンド初回実行時に自動初期化されます。
+`cos` には対話セットアップや設定生成コマンドはありません。プロジェクトの追加は `cos project new` で行います（`project.md` は無いときだけ作り、既存は上書きしません）。以下の原本例をコピーして編集し、`cos status` で状態を確認します。DB（`~/.cos/cos.sqlite3`）と鍵（`~/.cos/redact.key`）は `cos chat sync` や `cos learn` などの Memory コマンド初回実行時に自動初期化されます。
 </Aside>
 
 ## 必要なもの
@@ -32,7 +32,6 @@ cos --help
 - 2 の設定ファイルを作ったあと、この clone を `cos project new chief-of-staff --root ~/COS/projects/chief-of-staff/repos/chief-of-staff --memory` で登録します。既存の作業場所がある端末では `cos status` の一覧に `chief-of-staff` が出ることを確かめます。
 
 - `uv` がない場合は `pipx install [--editable] <パス>` または `python3 -m pip install --user [-e] <パス>` を使います。
-- 旧 `cos-memory` コマンドは廃止済みです。公開コマンドは `cos` です。
 
 ## 2. 設定ファイルの作成
 
@@ -59,7 +58,7 @@ agent = "claude"  # cos start が起動するエージェント（claude / codex
 # [projects.my-project]
 # agent = "codex"
 
-# 機能ごとの実行役（任意。未指定時は [functions.default] → [default] / memory.toml [review] を参照）
+# 機能ごとの実行役（任意。未指定時は [functions.default]、それもなければ orchestrator は [default]、learn は pi の openai/gpt-6-luna、ct_summary は apple-fm）
 # [functions.default]
 # agent = "claude"  # その機能が使える agent のみ有効（例: antigravity は learn に使えない）
 # [functions.learn]
@@ -94,7 +93,6 @@ agent = "claude"  # cos start が起動するエージェント（claude / codex
 # COS Memory の設定
 [general]
 timezone = "Asia/Tokyo"
-nice = 10
 
 # 取り込みと学習を許可するプロジェクト（cos project new <slug> --memory が追記する）
 [[projects]]
@@ -118,9 +116,7 @@ root = "~/.gemini/antigravity-cli/brain"
 globs = ["*/.system_generated/logs/transcript.jsonl"]
 
 [review]
-provider = "pi"                 # pi / codex / claude / apple-fm / none
-max_concurrent = 1
-daily_token_budget = 200000     # 1日の上限（200,000 トークン）
+daily_token_budget = 200000     # 学習の1日の上限（200,000 トークン）
 ```
 
 ### プロジェクトの追加：`cos project new`

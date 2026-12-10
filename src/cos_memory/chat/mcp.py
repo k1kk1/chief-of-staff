@@ -1,7 +1,6 @@
 """Read-only stdio JSON-RPC MCP adapter for chat memory.
 
-Tree rendering is injected via ``view_provider``/``zoom_provider`` until the
-chat tree API is stable; this module owns transport, tools, and scope checks.
+This module owns transport, tools, and scope checks; the tree itself is in view.py.
 """
 from __future__ import annotations
 
@@ -9,7 +8,7 @@ import json
 import sqlite3
 import sys
 from datetime import datetime
-from typing import Callable, TextIO
+from typing import TextIO
 
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-03-26", "2024-11-05")
 
@@ -29,12 +28,11 @@ def _build_view(conn: sqlite3.Connection, log: str, budget: int | None):
 
 
 def _zoom(conn: sqlite3.Connection, log: str, ident: int, n: int, page: int):
-    from .view import _ensure_leaves, ensure_schema
+    from .view import _ensure_leaves
     if isinstance(ident, bool) or ident < 0 or isinstance(n, bool) or n < 1 or n & (n - 1):
         raise ValueError("id must be nonnegative and n a power of two")
     if isinstance(page, bool) or page < 0:
         raise ValueError("page must be nonnegative")
-    ensure_schema(conn)
     _ensure_leaves(conn, log)
     total = conn.execute("SELECT COUNT(*) FROM messages WHERE log_id=?", (log,)).fetchone()[0]
     if ident >= total or ident + n > total:
@@ -56,10 +54,8 @@ def _zoom(conn: sqlite3.Connection, log: str, ident: int, n: int, page: int):
 
 
 class MemoryMCP:
-    def __init__(self, conn: sqlite3.Connection | None, *, own_log: str, scope: str = "full", project: str | None = None,
-                 view_provider: Callable | None = None, zoom_provider: Callable | None = None):
+    def __init__(self, conn: sqlite3.Connection | None, *, own_log: str, scope: str = "full", project: str | None = None):
         self.conn, self.own_log, self.scope, self.project = conn, own_log, scope, project
-        self.view_provider, self.zoom_provider = view_provider, zoom_provider
         if self.conn is not None:
             self.conn.row_factory = sqlite3.Row
 
@@ -84,12 +80,10 @@ class MemoryMCP:
         if name in ("memory_view", "memory_zoom", "memory_date") and not self._visible(log):
             return {"error": "範囲外"}
         if name == "memory_view":
-            provider = self.view_provider or _build_view
-            try: return provider(self.conn, log, args.get("budget", 65536))
+            try: return _build_view(self.conn, log, args.get("budget", 65536))
             except ValueError as exc: return {"error": str(exc)}
         if name == "memory_zoom":
-            provider = self.zoom_provider or _zoom
-            try: value = provider(self.conn, log, args["id"], args["n"], args.get("page", 0))
+            try: value = _zoom(self.conn, log, args["id"], args["n"], args.get("page", 0))
             except (ValueError, KeyError) as exc: return {"error": str(exc)}
             refs = []
             for row in self.conn.execute("SELECT source_seq,target_log_id,state,ref_type,candidate FROM refs WHERE source_log_id=? AND source_seq=?", (log, args["id"])):
@@ -112,8 +106,6 @@ class MemoryMCP:
             except ValueError: date = row[0]
             return {"date": date}
         if name == "memory_logs":
-            from .view import ensure_schema
-            ensure_schema(self.conn)
             sql = "SELECT l.log_id,l.agent,l.project,l.title,l.created_at,l.updated_at,l.total, (SELECT n.text FROM chat_nodes n WHERE n.log_id=l.log_id AND n.level=0 ORDER BY n.node_index DESC LIMIT 1) latest FROM logs l WHERE 1=1"
             params = []
             if self.scope != "full": sql += " AND ((? != '' AND l.log_id=?) OR (? IS NOT NULL AND l.project=?))"; params += [self.own_log, self.own_log, self.project, self.project]
@@ -138,31 +130,13 @@ class MemoryMCP:
                 sql += " AND m.log_id=?"; params.append(args["log"])
             sql += " ORDER BY m.occurred_at DESC LIMIT ?"; params.append(min(max(int(args.get("limit", 20)), 1), 100))
             return [dict(r) for r in self.conn.execute(sql, params)]
-        tables = {row[0] for row in self.conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        # AIDD-116 owns this table; consume it only when its contract is present.
-        if "chat_knowledge_origins" in tables:
-            columns = {row[1] for row in self.conn.execute("PRAGMA table_info(chat_knowledge_origins)")}
-            required = {"knowledge_id", "version", "log_id", "start_seq", "end_seq"}
-            if not required.issubset(columns): return {"error": "出所の形式は未対応"}
-            if "chat_origin_history" in tables:
-                history_columns = {row[1] for row in self.conn.execute("PRAGMA table_info(chat_origin_history)")}
-                history_required = {"knowledge_id", "version", "log_id", "start_seq", "end_seq", "reason", "message_ids_json"}
-                if not history_required.issubset(history_columns): return {"error": "出所の形式は未対応"}
-                uncertain = self.conn.execute("SELECT log_id FROM chat_origin_history WHERE knowledge_id=? AND (? IS NULL OR version=?)",
-                                              (args["knowledge_id"], args.get("version"), args.get("version"))).fetchall()
-                if any(not self._visible(row["log_id"]) for row in uncertain): return {"error": "範囲外"}
-                if uncertain: return {"error": "出所が不確か"}
-            rows = self.conn.execute("SELECT log_id,start_seq,end_seq,version FROM chat_knowledge_origins WHERE knowledge_id=? AND (? IS NULL OR version=?)", (args["knowledge_id"], args.get("version"), args.get("version"))).fetchall()
-            if not rows and "knowledge_origins" in tables and self.conn.execute("SELECT 1 FROM knowledge_origins WHERE knowledge_id=? LIMIT 1", (args["knowledge_id"],)).fetchone():
-                return {"error": "出所の形式は未対応"}
-            result = []
-            for row in rows:
-                item = dict(row)
-                if not self._visible(item["log_id"]): return {"error": "範囲外"}
-                result.append(item)
-            return result
-        # Legacy origins do not identify a session, so their scope cannot be proven.
-        return {"error": "出所の形式は未対応"}
+        selected = (args["knowledge_id"], args.get("version"), args.get("version"))
+        uncertain = self.conn.execute("SELECT log_id FROM chat_origin_history WHERE knowledge_id=? AND (? IS NULL OR version=?)", selected).fetchall()
+        if any(not self._visible(row["log_id"]) for row in uncertain): return {"error": "範囲外"}
+        if uncertain: return {"error": "出所が不確か"}
+        rows = self.conn.execute("SELECT log_id,start_seq,end_seq,version FROM chat_knowledge_origins WHERE knowledge_id=? AND (? IS NULL OR version=?)", selected).fetchall()
+        if any(not self._visible(row["log_id"]) for row in rows): return {"error": "範囲外"}
+        return [dict(row) for row in rows]
 
     def handle(self, request: dict):
         method, params = request.get("method"), request.get("params") or {}

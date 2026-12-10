@@ -24,15 +24,12 @@ from .function_select import select_function
 from .normalize.redact import Redactor, load_key
 from .providers import PROVIDER_NAMES as PROVIDER_CHOICES, resolve_selection
 from .store.db import LockBusy, WriterLock, connect, write_transaction
-from .store.migrate import SCHEMA_VERSION, SchemaError, current_version, ensure_schema
-from .util import now_iso
+from .store.schema import SchemaError, check_schema, create_schema
 
 EXIT_OK, EXIT_ERROR, EXIT_CONFIG, EXIT_LOCKED, EXIT_BUDGET = 0, 1, 2, 3, 4
 KEY_BYTES = 32
 SETUP_DOC = "docs/orchestrator/cos-orchestrator-setup.md"
 _SEARCH_TOKEN = re.compile(r"[a-zA-Z0-9]+|[\u3040-\u30ff\u3400-\u9fff]{2,}")
-MAX_UNCERTAINTIES = 3
-MAX_UNCERTAINTY_CHARS = 150
 
 
 class UnknownKnowledge(Exception):
@@ -40,10 +37,6 @@ class UnknownKnowledge(Exception):
 
     def __str__(self) -> str:
         return f"知識 id {self.args[0]} は無い（cos knowledge list で確認）"
-
-
-class BackupError(Exception):
-    """移行前の控えを作れない（移行しない 終了コード 1）。"""
 
 
 def _positive_int(text: str) -> int:
@@ -100,79 +93,40 @@ def _write_backup(conn, dest: Path) -> None:
     os.chmod(dest, 0o600)
 
 
-def _backup_before_migration(paths: Paths, conn) -> Path:
-    import time
-    try:
-        if not paths.backups.exists():
-            paths.backups.mkdir(mode=0o700)
-            os.chmod(paths.backups, 0o700)
-        stamp = time.strftime("companion-%Y%m%dT%H%M%SZ", time.gmtime())
-        dest = paths.backups / f"{stamp}.sqlite3"
-        n = 0
-        while dest.exists() or dest.is_symlink():
-            n += 1
-            dest = paths.backups / f"{stamp}-{n}.sqlite3"
-        _write_backup(conn, dest)
-    except Exception as exc:  # noqa: BLE001
-        raise BackupError(type(exc).__name__) from None
-    return dest
-
-
-def _ensure_schema_with_backup(paths: Paths, conn):
-    version = current_version(conn)
-    if version is not None and version < SCHEMA_VERSION:
-        _backup_before_migration(paths, conn)
-    return ensure_schema(conn)
-
-
-def _init_db_locked(paths: Paths) -> None:
-    if paths.db.is_symlink():
-        raise ConfigError(f"DB パスがシンボリックリンクのため開かない: {paths.db}")
+def _create_db(paths: Paths) -> None:
     conn = connect(paths.db, create=True)
     try:
         os.chmod(paths.db, 0o600)
-        ensure_schema(conn)
+        create_schema(conn)
     finally:
         conn.close()
 
 
 def _open_db(paths: Paths, *, query_only: bool = False):
+    """DB を開く。まだ無ければ作り、版が違えば何も変えずに SchemaError。query_only でなければ呼び出し側がロックを持つ。"""
     if paths.db.is_symlink():
         raise ConfigError(f"DB パスがシンボリックリンクのため開かない: {paths.db}")
-    if not paths.db.exists():
+
+    def ready() -> bool:
+        return paths.db.exists() and check_schema(paths.db)
+
+    if not ready():
         if query_only:
             with WriterLock(paths.lock):
-                if not paths.db.exists():
-                    _init_db_locked(paths)
+                if not ready():
+                    _create_db(paths)
         else:
-            _init_db_locked(paths)
-    conn = connect(paths.db, query_only=query_only, create=False)
-    try:
-        if query_only:
-            version = current_version(conn)
-            if version is None or version < SCHEMA_VERSION:
-                conn.close()
-                with WriterLock(paths.lock):
-                    migrating = connect(paths.db, create=False)
-                    try:
-                        _ensure_schema_with_backup(paths, migrating)
-                    finally:
-                        migrating.close()
-                conn = connect(paths.db, query_only=True, create=False)
-        else:
-            _ensure_schema_with_backup(paths, conn)
-    except BaseException:
-        conn.close()
-        raise
-    return conn
+            _create_db(paths)
+    return connect(paths.db, query_only=query_only, create=False)
 
 
-def _open_db_as_is(paths: Paths):
+def _open_for_backup(paths: Paths) -> sqlite3.Connection:
+    """控えのために読み取りだけで開く（版は問わない）。"""
     if not paths.db.exists():
         with WriterLock(paths.lock):
             if not paths.db.exists():
-                _init_db_locked(paths)
-    return connect(paths.db, query_only=True, create=False)
+                _create_db(paths)
+    return sqlite3.connect(paths.db.resolve().as_uri() + "?mode=ro", uri=True, timeout=5.0)
 
 
 def _redactor(paths: Paths) -> Redactor:
@@ -221,12 +175,10 @@ def cmd_chat_sync(args: argparse.Namespace) -> int:
     cfg = _require_config(paths, require_projects=False)
     try:
         from .chat.ingest import discover_sources, sync
-        from .chat.store import ensure_schema as ensure_chat_schema
         sources = discover_sources(Path.home(), cfg)
         with WriterLock(paths.lock):
             conn = _open_db(paths)
             try:
-                ensure_chat_schema(conn)
                 redactor = _redactor(paths)
                 results = sync(conn, sources, redactor, projects=cfg.projects, time_budget_seconds=2.0,
                                hermes_sources=cfg.conversation.hermes_sources)
@@ -270,8 +222,8 @@ def cmd_chat_mcp(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
-def _chat_summary_callbacks(cfg: Config):
-    selected = select_function("ct_summary", cfg)
+def _chat_summary_callbacks():
+    selected = select_function("ct_summary")
     local_fm = selected.provider == "apple-fm" and selected.model == "fm/system" and selected.effort in (None, "off")
     state = {"resolved": False, "provider": None}
 
@@ -331,7 +283,7 @@ def _chat_summary_callbacks(cfg: Config):
 
 def cmd_chat_view(args: argparse.Namespace) -> int:
     paths = resolve_paths()
-    cfg = _require_config(paths, require_projects=False)
+    _require_config(paths, require_projects=False)
     try:
         with WriterLock(paths.lock):
             conn = _open_db(paths)
@@ -340,7 +292,7 @@ def cmd_chat_view(args: argparse.Namespace) -> int:
                 if conn.execute("SELECT 1 FROM logs WHERE log_id=?", (args.log,)).fetchone() is None:
                     raise ValueError("unknown session log")
                 try:
-                    summarize, reserve_summary = _chat_summary_callbacks(cfg)
+                    summarize, reserve_summary = _chat_summary_callbacks()
                 except Exception:
                     def summarize(_lines):
                         raise SummaryNotInvoked("summary provider unavailable")
@@ -382,15 +334,12 @@ def _run_chat_learn_cli(paths: Paths, cfg: Config, provider, redactor: Redactor,
     from .chat.requeue import (binding, finish as finish_retry, make_snapshot,
                                pending as pending_retries, request_reason, request_snapshot,
                                source_identity, valid_request)
-    from .chat.segment import ensure_schema as ensure_segment_schema, extract_triage_candidates, triage_intervals
-    from .chat.store import ensure_schema as ensure_chat_schema
+    from .chat.segment import extract_triage_candidates, triage_intervals
     from .chat.view import MAX_SUMMARY_CALLS_PER_LEARN, SummaryNotInvoked, build_view
     from .learn import LearnReport, run_chat_candidate_learn, run_chat_learn
 
     conn = _open_db(paths)
     try:
-        ensure_chat_schema(conn)
-        ensure_segment_schema(conn)
         retry_rows = pending_retries(conn)
         sources = discover_sources(Path.home(), cfg)
         sync_reports = sync(conn, sources, redactor, projects=cfg.projects, time_budget_seconds=2.0,
@@ -515,18 +464,13 @@ def _run_chat_learn_cli(paths: Paths, cfg: Config, provider, redactor: Redactor,
         if not pending and not candidates_pending and not retry_work:
             report.stopped = "interval_error" if interval_errors else ("waiting_chat_sync" if sync_pending else "idle")
             return report
-        if provider is None:
-            return LearnReport(stopped="provider_unavailable")
-
-        provider_summarize, reserve = _chat_summary_callbacks(cfg)
+        provider_summarize, reserve = _chat_summary_callbacks()
         summary_calls = 0
 
         def summarize(lines):
             nonlocal summary_calls
             summarize.last_usage = None
             summarize.last_fm_failure_kind = None
-            if provider_summarize is None:
-                raise SummaryNotInvoked("summary provider unavailable")
             if summary_calls >= MAX_SUMMARY_CALLS_PER_LEARN:
                 summarize.limit_reached = True
                 raise SummaryNotInvoked("per-learn summary call limit reached")
@@ -603,6 +547,7 @@ def cmd_learn(args: argparse.Namespace) -> int:
             raise ConfigError("--requeue と --since は併用してください")
         from .chat.requeue_preview import preview
         _require_config(paths, require_projects=False)
+        _open_db(paths, query_only=True).close()
         try:
             if args.preview:
                 result = preview(paths.db, args.requeue, args.since, getattr(args, "evidence_db", None))
@@ -623,74 +568,40 @@ def cmd_learn(args: argparse.Namespace) -> int:
 
     cfg = _require_config(paths, require_projects=True)
     redactor = _redactor(paths)
-    selected = select_function("learn", cfg, provider=getattr(args, "provider", None))
-    provider_name = selected.provider
-    if provider_name == "fake":
-        raise ConfigError("learn は fake に対応しない（fake は試験用）")
+    selected = select_function("learn", provider=getattr(args, "provider", None))
     model = getattr(args, "model", None) or selected.model or None
     effort = getattr(args, "effort", None) or selected.effort or None
-    if provider_name != "none":
-        try:
-            model, effort = resolve_selection(provider_name, model, effort)
-            provider = make_provider(provider_name, model=model, effort=effort)
-        except ValueError as exc:
-            raise ConfigError(str(exc)) from None
-    else:
-        provider = None
+    try:
+        model, effort = resolve_selection(selected.provider, model, effort)
+        provider = make_provider(selected.provider, model=model, effort=effort)
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from None
 
     with WriterLock(paths.lock):
         report = _run_chat_learn_cli(paths, cfg, provider, redactor, args.limit)
         print("chat learn: session intervals processed")
         code = EXIT_OK
-        if provider is None:
-            print("learn: review.provider = none のため実行役は起動しない")
-            fields: dict = {"provider": "none"}
-        else:
-            fields = {"published": report.published, "no_learn": report.no_learn, "failed": report.failed,
-                      "duplicate": report.duplicate, "processed": report.processed,
-                      "tokens": report.input_tokens + report.output_tokens,
-                      "elapsed_ms": report.elapsed_ms, "stopped": report.stopped,
-                      "provider": provider.name, "model": provider.model, "effort": provider.effort or "-"}
-            if report.failures:
-                print("learn: 失敗の種別 " + " ".join(f"{k}={v}" for k, v in sorted(report.failures.items())))
-            if report.stopped in ("budget", "provider_unavailable"):
-                print("learn: 日次トークン上限または実行役の未設定により停止")
-                if report.stopped == "budget":
-                    code = EXIT_BUDGET
-            if report.stopped == "provider_error":
-                code = EXIT_ERROR
-            if report.stopped == "usage_limit":
-                print(f"learn: {provider.name} の利用上限に達したため停止 この job は失敗に数えない 上限の解除後に learn を再実行すると続きから再開する")
-                code = EXIT_BUDGET
+        fields = {"published": report.published, "no_learn": report.no_learn, "failed": report.failed,
+                  "duplicate": report.duplicate, "processed": report.processed,
+                  "tokens": report.input_tokens + report.output_tokens,
+                  "elapsed_ms": report.elapsed_ms, "stopped": report.stopped,
+                  "provider": provider.name, "model": provider.model, "effort": provider.effort or "-"}
+        if report.failures:
+            print("learn: 失敗の種別 " + " ".join(f"{k}={v}" for k, v in sorted(report.failures.items())))
+        if report.stopped == "budget":
+            print("learn: 日次トークン上限により停止")
+            code = EXIT_BUDGET
+        if report.stopped == "provider_error":
+            code = EXIT_ERROR
+        if report.stopped == "usage_limit":
+            print(f"learn: {provider.name} の利用上限に達したため停止 この job は失敗に数えない 上限の解除後に learn を再実行すると続きから再開する")
+            code = EXIT_BUDGET
     _print_kv("learn", fields)
     write_run_log(paths, cfg.timezone, "learn", fields, code)
     return code
 
 
 # --- knowledge (list | search | add | revoke) -------------------------------------------------------
-
-def _uncertainty_labels(conn: sqlite3.Connection, items: list[tuple[str, str, str]]) -> dict[str, list[str]]:
-    out: dict[str, list[str]] = {}
-    for _kind, kid, _text in items:
-        row = conn.execute(
-            """SELECT p.uncertainties FROM approvals a JOIN knowledge_proposals p ON p.proposal_id=a.proposal_id
-               WHERE a.action='approve' AND a.knowledge_id=? AND a.to_version=(
-                 SELECT MAX(version) FROM (SELECT version FROM memory_entries WHERE memory_id=? AND status='published'
-                   UNION ALL SELECT version FROM skill_versions WHERE skill_id=? AND status='published'))
-               ORDER BY a.approval_id DESC LIMIT 1""", (kid, kid, kid)).fetchone()
-        if not row:
-            continue
-        try:
-            data = json.loads(row["uncertainties"]) if isinstance(row["uncertainties"], (str, bytes)) else None
-        except (ValueError, TypeError):
-            data = None
-        if not isinstance(data, list):
-            continue
-        found = [" ".join(v.split())[:MAX_UNCERTAINTY_CHARS] for v in data if isinstance(v, str) and v.strip()]
-        if found:
-            out[kid] = found[:MAX_UNCERTAINTIES]
-    return out
-
 
 def _resolve_project(cfg: Config, project: str | None, cwd: str) -> str:
     if project:
@@ -707,10 +618,10 @@ def _search_knowledge(conn: sqlite3.Connection, query: str, project: str | None 
     words = list(dict.fromkeys(_SEARCH_TOKEN.findall(unicodedata.normalize("NFKC", query).lower())))
     if not words:
         return []
-    rows = conn.execute("""SELECT 'memory' kind,m.memory_id id,m.version,m.scope,m.statement text,COALESCE(o.origin,'auto') origin
-      FROM memory_entries m LEFT JOIN knowledge_origins o ON o.knowledge_id=m.memory_id AND o.version=m.version WHERE m.status='published'
-      UNION ALL SELECT 'skill',s.skill_id,v.version,s.scope,s.name || ' ' || v.content,COALESCE(o.origin,'auto')
-      FROM skill_versions v JOIN skills s ON s.skill_id=v.skill_id LEFT JOIN knowledge_origins o ON o.knowledge_id=v.skill_id AND o.version=v.version WHERE v.status='published'""").fetchall()
+    rows = conn.execute("""SELECT 'memory' kind,m.memory_id id,m.version,m.scope,m.statement text,o.origin
+      FROM memory_entries m JOIN knowledge_origins o ON o.knowledge_id=m.memory_id AND o.version=m.version WHERE m.status='published'
+      UNION ALL SELECT 'skill',s.skill_id,v.version,s.scope,s.name || ' ' || v.content,o.origin
+      FROM skill_versions v JOIN skills s ON s.skill_id=v.skill_id JOIN knowledge_origins o ON o.knowledge_id=v.skill_id AND o.version=v.version WHERE v.status='published'""").fetchall()
     out = []
     for r in rows:
         if project is not None and r["scope"] != project:
@@ -744,19 +655,16 @@ def cmd_knowledge_list(args: argparse.Namespace) -> int:
     conn = _open_db(paths, query_only=True)
     try:
         rows = conn.execute(
-            """SELECT 'memory' AS kind, m.memory_id AS id, m.version, m.scope, m.statement AS text, p.digest_id,
-                      COALESCE(o.origin,'auto') AS origin, o.provider AS provider, o.model AS model, o.effort AS effort
-               FROM memory_entries m LEFT JOIN provenance p ON p.knowledge_id=m.memory_id AND p.version=m.version
-               LEFT JOIN knowledge_origins o ON o.knowledge_id=m.memory_id AND o.version=m.version
+            """SELECT 'memory' AS kind, m.memory_id AS id, m.version, m.scope, m.statement AS text,
+                      o.origin, o.provider, o.model, o.effort
+               FROM memory_entries m JOIN knowledge_origins o ON o.knowledge_id=m.memory_id AND o.version=m.version
                WHERE m.status='published'
                UNION ALL
-               SELECT 'skill', s.skill_id, v.version, s.scope, s.name, p.digest_id, COALESCE(o.origin,'auto'), o.provider, o.model, o.effort
+               SELECT 'skill', s.skill_id, v.version, s.scope, s.name, o.origin, o.provider, o.model, o.effort
                FROM skill_versions v JOIN skills s ON s.skill_id=v.skill_id
-               LEFT JOIN provenance p ON p.knowledge_id=v.skill_id AND p.version=v.version
-               LEFT JOIN knowledge_origins o ON o.knowledge_id=v.skill_id AND o.version=v.version
+               JOIN knowledge_origins o ON o.knowledge_id=v.skill_id AND o.version=v.version
                WHERE v.status='published'
                ORDER BY 4, 2""").fetchall()
-        unc = _uncertainty_labels(conn, [(r["kind"], r["id"], r["text"]) for r in rows])
     finally:
         conn.close()
     if getattr(args, "origin", None):
@@ -765,10 +673,8 @@ def cmd_knowledge_list(args: argparse.Namespace) -> int:
         text = " ".join(str(row["text"]).split())
         label = "手動" if row["origin"] == "manual" else "自動"
         by = "/".join(row[k] or "-" for k in ("provider", "model", "effort")) if row["provider"] or row["model"] or row["effort"] else "-"
-        print(f'{row["kind"]} {row["id"]} v{row["version"]} {label} scope={row["scope"]} digest={row["digest_id"] or "-"} by={by}')
+        print(f'{row["kind"]} {row["id"]} v{row["version"]} {label} scope={row["scope"]} by={by}')
         print(f"  {text}")
-        for u in unc.get(row["id"], []):
-            print(f"  未確認: {u}")
     print(f"knowledge: published={len(rows)}")
     return EXIT_OK
 
@@ -840,9 +746,7 @@ def _hook_asset() -> Path:
 
 def _hook_env() -> dict[str, str]:
     paths = resolve_paths()
-    env = {"COS_MEMORY_HOME": str(paths.home)}
-    if os.environ.get("COS_HOME"):
-        env["COS_HOME"] = os.environ["COS_HOME"]
+    env = {"COS_HOME": str(paths.home)}
     if os.environ.get("COS_WORKSPACE"):
         env["COS_WORKSPACE"] = os.environ["COS_WORKSPACE"]
     return env
@@ -970,14 +874,14 @@ def cmd_backup(args: argparse.Namespace) -> int:
     import time
     paths = resolve_paths()
     _require_config(paths, require_projects=False)
-    conn = _open_db_as_is(paths)
+    conn = _open_for_backup(paths)
     try:
         if args.output:
             dest = Path(args.output).expanduser()
         else:
             if not paths.backups.exists():
                 paths.backups.mkdir(mode=0o700)
-            dest = paths.backups / time.strftime("companion-%Y%m%dT%H%M%SZ.sqlite3", time.gmtime())
+            dest = paths.backups / time.strftime("cos-%Y%m%dT%H%M%SZ.sqlite3", time.gmtime())
         _write_backup(conn, dest)
     finally:
         conn.close()
@@ -1030,7 +934,7 @@ def cmd_schedule_run(args: argparse.Namespace) -> int:
     paths = resolve_paths()
     _require_config(paths, require_projects=True)
     schedule.rotate_log(schedule.log_path(paths))
-    conn = _open_db_as_is(paths)
+    conn = _open_for_backup(paths)
     try:
         if not paths.backups.exists():
             paths.backups.mkdir(mode=0o700)
@@ -1168,9 +1072,6 @@ def main(argv: list[str] | None = None, *, prog: str = "cos_memory") -> int:
         code = EXIT_LOCKED
     except SchemaError as exc:
         print(f"DB のスキーマ: {exc}", file=sys.stderr)
-        code = EXIT_ERROR
-    except BackupError as exc:
-        print(f"移行前の控えを作れないため移行しない: {exc}", file=sys.stderr)
         code = EXIT_ERROR
     except Exception as exc:  # noqa: BLE001
         print(f"想定外のエラー: {type(exc).__name__}", file=sys.stderr)

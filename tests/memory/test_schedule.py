@@ -1,11 +1,9 @@
 """Tests for `cos schedule` (install / uninstall / status / run) with fake launchctl & pi."""
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import plistlib
-import sqlite3
 import stat
 import subprocess
 import sys
@@ -104,7 +102,9 @@ class ScheduleBase(helpers.MemoryCase):
         return [json.loads(line) for line in self.lc_log.read_text(encoding="utf-8").splitlines()] if self.lc_log.exists() else []
 
     def configure_provider(self, provider: str = "pi"):
-        self.write_config(extra=f'[review]\nprovider = "{provider}"\n[review.models]\nreview = "synthetic"\n')
+        self.write_config()
+        (self.home / "config.toml").write_text(
+            f'[functions.learn]\nagent = "{provider}"\nmodel = "synthetic"\n', encoding="utf-8")
 
     def stage_conversation(self):
         records = [
@@ -126,17 +126,9 @@ class InstallTest(ScheduleBase):
         self.assertEqual(data["Label"], schedule.LABEL)
         self.assertEqual(data["ProgramArguments"][1:], ["-m", "cos_memory", "schedule", "run", "--limit", "4"])
         self.assertEqual(data["StartCalendarInterval"], {"Hour": 6, "Minute": 30})
-        self.assertEqual(set(data["EnvironmentVariables"]), {"PYTHONPATH", "PATH", "HOME", "COS_HOME", "COS_MEMORY_HOME"})
+        self.assertEqual(set(data["EnvironmentVariables"]), {"PYTHONPATH", "PATH", "HOME", "COS_HOME"})
         self.assertEqual(data["EnvironmentVariables"]["COS_HOME"], str(self.home))
         self.assertEqual(stat.S_IMODE(self.plist.stat().st_mode), 0o644)
-
-        with mock.patch.dict(os.environ, {"COS_HOME": str(self.home)}, clear=False):
-            env_without_mem = {k: v for k, v in os.environ.items() if k != "COS_MEMORY_HOME"}
-            with mock.patch.dict(os.environ, env_without_mem, clear=True):
-                from cos_memory.config import resolve_paths
-                plist_only_home = schedule.build_plist(resolve_paths(), ["/bin"], 7, 0, 10)
-        self.assertEqual(plist_only_home["EnvironmentVariables"]["COS_HOME"], str(self.home))
-        self.assertNotIn("COS_MEMORY_HOME", plist_only_home["EnvironmentVariables"])
 
         self.ok("schedule", "install")
         self.assertEqual(len([c for c in self.lc_calls() if c[0] == "bootstrap"]), 2)
@@ -152,9 +144,6 @@ class InstallTest(ScheduleBase):
         self.configure_provider()
         for bad in (("--hour", "24"), ("--minute", "60"), ("--limit", "0"), ("--limit", "51")):
             self.assertEqual(self.cli("schedule", "install", *bad)[0], 2)
-        self.configure_provider("none")
-        self.assertEqual(self.cli("schedule", "install")[0], 2)
-        self.configure_provider("pi")
         with mock.patch.dict(os.environ, {"PATH": "/usr/bin:/bin"}):
             self.assertEqual(self.cli("schedule", "install")[0], 2)
 
@@ -181,7 +170,7 @@ class InstallTest(ScheduleBase):
         self.configure_provider()
         self.plist.parent.mkdir(parents=True)
         foreign = plistlib.dumps({"Label": schedule.LABEL,
-                                  "EnvironmentVariables": {"HOME": str(self.root / "other"), "COS_MEMORY_HOME": "~/.cos"}})
+                                  "EnvironmentVariables": {"HOME": str(self.root / "other"), "COS_HOME": "~/.cos"}})
         self.plist.write_bytes(foreign)
         code, _, err = self.cli("schedule", "install")
         self.assertEqual(code, 2)
@@ -241,7 +230,7 @@ class RunTest(ScheduleBase):
             self.assertEqual(self.cli("schedule", "run")[0], 3)
         self.assertEqual(json.loads((self.home / "logs" / "schedule-run.json").read_text())["exit_code"], 3)
 
-    def test_config_error_and_plist_home_precedence(self):
+    def test_config_error_and_plist_home(self):
         self.configure_provider("bogus")
         self.assertEqual(self.cli("schedule", "run")[0], 2)
         self.assertEqual(json.loads((self.home / "logs" / "schedule-run.json").read_text())["exit_code"], 2)
@@ -250,8 +239,6 @@ class RunTest(ScheduleBase):
                          schedule.Path("/h/.cos"))
         self.assertEqual(schedule.plist_home({"EnvironmentVariables": {"HOME": "/h", "COS_HOME": "/c"}}),
                          schedule.Path("/c"))
-        self.assertEqual(schedule.plist_home({"EnvironmentVariables": {"HOME": "/h", "COS_HOME": "/c", "COS_MEMORY_HOME": "/m"}}),
-                         schedule.Path("/m"))
 
     @unittest.skipUnless(sys.platform == "darwin", "launchd is macOS only")
     def test_end_to_end_install_run_from_plist_status_uninstall(self):

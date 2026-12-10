@@ -6,12 +6,9 @@ development rules are not mixed into the orchestrator's. Missing facts read 確�
 from __future__ import annotations
 
 from dataclasses import dataclass
-import errno
 import os
 from pathlib import Path
 import re
-import shutil
-import stat
 import subprocess
 from typing import Mapping
 
@@ -163,38 +160,11 @@ def _source(home: Path, name: str) -> Path:
     return Path(os.path.abspath(home)) / name
 
 
-def rule_state(directory: Path, home: Path, name: str) -> str:
-    """State of one product rule in a workspace, read only.
-
-    "ok" (a link to the COS_HOME original), "missing" (nothing there), "copy" (a real
-    file: same content as the original), "edited" (a real file whose content differs),
-    "broken" (a link whose target is gone), "elsewhere" (a link to another place) or
-    "other" (a directory or anything else that is not a file or a link) or
-    "unreadable" (its state cannot be read, e.g. a permission error).
-    """
+def _linked(target: Path, source: Path) -> bool:
     try:
-        return _rule_state(Path(directory) / name, _source(home, name))
+        return Path(os.readlink(target)) == source
     except OSError:
-        return "unreadable"
-
-
-def _rule_state(target: Path, source: Path) -> str:
-    try:
-        info = os.lstat(target)  # a permission error raises here instead of looking like "missing"
-    except FileNotFoundError:
-        return "missing"
-    if stat.S_ISLNK(info.st_mode):
-        if Path(os.readlink(target)) == source:
-            return "ok"
-        return "elsewhere" if os.path.exists(target) else "broken"
-    if not stat.S_ISREG(info.st_mode):
-        return "other"
-    content = target.read_bytes()  # an unreadable file raises: never guess "edited"
-    try:
-        same = source.is_file() and content == source.read_bytes()
-    except OSError:
-        same = False
-    return "copy" if same else "edited"
+        return False
 
 
 def source_state(home: Path, name: str) -> bool:
@@ -203,182 +173,67 @@ def source_state(home: Path, name: str) -> bool:
     return source.is_file() and not source.is_symlink()
 
 
-def _write_backup(target: Path, content: bytes, like: os.stat_result) -> Path:
-    """Write content to the first free <name>.bak / <name>.bak.N, claimed with O_EXCL.
+def _link_product_rule(directory: Path, home: Path, name: str) -> Path | None:
+    """Make directory/name a link to its COS_HOME original.
 
-    Two concurrent starts therefore never pick the same name, and an existing
-    backup (or a link planted under that name) is never overwritten or followed.
-    The backup keeps the mode and times of the file as it was read (like).
+    The right link is left alone, another link is replaced, and anything else is first renamed to
+    <name>.bak (.bak.2, ...). Returns that backup, else None.
     """
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-    number = 1
-    while True:
-        candidate = target.with_name(target.name + (".bak" if number == 1 else f".bak.{number}"))
-        try:
-            fd = os.open(candidate, flags, 0o600)
-        except FileExistsError:
-            number += 1
-            continue
-        with os.fdopen(fd, "wb") as output:
-            output.write(content)
-            output.flush()
-            os.fsync(output.fileno())
-        os.chmod(candidate, stat.S_IMODE(like.st_mode))
-        os.utime(candidate, ns=(like.st_atime_ns, like.st_mtime_ns))
-        return candidate
-
-
-def _identity(info: os.stat_result) -> tuple:
-    return (info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
-
-
-def _read_regular(target: Path) -> tuple[os.stat_result, bytes] | None:
-    """(stat, content) of target read through one descriptor; None when it is no longer a regular file."""
-    try:
-        fd = os.open(target, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
-    except (FileNotFoundError, NotADirectoryError):
+    target, source, backup = directory / name, _source(home, name), None
+    if _linked(target, source):
         return None
-    except OSError as exc:
-        if exc.errno == errno.ELOOP:  # became a link
-            return None
-        raise
-    with os.fdopen(fd, "rb") as handle:
-        info = os.fstat(handle.fileno())
-        if not stat.S_ISREG(info.st_mode):
-            return None
-        return info, handle.read()
+    if os.path.lexists(target) and not target.is_symlink():
+        backup, number = target.with_name(f"{name}.bak"), 2
+        while os.path.lexists(backup):
+            backup, number = target.with_name(f"{name}.bak.{number}"), number + 1
+        target.rename(backup)
+    temporary = directory / f".{name}.{os.getpid()}.tmp"
+    temporary.symlink_to(source)
+    os.replace(temporary, target)
+    return backup
 
 
-def _unchanged(target: Path, seen: os.stat_result, content: bytes | None = None, link: str | None = None) -> bool:
-    """True when target is still exactly what was observed (same inode, size, times and content or link text)."""
-    try:
-        now = os.lstat(target)
-        if _identity(now) != _identity(seen):
-            return False
-        if link is not None:
-            return os.readlink(target) == link
-        current = _read_regular(target)
-        return current is not None and _identity(current[0]) == _identity(seen) and current[1] == content
-    except OSError:
-        return False
-
-
-def _link_product_rules(directory: Path, home: Path, name: str) -> tuple[str, Path | None] | None:
-    """Link a product rule from its COS_HOME copy into directory, under its own name.
-
-    Never a copy and never renamed to AGENTS.md, so the file stays uneditable and
-    current. Every real file goes the same way, whatever its content: it is copied
-    to a backup claimed with O_EXCL (<name>.bak or .bak.N), checked to be unchanged
-    (inode, size, times, content) right before the link replaces it, and the backup
-    is removed afterwards only when it equals the original. A missing rule is created
-    with a non-clobbering symlink, and an old link is replaced only if it is still
-    the same link. Anything that changes in between is looked at again, so an edit
-    made while relinking is never dropped silently. The link replaces the old entry
-    atomically, so a session reading the rules never sees it missing.
-    Returns None when the link was already right, else (previous state, backup or None).
-    """
-    directory = Path(directory)
-    target = directory / name
-    source = _source(home, name)
-    for _attempt in range(5):
-        state = rule_state(directory, home, name)
-        if state == "ok":
-            return None
-        if state == "other":
-            raise OSError(f"{target} is neither a file nor a link; remove it and run cos start again")
-        if state == "unreadable":
-            raise PermissionError(f"{target} cannot be read; check its permissions and run cos start again")
-        if state == "missing":
-            try:
-                os.symlink(source, target)  # fails instead of clobbering anything that appeared meanwhile
-            except FileExistsError:
-                continue
-            return "missing", None
-        temporary = directory / f".{name}.{os.getpid()}.tmp"
-        if os.path.lexists(temporary):
-            temporary.unlink()
-        temporary.symlink_to(source)
-        try:
-            if state in ("broken", "elsewhere"):
-                try:
-                    seen, link = os.lstat(target), os.readlink(target)
-                except OSError:
-                    continue  # no longer a link
-                if Path(link) == source:
-                    return None  # fixed meanwhile (e.g. by another start)
-                if not _unchanged(target, seen, link=link):
-                    continue
-                os.replace(temporary, target)
-                return state, None
-            read = _read_regular(target)  # "copy" or "edited": the same path for both
-            if read is None:
-                continue
-            seen, content = read
-            backup = _write_backup(target, content, seen)
-            if not _unchanged(target, seen, content=content):
-                backup.unlink()  # the newer version is still in place and gets its own backup next time
-                continue
-            os.replace(temporary, target)  # residual gap: an edit between the check above and this call
-            try:
-                original = source.read_bytes()
-            except OSError:
-                original = None
-            if content == original:
-                backup.unlink()
-                return "copy", None
-            return "edited", backup
-        finally:
-            if os.path.lexists(temporary):
-                temporary.unlink()
-    raise OSError(f"{target} kept changing while being relinked; run cos start again")
-
-
-def _ensure_user_rules(directory: Path, scope: str) -> bool:
+def _ensure_user_rules(directory: Path, scope: str) -> None:
     """Ensure the user's own AGENTS.md: seed it once if missing, add the product reference if absent.
 
     User content is never overwritten, and a symlinked AGENTS.md is left completely alone.
-    Returns True when the file was created or the reference line was added.
     """
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     user_file = directory / "AGENTS.md"
-    changed = False
     if not os.path.lexists(user_file):
         try:
             with user_file.open("xb") as output:
                 output.write((HOME_TEMPLATE / "AGENTS.md").read_bytes())
-            changed = True
         except FileExistsError:
             pass
     if user_file.is_symlink() or not user_file.is_file():
-        return changed
+        return
     text = user_file.read_text(encoding="utf-8")
     if _product_name(scope) in text:
-        return changed
+        return
     lines = text.splitlines()
     insert_at = 1 if lines and lines[0].startswith("#") else 0
     lines.insert(insert_at, _reference_line(scope))
     user_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return True
 
 
 def _scope_names(scope: str) -> tuple[str, ...]:
     return (_product_name(scope), "AGENTS.common.md") if scope == "project" else (_product_name(scope),)
 
 
-def place_scope_rules(directory: Path, scope: str, home: Path) -> list[str]:
+def place_scope_rules(directory: Path, scope: str, home: Path) -> list[Path]:
     """Deploy product rules to COS_HOME, link AGENTS.<scope>.md (plus AGENTS.common.md
-    for projects) into directory, and ensure the user's AGENTS.md there."""
+    for projects) into directory, and ensure the user's AGENTS.md there. Returns the backups made."""
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     deploy_product_rules(home)
-    placed = [name for name in _scope_names(scope) if _link_product_rules(directory, home, name)]
-    if _ensure_user_rules(directory, scope):
-        placed.append("AGENTS.md")
-    return placed
+    backups = [_link_product_rule(directory, home, name) for name in _scope_names(scope)]
+    _ensure_user_rules(directory, scope)
+    return [backup for backup in backups if backup]
 
 
-def place_rules(workspace: Path, home: Path) -> list[str]:
+def place_rules(workspace: Path, home: Path) -> list[Path]:
     return place_scope_rules(workspace, "global", home)
 
 
@@ -391,14 +246,12 @@ def inside_registry(workspace: Path, directory: Path) -> bool:
         return False
 
 
-def prepare_workspace(workspace: Path, project: Project, home: Path) -> Path:
+def prepare_workspace(workspace: Path, project: Project, home: Path) -> list[Path]:
     directory = workspace_dir(workspace, project.slug)
     if not inside_registry(workspace, directory):
         raise ValueError(f"{directory} は {registry(workspace)} 配下の実ディレクトリでない"
                          "（シンボリックリンク等）ため、ルールを配置しない")
-    place_scope_rules(directory, "project", home)
-    _ensure_user_rules(workspace, "global")
-    return directory
+    return place_rules(workspace, home) + place_scope_rules(directory, "project", home)
 
 
 def rule_places(workspace: Path) -> list[tuple[str, Path, tuple[str, ...]]]:
@@ -436,78 +289,24 @@ def outside_places(workspace: Path) -> list[Path]:
             if not inside_registry(workspace, workspace_dir(workspace, project.slug))]
 
 
-@dataclass(frozen=True)
-class Relinked:
-    path: Path
-    previous: str  # rule_state before the relink, or "error"
-    backup: Path | None
-    error: str | None = None
-
-
-def relink_all(workspace: Path, home: Path) -> list[Relinked]:
-    """Make every product rule in COS_WORKSPACE (global and each registered project) a link
-    to its COS_HOME original, whichever scope was started. User AGENTS.md files are not touched.
-
-    Only the global workspace and real directories under COS_WORKSPACE/projects are written.
-    A rule that cannot be relinked (e.g. a permission error) is returned with its error
-    instead of stopping the sweep; the started scope is checked again by its own placement."""
-    deploy_product_rules(home)
-    done = []
-    for _label, directory, names in rule_places(workspace):
-        for name in names:
-            try:
-                directory.mkdir(parents=True, exist_ok=True)
-                result = _link_product_rules(directory, home, name)
-            except OSError as exc:
-                done.append(Relinked(directory / name, "error", None, str(exc)))
-                continue
-            if result:
-                done.append(Relinked(directory / name, result[0], result[1]))
-    return done
-
-
-PROBLEMS = {
-    "missing": "が無い",
-    "copy": "がリンクでなく実ファイルのコピー（内容は原本と同じ）",
-    "edited": "がリンクでなく原本と内容が異なる実ファイル",
-    "broken": "がリンク切れ",
-    "elsewhere": "が原本でない場所を指すリンク",
-    "other": "がファイルでもリンクでもない",
-    "unreadable": "を確認できない（権限など）",
-}
-
-
 def rule_problems(workspace: Path, home: Path) -> list[tuple[str, str]]:
     """(what, fix) for every product rule that is not a link to its COS_HOME original. Read only."""
     found: list[tuple[str, str]] = []
     for name in PRODUCT_FILES:
         if not source_state(home, name):
             found.append((f"製品ルールの原本 {_source(home, name)} が無い（実ファイルでない）",
-                          "cos start で原本が配置され、各作業場所のリンクが張り直される"))
+                          "cos start で原本が配置される"))
     for directory in unreadable_places(workspace):
         found.append((f"プロジェクトの作業場所 {directory} を読めない（権限など）",
                       f"{directory} の権限を確認してから cos status を再実行"))
     for directory in outside_places(workspace):
         found.append((f"プロジェクトの作業場所 {directory} が {registry(workspace)} 配下の実ディレクトリでない"
                       "（シンボリックリンク等）", "cos はここへ製品ルールを置かない。実ディレクトリにしてから cos start を実行"))
-    for _label, directory, names in rule_places(workspace):
-        for name in names:
-            state = rule_state(directory, home, name)
-            if state == "ok":
-                continue
-            target = directory / name
-            what = f"製品ルール {target} {PROBLEMS[state]}"
-            if state == "elsewhere":
-                what += f"（→ {os.readlink(target)}）"
-            if state == "edited":
-                fix = f"cos start で空いている {name}.bak（既にあれば .bak.N）に控えてから {_source(home, name)} へのリンクに張り直される"
-            elif state == "other":
-                fix = f"{target} を退避・削除してから cos start を実行"
-            elif state == "unreadable":
-                fix = f"{directory} と {target} の権限を確認してから cos start を実行"
-            else:
-                fix = f"cos start で {_source(home, name)} へのリンクに張り直される"
-            found.append((what, fix))
+    for label, directory, names in rule_places(workspace):
+        start = "cos start --global" if directory == Path(workspace) else f"cos start --project {label}"
+        found += [(f"製品ルール {directory / name} が原本 {_source(home, name)} へのリンクでない",
+                   f"{start} で張り直される（リンク以外のものは {name}.bak に控える）")
+                  for name in names if not _linked(directory / name, _source(home, name))]
     return found
 
 
