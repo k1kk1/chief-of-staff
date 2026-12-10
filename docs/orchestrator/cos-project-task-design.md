@@ -382,7 +382,7 @@ worktree の決まり
 
 - `--yes`：計画を実行する
 - `--keep-branch`：ブランチを消さない
-- `--force`：未コミット変更・未マージのコミットがある worktree も消す（コミットした内容は失わない 未マージのブランチは残し どのブランチにもないコミットは退避する）
+- `--force`：未マージのコミットがある worktree も消す（コミットした内容は失わない 未マージのブランチは残し どのブランチにもないコミットは退避する） 未コミットの変更は `--force` でも消さない
 
 消すもの
 
@@ -394,9 +394,10 @@ worktree の決まり
 
 - `dirty`：`git status --porcelain` が空でない（追跡外のファイルを含む Git が無視するファイルは含まない ただし記録済みの報告が無視されていれば含む）
 - `unmerged_commits`：ブランチと worktree の `HEAD`（別のブランチや detached のとき）のコミットのうち `repos/<repo>` の `HEAD` から到達できない数
+- `content_merged`：未マージのコミットがあり その内容がすべて `repos/<repo>` の `HEAD` に入っている（squash・rebase で取り込んだ） ブランチと worktree の `HEAD` のそれぞれについて `HEAD` との分岐点から変えたファイルが すべて `HEAD` で同じ中身なら真（`HEAD` が後から同じファイルを変えていれば偽 共通の履歴がなければ偽 読むだけで何も書かない） 真なら `unmerged` で止めない（ブランチは `git branch -d` の対象外なので残す）
 - `running`：リードのロックか いずれかのセッション（ワーカーを含む）のロックが使用中
 - `status`：状態が `done` でない
-- `--force` で無視するのは `dirty`・`unmerged` だけ `running`・`status` は止める
+- `--force` で無視するのは `unmerged` だけ `dirty`・`running`・`status` は止める
 
 場所の確認（満たさなければ計画も実行も `conflict`（4））
 
@@ -410,7 +411,7 @@ worktree の決まり
 - `--yes` なし：計画だけを返して 0（何も消さず ロックも取らない）
 - `--yes` で `blocked_by` がある：何も消さず `dirty`（`dirty`・`unmerged` だけのとき）または `conflict`（4） `cos.error/1` に `plan` を含める
 - `--yes`：メタデータロックを終わりまで持ち 判定し直してから消す（途中でセッションが始まらない）
-- worktree を消すごとに `state: removed` を記録する 途中で失敗したら `io`（1） 状態は `done` のままで 再実行すると残りを消す
+- worktree は `git worktree remove` を `--force` なしで消す（計画のあとに変更が入っても Git が断り 何も失わない） 消すごとに `state: removed` を記録する 途中で失敗したら `io`（1） 状態は `done` のままで 再実行すると残りを消す
 - worktree の `HEAD` が どのブランチ・タグ・リモート追跡ブランチからも `repos/<repo>` の `HEAD` からも届かないコミットを指すとき（detached のコミット）：消す前にブランチ `<branch>-detached`（使用中なら `-2` から）を作って残す 作れなければ何も消さず `io`（1）
 - `--branch` で指定された既存のブランチ・ほかの worktree で checkout 中のブランチと `git branch -d` が断ったブランチは残す（後者は `branches[].error` に理由）
 - 消す worktree がなくなったら `cleaned` へ移す（worktree のないタスクと `state: failed` だけのタスクも同じ）
@@ -565,7 +566,7 @@ worktree の決まり
 {"schema": "cos.clean-plan/1", "ok": true, "executed": false,
  "task": "t", "project": "p", "status": "done",
  "worktrees": [{"repo": "chief-of-staff", "path": "tasks/t/worktrees/chief-of-staff", "branch": "task/t",
-   "dirty": false, "unmerged_commits": 0, "action": "remove"}],
+   "dirty": false, "unmerged_commits": 0, "content_merged": false, "action": "remove"}],
  "branches": [{"repo": "chief-of-staff", "branch": "task/t", "action": "delete"}],
  "blocked_by": []}
 ```
@@ -574,7 +575,7 @@ worktree の決まり
 - `action`：同じ引数に `--yes` を付けたときに起きること（実行したあとは起きたこと） `blocked_by` があればすべて `keep`
 - `action`（worktree）：`remove`・`keep`・`already_removed`
 - `action`（ブランチ）：`delete`・`keep`・`create`（コミットを退避するブランチを作る `commit` にそのコミット） 既にないブランチは載せない `git branch -d` が断ったときは `error` に理由
-- `blocked_by`：`{"kind": "dirty|unmerged", "repo": "…"}`・`{"kind": "running", "repo": null, "session": "s2", "role": "impl"}`・`{"kind": "status", "repo": null, "status": "active"}` の配列（`--force` で無視したものは入れない）
+- `blocked_by`：`{"kind": "dirty|unmerged", "repo": "…"}`・`{"kind": "running", "repo": null, "session": "s2", "role": "impl"}`・`{"kind": "status", "repo": null, "status": "active"}` の配列（`--force` で無視した `unmerged` と 内容が取り込み済みの `unmerged` は入れない）
 - `executed`：`--yes` で実行したとき `true`
 
 ### 4.3 `task.json`

@@ -62,7 +62,8 @@ class CleanTests(Clean):
         self.assertEqual(snapshot(self.root), before)
         self.assertEqual((plan["schema"], plan["executed"], plan["blocked_by"]), ("cos.clean-plan/1", False, []))
         self.assertEqual(plan["worktrees"], [{"repo": "alpha", "path": "tasks/t1/worktrees/alpha", "branch": "task/t1",
-                                              "dirty": False, "unmerged_commits": 0, "action": "remove"}])
+                                              "dirty": False, "unmerged_commits": 0, "content_merged": False,
+                                              "action": "remove"}])
         self.assertEqual(plan["branches"], [{"repo": "alpha", "branch": "task/t1", "action": "delete"}])
 
         head = git("rev-parse", "HEAD", cwd=self.source)
@@ -103,15 +104,47 @@ class CleanTests(Clean):
                 self.refused(["running"], code="conflict")
                 self.refused(["running"], "--force", code="conflict")
 
-    def test_force_removes_the_worktree_but_never_an_unmerged_branch(self):
+    def test_force_removes_the_worktree_but_never_an_unmerged_branch_or_uncommitted_changes(self):
         self.commit()
         (self.tree / "untracked.txt").write_text("x\n")
+        self.refused(["dirty"], "--force", code="dirty")
+        self.assertEqual((self.tree / "untracked.txt").read_text(), "x\n")
+        (self.tree / "untracked.txt").unlink()
         tip = git("rev-parse", "task/t1", cwd=self.source)
         result = self.clean("--yes", "--force")
-        self.assertEqual((result["worktrees"][0]["dirty"], result["worktrees"][0]["unmerged_commits"]), (True, 1))
+        self.assertEqual((result["worktrees"][0]["dirty"], result["worktrees"][0]["unmerged_commits"],
+                          result["worktrees"][0]["content_merged"]), (False, 1, False))
         self.assertEqual(result["branches"][0]["action"], "keep")
         self.assertFalse(self.tree.exists())
         self.assertEqual(git("rev-parse", "task/t1", cwd=self.source), tip)
+
+    def test_a_squash_merged_task_is_cleaned_without_force_and_its_branch_is_kept(self):
+        self.commit()
+        (self.tree / "second.txt").write_text("more\n")
+        git("add", "second.txt", cwd=self.tree)
+        git("commit", "-q", "-m", "second", cwd=self.tree)
+        git("merge", "-q", "--squash", "task/t1", cwd=self.source)
+        git("commit", "-q", "-m", "squash", cwd=self.source)
+        (self.source / "later.txt").write_text("later\n")
+        git("add", "later.txt", cwd=self.source)
+        git("commit", "-q", "-m", "later", cwd=self.source)
+        plan = self.clean()
+        self.assertEqual(plan["blocked_by"], [])
+        self.assertEqual((plan["worktrees"][0]["unmerged_commits"], plan["worktrees"][0]["content_merged"]), (2, True))
+        tip = git("rev-parse", "task/t1", cwd=self.source)
+        result = self.clean("--yes")
+        self.assertEqual((result["status"], result["branches"][0]["action"]), ("cleaned", "keep"))
+        self.assertFalse(self.tree.exists())
+        self.assertEqual(git("rev-parse", "task/t1", cwd=self.source), tip)
+
+    def test_content_that_differs_from_head_is_still_unmerged(self):
+        self.commit()
+        git("merge", "-q", "--squash", "task/t1", cwd=self.source)
+        git("commit", "-q", "-m", "squash", cwd=self.source)
+        (self.tree / "new.txt").write_text("changed after the squash\n")
+        git("commit", "-q", "-am", "after", cwd=self.tree)
+        self.refused(["unmerged"], code="dirty")
+        self.assertIs(self.clean()["worktrees"][0]["content_merged"], False)
 
     def test_detached_commits_count_and_keep_branch_keeps(self):
         git("checkout", "-q", "--detach", cwd=self.tree)
