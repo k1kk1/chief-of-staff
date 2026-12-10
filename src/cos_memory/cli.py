@@ -338,7 +338,7 @@ def _run_chat_learn_cli(paths: Paths, cfg: Config, provider, redactor: Redactor,
     from .chat.ingest import discover_sources, sync
     from .chat.requeue import (binding, finish as finish_retry, make_snapshot,
                                pending as pending_retries, request_reason, request_snapshot,
-                               source_identity, valid_request)
+                               source_identity)
     from .chat.segment import extract_triage_candidates, triage_intervals
     from .chat.view import (MAX_SUMMARY_CALLS_PER_LEARN, MAX_VISITS_PER_LIMIT,
                             SummaryNotInvoked, build_view)
@@ -364,7 +364,7 @@ def _run_chat_learn_cli(paths: Paths, cfg: Config, provider, redactor: Redactor,
             return LearnReport(stopped="idle")
         placeholders = ",".join("?" for _ in projects)
         logs = conn.execute(
-            f"SELECT log_id,total FROM logs WHERE project IN ({placeholders}) AND total>0 ORDER BY updated_at,log_id",
+            f"SELECT log_id,total FROM logs WHERE project IN ({placeholders}) AND total>0 ORDER BY updated_at DESC,log_id",
             projects,
         ).fetchall() if projects else []
         if not logs and not retry_rows:
@@ -386,11 +386,11 @@ def _run_chat_learn_cli(paths: Paths, cfg: Config, provider, redactor: Redactor,
                 retried.add((saved["log_id"], saved["start_seq"], saved["end_seq"]))
         if retry_rows:
             print(f"learn retry: pending={len(retry_rows)} failed_time_unknown={max(r['failed_time_unknown'] for r in retry_rows)}")
-        pending = []
-        candidates_pending = []
+        pending = []  # 会話の新しい順 会話の中は古い区間から
         interval_errors = {}
         sync_pending = 0
         for row in logs:
+            log_pending = []
             candidates, errors = extract_triage_candidates(conn, row["log_id"], cfg.projects, pending_sources=pending_sources)
             for error in errors:
                 if error == "triage_chat_sync_pending":
@@ -411,11 +411,8 @@ def _run_chat_learn_cli(paths: Paths, cfg: Config, provider, redactor: Redactor,
                     done = interval_key in retried or conn.execute(
                         "SELECT 1 FROM chat_learn_jobs WHERE log_id=? AND start_seq=? AND end_seq=? AND state='completed'",
                         interval_key).fetchone()
-                if candidate_retry:
-                    if valid_request(conn, candidate_retry["request_id"], candidate_retry["job_id"]):
-                        candidates_pending.append((candidate, candidate_retry["request_id"]))
-                elif not done and not interval_retry:
-                    candidates_pending.append((candidate, None))
+                if not done and not candidate_retry and not interval_retry:
+                    log_pending.append((candidate["start_seq"], "candidate", candidate))
             ranges, range_errors = triage_intervals(conn, row["log_id"], cfg.projects, pending_sources=pending_sources)
             for error in range_errors:
                 if error == "triage_chat_sync_pending":
@@ -434,9 +431,9 @@ def _run_chat_learn_cli(paths: Paths, cfg: Config, provider, redactor: Redactor,
                     identity = source_identity(conn, {"log_id": row["log_id"], "start_seq": start_seq, "end_seq": end_seq})
                     done = done or identity in retry_identities
                 if not retry and not done:
-                    pending.append((row["log_id"], start_seq, end_seq, None))
+                    log_pending.append((start_seq, "interval", (row["log_id"], start_seq, end_seq)))
+            pending += [(kind, target, None) for _, kind, target in sorted(log_pending, key=lambda item: item[0])]
 
-        candidates_pending = [(c, r) for c, r in candidates_pending if r is None]
         retry_work = []
         for req in retry_rows:
             reason = request_reason(conn, req["request_id"], req["job_id"], projects)
@@ -467,7 +464,7 @@ def _run_chat_learn_cli(paths: Paths, cfg: Config, provider, redactor: Redactor,
         report = LearnReport(stopped="waiting_chat_sync" if sync_pending else "limit")
         report.failed = sum(interval_errors.values())
         report.failures.update(interval_errors)
-        if not pending and not candidates_pending and not retry_work:
+        if not pending and not retry_work:
             report.stopped = "interval_error" if interval_errors else ("waiting_chat_sync" if sync_pending else "idle")
             return report
         provider_summarize, reserve = _chat_summary_callbacks()
@@ -493,10 +490,8 @@ def _run_chat_learn_cli(paths: Paths, cfg: Config, provider, redactor: Redactor,
             return result
 
         summarize.budget_exempt = getattr(provider_summarize, "budget_exempt", False)
-        work = retry_work + [("candidate", c, r) for c, r in candidates_pending] + [
-            ("interval", (lid, s, e), r) for lid, s, e, r in pending]
         waiting_fold = False
-        for kind, target, request_id in work[:limit * MAX_VISITS_PER_LIMIT]:
+        for kind, target, request_id in (retry_work + pending)[:limit * MAX_VISITS_PER_LIMIT]:
             if report.called >= limit:
                 break
             # 要約の回数を使い切った後は 保存済みの要約だけで描ける会話を進める

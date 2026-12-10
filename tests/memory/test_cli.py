@@ -309,7 +309,7 @@ class SummaryTelemetryCliTest(helpers.MemoryCase):
 
         with self.db() as conn:  # 要約が要る会話を列の先頭に置く
             conn.execute("UPDATE logs SET updated_at=CASE WHEN log_id LIKE '%:long-%' "
-                         "THEN '2026-01-01T00:00:00Z' ELSE '2026-01-02T00:00:00Z' END")
+                         "THEN '2026-01-02T00:00:00Z' ELSE '2026-01-01T00:00:00Z' END")
 
         def learn(limit):
             primary, fallback = self._make_fm_pair(AppleFmTimeout("timed out"), fallback_usage=(1, 0),
@@ -338,6 +338,19 @@ class SummaryTelemetryCliTest(helpers.MemoryCase):
         report = self._run_learn_cli(make_provider_fn=lambda *_a, **_kw: direct)
         self.assertEqual(report.stopped, "waiting_fold")
         self.assertEqual(self._attempts(), [("failure", "provider_error", "unknown", None, None)])
+
+    def test_run_chat_learn_cli_learns_most_recently_updated_session_first(self):
+        for session in ("a-old", "b-new", "c-old"):
+            self._stage_candidate_session(session, body_len=20)
+        self.write_config()
+        self.ok("chat", "sync")
+        with self.db() as conn:
+            conn.execute("UPDATE logs SET updated_at=CASE WHEN log_id LIKE '%b-new' "
+                         "THEN '2026-01-02T00:00:00Z' ELSE '2026-01-01T00:00:00Z' END")
+        self.assertEqual(self._run_learn_cli().processed, 1)
+        self.assertEqual([row[0] for row in self.q(
+            "SELECT c.log_id FROM audit_metrics a JOIN chat_triage_candidates c ON a.job_ref='candidate:'||c.candidate_id")],
+            ["session:claude_code:b-new"])
 
     def test_candidate_summaries_with_unknown_usage_charge_one_reservation_each(self):
         (self.home / "config.toml").write_text('[functions.ct_summary]\nagent = "pi"\n', encoding="utf-8")
