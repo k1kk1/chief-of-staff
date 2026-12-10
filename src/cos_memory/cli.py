@@ -15,7 +15,6 @@ import sys
 import traceback
 from collections import deque
 from contextlib import closing
-from itertools import islice
 from pathlib import Path
 from typing import Callable
 import unicodedata
@@ -341,9 +340,9 @@ def _run_chat_learn_cli(paths: Paths, cfg: Config, provider, redactor: Redactor,
     from .chat.requeue import (binding, finish as finish_retry, make_snapshot,
                                pending as pending_retries, request_reason, request_snapshot,
                                source_identity)
-    from .chat.segment import extract_triage_candidates, triage_intervals
+    from .chat.segment import extract_triage_candidates
     from .chat.store import LAST_MESSAGE_AT
-    from .chat.view import (LEARN_PER_LOG_ROUND, MAX_SUMMARY_CALLS_PER_LEARN, MAX_VISITS_PER_LIMIT,
+    from .chat.view import (LEARN_PER_LOG_ROUND, MAX_SUMMARY_CALLS_PER_LEARN,
                             SummaryNotInvoked, build_view)
     from .learn import LearnReport, run_chat_candidate_learn, run_chat_learn
 
@@ -395,7 +394,7 @@ def _run_chat_learn_cli(paths: Paths, cfg: Config, provider, redactor: Redactor,
         sync_pending = 0
         for row in logs:
             log_pending = []
-            candidates, errors = extract_triage_candidates(conn, row["log_id"], cfg.projects, pending_sources=pending_sources)
+            candidates, mixed_intervals, errors = extract_triage_candidates(conn, row["log_id"], cfg.projects, pending_sources=pending_sources)
             for error in errors:
                 if error == "triage_chat_sync_pending":
                     sync_pending += 1
@@ -417,16 +416,7 @@ def _run_chat_learn_cli(paths: Paths, cfg: Config, provider, redactor: Redactor,
                         interval_key).fetchone()
                 if not done and not candidate_retry and not interval_retry:
                     log_pending.append((candidate["start_seq"], "candidate", candidate))
-            ranges, range_errors = triage_intervals(conn, row["log_id"], cfg.projects, pending_sources=pending_sources)
-            for error in range_errors:
-                if error == "triage_chat_sync_pending":
-                    sync_pending += 1
-                else:
-                    interval_errors[error] = interval_errors.get(error, 0) + 1
-            candidate_ranges = {(c["start_seq"], c["end_seq"]) for c in candidates}
-            for start_seq, end_seq in ranges:
-                if (start_seq, end_seq) in candidate_ranges:
-                    continue
+            for start_seq, end_seq in mixed_intervals:
                 done = (row["log_id"], start_seq, end_seq) in retried or conn.execute(
                     "SELECT 1 FROM chat_learn_jobs WHERE log_id=? AND start_seq=? AND end_seq=? AND state='completed'",
                     (row["log_id"], start_seq, end_seq)).fetchone()
@@ -507,7 +497,7 @@ def _run_chat_learn_cli(paths: Paths, cfg: Config, provider, redactor: Redactor,
                 queues = [queue for queue in queues if queue]
 
         waiting_fold = False
-        for kind, target, request_id in islice(work(), limit * MAX_VISITS_PER_LIMIT):
+        for kind, target, request_id in work():
             if report.called >= limit:
                 break
             # 要約の回数を使い切った後は 保存済みの要約だけで描ける会話を進める

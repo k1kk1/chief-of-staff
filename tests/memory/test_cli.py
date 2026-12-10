@@ -297,10 +297,10 @@ class SummaryTelemetryCliTest(helpers.MemoryCase):
 
     def test_run_chat_learn_cli_skips_fold_pending_and_counts_only_learner_calls(self):
         from cos_memory.chat.apple_fm import AppleFmTimeout
-        from cos_memory.chat.view import MAX_SUMMARY_CALLS_PER_LEARN, MAX_VISITS_PER_LIMIT
+        from cos_memory.chat.view import MAX_SUMMARY_CALLS_PER_LEARN
         from cos_memory.review.provider import ProviderError
 
-        for index in range(MAX_VISITS_PER_LIMIT + 2):
+        for index in range(12):
             self._stage_candidate_session(f"long-{index:02d}")
         for index in range(3):
             self._stage_candidate_session(f"short-{index}", body_len=20)
@@ -318,9 +318,23 @@ class SummaryTelemetryCliTest(helpers.MemoryCase):
             self.assertEqual(primary.complete.call_count, MAX_SUMMARY_CALLS_PER_LEARN)
             return report.called, report.processed, report.failed, report.stopped
 
-        self.assertEqual(learn(1), (0, 0, 0, "waiting_fold"))  # 見る件数の上限で終わる
-        self.assertEqual(learn(2), (2, 2, 0, "limit"))
+        self.assertEqual(learn(1), (1, 1, 0, "limit"))
+        self.assertEqual(learn(1), (1, 1, 0, "limit"))
         self.assertEqual(learn(2), (1, 1, 0, "waiting_fold"))
+
+    def test_missing_message_identity_is_not_learned_as_interval(self):
+        self._stage_candidate_session("missing-id", body_len=20)
+        self._stage_candidate_session("valid", body_len=20)
+        self.write_config()
+        self.ok("chat", "sync")
+        with self.db() as conn:
+            conn.execute("UPDATE messages SET source_uid='' WHERE log_id=? AND seq=0",
+                         ("session:claude_code:missing-id",))
+        report = self._run_learn_cli(limit=10)
+        self.assertEqual((report.processed, report.failed), (1, 1))
+        self.assertEqual(report.failures, {"candidate_message_identity_missing": 1})
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM chat_learn_jobs WHERE log_id=?",
+                                     "session:claude_code:missing-id"), 0)
 
     def test_run_chat_learn_cli_direct_non_fm_provider_error_records_provider_error_not_none(self):
         from cos_memory.review.provider import ProviderError

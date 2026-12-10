@@ -280,7 +280,7 @@ def triage_intervals(conn: sqlite3.Connection, log_id: str, projects, *, pending
     return _chat_tree_intervals(conn, log_id, log["agent"], log["project"], pending_sources=pending_sources)
 
 
-def extract_triage_candidates(conn: sqlite3.Connection, log_id: str, projects, *, pending_sources=()) -> tuple[list[dict], list[str]]:
+def extract_triage_candidates(conn: sqlite3.Connection, log_id: str, projects, *, pending_sources=()) -> tuple[list[dict], list[tuple[int, int]], list[str]]:
     """Persist and return candidates with exact ordered message identities and source lineage.
 
     複数の記録ファイル（親とサブエージェント）が混ざる区間は候補にせず 呼出側が区間として学ぶ。
@@ -288,7 +288,7 @@ def extract_triage_candidates(conn: sqlite3.Connection, log_id: str, projects, *
     """
     intervals, errors = triage_intervals(conn, log_id, projects, pending_sources=pending_sources)
     log = conn.execute("SELECT agent FROM logs WHERE log_id=?", (log_id,)).fetchone()
-    candidates = []
+    candidates, mixed_intervals = [], []
     for start, end in intervals:
         rows = conn.execute("""SELECT m.seq,m.source_id,m.source_uid
             FROM messages m WHERE m.log_id=? AND m.seq BETWEEN ? AND ? ORDER BY m.seq""",
@@ -296,12 +296,13 @@ def extract_triage_candidates(conn: sqlite3.Connection, log_id: str, projects, *
         if len(rows) != end - start + 1:
             errors.append("candidate_message_set_incomplete")
             continue
-        if len({r["source_id"] for r in rows}) != 1:
-            continue
-        source_id = str(rows[0]["source_id"])
-        if any(r["source_uid"] is None for r in rows):
+        if any(not r["source_uid"] for r in rows):
             errors.append("candidate_message_identity_missing")
             continue
+        if len({r["source_id"] for r in rows}) != 1:
+            mixed_intervals.append((start, end))
+            continue
+        source_id = str(rows[0]["source_id"])
         generation = 0
         identities = [str(r["source_uid"]) for r in rows]
         encoded = json.dumps(identities, ensure_ascii=False, separators=(",", ":"))
@@ -321,7 +322,7 @@ def extract_triage_candidates(conn: sqlite3.Connection, log_id: str, projects, *
                      (log_id, *keep))
     else:
         conn.execute("DELETE FROM chat_triage_candidates WHERE log_id=?", (log_id,))
-    return candidates, errors
+    return candidates, mixed_intervals, errors
 
 
 def record_origin(conn: sqlite3.Connection, knowledge_id: str, version: int, log_id: str,
