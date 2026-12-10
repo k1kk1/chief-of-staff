@@ -352,6 +352,41 @@ class SummaryTelemetryCliTest(helpers.MemoryCase):
             "SELECT c.log_id FROM audit_metrics a JOIN chat_triage_candidates c ON a.job_ref='candidate:'||c.candidate_id")],
             ["session:claude_code:b-new"])
 
+    def test_run_chat_learn_cli_learns_mixed_source_interval_once_and_keeps_other_candidates(self):
+        def record(uid, kind, minute):
+            return {"type": kind, "uuid": uid, "sessionId": "parent", "cwd": helpers.PROJECT_A,
+                    "timestamp": f"2026-01-01T00:{minute:02d}:00Z",
+                    "message": {"content": f"Synthetic message body for {uid}"}}
+
+        first = [record("u1", "user", 1), record("a1", "assistant", 2)]
+        path = self.stage_claude(first, session="parent")
+        self.assertEqual(self._run_learn_cli(limit=10).processed, 1)
+
+        # 2つ目の区間にサブエージェントの記録が割り込む 3つ目は区間として学習済み 4つ目は未学習
+        self.stage_claude(first + [record("u2", "user", 3), record("a2", "assistant", 5),
+                                   record("u3", "user", 6), record("a3", "assistant", 7),
+                                   record("u4", "user", 8), record("a4", "assistant", 9)], session="parent")
+        sub = path.parent / "parent" / "subagents" / "agent-x.jsonl"
+        sub.parent.mkdir(parents=True)
+        sub.write_text(json.dumps({**record("s1", "assistant", 4), "agentId": "x", "isSidechain": True}) + "\n",
+                       encoding="utf-8")
+        self.ok("chat", "sync")
+        log_id = "session:claude_code:parent"
+        self.assertEqual([row[0] for row in self.q("SELECT source_uid FROM messages WHERE log_id=? ORDER BY seq", log_id)],
+                         ["u1", "a1", "u2", "s1", "a2", "u3", "a3", "u4", "a4"])
+        with self.db() as conn:
+            conn.execute("INSERT INTO chat_learn_jobs(log_id,start_seq,end_seq,state,created_at) "
+                         "VALUES (?,5,6,'completed','2026-01-01T00:00:00Z')", (log_id,))
+
+        report = self._run_learn_cli(limit=10)
+        self.assertEqual((report.processed, report.failed, report.failures), (2, 0, {}))
+        self.assertEqual([tuple(row) for row in self.q(
+            "SELECT start_seq,end_seq FROM chat_learn_jobs WHERE log_id=? ORDER BY start_seq", log_id)], [(2, 4), (5, 6)])
+        learned = self.q("SELECT c.start_seq FROM audit_metrics a JOIN chat_triage_candidates c "
+                         "ON a.job_ref='candidate:'||c.candidate_id ORDER BY c.start_seq")
+        self.assertEqual([row[0] for row in learned], [0, 7])
+        self.assertEqual((self._run_learn_cli(limit=10).called, self.scalar("SELECT COUNT(*) FROM audit_metrics")), (0, 3))
+
     def test_candidate_summaries_with_unknown_usage_charge_one_reservation_each(self):
         (self.home / "config.toml").write_text('[functions.ct_summary]\nagent = "pi"\n', encoding="utf-8")
         self._stage_candidate_session("one-body", message_count=1, body_len=4500)  # 1発言の中を畳む経路

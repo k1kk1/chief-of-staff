@@ -284,19 +284,22 @@ def triage_intervals(conn: sqlite3.Connection, log_id: str, projects, *, pending
 
 
 def extract_triage_candidates(conn: sqlite3.Connection, log_id: str, projects, *, pending_sources=()) -> tuple[list[dict], list[str]]:
-    """Persist and return candidates with exact ordered message identities and source lineage."""
+    """Persist and return candidates with exact ordered message identities and source lineage.
+
+    複数の記録ファイル（親とサブエージェント）が混ざる区間は候補にせず 呼出側が区間として学ぶ。
+    一部の区間に誤りや取込待ちがあっても 残りの候補は返す（同じ区間を別の経路で学び直さない）。
+    """
     intervals, errors = triage_intervals(conn, log_id, projects, pending_sources=pending_sources)
-    if errors:
-        conn.execute("DELETE FROM chat_triage_candidates WHERE log_id=?", (log_id,))
-        return [], errors
     log = conn.execute("SELECT agent FROM logs WHERE log_id=?", (log_id,)).fetchone()
     candidates = []
     for start, end in intervals:
         rows = conn.execute("""SELECT m.seq,m.source_id,m.source_uid
             FROM messages m WHERE m.log_id=? AND m.seq BETWEEN ? AND ? ORDER BY m.seq""",
             (log_id, start, end)).fetchall()
-        if len(rows) != end - start + 1 or len({r["source_id"] for r in rows}) != 1:
-            errors.append("candidate_source_or_message_set_incomplete")
+        if len(rows) != end - start + 1:
+            errors.append("candidate_message_set_incomplete")
+            continue
+        if len({r["source_id"] for r in rows}) != 1:
             continue
         source_id = str(rows[0]["source_id"])
         if any(r["source_uid"] is None for r in rows):
@@ -314,9 +317,6 @@ def extract_triage_candidates(conn: sqlite3.Connection, log_id: str, projects, *
         candidates.append({"candidate_id": candidate_id, "log_id": log_id, "agent": log["agent"],
                            "source_id": source_id, "generation": generation, "start_seq": start,
                            "end_seq": end, "message_ids": identities, "message_ids_hash": digest})
-    if errors:
-        conn.execute("DELETE FROM chat_triage_candidates WHERE log_id=?", (log_id,))
-        return [], errors
     keep = [candidate["candidate_id"] for candidate in candidates]
     if keep:
         placeholders = ",".join("?" for _ in keep)
