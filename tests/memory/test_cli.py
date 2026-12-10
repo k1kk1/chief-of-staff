@@ -369,6 +369,25 @@ class SummaryTelemetryCliTest(helpers.MemoryCase):
             "SELECT c.log_id FROM audit_metrics a JOIN chat_triage_candidates c ON a.job_ref='candidate:'||c.candidate_id "
             "ORDER BY a.metric_id")], expected)
 
+    def test_learn_takes_three_per_session_each_round_until_limit(self):
+        def stage(session, day, turns):
+            self.stage_claude([{
+                "type": kind, "uuid": f"{session}-{turn}-{kind}", "sessionId": session, "cwd": helpers.PROJECT_A,
+                "timestamp": f"2026-01-{day:02d}T00:{turn:02d}:{second:02d}Z",
+                "message": {"content": f"Synthetic message for {session} turn {turn}"},
+            } for turn in range(turns) for second, kind in enumerate(("user", "assistant"))], session=session)
+
+        stage("long", 3, 9)
+        stage("short-a", 2, 1)
+        stage("short-b", 1, 4)
+        self.assertEqual(self._run_learn_cli(limit=12).processed, 12)
+        learned = [(row[0].rsplit(":", 1)[1], row[1] // 2) for row in self.q(
+            "SELECT c.log_id,c.start_seq FROM audit_metrics a "
+            "JOIN chat_triage_candidates c ON a.job_ref='candidate:'||c.candidate_id ORDER BY a.metric_id")]
+        self.assertEqual(learned, [("long", 0), ("long", 1), ("long", 2), ("short-a", 0),
+                                   ("short-b", 0), ("short-b", 1), ("short-b", 2),
+                                   ("long", 3), ("long", 4), ("long", 5), ("short-b", 3), ("long", 6)])
+
     def test_run_chat_learn_cli_learns_mixed_source_interval_once_and_keeps_other_candidates(self):
         def record(uid, kind, minute):
             return {"type": kind, "uuid": uid, "sessionId": "parent", "cwd": helpers.PROJECT_A,

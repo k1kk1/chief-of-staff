@@ -13,7 +13,9 @@ import secrets
 import sqlite3
 import sys
 import traceback
+from collections import deque
 from contextlib import closing
+from itertools import islice
 from pathlib import Path
 from typing import Callable
 import unicodedata
@@ -341,7 +343,7 @@ def _run_chat_learn_cli(paths: Paths, cfg: Config, provider, redactor: Redactor,
                                source_identity)
     from .chat.segment import extract_triage_candidates, triage_intervals
     from .chat.store import LAST_MESSAGE_AT
-    from .chat.view import (MAX_SUMMARY_CALLS_PER_LEARN, MAX_VISITS_PER_LIMIT,
+    from .chat.view import (LEARN_PER_LOG_ROUND, MAX_SUMMARY_CALLS_PER_LEARN, MAX_VISITS_PER_LIMIT,
                             SummaryNotInvoked, build_view)
     from .learn import LearnReport, run_chat_candidate_learn, run_chat_learn
 
@@ -388,7 +390,7 @@ def _run_chat_learn_cli(paths: Paths, cfg: Config, provider, redactor: Redactor,
                 retried.add((saved["log_id"], saved["start_seq"], saved["end_seq"]))
         if retry_rows:
             print(f"learn retry: pending={len(retry_rows)} failed_time_unknown={max(r['failed_time_unknown'] for r in retry_rows)}")
-        pending = []  # 会話の新しい順 会話の中は古い区間から
+        pending = []  # 会話ごとの列を会話の新しい順に並べる 会話の中は古い区間から
         interval_errors = {}
         sync_pending = 0
         for row in logs:
@@ -434,7 +436,8 @@ def _run_chat_learn_cli(paths: Paths, cfg: Config, provider, redactor: Redactor,
                     done = done or identity in retry_identities
                 if not retry and not done:
                     log_pending.append((start_seq, "interval", (row["log_id"], start_seq, end_seq)))
-            pending += [(kind, target, None) for _, kind, target in sorted(log_pending, key=lambda item: item[0])]
+            if log_pending:
+                pending.append(deque((kind, target, None) for _, kind, target in sorted(log_pending, key=lambda item: item[0])))
 
         retry_work = []
         for req in retry_rows:
@@ -492,8 +495,19 @@ def _run_chat_learn_cli(paths: Paths, cfg: Config, provider, redactor: Redactor,
             return result
 
         summarize.budget_exempt = getattr(provider_summarize, "budget_exempt", False)
+
+        def work():
+            yield from retry_work
+            queues = pending
+            while queues:
+                for queue in queues:
+                    called = report.called
+                    while queue and report.called - called < LEARN_PER_LOG_ROUND:
+                        yield queue.popleft()
+                queues = [queue for queue in queues if queue]
+
         waiting_fold = False
-        for kind, target, request_id in (retry_work + pending)[:limit * MAX_VISITS_PER_LIMIT]:
+        for kind, target, request_id in islice(work(), limit * MAX_VISITS_PER_LIMIT):
             if report.called >= limit:
                 break
             # 要約の回数を使い切った後は 保存済みの要約だけで描ける会話を進める

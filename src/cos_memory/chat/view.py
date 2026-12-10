@@ -8,6 +8,7 @@ from typing import Callable
 
 MAX_NODE_BYTES = 512
 MAX_SUMMARY_CALLS_PER_LEARN = 8
+LEARN_PER_LOG_ROUND = 3  # 1つの会話から続けて学ぶ件数 残りは全会話をひと回りしてから
 MAX_VISITS_PER_LIMIT = 10  # 1回の学習で見る件数の上限は --limit のこの倍数
 
 
