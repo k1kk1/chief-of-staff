@@ -69,6 +69,30 @@ class ChatMCPTests(unittest.TestCase):
         outside_ref = next(ref for ref in call_results[1]['refs'] if ref['state']=='out_of_scope')
         self.assertEqual(outside_ref['target_log_id'], None)
 
+    def test_unknown_method_and_failed_calls_keep_the_session_usable(self):
+        def call(ident, name, args):
+            return {'jsonrpc':'2.0','id':ident,'method':'tools/call','params':{'name':name,'arguments':args}}
+        reqs = [
+            {'jsonrpc':'2.0','id':0,'method':'server/discover','params':{}},
+            {'jsonrpc':'2.0','id':1,'method':'initialize','params':{}},
+            {'jsonrpc':'2.0','method':'notifications/initialized'},
+            {'jsonrpc':'2.0','id':2,'method':'ping'},
+            {'jsonrpc':'2.0','id':3,'method':'tools/list'},
+            call(4, 'memory_search', {}),
+            call(5, 'no_such_tool', {}),
+            call(6, 'memory_zoom', {'log':'own','id':'0','n':1}),
+            call(7, 'memory_logs', {'limit':1}),
+        ]
+        output=io.StringIO(); serve(self.server, io.StringIO(''.join(json.dumps(x)+'\n' for x in reqs)), output)
+        replies=[json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual([reply['id'] for reply in replies], list(range(8)))
+        self.assertEqual(replies[0], {'jsonrpc':'2.0','id':0,'error':{'code':-32601,'message':'Method not found'}})
+        self.assertEqual(replies[1]['result']['serverInfo']['name'], 'cos-memory')
+        self.assertEqual(replies[2]['result'], {})
+        self.assertEqual(len(replies[3]['result']['tools']), 6)
+        for reply in replies[4:7]: self.assertTrue(reply['result']['isError'])
+        self.assertEqual(len(json.loads(replies[7]['result']['content'][0]['text'])), 1)
+
     def test_logs_and_view_do_not_read_message_bodies(self):
         denied = [True]
         def authorize(action, arg1, arg2, database, source):

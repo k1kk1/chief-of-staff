@@ -151,11 +151,14 @@ class MemoryMCP:
             version = requested if requested in SUPPORTED_PROTOCOL_VERSIONS else SUPPORTED_PROTOCOL_VERSIONS[0]
             result = {"protocolVersion": version, "capabilities": {"tools": {}}, "serverInfo": {"name": "cos-memory", "version": "0.1.0"}}
         elif method == "notifications/initialized": return None
+        elif method == "ping": result = {}
         elif method == "tools/list": result = {"tools": TOOLS}
         elif method == "tools/call":
             try: result = {"content": [{"type": "text", "text": json.dumps(self.call(params["name"], params.get("arguments") or {}), ensure_ascii=False)}]}
-            except (KeyError, ValueError, sqlite3.Error) as exc: result = {"isError": True, "content": [{"type": "text", "text": str(exc)}]}
-        else: result = {"error": {"code": -32601, "message": "Method not found"}}
+            except (KeyError, TypeError, ValueError, sqlite3.Error) as exc: result = {"isError": True, "content": [{"type": "text", "text": str(exc)}]}
+        else:
+            # A client may probe with another method first and fall back to initialize on this error.
+            return {"jsonrpc": "2.0", "id": request.get("id"), "error": {"code": -32601, "message": "Method not found"}}
         return {"jsonrpc": "2.0", "id": request.get("id"), "result": result}
 
 
