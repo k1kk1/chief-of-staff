@@ -8,6 +8,7 @@ from typing import Callable
 
 MAX_NODE_BYTES = 512
 MAX_SUMMARY_CALLS_PER_LEARN = 8
+MAX_VISITS_PER_LIMIT = 10  # 1回の学習で見る件数の上限は --limit のこの倍数
 
 
 @dataclass(frozen=True)

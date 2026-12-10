@@ -28,10 +28,11 @@ class LearnReport:
     failed: int = 0
     duplicate: int = 0
     processed: int = 0
+    called: int = 0               # 学習役を呼んだ件数（--limit で数える）
     input_tokens: int = 0
     output_tokens: int = 0
     elapsed_ms: int = 0
-    stopped: str = "limit"        # limit / idle / budget / usage_limit / provider_error
+    stopped: str = "limit"        # limit / idle / waiting_fold / budget / usage_limit / provider_error
     failures: dict = field(default_factory=dict)   # 種別（例外のクラス名）→ 件数
 
 
@@ -145,6 +146,7 @@ def run_chat_learn(db_path: Path | str, cfg: Config, provider: Provider, redacto
             report.stopped = "budget"
             return report
     measured = _Measured(provider)
+    report.called = 1
     try:
         raw = measured.complete(input_text)
         result = validate_response(strip_code_fence(raw), evidence_id=interval, project_id=project_id,
@@ -317,6 +319,7 @@ def run_chat_candidate_learn(db_path: Path | str, cfg: Config, provider: Provide
             report.stopped = "budget"
             return report
     measured = _Measured(provider)
+    report.called = 1
     try:
         result = validate_response(strip_code_fence(measured.complete(input_text)), evidence_id=candidate_id,
                                    project_id=project[0], input_text=input_text,

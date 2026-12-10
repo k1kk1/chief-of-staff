@@ -340,7 +340,8 @@ def _run_chat_learn_cli(paths: Paths, cfg: Config, provider, redactor: Redactor,
                                pending as pending_retries, request_reason, request_snapshot,
                                source_identity, valid_request)
     from .chat.segment import extract_triage_candidates, triage_intervals
-    from .chat.view import MAX_SUMMARY_CALLS_PER_LEARN, SummaryNotInvoked, build_view
+    from .chat.view import (MAX_SUMMARY_CALLS_PER_LEARN, MAX_VISITS_PER_LIMIT,
+                            SummaryNotInvoked, build_view)
     from .learn import LearnReport, run_chat_candidate_learn, run_chat_learn
 
     conn = _open_db(paths)
@@ -477,7 +478,6 @@ def _run_chat_learn_cli(paths: Paths, cfg: Config, provider, redactor: Redactor,
             summarize.last_usage = None
             summarize.last_fm_failure_kind = None
             if summary_calls >= MAX_SUMMARY_CALLS_PER_LEARN:
-                summarize.limit_reached = True
                 raise SummaryNotInvoked("per-learn summary call limit reached")
             summary_calls += 1
             provider_summarize.fallback_allowed = getattr(summarize, "fallback_allowed", False)
@@ -495,16 +495,21 @@ def _run_chat_learn_cli(paths: Paths, cfg: Config, provider, redactor: Redactor,
         summarize.budget_exempt = getattr(provider_summarize, "budget_exempt", False)
         work = retry_work + [("candidate", c, r) for c, r in candidates_pending] + [
             ("interval", (lid, s, e), r) for lid, s, e, r in pending]
-        for kind, target, request_id in work[:limit]:
+        waiting_fold = False
+        for kind, target, request_id in work[:limit * MAX_VISITS_PER_LIMIT]:
+            if report.called >= limit:
+                break
+            # 要約の回数を使い切った後は 保存済みの要約だけで描ける会話を進める
+            active_summarize = summarize if summary_calls < MAX_SUMMARY_CALLS_PER_LEARN else None
             try:
                 if kind == "candidate":
                     candidate = target
-                    view = build_candidate_view(conn, candidate, budget=4000, summarize=summarize,
+                    view = build_candidate_view(conn, candidate, budget=4000, summarize=active_summarize,
                                                 reserve_tokens=reserve, daily_token_limit=200_000)
                     conn.commit()
                     if "fold_pending" in view.get("warnings", []):
-                        report.stopped = "waiting_fold"
-                        break
+                        waiting_fold = True
+                        continue
                     item = run_chat_candidate_learn(
                         paths.db, cfg, provider, redactor, candidate_id=view["candidate_id"],
                         log_id=candidate["log_id"], message_ids=candidate["message_ids"],
@@ -513,13 +518,13 @@ def _run_chat_learn_cli(paths: Paths, cfg: Config, provider, redactor: Redactor,
                         view_message_ids_hash=view["message_ids_hash"], retry_request_id=request_id)
                 else:
                     log_id, start_seq, end_seq = target
-                    view_result = build_view(conn, log_id, 4000, summarize=summarize,
+                    view_result = build_view(conn, log_id, 4000, summarize=active_summarize,
                                              reserve_tokens=reserve, daily_token_limit=200_000,
                                              interval=(start_seq, end_seq))
-                    if getattr(summarize, "limit_reached", False) or "fold_pending" in view_result.get("summary_warnings", []):
-                        report.stopped = "waiting_fold"
-                        break
                     conn.commit()
+                    if "fold_pending" in view_result.get("summary_warnings", []):
+                        waiting_fold = True
+                        continue
                     item = run_chat_learn(paths.db, cfg, provider, redactor,
                                           log_id=log_id, start_seq=start_seq, end_seq=end_seq,
                                           retry_request_id=request_id)
@@ -529,15 +534,19 @@ def _run_chat_learn_cli(paths: Paths, cfg: Config, provider, redactor: Redactor,
                 report.failures[type(exc).__name__] = report.failures.get(type(exc).__name__, 0) + 1
                 report.stopped = "validation_error"
                 continue
-            for field in ("published", "no_learn", "failed", "duplicate", "processed",
+            for field in ("published", "no_learn", "failed", "duplicate", "processed", "called",
                           "input_tokens", "output_tokens", "elapsed_ms"):
                 setattr(report, field, getattr(report, field) + getattr(item, field))
             for failure_kind, count in item.failures.items():
                 report.failures[failure_kind] = report.failures.get(failure_kind, 0) + count
-            if item.stopped not in ("limit", "idle"):
+            if item.stopped == "waiting_fold":
+                waiting_fold = True
+            elif item.stopped not in ("limit", "idle"):
                 report.stopped = item.stopped
-                if item.stopped in ("budget", "provider_error", "waiting_fold", "usage_limit"):
+                if item.stopped in ("budget", "provider_error", "usage_limit"):
                     break
+        if waiting_fold and report.called < limit and report.stopped in ("limit", "waiting_chat_sync"):
+            report.stopped = "waiting_fold"
         return report
     finally:
         conn.close()

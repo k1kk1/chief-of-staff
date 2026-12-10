@@ -215,7 +215,7 @@ class SummaryTelemetryCliTest(helpers.MemoryCase):
             })
         self.stage_claude(records, session=session)
 
-    def _run_learn_cli(self, *, primary_factory=None, make_provider_fn=None):
+    def _run_learn_cli(self, *, primary_factory=None, make_provider_fn=None, limit=1):
         from cos_memory.config import load_config, resolve_paths
 
         self.write_config()
@@ -228,7 +228,7 @@ class SummaryTelemetryCliTest(helpers.MemoryCase):
                 stack.enter_context(mock.patch("cos_memory.chat.apple_fm.AppleFmProvider", side_effect=primary_factory))
             if make_provider_fn is not None:
                 stack.enter_context(mock.patch("cos_memory.review.provider.make_provider", side_effect=make_provider_fn))
-            return cli._run_chat_learn_cli(paths, cfg, learn_provider, redactor, limit=1)
+            return cli._run_chat_learn_cli(paths, cfg, learn_provider, redactor, limit=limit)
 
     def _make_fm_pair(self, primary_exc: Exception, *, fallback_usage: tuple[int, int], fallback_exc: Exception | None = None):
         primary = SimpleNamespace(
@@ -294,6 +294,34 @@ class SummaryTelemetryCliTest(helpers.MemoryCase):
             [("success", "timeout", "known", 120, 35)] * MAX_SUMMARY_CALLS_PER_LEARN,
         )
         self.assertEqual(attempts[MAX_SUMMARY_CALLS_PER_LEARN], ("not_invoked", "unavailable", "unknown", None, None))
+
+    def test_run_chat_learn_cli_skips_fold_pending_and_counts_only_learner_calls(self):
+        from cos_memory.chat.apple_fm import AppleFmTimeout
+        from cos_memory.chat.view import MAX_SUMMARY_CALLS_PER_LEARN, MAX_VISITS_PER_LIMIT
+        from cos_memory.review.provider import ProviderError
+
+        for index in range(MAX_VISITS_PER_LIMIT + 2):
+            self._stage_candidate_session(f"long-{index:02d}")
+        for index in range(3):
+            self._stage_candidate_session(f"short-{index}", body_len=20)
+        self.write_config()
+        self.ok("chat", "sync")
+
+        with self.db() as conn:  # 要約が要る会話を列の先頭に置く
+            conn.execute("UPDATE logs SET updated_at=CASE WHEN log_id LIKE '%:long-%' "
+                         "THEN '2026-01-01T00:00:00Z' ELSE '2026-01-02T00:00:00Z' END")
+
+        def learn(limit):
+            primary, fallback = self._make_fm_pair(AppleFmTimeout("timed out"), fallback_usage=(1, 0),
+                                                   fallback_exc=ProviderError("fallback failed"))
+            report = self._run_learn_cli(primary_factory=lambda: primary, make_provider_fn=lambda *_a, **_kw: fallback,
+                                         limit=limit)
+            self.assertEqual(primary.complete.call_count, MAX_SUMMARY_CALLS_PER_LEARN)
+            return report.called, report.processed, report.failed, report.stopped
+
+        self.assertEqual(learn(1), (0, 0, 0, "waiting_fold"))  # 見る件数の上限で終わる
+        self.assertEqual(learn(2), (2, 2, 0, "limit"))
+        self.assertEqual(learn(2), (1, 1, 0, "waiting_fold"))
 
     def test_run_chat_learn_cli_direct_non_fm_provider_error_records_provider_error_not_none(self):
         from cos_memory.review.provider import ProviderError
