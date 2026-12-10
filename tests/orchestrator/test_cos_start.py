@@ -700,7 +700,7 @@ class StateAndLaunchLifecycleTest(Base):
         payload = json.loads(out)
         self.assertEqual(payload["title"], "COS Orchestrator | alpha")
         self.assertEqual(payload["workdir"], str(self.workspace / "projects" / "alpha"))
-        self.assertEqual(payload["argv"][:-1], ["pi", "--"])
+        self.assertEqual([payload["argv"][i] for i in (0, 1, 3)], ["pi", "--session-id", "--"])
         self.assertEqual(payload["argv"][-1], payload["prompt"])
         self.assertNotIn("host", payload)
 
@@ -720,7 +720,7 @@ class StateAndLaunchLifecycleTest(Base):
         self.assertIn("pi exited 3", err)
         record = state.last(self.home, scope="global")
         self.assertEqual(record["result"], state.UNKNOWN)
-        self.assertEqual(record["command"], ["pi", "--"])  # the prompt is not recorded
+        self.assertEqual(record["command"], ["pi", "--session-id", record["conversation_id"], "--"])  # the prompt is not recorded
 
         code, _, _, _ = self.run_cos(["--global"], run=FakeRun(error=FileNotFoundError("pi")),
                                      clock=lambda: NOW + timedelta(seconds=2))
@@ -732,6 +732,68 @@ class StateAndLaunchLifecycleTest(Base):
         self.assertIn("前回起動:", out)
         self.assertIn("started COS Orchestrator | 全体", err)
         self.assertEqual(state.last(self.home, scope="global")["result"], state.STARTED)
+
+    def test_resume_continues_the_scopes_previous_conversation(self):
+        self.register("alpha")
+        guide = self.root / "guide.md"
+        guide.write_text("latest guide\n", encoding="utf-8")
+        alpha = ["--project", "alpha"]
+        at = iter(NOW + timedelta(minutes=n) for n in range(1, 100)).__next__
+
+        def plan(*argv):
+            code, out, err, _ = self.run_cos([*argv, "--print", "--json"])
+            self.assertEqual(code, 0, err)
+            return json.loads(out)
+
+        first = plan(*alpha, "--resume", "--agent", "claude")  # nothing was started yet
+        self.assertEqual(first["resume"], {"from": None, "conversation": False})
+        self.assertEqual([w["code"] for w in first["warnings"]], ["conversation_missing"])
+
+        self.run_cos([*alpha, "--agent", "claude"], clock=at)
+        conversation = state.last(self.home, scope="project", project="alpha")["conversation_id"]
+        missing = plan(*alpha, "--resume")  # claude saved nothing
+        self.assertEqual((missing["resume"]["conversation"], missing["warnings"][0]["conversation_id"]),
+                         (False, conversation))
+        self.assertIn("--session-id", missing["argv"])
+
+        transcript = self.root / ".claude" / "projects" / "-cwd" / f"{conversation}.jsonl"
+        transcript.parent.mkdir(parents=True)
+        transcript.write_text("{}\n")
+        self.run_cos(["--global"], clock=at)  # another scope
+        self.run_cos(alpha, run=FakeRun(error=FileNotFoundError("pi")), clock=at)  # never ran: no conversation
+        code, _, err, run = self.run_cos([*alpha, "--resume", "--prompt-file", str(guide)], clock=at)
+        self.assertEqual(code, 0, err)
+        argv = run.started[0][0]
+        self.assertEqual(argv[:3], ["claude", "--resume", conversation])
+        self.assertTrue(argv[-1].startswith("cos start --resume でこの会話を再開した"))
+        self.assertIn("latest guide", argv[-1])
+        self.assertNotIn("前回起動:", argv[-1])
+        again = plan(*alpha, "--resume")
+        self.assertEqual((again["resume"]["conversation"], again["record"]["conversation_id"], again["warnings"]),
+                         (True, conversation, []))
+        self.assertFalse(plan(*alpha, "--resume", "--agent", "pi")["resume"]["conversation"])
+        self.assertIsNone(plan(*alpha)["resume"])
+        with state.ScopeLock(self.home, scope="project", project="alpha", agent="claude"):
+            code, _, _, run = self.run_cos([*alpha, "--resume"])
+        self.assertEqual((code, run.started), (3, []))
+
+    def test_codex_conversation_is_matched_after_the_session(self):
+        self.env["CODEX_HOME"] = str(self.root / "codex-home")
+        day = NOW.astimezone()
+        logs = self.root / "codex-home" / "sessions" / f"{day:%Y}" / f"{day:%m}" / f"{day:%d}"
+        logs.mkdir(parents=True)
+
+        def run(command, cwd=None):
+            meta = {"type": "session_meta", "payload": {"id": "c-1", "timestamp": NOW.isoformat(), "cwd": str(cwd)}}
+            (logs / "rollout-c-1.jsonl").write_text(json.dumps(meta) + "\n")
+            return subprocess.CompletedProcess(command, 0)
+
+        with mock.patch.object(orch_start, "memory_startup_fallback", return_value=""):
+            self.run_cos(["--global", "--agent", "codex"], run=run, trust_probe=lambda *a: True)
+        record = state.last(self.home, scope="global")
+        self.assertEqual((record["conversation_id"], record["conversation_source"]), ("c-1", "matched"))
+        code, out, err, _ = self.run_cos(["--global", "--resume", "--print"])
+        self.assertEqual(json.loads(out)["argv"][:3], ["codex", "resume", "c-1"], err)
 
     def test_state_last_is_scoped_per_global_and_project(self):
         self.register("alpha")

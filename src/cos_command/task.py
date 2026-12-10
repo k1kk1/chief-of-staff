@@ -13,7 +13,7 @@ workspace can move.
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -24,12 +24,12 @@ import stat
 import subprocess
 import sys
 from typing import Callable, Mapping
-import uuid
 
 from cos_orchestrator import config as agent_config
 from cos_orchestrator import projects
 
-from . import agents, output, rules, state
+from . import agents, conversations, output, rules, state
+from .conversations import same_path as _same
 from .output import CommandError
 
 PROG = "cos task"
@@ -323,14 +323,6 @@ def source_repo(run, scope: Scope, name: str) -> Path:
     return path
 
 
-def _same(a, b) -> bool:
-    """Same file system entry (robust to case-insensitive volumes and /var vs /private/var)."""
-    try:
-        return os.path.samefile(a, b)
-    except OSError:
-        return False
-
-
 def default_repos(scope: Scope) -> list[str]:
     """The main repository: the project root when it sits directly under <workspace>/repos/."""
     root = scope.project.root
@@ -465,6 +457,9 @@ def parser() -> output.Parser:
         launch.add_argument("--guide-file", metavar="FILE", action="append",
                             help="最初の指示の末尾に足す手順など（複数可・依頼ではないので控えない）")
         launch.add_argument("--print", action="store_true", help="起動せず起動計画を表示する（何も書かない）")
+        if name == "resume":
+            launch.add_argument("--new", action="store_true",
+                                help="会話を引き継がず新しい会話で始める（依頼・前の報告・進捗のメモは最初の指示に入る）")
     update = sub.add_parser("update", prog=f"{PROG} update", allow_abbrev=False, help="状態・進捗・返却ファイルを記録する")
     update.add_argument("task", nargs="?", help=from_env)
     _scope_options(update, required_text=infer)
@@ -1300,62 +1295,6 @@ def _same_cwd_running(home: Path, task: dict, cwd: str, own: str) -> bool:
                for entry in task.get("sessions", []))
 
 
-def match_codex_session(environ, workdir: Path, since: datetime, until: datetime, taken: set) -> str | None:
-    """The first Codex session log whose cwd is workdir and which began between since and until (its id)."""
-    root = Path(environ.get("CODEX_HOME") or Path(environ.get("HOME") or Path.home()) / ".codex") / "sessions"
-    days = sorted({(moment.astimezone() + timedelta(days=shift)).date()
-                   for moment in (since, until) for shift in (-1, 0, 1)})
-    found = []
-    for day in days:
-        for path in sorted((root / f"{day:%Y}" / f"{day:%m}" / f"{day:%d}").glob("rollout-*.jsonl")):
-            try:
-                with open(path, encoding="utf-8") as stream:
-                    head = json.loads(stream.readline(4_000_000))
-                payload = head.get("payload") if head.get("type") == "session_meta" else None
-                began = datetime.fromisoformat(payload["timestamp"])
-                session_id, cwd = payload["id"], payload["cwd"]
-            except (OSError, ValueError, TypeError, KeyError, AttributeError):
-                continue
-            if (isinstance(session_id, str) and isinstance(cwd, str) and session_id not in taken
-                    and began.tzinfo is not None and since <= began <= until and _same(cwd, workdir)):
-                found.append((began, session_id))
-    return min(found)[1] if found else None
-
-
-def conversation_exists(agent: str, conversation: str, environ, workdir: Path) -> bool | None:
-    """Whether the agent's own session store holds this conversation; None when that cannot be told beforehand.
-
-    claude: <CLAUDE_CONFIG_DIR or ~/.claude>/projects/*/<id>.jsonl. codex: rollout-*-<id>.jsonl under
-    <CODEX_HOME or ~/.codex>/sessions or archived_sessions. pi: <PI_CODING_AGENT_DIR or ~/.pi/agent>/sessions/*/*_<id>.jsonl,
-    but None when PI_CODING_AGENT_SESSION_DIR or a sessionDir setting (user or project) may put it elsewhere.
-    """
-    home = Path(environ.get("HOME") or Path.home())
-    if agent == "claude":
-        base = Path(environ.get("CLAUDE_CONFIG_DIR") or home / ".claude") / "projects"
-        return any(base.glob(f"*/{glob_escape(conversation)}.jsonl"))
-    if agent == "codex":
-        base = Path(environ.get("CODEX_HOME") or home / ".codex")
-        return any(path for folder in ("sessions", "archived_sessions")
-                   for path in (base / folder).rglob(f"rollout-*{glob_escape(conversation)}.jsonl"))
-    if agent == "pi":
-        agent_dir = Path(environ.get("PI_CODING_AGENT_DIR") or home / ".pi" / "agent")
-        if environ.get("PI_CODING_AGENT_SESSION_DIR"):
-            return None
-        for settings in (agent_dir / "settings.json", Path(workdir) / ".pi" / "settings.json"):
-            try:
-                data = json.loads(settings.read_text(encoding="utf-8")) if settings.is_file() else {}
-            except (OSError, ValueError):
-                return None
-            if not isinstance(data, dict) or "sessionDir" in data:
-                return None
-        return any((agent_dir / "sessions").glob(f"*/*_{glob_escape(conversation)}.jsonl"))
-    return None
-
-
-def glob_escape(text: str) -> str:
-    return re.sub(r"([*?\[])", r"[\1]", text)
-
-
 def _acquire(lock: state.ScopeLock, busy: str, hint: str | None = None) -> None:
     try:
         lock.__enter__()
@@ -1410,22 +1349,16 @@ def start(args, home: Path, scope: Scope, environ, clock, launch, workspace: Pat
     workdir = _workdir(scope, planned, recreate)
     excluded = rules.excluded(workspace, workdir)
     task_rules = rules.task_rules(workspace, scope.base if scope.project else None)
-    continued = bool(previous and previous.get("conversation_id") and previous.get("agent") == agent
-                     and agent in agents.RESUMABLE)
+    continued = not getattr(args, "new", False) and conversations.can_continue(previous, agent)
     warnings = []
-    if continued and conversation_exists(agent, previous["conversation_id"], environ, workdir) is False:
+    if continued and conversations.exists(agent, previous["conversation_id"], environ, workdir) is False:
         continued = False  # e.g. the CLI was closed before it saved anything: start a new conversation instead
         warnings.append({"code": "conversation_missing", "agent": agent, "session": previous["id"],
                          "conversation_id": previous["conversation_id"],
                          "hint": "記録した会話が見つからないため新しい会話で起動する"})
         print(f"{PROG}: 注意: {previous['id']} の会話 {previous['conversation_id']} が見つからないため 新しい会話で起動する",
               file=sys.stderr)
-    if continued:
-        conversation, source = previous["conversation_id"], previous.get("conversation_source")
-    elif agent in agents.ASSIGNED_IDS:
-        conversation, source = str(uuid.uuid4()), "assigned"
-    else:
-        conversation, source = None, None
+    conversation, source = conversations.identify(agent, previous if continued else None)
 
     def launch_plan(session_id: str) -> tuple:
         """(prompt, argv plan) for this session ID; the prompt names the report the session writes next."""
@@ -1434,7 +1367,7 @@ def start(args, home: Path, scope: Scope, environ, clock, launch, workspace: Pat
                                 session_id=session_id)
         prompt = "\n\n".join([prompt, *(text.rstrip() for text in guides)])
         try:
-            return prompt, agents.task_argv(agent, choice["model"], choice["effort"], prompt, exclude=excluded,
+            return prompt, agents.session_argv(agent, choice["model"], choice["effort"], prompt, exclude=excluded,
                                             pi_extension=rules.PI_EXTENSION, conversation=conversation, resume=continued)
         except agents.UnsupportedAgent as exc:
             raise CommandError("unsupported_agent", str(exc)) from None
@@ -1530,7 +1463,7 @@ def start(args, home: Path, scope: Scope, environ, clock, launch, workspace: Pat
                 if agent == "codex" and not continued and not shared_cwd \
                         and not _same_cwd_running(home, task, record["cwd"], record["id"]):
                     taken = {entry.get("conversation_id") for entry in task.get("sessions", [])}
-                    matched = match_codex_session(environ, workdir, since, until, taken)
+                    matched = conversations.match_codex(environ, workdir, since, until, taken)
                 for entry in task.get("sessions", []):
                     if entry["id"] == record["id"]:
                         entry.update(ended_at=now_text(clock), exit=code)

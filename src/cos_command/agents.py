@@ -73,7 +73,7 @@ def interactive_argv(agent: str, model, effort, prompt: str) -> list[str]:
     return found.interactive(model, effort, prompt)
 
 
-# --- task sessions (`cos task start|resume`) ---------------------------------------------------------------------
+# --- sessions with a conversation ID (`cos start`, `cos task start|resume`) ---------------------------------------
 
 # How each agent is kept from reading the excluded workspace rules (rules.py). Codex and Antigravity stop their
 # upward search at the Git root (or read only the working folder), so they need nothing.
@@ -85,15 +85,15 @@ RESUMABLE = frozenset({"claude", "pi", "codex"})
 
 
 @dataclass
-class TaskLaunch:
+class SessionLaunch:
     argv: list[str]
     env: dict[str, str] = field(default_factory=dict)
     method: str = "none"
 
 
-def task_argv(agent: str, model, effort, prompt: str, *, exclude: list[str], pi_extension: Path,
-              conversation: str | None = None, resume: bool = False) -> TaskLaunch:
-    """argv (and added environment) for one task session.
+def session_argv(agent: str, model, effort, prompt: str, *, exclude: list[str] = (), pi_extension: Path | None = None,
+                 conversation: str | None = None, resume: bool = False) -> SessionLaunch:
+    """argv (and added environment) for one orchestrator (nothing excluded) or task session.
 
     conversation is the ID chosen for a new claude/pi conversation, or with resume the recorded ID to continue
     (claude --resume, pi --session-id in the same folder, codex resume). The excluded rules are passed again on
@@ -108,13 +108,13 @@ def task_argv(agent: str, model, effort, prompt: str, *, exclude: list[str], pi_
         # Both spellings when the workspace is reached through a symlink: Claude may report either.
         paths = list(dict.fromkeys(variant for path in exclude for variant in (path, os.path.realpath(path))))
         rules = ["--settings", json.dumps({"claudeMdExcludes": paths}, ensure_ascii=False)] if exclude else []
-        return TaskLaunch(["claude", *_claude_native(model, effort), *ids, *rules, *_positional(prompt)], {}, method)
+        return SessionLaunch(["claude", *_claude_native(model, effort), *ids, *rules, *_positional(prompt)], {}, method)
     if agent == "pi":
         ids = ["--session-id", conversation] if conversation else []
         rules = ["-e", str(pi_extension)] if exclude else []
         env = {"COS_RULES_EXCLUDE": json.dumps(exclude, ensure_ascii=False)} if exclude else {}
-        return TaskLaunch(["pi", *_pi_native(model, effort), *ids, *rules, "--", prompt], env, method)
+        return SessionLaunch(["pi", *_pi_native(model, effort), *ids, *rules, "--", prompt], env, method)
     if agent == "codex":
         head = ["codex", "resume", *_codex_native(model, effort), conversation] if resume else ["codex", *_codex_native(model, effort)]
-        return TaskLaunch([*head, *_positional(prompt)], {}, method)
-    return TaskLaunch(interactive_argv(agent, model, effort, prompt), {}, method)
+        return SessionLaunch([*head, *_positional(prompt)], {}, method)
+    return SessionLaunch(interactive_argv(agent, model, effort, prompt), {}, method)

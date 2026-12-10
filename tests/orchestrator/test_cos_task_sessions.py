@@ -278,6 +278,25 @@ class ResumeTests(Sessions):
         self.assertEqual((second["id"], second["conversation_id"], second["agent"]), ("s2", conversation, "claude"))
         self.assertEqual(self.record()["events"][-2]["resumed"], "s1")
 
+    def test_resume_new_leaves_the_conversation_and_hands_over_the_work(self):
+        (self.directory / "tasks" / "t1" / "brief.md").write_text("first request\n")
+        self.finish("start", "--agent", "claude")
+        conversation = self.record()["sessions"][0]["conversation_id"]
+        transcript = self.root / ".claude" / "projects" / "-cwd" / f"{conversation}.jsonl"
+        transcript.parent.mkdir(parents=True)
+        transcript.write_text("{}\n")
+        report = self.directory / "tasks" / "t1" / "reports" / "s1-lead-1.md"
+        report.write_text("half done\n")
+        self.json_call(task, ["update", "t1", "--project", "alpha", "--note", "途中", "--report", str(report)])
+        self.json_call(task, ["done", "t1", "--project", "alpha"])
+        argv = self.finish("resume", "--new")["argv"]
+        second = self.record()["sessions"][1]
+        self.assertEqual((argv[0], argv[argv.index("--session-id") + 1]), ("claude", second["conversation_id"]))
+        self.assertNotEqual(second["conversation_id"], conversation)
+        for text in ("first request", "half done", "進捗のメモ: 途中"):
+            self.assertIn(text, argv[-1])
+        self.assertEqual(self.record()["status"], "active")
+
     def test_a_conversation_that_was_never_saved_starts_a_new_one(self):
         self.finish("start", "--agent", "claude")
         recorded = self.record()["sessions"][0]["conversation_id"]

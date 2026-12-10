@@ -91,11 +91,12 @@ cos project new <slug> --clone <URL> --memory
 | `cos schedule` | macOS launchd による毎日の DB バックアップ + `chat sync` + `learn` |
 | `cos backup` | SQLite DB の安全なバックアップを作成 |
 | `cos project new \| list \| show` | プロジェクト用作業場所と `project.md` を無いときだけ作成し、登録内容を表示 |
-| `cos task new \| list \| show \| start \| resume \| update \| done \| clean` | タスク記録と worktree の作成・タスクのセッションの起動と記録・承認後の片付け（`start` は `--role` でリードとワーカーを起動し、作業場所のオーケストレーター用ルールを読ませない。`resume` は会話の続きから再開する。完了・片付け後のタスクも再開できる。`clean` は計画を示し、`--yes` で worktree と取り込み済みのブランチだけを消す。仕様：[`cos project`・`cos task` 基本設計](docs/orchestrator/cos-project-task-design.md)） |
+| `cos task new \| list \| show \| start \| resume \| update \| done \| clean` | タスク記録と worktree の作成・タスクのセッションの起動と記録・承認後の片付け（`start` は `--role` でリードとワーカーを起動し、作業場所のオーケストレーター用ルールを読ませない。`resume` は会話の続きから、`resume --new` は新しい会話で再開する。完了・片付け後のタスクも再開できる。`clean` は計画を示し、`--yes` で worktree と取り込み済みのブランチだけを消す。仕様：[`cos project`・`cos task` 基本設計](docs/orchestrator/cos-project-task-design.md)） |
 
 ```sh
 cos                                                  # 今の場所に応じてオーケストレーターを起動
 cos start --global                                   # 全体用（~/COS/）を起動
+cos start --global --resume                          # 直前の会話の続きから起動
 cos start --attach --source orca --session-id <id> --project <slug>  # 会話の明示登録（macOS）
 cos start --release --source orca --session-id <id> --project <slug> # 利用終了時に明示解除
 cos status                                           # 設定と状態を確認

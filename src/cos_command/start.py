@@ -1,5 +1,6 @@
 """`cos start` / `cos`: start the global (~/COS) or project (~/COS/projects/<slug>) orchestrator in this terminal.
 
+`--resume` continues the scope's previous conversation, whose ID is kept in the launch record (conversations.py).
 `--attach` / `--release` explicitly register or unregister a conversation (attach.py).
 """
 from __future__ import annotations
@@ -20,7 +21,7 @@ from cos_orchestrator.function_launch import launch_choice
 from cos_orchestrator.start import (MemoryEntryStatus, codex_trust_guidance,
                                     managed_memory_config, memory_project_id)
 
-from . import agents, attach, output, state
+from . import agents, attach, conversations, output, state
 
 SETUP_DOC = "docs/orchestrator/cos-orchestrator-setup.md"
 EXIT_LOCKED = 3  # same code as cos_memory's EXIT_LOCKED: the scope is already running
@@ -31,6 +32,8 @@ def argument_parser(parser_class: type = argparse.ArgumentParser) -> argparse.Ar
     parser.add_argument("--project", help="対象プロジェクトの slug")
     parser.add_argument("--global", dest="global_", action="store_true", help="全体用を対象にする")
     parser.add_argument("--agent", help="起動するエージェント ID")
+    parser.add_argument("--resume", action="store_true",
+                        help="同じ範囲の直前の会話を続ける（エージェントは直前と同じ。会話が無ければ警告して新しい会話で起動）")
     parser.add_argument("--model")
     parser.add_argument("--effort")
     parser.add_argument("--prompt-file", metavar="FILE", action="append", help="最初の指示の末尾に足す内容（複数可）")
@@ -60,8 +63,8 @@ def parse_arguments(argv: list[str] | None, parser_class: type = argparse.Argume
         if not (args.global_ or args.project) or not args.source or not args.session_id:
             parser.error("--attach/--release need scope, --source and --session-id")
         if args.model is not None or args.effort is not None or args.agent is not None or args.print \
-                or args.prompt_file:
-            parser.error("--attach/--release cannot use --agent, --model, --effort, --prompt-file or --print")
+                or args.prompt_file or args.resume:
+            parser.error("--attach/--release cannot use --agent, --model, --effort, --prompt-file, --resume or --print")
     return parser, args
 
 
@@ -134,8 +137,11 @@ def _main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None
     except ValueError as exc:
         registered = (projects.workspace_dir(workspace, args.project) / projects.PROJECT_FILE).exists()
         return fail("usage" if registered else "not_found", f"{parser.prog}: {exc} (see {SETUP_DOC})", 2)
+    slug = project.slug if project else None
+    launch_scope = "project" if project else "global"
+    before = state.last(home, scope=launch_scope, project=slug, ran=True) if args.resume else None
     try:
-        choice = launch_choice(orchestrator_config, "orchestrator", agent=args.agent,
+        choice = launch_choice(orchestrator_config, "orchestrator", agent=args.agent or (before or {}).get("agent"),
                                model=args.model, effort=args.effort,
                                project_ids=[args.project] if args.project else [])
     except ValueError as exc:
@@ -145,8 +151,6 @@ def _main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None
     except agents.UnsupportedAgent as exc:
         return fail("unsupported_agent", f"{parser.prog}: {exc}; nothing was started", 2)
 
-    slug = project.slug if project else None
-    launch_scope = "project" if project else "global"
     launch = lambda: _launch(parser, args, environ, clock, run, trust_probe, home, workspace, project, choice, fail)
     if args.print:  # --print changes nothing, so it never takes the lock
         return launch()
@@ -181,6 +185,25 @@ def _main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None
         return launch()
     finally:
         lock.__exit__(None, None, None)
+
+
+def _continued(parser, args, home: Path, scope: str, slug: str | None, agent: str, environ,
+               workdir: Path) -> tuple[dict | None, dict | None, list[dict]]:
+    """(record --resume goes on from, the same when its conversation continues, warnings). Read here, under the scope
+    lock: the previous orchestrator may have written its record while this start waited for the lock."""
+    previous = state.last(home, scope=scope, project=slug, ran=True) if args.resume else None
+    if not args.resume or (previous and previous.get("agent") != agent):  # another agent was asked for
+        return previous, None, []
+    if conversations.can_continue(previous, agent):
+        if conversations.exists(agent, previous["conversation_id"], environ, workdir) is not False:
+            return previous, previous, []
+        reason = f"前回の会話 {previous['conversation_id']} が見つからない"
+    else:
+        reason = "前回の会話 ID の記録が無い" if previous else "前回の起動の記録が無い"
+    print(f"{parser.prog}: 注意: {reason}ため 新しい会話で起動する", file=sys.stderr)
+    return previous, None, [{"code": "conversation_missing", "agent": agent,
+                             "conversation_id": (previous or {}).get("conversation_id"),
+                             "hint": f"{reason}ため新しい会話で起動する"}]
 
 
 def _launch(parser, args, environ, clock, run, trust_probe, home: Path, workspace: Path,
@@ -231,23 +254,28 @@ def _launch(parser, args, environ, clock, run, trust_probe, home: Path, workspac
     if memory_status.trust_pending:
         print(f"{parser.prog}: {codex_trust_guidance(print_mode=args.print)}", file=sys.stderr)
 
+    resumed_from, continued, warnings = _continued(parser, args, home, launch_scope, slug, choice["agent"], environ, workdir)
+    conversation, source = conversations.identify(choice["agent"], continued)
     title, workdir, prompt = orch_start.target(
         home, workspace, project, environ,
         managed_entry=memory_status.enabled,
         trust_pending=memory_status.trust_pending,
         print_mode=args.print, agent=choice["agent"],
     )
-    if choice["agent"] == "codex" and not memory_status.enabled and (not project or memory_project_id(project, environ)):
+    if continued:  # the conversation already has the rules and the memory entry
+        prompt = orch_start.resumed_prompt(project)
+    elif choice["agent"] == "codex" and not memory_status.enabled and (not project or memory_project_id(project, environ)):
         prompt += "\n\n" + orch_start.memory_startup_fallback(
             "project" if project else "full", memory_project_id(project, environ),
             env=environ, print_mode=args.print)
-    if last_line:
+    if last_line and not continued:
         prompt += "\n\n" + last_line
     for text in args.extra_prompt:
         prompt += "\n\n" + text.rstrip()
 
     try:
-        command = agents.interactive_argv(choice["agent"], choice["model"], choice["effort"], prompt)
+        command = agents.session_argv(choice["agent"], choice["model"], choice["effort"], prompt,
+                                      conversation=conversation, resume=continued is not None).argv
     except agents.UnsupportedAgent as exc:
         return fail("unsupported_agent", f"{parser.prog}: {exc}; nothing was started", 2)
     if args.print and args.json:
@@ -258,11 +286,14 @@ def _launch(parser, args, environ, clock, run, trust_probe, home: Path, workspac
             # --print never takes the lock: held tells the caller that a start now would exit 3.
             "lock_state": ({"held": False} if held is None else
                            {"held": True, **{key: held.get(key) for key in ("pid", "agent", "started_at")}}),
-            "supported_agents": list(agents.REGISTRY),
+            "resume": ({"from": (resumed_from or {}).get("started_at"), "conversation": continued is not None}
+                       if args.resume else None),
+            "warnings": warnings, "supported_agents": list(agents.REGISTRY),
             # What state.begin would write to ~/.cos/state/launches/ (started_at is set at launch).
             "record": {"schema_version": 1, "agent": choice["agent"],
                        "command": [part for part in command if part != prompt], "result": state.STARTING,
-                       "scope": launch_scope, **({"project": slug} if slug else {})},
+                       "scope": launch_scope, **({"project": slug} if slug else {}),
+                       "conversation_id": conversation, "conversation_source": source},
         }, as_json=True)
     if args.print:
         print(json.dumps({"title": title, "workdir": str(workdir), "argv": command, "prompt": prompt},
@@ -271,7 +302,7 @@ def _launch(parser, args, environ, clock, run, trust_probe, home: Path, workspac
 
     try:
         record = state.begin(home, agent=choice["agent"], command=[part for part in command if part != prompt], now=clock(),
-                             scope=launch_scope, project=slug)
+                             scope=launch_scope, project=slug, conversation_id=conversation, conversation_source=source)
     except OSError as exc:
         print(f"start: could not save the launch record ({exc}); nothing was started", file=sys.stderr)
         return 1
@@ -284,18 +315,23 @@ def _launch(parser, args, environ, clock, run, trust_probe, home: Path, workspac
             print(f"start: launch record {record} was not updated ({exc}); {fields}", file=sys.stderr)
             return False
 
+    since = clock()
     try:
         result = run(command, cwd=workdir if workdir.is_dir() else None)
     except OSError as exc:
         save(result=state.FAILED, note=str(exc))
         print(f"start: could not start {command[0]}: {exc}", file=sys.stderr)
         return 2
+    matched = {}
+    if choice["agent"] == "codex" and not continued:
+        found = conversations.match_codex(environ, workdir, since, clock(), set())
+        matched = {"conversation_id": found, "conversation_source": "matched"} if found else {}
     if result.returncode:
         # The interactive process ran: a non-zero exit may follow real work, so it is not a safe retry.
-        save(result=state.UNKNOWN, note=f"{command[0]} exited {result.returncode}")
+        save(result=state.UNKNOWN, note=f"{command[0]} exited {result.returncode}", **matched)
         print(f"start: {command[0]} exited {result.returncode}; the session may have done work. "
               "Check it before starting again", file=sys.stderr)
         return 1
-    saved = save(result=state.STARTED)
+    saved = save(result=state.STARTED, **matched)
     print(f"started {title}", file=sys.stderr)
     return 0 if saved else 1
