@@ -90,7 +90,7 @@ class ChatViewTests(unittest.TestCase):
         self.assertEqual(calls, [])
         self.assertEqual(result['nodes'], [(0, 0), (0, 1)])
 
-    def test_unknown_nonexempt_usage_keeps_full_daily_reservation(self):
+    def test_unknown_nonexempt_usage_is_charged_as_one_reservation_per_call(self):
         from cos_memory.chat.view import SummaryResult
         from datetime import date
         for i in range(4):
@@ -101,10 +101,10 @@ class ChatViewTests(unittest.TestCase):
             return SummaryResult("fallback summary", None, provider_known=False, budget_exempt=False)
         view = build_view(self.db, "session:pi:test", 1000,
             summarize=summarize,
-            reserve_tokens=lambda children: 10, daily_token_limit=30)
+            reserve_tokens=lambda children: 10, daily_token_limit=100)
         day = date.today().isoformat()
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?", (day,)).fetchone()[0], 30)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(self.db.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?", (day,)).fetchone()[0], 20)
         self.assertIsNone(self.db.execute("SELECT tokens FROM chat_summary_estimated_usage WHERE usage_date=?", (day,)).fetchone())
         self.assertIn("summary_usage_unknown_reserved", view["summary_warnings"])
 

@@ -102,12 +102,12 @@ class CoreCliContractTest(helpers.MemoryCase):
         selected = SimpleNamespace(provider="pi", model="synthetic", effort=None)
         provider = SimpleNamespace(last_usage=(10, 3))
 
-        def complete(_prompt):
+        def complete(prompt):
             other = sqlite3.connect(self.home / "cos.sqlite3")
             try:
                 reserved = other.execute("SELECT tokens FROM chat_summary_usage WHERE usage_date=?",
                                          (date.today().isoformat(),)).fetchone()[0]
-                self.assertEqual(reserved, 200000)
+                self.assertEqual(reserved, len(prompt.encode()) + 512)  # 1回分だけ
             finally:
                 other.close()
             provider.last_usage = (10, 3)
@@ -338,6 +338,18 @@ class SummaryTelemetryCliTest(helpers.MemoryCase):
         report = self._run_learn_cli(make_provider_fn=lambda *_a, **_kw: direct)
         self.assertEqual(report.stopped, "waiting_fold")
         self.assertEqual(self._attempts(), [("failure", "provider_error", "unknown", None, None)])
+
+    def test_candidate_summaries_with_unknown_usage_charge_one_reservation_each(self):
+        (self.home / "config.toml").write_text('[functions.ct_summary]\nagent = "pi"\n', encoding="utf-8")
+        self._stage_candidate_session("one-body", message_count=1, body_len=4500)  # 1発言の中を畳む経路
+        self._stage_candidate_session("many", message_count=14, body_len=400)      # 発言どうしを畳む経路
+        direct = SimpleNamespace(name="pi", model="m", effort="medium", last_usage=None,
+                                 complete=mock.Mock(side_effect=RuntimeError("usage unknown")))
+        self._run_learn_cli(make_provider_fn=lambda *_a, **_kw: direct, limit=2)
+        rows = self.q("SELECT scope_id,reserved_tokens FROM chat_summary_attempts WHERE outcome='failure'")
+        self.assertEqual(len({row["scope_id"] for row in rows}), 2)
+        self.assertTrue(all(0 < row["reserved_tokens"] < 2_000 for row in rows))
+        self.assertEqual(self.scalar("SELECT tokens FROM chat_summary_usage"), sum(row["reserved_tokens"] for row in rows))
 
     def test_run_chat_learn_cli_direct_non_fm_success_never_leaves_none_failure_kind(self):
         (self.home / "config.toml").write_text('[functions.ct_summary]\nagent = "pi"\n', encoding="utf-8")

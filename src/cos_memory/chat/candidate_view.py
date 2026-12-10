@@ -7,6 +7,8 @@ import sqlite3
 from datetime import date
 from typing import Callable
 
+from .view import summary_reservation
+
 MAX_VIEW_CHARS = 4000
 MAX_NODE_BYTES = 512
 
@@ -118,8 +120,9 @@ def _fold_body(conn: sqlite3.Connection, candidate_id: str, cache_hash: str, mes
                         summarize.fallback_allowed = reserve <= remaining
                     except (AttributeError, TypeError):
                         pass
+                    reservation = summary_reservation(reserve, remaining)
                     conn.execute("INSERT INTO chat_summary_usage VALUES (?,?) ON CONFLICT(usage_date) DO UPDATE SET tokens=tokens+excluded.tokens",
-                                 (today, remaining))
+                                 (today, reservation))
                     conn.commit()
                     release_reservation = False
                     provider_known = budget_exempt = False
@@ -133,7 +136,7 @@ def _fold_body(conn: sqlite3.Connection, candidate_id: str, cache_hash: str, mes
                                                interval=(message_index, message_index), outcome="success",
                                                failure_kind=getattr(summarize, "last_fm_failure_kind", "none"),
                                                usage=raw_usage if isinstance(raw_usage, tuple) else ((tokens, 0) if isinstance(tokens, int) and tokens >= 0 else None),
-                                               reserved=remaining)
+                                               reserved=reservation)
                     except Exception as exc:
                         from .view import SummaryNotInvoked, _valid_usage_tuple, record_summary_attempt
                         exc_usage = getattr(exc, "usage", None)
@@ -147,12 +150,12 @@ def _fold_body(conn: sqlite3.Connection, candidate_id: str, cache_hash: str, mes
                         record_summary_attempt(conn, scope="candidate", scope_id=candidate_id,
                                                interval=(message_index, message_index),
                                                outcome="not_invoked" if isinstance(exc, SummaryNotInvoked) else "failure",
-                                               failure_kind=failure_kind, usage=exc_usage, reserved=remaining)
+                                               failure_kind=failure_kind, usage=exc_usage, reserved=reservation)
                         summary, tokens = None, -1
                         if isinstance(exc, SummaryNotInvoked):
                             release_reservation = True
                             provider_not_invoked = True
-                            conn.execute("UPDATE chat_summary_usage SET tokens=tokens-? WHERE usage_date=?", (remaining, today))
+                            conn.execute("UPDATE chat_summary_usage SET tokens=tokens-? WHERE usage_date=?", (reservation, today))
                             warnings.add("summary_provider_unavailable")
                         else:
                             warnings.add("summary_provider_failed")
@@ -162,7 +165,7 @@ def _fold_body(conn: sqlite3.Connection, candidate_id: str, cache_hash: str, mes
                             if valid_usage:
                                 actual_failed = sum(usage)
                                 conn.execute("UPDATE chat_summary_usage SET tokens=tokens+? WHERE usage_date=?",
-                                             (actual_failed - remaining, today))
+                                             (actual_failed - reservation, today))
                                 if actual_failed > remaining:
                                     warnings.add("actual_summary_usage_exceeded_budget")
                             else:
@@ -172,12 +175,12 @@ def _fold_body(conn: sqlite3.Connection, candidate_id: str, cache_hash: str, mes
                     usage_known = isinstance(tokens, int) and not isinstance(tokens, bool) and tokens >= 0
                     estimated = bool(budget_exempt and provider_known and not usage_known)
                     estimated_tokens = _estimated_usage_bound(reserve, summary) if estimated else 0
-                    actual = tokens if usage_known else (estimated_tokens if estimated else remaining)
+                    actual = tokens if usage_known else (estimated_tokens if estimated else reservation)
                     if estimated:
                         warnings.add("summary_usage_estimated_from_utf8_upper_bound")
                         _record_estimated_usage(conn, today, estimated_tokens)
                     if budget_exempt and provider_known:
-                        conn.execute("UPDATE chat_summary_usage SET tokens=tokens-? WHERE usage_date=?", (remaining, today))
+                        conn.execute("UPDATE chat_summary_usage SET tokens=tokens-? WHERE usage_date=?", (reservation, today))
                         release_reservation = True
                         warnings.add("summary_usage_local_fm_exempt")
                     elif not usage_known and not estimated:
@@ -185,7 +188,7 @@ def _fold_body(conn: sqlite3.Connection, candidate_id: str, cache_hash: str, mes
                     if actual > remaining and not (budget_exempt and provider_known):
                         warnings.add("actual_summary_usage_exceeded_budget")
                     if not release_reservation:
-                        conn.execute("UPDATE chat_summary_usage SET tokens=tokens+? WHERE usage_date=?", (actual - remaining, today))
+                        conn.execute("UPDATE chat_summary_usage SET tokens=tokens+? WHERE usage_date=?", (actual - reservation, today))
                     if output_bounded and ((budget_exempt and provider_known) or actual <= remaining):
                         method = ("summary_fm_estimated" if estimated else "summary_fm") if (budget_exempt and provider_known) else ("summary_usage_unknown_reserved" if not usage_known else "summary")
                         result = clean_summary
@@ -316,7 +319,8 @@ def build_candidate_view(conn: sqlite3.Connection, candidate: dict, *, budget: i
                         summarize.fallback_allowed = reserve <= remaining
                     except (AttributeError, TypeError):
                         pass
-                    conn.execute("INSERT INTO chat_summary_usage VALUES (?,?) ON CONFLICT(usage_date) DO UPDATE SET tokens=tokens+excluded.tokens",(today,remaining)); conn.commit()
+                    reservation = summary_reservation(reserve, remaining)
+                    conn.execute("INSERT INTO chat_summary_usage VALUES (?,?) ON CONFLICT(usage_date) DO UPDATE SET tokens=tokens+excluded.tokens",(today,reservation)); conn.commit()
                     release_reservation = False
                     provider_known = budget_exempt = False
                     from .view import _clear_callback_usage
@@ -329,7 +333,7 @@ def build_candidate_view(conn: sqlite3.Connection, candidate: dict, *, budget: i
                                                interval=(0, total - 1), outcome="success",
                                                failure_kind=getattr(summarize, "last_fm_failure_kind", "none"),
                                                usage=raw_usage if isinstance(raw_usage, tuple) else ((tokens, 0) if isinstance(tokens, int) and tokens >= 0 else None),
-                                               reserved=remaining)
+                                               reserved=reservation)
                     except Exception as exc:
                         from .view import SummaryNotInvoked, _valid_usage_tuple, record_summary_attempt
                         exc_usage = getattr(exc, "usage", None)
@@ -343,10 +347,10 @@ def build_candidate_view(conn: sqlite3.Connection, candidate: dict, *, budget: i
                         record_summary_attempt(conn, scope="candidate", scope_id=candidate_id,
                                                interval=(0, total - 1),
                                                outcome="not_invoked" if isinstance(exc, SummaryNotInvoked) else "failure",
-                                               failure_kind=failure_kind, usage=exc_usage, reserved=remaining)
+                                               failure_kind=failure_kind, usage=exc_usage, reserved=reservation)
                         if isinstance(exc, SummaryNotInvoked):
                             release_reservation = True
-                            conn.execute("UPDATE chat_summary_usage SET tokens=tokens-? WHERE usage_date=?", (remaining, today))
+                            conn.execute("UPDATE chat_summary_usage SET tokens=tokens-? WHERE usage_date=?", (reservation, today))
                             warnings.add("summary_provider_unavailable")
                         else:
                             warnings.add("summary_provider_failed")
@@ -356,7 +360,7 @@ def build_candidate_view(conn: sqlite3.Connection, candidate: dict, *, budget: i
                             if valid_usage:
                                 actual_failed = sum(usage)
                                 conn.execute("UPDATE chat_summary_usage SET tokens=tokens+? WHERE usage_date=?",
-                                             (actual_failed - remaining, today))
+                                             (actual_failed - reservation, today))
                                 if actual_failed > remaining:
                                     warnings.add("actual_summary_usage_exceeded_budget")
                             else:
@@ -367,12 +371,12 @@ def build_candidate_view(conn: sqlite3.Connection, candidate: dict, *, budget: i
                     usage_known = isinstance(tokens,int) and not isinstance(tokens,bool) and tokens >= 0
                     estimated = bool(budget_exempt and provider_known and not usage_known)
                     estimated_tokens = _estimated_usage_bound(reserve, summary) if estimated else 0
-                    actual = tokens if usage_known else (estimated_tokens if estimated else remaining)
+                    actual = tokens if usage_known else (estimated_tokens if estimated else reservation)
                     if estimated:
                         warnings.add("summary_usage_estimated_from_utf8_upper_bound")
                         _record_estimated_usage(conn, today, estimated_tokens)
                     if budget_exempt and provider_known:
-                        conn.execute("UPDATE chat_summary_usage SET tokens=tokens-? WHERE usage_date=?",(remaining,today))
+                        conn.execute("UPDATE chat_summary_usage SET tokens=tokens-? WHERE usage_date=?",(reservation,today))
                         release_reservation = True
                         warnings.add("summary_usage_local_fm_exempt")
                     elif not usage_known and not estimated:
@@ -380,7 +384,7 @@ def build_candidate_view(conn: sqlite3.Connection, candidate: dict, *, budget: i
                     if actual > remaining and not (budget_exempt and provider_known):
                         warnings.add("actual_summary_usage_exceeded_budget")
                     if not release_reservation:
-                        conn.execute("UPDATE chat_summary_usage SET tokens=tokens+? WHERE usage_date=?",(actual-remaining,today))
+                        conn.execute("UPDATE chat_summary_usage SET tokens=tokens+? WHERE usage_date=?",(actual-reservation,today))
                     if output_bounded and ((budget_exempt and provider_known) or actual <= remaining):
                         result = clean_summary
                         method = ("summary_fm_estimated" if estimated else "summary_fm") if (budget_exempt and provider_known) else ("summary_usage_unknown_reserved" if not usage_known else "summary")

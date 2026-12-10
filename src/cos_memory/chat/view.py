@@ -44,6 +44,11 @@ def bound_summary_text(response: str) -> str:
     return prefix + marker
 
 
+def summary_reservation(reserve: int, remaining: int) -> int:
+    """要約1回分の予約。残りが足りない日は枠に数えない端末内の要約だけを呼ぶので 0。"""
+    return reserve if reserve <= remaining else 0
+
+
 def estimate_summary_usage_bound(reservation: int, response: str | None) -> int:
     """Estimate unknown token usage from UTF-8 input bytes and the output bound."""
     input_bound = max(0, reservation - MAX_NODE_BYTES)
@@ -237,7 +242,7 @@ def build_view(conn: sqlite3.Connection, log_id: str, budget: int, *, lower: int
                         summarize.fallback_allowed = reserve <= remaining
                     except (AttributeError, TypeError):
                         pass
-                    reservation = remaining
+                    reservation = summary_reservation(reserve, remaining)
                     conn.execute("INSERT INTO chat_summary_usage VALUES (?,?) ON CONFLICT(usage_date) DO UPDATE SET tokens=tokens+excluded.tokens", (today, reservation))
                     conn.commit()
                     provider_known = budget_exempt = False
