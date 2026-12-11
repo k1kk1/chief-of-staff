@@ -619,8 +619,16 @@ def claude_settings(command: list[str]) -> dict:
                      "PreCompact": [prompt_hook]}}
 
 
+class _EntryArgumentParser(argparse.ArgumentParser):
+    """Exit 1 on argument errors: Claude Code and Codex treat exit 2 as a blocking hook result."""
+
+    def error(self, message: str):
+        self.print_usage(sys.stderr)
+        self.exit(1, f"{self.prog}: error: {message}\n")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Read a synthetic memory hook event from stdin")
+    parser = _EntryArgumentParser(description="Read a synthetic memory hook event from stdin")
     parser.add_argument("--hook", action="store_true", help="emit Claude Code hook JSON")
     parser.add_argument("--event", help="synthetic event JSON (otherwise read stdin)")
     parser.add_argument("--agent", help="agent identifier supplied by configured hook")

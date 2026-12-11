@@ -90,6 +90,15 @@ class MemoryEntryUnitTest(unittest.TestCase):
         self.assertEqual((code, out.getvalue().strip()), (0, "{}"))
         called.assert_not_called()
 
+    def test_argument_errors_exit_1_so_hosts_do_not_block(self):
+        # Claude Code and Codex treat hook exit code 2 (argparse's default) as "blocked by hook".
+        for argv in (["--hook", "--memory-scope", "bogus"], ["--hook", "--unknown-flag"]):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as raised:
+                entry.main(argv)
+            self.assertEqual(raised.exception.code, 1, argv)
+            self.assertIn("error:", err.getvalue())
+
     def test_sync_precedes_view_and_settings_generation(self):
         calls = []
 
