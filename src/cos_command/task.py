@@ -459,6 +459,8 @@ def parser() -> output.Parser:
         if name == "resume":
             launch.add_argument("--new", action="store_true",
                                 help="会話を引き継がず新しい会話で始める（依頼・前の報告・進捗のメモは最初の指示に入る）")
+            launch.add_argument("--guide-file-on-new", metavar="FILE", action="append",
+                                help="新しい会話で起動するときだけ最初の指示の末尾に足す（複数可・会話を続けるなら足さない）")
     update = sub.add_parser("update", prog=f"{PROG} update", allow_abbrev=False, help="状態・進捗・返却ファイルを記録する")
     update.add_argument("task", nargs="?", help=from_env)
     _scope_options(update, required_text=infer)
@@ -1225,9 +1227,11 @@ def session_prompt(scope: Scope, task: dict, role: str, workdir: Path, extra: st
             lines.append(f"タスクのセッションの決まりとして {'・'.join(task_rules)} を読んで従う。")
         if brief_path.is_file():
             lines.append(f"依頼: {brief_path}")
-        asked = previous.get("brief")
-        if asked and (task_dir / asked).is_file():
-            lines.append(f"前のセッションへの追加の依頼: {task_dir / asked}")
+        asked = list(dict.fromkeys(entry["brief"] for entry in task.get("sessions", [])
+                                   if entry.get("role") == "lead" and entry.get("brief")
+                                   and (task_dir / entry["brief"]).is_file()))
+        if asked:
+            lines += ["以前のリードへの追加の依頼:", *(f"- {task_dir / name}" for name in asked)]
         last = previous.get("report") or task.get("report")
         if last and (task_dir / last).is_file():
             lines.append(f"前の報告: {task_dir / last}")
@@ -1412,6 +1416,10 @@ def start(args, home: Path, scope: Scope, environ, clock, launch, workspace: Pat
         guides = output.read_texts(args.guide_file)
     except (OSError, UnicodeDecodeError) as exc:
         raise CommandError("usage", f"--guide-file を読めない: {exc}") from None
+    try:
+        on_new = output.read_texts(getattr(args, "guide_file_on_new", None))
+    except (OSError, UnicodeDecodeError) as exc:
+        raise CommandError("usage", f"--guide-file-on-new を読めない: {exc}") from None
     previous = None
     if resuming:
         previous = next((entry for entry in reversed(task.get("sessions", [])) if entry.get("role") == args.role), None)
@@ -1441,7 +1449,8 @@ def start(args, home: Path, scope: Scope, environ, clock, launch, workspace: Pat
         prompt = session_prompt(scope, planned, args.role, workdir, extra, workspace=workspace, parent=args.parent,
                                 task_rules=task_rules, previous=previous, continued=continued, recreate=recreate,
                                 session_id=session_id, worker=worker)
-        prompt = "\n\n".join([prompt, *(text.rstrip() for text in guides)])
+        # --guide-file-on-new: only when this launch starts a new conversation (decided here, at each launch).
+        prompt = "\n\n".join([prompt, *(text.rstrip() for text in [*guides, *(() if continued else on_new)])])
         try:
             return prompt, agents.session_argv(agent, choice["model"], choice["effort"], prompt, exclude=excluded,
                                             pi_extension=rules.PI_EXTENSION, conversation=conversation, resume=continued)

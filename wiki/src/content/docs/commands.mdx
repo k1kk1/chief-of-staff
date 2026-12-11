@@ -344,7 +344,7 @@ cos task new [<task>] [--project <slug> | --global] [--title T] [--repo NAME]...
 cos task list [--project <slug> | --global] [--status S] [--json]
 cos task show [<task>] [--project <slug> | --global] [--json]
 cos task start <task> [--project <slug> | --global] [--role R] [--parent S] [--retry-of S] [--agent A] [--model M] [--effort E] [--prompt-file F] [--guide-file F]... [--print] [--json]
-cos task resume <task> [--new]   # ほかは start と同じ引数
+cos task resume <task> [--new] [--guide-file-on-new F]...   # ほかは start と同じ引数
 cos task update [<task>] [--status active|waiting|abandoned] [--note T] [--progress n/m] [--report FILE] [--json]
 cos task done [<task>] [--report FILE] [--note T] [--closed-by W] [--force] [--json]
 cos task clean <task> [--project <slug> | --global] [--yes] [--keep-branch] [--force] [--json]
@@ -357,7 +357,7 @@ cos task clean <task> [--project <slug> | --global] [--yes] [--keep-branch] [--f
 - `--parent <セッション ID>` は起動元、`--retry-of <セッション ID>` は再試行の元として記録します（無い ID は終了コード `2`）。`cos task show` は各セッションの `retry_chain` を返します。
 - 起動したエージェントには `COS_TASK`・`COS_PROJECT`・`COS_SESSION`・`COS_ROLE` が渡ります。
 - 最初の指示：リードには `brief.md` の内容、ワーカーには `--prompt-file` の内容（担当の依頼）が入ります。ワーカーの最初の指示は担当の依頼と、作業フォルダ・報告先・判断待ちの書き方だけで、`brief.md` は入りません（担当の依頼がなければその旨だけ）。`resume`・`--retry-of` で新しい `--prompt-file` がなければ前の担当の依頼を引き継ぎます。控えは `briefs/<セッション>-<役割>.md` に残ります。
-- `--guide-file` は手順などを最初の指示の末尾に足します（控えは残しません）。`cos start` では `--prompt-file` が同じ働きをします。
+- `--guide-file` は手順などを最初の指示の末尾に足します（控えは残しません）。`resume` の `--guide-file-on-new` は、新しい会話で起動するときだけ同じように足します（同じ会話を続けるときは足しません）。`cos start` では `--prompt-file` が同じ働きをします。
 - 対応しないエージェントは終了コード `2`、エージェント CLI を起動できないときは `1` です（`cos start` の `2` とは異なります）。
 </TabItem>
 <TabItem label="ルール">
@@ -372,7 +372,7 @@ cos task clean <task> [--project <slug> | --global] [--yes] [--keep-branch] [--f
 - 会話 ID：claude・pi は起動前に `cos` が決めて `--session-id` で渡し（`assigned`）、codex は終了後にセッションログ（`~/.codex/sessions/`）から照合します（`matched`）。antigravity は未対応です。
 - 再開の引数：claude `--resume <id>`、pi `--session-id <id>`、codex `codex resume <id>`。ルールを外す引数も付け直します。
 - 記録した会話が各エージェントの保存先に見つからないとき（起動直後に閉じたなど）は新しい会話で起動し、`warnings` に `conversation_missing` を出します。保存先を前もって確かめられないとき（pi で保存先を設定で変えている場合）はその ID で再開します。
-- `--new` を付けたときと会話 ID がないときは新しい会話で起動し、最初の指示に再開であることと、依頼・前のセッションへの追加の依頼・前の報告のパス、進捗のメモの 1 行目を入れます（本文は入れません。明示した `--prompt-file` は全文）。会話を続けるときは、再開したこと・次の報告先・作り直した worktree・明示した新しい依頼だけを渡します。`--agent` を省くと前のセッションのエージェントを使います。
+- `--new` を付けたときと会話 ID がないときは新しい会話で起動し、最初の指示に再開であることと、依頼・以前のリードへの追加の依頼（今あるものすべて）・前の報告のパス、進捗のメモの 1 行目を入れます（本文は入れません。明示した `--prompt-file` は全文）。会話を続けるときは、再開したこと・次の報告先・作り直した worktree・明示した新しい依頼だけを渡します。`--agent` を省くと前のセッションのエージェントを使います。
 </TabItem>
 <TabItem label="記録">
 - `cos task update` は状態（`planned`→`active`、`active`⇄`waiting`、どこからでも `abandoned`）・`--note`・`--progress n/m`・`--report` を記録します。不正な遷移は終了コード `2`、同じ値の再実行は何も変えません。

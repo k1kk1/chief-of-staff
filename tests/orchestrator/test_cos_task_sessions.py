@@ -334,7 +334,7 @@ class ResumeTests(Sessions):
         self.finish("start", "--agent", "antigravity", "--prompt-file", str(added))  # s1, saved in briefs/
         prompt = self.plan("--prompt-file", str(again), action="resume", agent="antigravity")["prompt"]
         self.assertIn(f"依頼: {task_dir / 'brief.md'}", prompt)
-        self.assertIn(f"前のセッションへの追加の依頼: {task_dir / 'briefs' / 's1-lead.md'}", prompt)
+        self.assertIn(f"以前のリードへの追加の依頼:\n- {task_dir / 'briefs' / 's1-lead.md'}", prompt)
         self.assertIn("新しい依頼:\nTHIS TIME", prompt)
         for absent in ("first request", "EARLIER ADDED"):
             self.assertNotIn(absent, prompt)
@@ -560,6 +560,61 @@ class ResumeTests(Sessions):
         lead = self.plan("--role", "impl", "--retry-of", "s1", "--prompt-file", str(new))["prompt"]
         self.assertIn("NEW WORK", lead)
         self.assertNotIn("LEAD ONLY", lead)
+
+    def test_a_new_lead_conversation_names_every_earlier_lead_request_once(self):
+        task_dir = self.directory / "tasks" / "t1"
+        files = {name: self.root / f"{name}.md" for name in ("one", "two", "work", "now")}
+        for name, path in files.items():
+            path.write_text(f"BODY {name}\n")
+        self.finish("start", "--agent", "antigravity", "--prompt-file", str(files["one"]))  # s1 lead
+        self.finish("start", "--agent", "antigravity", "--role", "impl", "--prompt-file", str(files["work"]))  # s2
+        self.finish("resume", "--agent", "antigravity", "--prompt-file", str(files["two"]))  # s3 lead
+        self.finish("resume", "--agent", "antigravity")  # s4 lead: carries nothing new
+        def listed(prompt):
+            lines = prompt.splitlines()
+            start = lines.index("以前のリードへの追加の依頼:")
+            return [line for line in lines[start + 1:] if line.startswith("- ")]
+
+        prompt = self.plan("--prompt-file", str(files["now"]), action="resume", agent="antigravity")["prompt"]
+        self.assertEqual(listed(prompt), [f"- {task_dir / 'briefs' / name}" for name in ("s1-lead.md", "s3-lead.md")])
+        self.assertIn("新しい依頼:\nBODY now", prompt)
+        for absent in ("BODY one", "BODY two", "BODY work", "s2-impl.md"):
+            self.assertNotIn(absent, prompt)
+        (task_dir / "briefs" / "s1-lead.md").unlink()  # gone: not named
+        prompt = self.plan(action="resume", agent="antigravity")["prompt"]
+        self.assertEqual(listed(prompt), [f"- {task_dir / 'briefs' / 's3-lead.md'}"])
+
+    def test_guide_file_on_new_reaches_only_a_new_conversation_and_guide_file_always(self):
+        entry, guide = self.root / "entry.md", self.root / "guide.md"
+        entry.write_text("ENTRY LINE\n")
+        guide.write_text("HOST GUIDE\n")
+        self.finish("start", "--agent", "claude")
+        conversation = self.record()["sessions"][0]["conversation_id"]
+        transcript = self.root / ".claude" / "projects" / "-cwd" / f"{conversation}.jsonl"
+        transcript.parent.mkdir(parents=True)
+        transcript.write_text("{}\n")
+        continued = self.plan("--guide-file-on-new", str(entry), action="resume")
+        self.assertTrue(continued["resume"]["conversation"])
+        self.assertNotIn("ENTRY LINE", continued["prompt"])
+        self.assertNotIn("以前のリード", continued["prompt"])
+        # An explicit --guide-file keeps its contract: added on a continued resume too.
+        both = self.plan("--guide-file", str(guide), "--guide-file-on-new", str(entry), action="resume")["prompt"]
+        self.assertTrue(both.endswith("HOST GUIDE"))
+        self.assertNotIn("ENTRY LINE", both)
+        for argv in (("--new",), ("--agent", "codex")):  # --new, another agent: a new conversation
+            with self.subTest(argv=argv):
+                fresh = self.json_call(task, ["resume", "t1", "--project", "alpha", "--agent", "claude", "--print",
+                                              "--guide-file", str(guide), "--guide-file-on-new", str(entry), *argv])
+                self.assertFalse(fresh["resume"]["conversation"])
+                self.assertTrue(fresh["prompt"].endswith("HOST GUIDE\n\nENTRY LINE"))
+        # A conversation gone between the check and the launch: the launch decides.
+        transcript.unlink()
+        gone = self.plan("--guide-file-on-new", str(entry), action="resume")
+        self.assertFalse(gone["resume"]["conversation"])
+        self.assertTrue(gone["prompt"].endswith("ENTRY LINE"))
+        # start has no such option.
+        self.assertEqual(self.json_call(task, ["start", "t1", "--project", "alpha", "--guide-file-on-new", str(entry),
+                                               "--print"], expect=2)["error"]["code"], "usage")
 
     def test_a_guide_file_is_added_to_the_prompt_only_when_given_and_is_no_brief(self):
         (self.directory / "tasks" / "t1" / "brief.md").write_text("WHOLE TASK\n")
