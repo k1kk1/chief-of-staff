@@ -128,7 +128,10 @@ class StatusTest(unittest.TestCase):
         (beta / "AGENTS.project.md").unlink()
         (beta / "AGENTS.project.md").symlink_to(other)
         (beta / "AGENTS.common.md").unlink()
+        (self.workspace / "AGENTS.common.md").unlink()
         text = missing_section(self.show())
+        self.assertIn(f"製品ルール {self.workspace / 'AGENTS.common.md'} が原本", text)
+        self.assertIn("cos start --global で張り直される", text)
         for rule in (glob, *(folder / name for folder in (alpha, beta) for name in ("AGENTS.project.md", "AGENTS.common.md"))):
             self.assertIn(f"製品ルール {rule} が原本 {self.home / rule.name} へのリンクでない", text)
         self.assertIn("cos start --project beta で張り直される", text)

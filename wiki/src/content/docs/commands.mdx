@@ -356,7 +356,7 @@ cos task clean <task> [--project <slug> | --global] [--yes] [--keep-branch] [--f
 - `--role` の既定は `lead` です。リードは同じタスクで 1 つだけで、二重起動は終了コード `3` です。ワーカー（`impl`・`review` など `lead` 以外）は同時にいくつでも起動できます。
 - `--parent <セッション ID>` は起動元、`--retry-of <セッション ID>` は再試行の元として記録します（無い ID は終了コード `2`）。`cos task show` は各セッションの `retry_chain` を返します。
 - 起動したエージェントには `COS_TASK`・`COS_PROJECT`・`COS_SESSION`・`COS_ROLE` が渡ります。
-- 最初の指示：リードには `brief.md` の内容、ワーカーには `--prompt-file` の内容（担当の依頼）が入ります。担当の依頼があるワーカーには `brief.md` は背景としてパスだけを示します。控えは `briefs/<セッション>-<役割>.md` に残ります。
+- 最初の指示：リードには `brief.md` の内容、ワーカーには `--prompt-file` の内容（担当の依頼）が入ります。ワーカーの最初の指示は担当の依頼と、作業フォルダ・報告先・判断待ちの書き方だけで、`brief.md` は入りません（担当の依頼がなければその旨だけ）。`resume`・`--retry-of` で新しい `--prompt-file` がなければ前の担当の依頼を引き継ぎます。控えは `briefs/<セッション>-<役割>.md` に残ります。
 - `--guide-file` は手順などを最初の指示の末尾に足します（控えは残しません）。`cos start` では `--prompt-file` が同じ働きをします。
 - 対応しないエージェントは終了コード `2`、エージェント CLI を起動できないときは `1` です（`cos start` の `2` とは異なります）。
 </TabItem>

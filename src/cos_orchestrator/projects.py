@@ -152,7 +152,7 @@ def deploy_product_rules(home: Path) -> list[str]:
 
 def _reference_line(scope: str) -> str:
     if scope == "project":
-        return "- COS固有の製品ルールは `./AGENTS.project.md` と共通の `../../AGENTS.global.md` に従う（編集不可）。"
+        return "- COS固有の製品ルールは `./AGENTS.project.md` に従う（編集不可）。"
     return "- COS固有の製品ルールは `./AGENTS.global.md` に従う（編集不可）。"
 
 
@@ -219,12 +219,12 @@ def _ensure_user_rules(directory: Path, scope: str) -> None:
 
 
 def _scope_names(scope: str) -> tuple[str, ...]:
-    return (_product_name(scope), "AGENTS.common.md") if scope == "project" else (_product_name(scope),)
+    """The scope's product rule and the rules common to both orchestrators."""
+    return (_product_name(scope), "AGENTS.common.md")
 
 
 def place_scope_rules(directory: Path, scope: str, home: Path) -> list[Path]:
-    """Deploy product rules to COS_HOME, link AGENTS.<scope>.md (plus AGENTS.common.md
-    for projects) into directory, and ensure the user's AGENTS.md there. Returns the backups made."""
+    """Deploy product rules to COS_HOME, link AGENTS.<scope>.md and AGENTS.common.md into directory, and ensure the user's AGENTS.md there. Returns the backups made."""
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     deploy_product_rules(home)

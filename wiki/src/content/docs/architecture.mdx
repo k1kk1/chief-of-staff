@@ -17,14 +17,14 @@ import { Card, CardGrid } from '@astrojs/starlight/components';
 | 場所 | 変数（既定） | 置くもの |
 | --- | --- | --- |
 | `~/.cos/` | `COS_HOME` | `config.toml`、`memory.toml`、`cos.sqlite3`、`redact.key`、`lock`、`backups/`、`logs/`、`state/` のみ |
-| `~/COS/` | `COS_WORKSPACE` | 全体用 `AGENTS.md`（個別ルール）、`AGENTS.global.md`（製品ルールへのリンク）、`projects/<slug>/` |
+| `~/COS/` | `COS_WORKSPACE` | 全体用 `AGENTS.md`（個別ルール）、`AGENTS.global.md`・`AGENTS.common.md`（製品ルールへのリンク）、`projects/<slug>/` |
 
 - `~/.cos/` にはプロジェクトフォルダ、個別ルール（`AGENTS.md`）、`tasks/` を置きません。置くのは製品ルールの原本だけです。
 - プロジェクト用作業場所 `~/COS/projects/<slug>/` には `AGENTS.md`（個別ルール）、`AGENTS.project.md`・`AGENTS.common.md`（製品ルールへのリンク）、`project.md`（プロジェクト登録・概要）、任意の利用者管理 `repos/`、タスク記録と worktree の `tasks/<task>/` を置きます。全体用タスクは `~/COS/tasks/<task>/` に置きます。
 
 ## ルール境界
 
-- **製品ルール（`AGENTS.global.md`・`AGENTS.project.md`・`AGENTS.common.md`・編集不可）**：原本を `~/.cos` に置き、各作業場所へ同名でシンボリックリンクを張ります。書くのは COS の機能とルールの読み込みに関することだけです。global と project を分けているのは COS Memory の読み込み方法が異なるためで、プロジェクト共通の内容は `AGENTS.common.md` にまとめます。コマンド仕様は `cos --help` や仕様書を参照する方針です。
+- **製品ルール（`AGENTS.global.md`・`AGENTS.project.md`・`AGENTS.common.md`・編集不可）**：原本を `~/.cos` に置き、各作業場所へ同名でシンボリックリンクを張ります。書くのは COS の機能とルールの読み込みに関することだけです。global と project を分けているのは COS Memory の読み込み方法が異なるためで、全体用・プロジェクト用に共通の内容（起動後の決まりとしないこと）は `AGENTS.common.md` にまとめ、両方の作業場所へ張ります。コマンド仕様は `cos --help` や仕様書を参照する方針です。
 - **個別ルール（`AGENTS.md`・利用者が作成・編集）**：各作業場所に置く利用者のルールで、進め方やプロジェクトの構成を定めます。無ければ `cos` が雛形を置き、製品ルールへの参照行が無ければ追加します。利用者の内容は上書きしません。
 - 個別ルールの優先順は **「プロジェクト固有 > 共通」** の 2 層とし、安全境界や対象プロジェクトのルールと競合する場合は停止して利用者に確認します。
 - 製品は中立で、特定のエージェントやツールの用途制限・禁止や特定ワークフローの強制を製品ルール・コード・仕様へ持ち込みません。対応していない連携は「禁止」ではなく「未対応」として扱います。

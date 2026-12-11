@@ -105,6 +105,9 @@ class SingleSpecRulePlacementTest(Base):
         self.assertEqual(product.read_bytes(), (projects.HOME_TEMPLATE / "AGENTS.global.md").read_bytes())
         self.assertTrue((self.home / "AGENTS.project.md").is_file())
         self.assertTrue((self.home / "AGENTS.common.md").is_file())
+        common = self.workspace / "AGENTS.common.md"  # the rules common to both orchestrators
+        self.assertTrue(common.is_symlink())
+        self.assertEqual(common.resolve(), (self.home / "AGENTS.common.md").resolve())
         user_file = self.workspace / "AGENTS.md"
         self.assertEqual(user_file.read_bytes(), seeded("global"))
         # Nothing changes on a second run, and user edits survive; a missing

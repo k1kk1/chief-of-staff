@@ -393,11 +393,122 @@ class ResumeTests(Sessions):
             self.assertIn(f"--report {reports / name}", prompts[name])
             self.assertIn(inside, prompts[name])
             self.assertNotIn(outside, prompts[name])
-        self.assertIn(f"背景（必要なら読む。全体を進めるのはリードの役目）: {task_dir / 'brief.md'}", prompts["s2-impl-1.md"])
         self.assertIn("--status waiting", prompts["s1-lead-1.md"])  # only the lead waits for the orchestrator
-        self.assertNotIn("--status", prompts["s2-impl-1.md"])
-        self.assertIn('--note "判断待ち: …"', prompts["s2-impl-1.md"])
-        self.assertIn("WHOLE TASK", self.plan("--role", "review")["prompt"])  # no assignment: the task's brief
+        worker = prompts["s2-impl-1.md"]
+        self.assertNotIn("--status", worker)
+        self.assertIn('--note "判断待ち: …"', worker)
+        # Its own assignment, where to work and how to report: not the task's brief, the worktrees, the progress
+        # boilerplate or the workspace-rules notice.
+        for absent in ("brief.md", "worktree:", "--progress", "上位フォルダの作業場所ルール"):
+            self.assertNotIn(absent, worker)
+        self.assertTrue(worker.startswith("このセッションは プロジェクト"))
+        self.assertIn("のワーカー（impl）。担当の依頼だけを行う。", worker)
+        self.assertIn(f"担当の依頼（{task_dir / 'briefs' / 's2-impl.md'}）:\nONLY THE PARSER", worker)
+        unassigned = self.plan("--role", "review")["prompt"]  # no assignment: never the task's brief instead
+        self.assertNotIn("WHOLE TASK", unassigned)
+        self.assertIn("担当の依頼は渡されていない。", unassigned)
+
+    def test_a_worker_keeps_its_own_brief_on_resume_and_retry(self):
+        task_dir = self.directory / "tasks" / "t1"
+        (task_dir / "brief.md").write_text("WHOLE TASK\n")
+        assignment, more, rest = (self.root / name for name in ("a.md", "more.md", "rest.md"))
+        assignment.write_text("ONLY THE PARSER\n")
+        more.write_text("ALSO THE TESTS\n")
+        rest.write_text("WHAT IS LEFT\n")
+        self.finish("start", "--agent", "antigravity", "--role", "impl", "--prompt-file", str(assignment))
+        report = task_dir / "reports" / "s1-impl-1.md"
+        report.write_text("HALF OF IT\n")
+        self.env.update(COS_TASK="t1", COS_PROJECT="alpha", COS_SESSION="s1")
+        self.json_call(task, ["update", "--report", str(report), "--note", "LEAD NOTE"])
+        for key in ("COS_TASK", "COS_PROJECT", "COS_SESSION"):
+            self.env.pop(key)
+
+        # A new conversation (antigravity keeps none): the saved assignment, the earlier report by path only.
+        resumed = self.plan("--role", "impl", action="resume", agent="antigravity")
+        self.assertFalse(resumed["resume"]["conversation"])
+        self.assertIn("ONLY THE PARSER", resumed["prompt"])
+        self.assertIn(f"s1 の再開（会話は引き継いでいない）。前の報告: {report}", resumed["prompt"])
+        for absent in ("HALF OF IT", "LEAD NOTE", "WHOLE TASK"):
+            self.assertNotIn(absent, resumed["prompt"])
+        self.finish("resume", "--role", "impl", "--agent", "antigravity", "--prompt-file", str(more))
+        s2 = self.record()["sessions"][1]
+        self.assertEqual((task_dir / s2["brief"]).read_text(), "ONLY THE PARSER\n\n## 追加の依頼\n\nALSO THE TESTS\n")
+
+        # A retry without a new assignment goes on with the saved one, and keeps it for the next session.
+        retried = self.plan("--role", "impl", "--retry-of", "s2")
+        self.assertIn("s2 の再試行。担当の依頼を引き継いだ。", retried["prompt"])
+        self.assertIn("ONLY THE PARSER", retried["prompt"])
+        self.assertIn("ALSO THE TESTS", retried["prompt"])
+        self.assertEqual(retried["record"]["brief"], "briefs/s3-impl.md")
+        # With one, that is the assignment and the earlier one is named by path.
+        replaced = self.plan("--role", "impl", "--retry-of", "s2", "--prompt-file", str(rest))
+        self.assertIn(f"s2 の再試行。前の担当の依頼: {task_dir / s2['brief']}", replaced["prompt"])
+        self.assertIn("WHAT IS LEFT", replaced["prompt"])
+        self.assertNotIn("ONLY THE PARSER", replaced["prompt"])
+
+    def test_a_continued_worker_conversation_gets_only_what_is_new(self):
+        assignment, more = self.root / "a.md", self.root / "more.md"
+        assignment.write_text("ONLY THE PARSER\n")
+        more.write_text("ALSO THE TESTS\n")
+        self.finish("start", "--agent", "claude", "--role", "impl", "--prompt-file", str(assignment))
+        conversation = self.record()["sessions"][0]["conversation_id"]
+        transcript = self.root / ".claude" / "projects" / "-cwd" / f"{conversation}.jsonl"
+        transcript.parent.mkdir(parents=True)
+        transcript.write_text("{}\n")
+        plain = self.plan("--role", "impl", action="resume")
+        self.assertTrue(plain["resume"]["conversation"])
+        self.assertTrue(plain["prompt"].startswith("cos task resume でこの会話を再開した"))
+        self.assertNotIn("ONLY THE PARSER", plain["prompt"])
+        self.assertEqual(plain["record"]["brief"], "briefs/s2-impl.md")  # kept for a later new conversation
+        added = self.plan("--role", "impl", "--prompt-file", str(more), action="resume")["prompt"]
+        self.assertIn("追加の依頼", added)
+        self.assertIn("ALSO THE TESTS", added)
+        self.assertNotIn("ONLY THE PARSER", added)
+
+    def test_a_continued_worker_conversation_gets_a_first_assignment_in_full(self):
+        assignment = self.root / "a.md"
+        assignment.write_text("FIRST ASSIGNMENT\n")
+        self.finish("start", "--agent", "claude", "--role", "impl")  # started without one
+        self.assertIsNone(self.record()["sessions"][0]["brief"])
+        conversation = self.record()["sessions"][0]["conversation_id"]
+        transcript = self.root / ".claude" / "projects" / "-cwd" / f"{conversation}.jsonl"
+        transcript.parent.mkdir(parents=True)
+        transcript.write_text("{}\n")
+        plan = self.plan("--role", "impl", "--prompt-file", str(assignment), action="resume")
+        self.assertTrue(plan["resume"]["conversation"])
+        task_dir = self.directory / "tasks" / "t1"
+        self.assertIn(f"担当の依頼（{task_dir / 'briefs' / 's2-impl.md'}）:\nFIRST ASSIGNMENT", plan["prompt"])
+        self.assertNotIn("追加の依頼", plan["prompt"])
+        self.finish("resume", "--role", "impl", "--prompt-file", str(assignment))
+        self.assertEqual((task_dir / self.record()["sessions"][1]["brief"]).read_text(), "FIRST ASSIGNMENT\n")
+
+    def test_a_retry_carries_over_only_the_same_worker_roles_assignment(self):
+        lead_extra, impl, new = (self.root / name for name in ("lead.md", "impl.md", "new.md"))
+        lead_extra.write_text("LEAD ONLY\n")
+        impl.write_text("IMPL WORK\n")
+        new.write_text("NEW WORK\n")
+        self.finish("start", "--agent", "claude", "--prompt-file", str(lead_extra))  # s1 lead, its brief saved
+        self.finish("start", "--agent", "claude", "--role", "impl", "--prompt-file", str(impl))  # s2 impl
+        self.assertEqual(self.record()["sessions"][0]["brief"], "briefs/s1-lead.md")
+        # Never the lead's or another role's: nothing is carried over, and nothing of it is named.
+        for role, retried in (("impl", "s1"), ("review", "s2")):
+            with self.subTest(role=role, retried=retried):
+                plan = self.plan("--role", role, "--retry-of", retried)
+                for absent in ("LEAD ONLY", "IMPL WORK", "briefs/s1-lead.md", "briefs/s2-impl.md"):
+                    self.assertNotIn(absent, plan["prompt"])
+                self.assertIn("担当の依頼は渡されていない。", plan["prompt"])
+                self.assertIsNone(plan["record"]["brief"])
+        # A numbered role of the same worker (Herdr's --new: impl-2) carries it over.
+        numbered = self.plan("--role", "impl-2", "--retry-of", "s2")
+        self.assertIn("s2 の再試行。担当の依頼を引き継いだ。", numbered["prompt"])
+        self.assertIn("IMPL WORK", numbered["prompt"])
+        # A new assignment comes first.
+        renewed = self.plan("--role", "impl-2", "--retry-of", "s2", "--prompt-file", str(new))
+        self.assertIn("NEW WORK", renewed["prompt"])
+        self.assertNotIn("IMPL WORK", renewed["prompt"])
+        lead = self.plan("--role", "impl", "--retry-of", "s1", "--prompt-file", str(new))["prompt"]
+        self.assertIn("NEW WORK", lead)
+        self.assertNotIn("LEAD ONLY", lead)
 
     def test_a_guide_file_is_added_to_the_prompt_only_when_given_and_is_no_brief(self):
         (self.directory / "tasks" / "t1" / "brief.md").write_text("WHOLE TASK\n")
@@ -408,7 +519,7 @@ class ResumeTests(Sessions):
                 self.assertNotIn("HOST GUIDE", self.plan("--role", role, action=action)["prompt"])
                 plan = self.plan("--role", role, "--guide-file", str(guide), action=action)
                 self.assertTrue(plan["prompt"].endswith("HOST GUIDE"))
-                self.assertIn("WHOLE TASK", plan["prompt"])
+                self.assertEqual("WHOLE TASK" in plan["prompt"], role == "lead")
                 self.assertIsNone(plan["record"]["brief"])
 
 

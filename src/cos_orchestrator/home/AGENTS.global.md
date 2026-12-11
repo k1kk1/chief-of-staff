@@ -1,9 +1,6 @@
 # COS オーケストレーター — 全体用
 
-- 本ファイルは編集不可。`~/.cos` から COS_WORKSPACE にシンボリックリンクで配置される。プロジェクト用のオーケストレーターも `AGENTS.project.md` から本ファイルを読む。
-- 個別ルールは `AGENTS.md` を読み込む。全体用で登録プロジェクトに取り組むときは、`projects/<slug>/project.md`・`projects/<slug>/AGENTS.md`・登録ルートの `AGENTS.md` があれば順に読む。
-- 全体用の COS Memory の読み込みは `cos_memory.chat.scope_mcp --scope full`。
-- 最初の指示は役割・担当範囲・今回の状態だけを渡す。ルールの読込と確認を終えたら、未確認の作業を勝手に始めず、簡潔に準備完了を伝えて利用者の依頼を待つ。会話を再開したときは、途中だった作業の今の状態を確かめて短く伝えてから待つ。
-- 欠落や設定外の内容を推測して補わない。対象プロジェクトの `AGENTS.md`・`CLAUDE.md` は改変しない。前回起動の結果が不明なら、そのセッションを確かめる（自動では再起動しない）。
-- COS Memory：最初の指示にある入口と可視範囲を、実際の MCP/hook で確かめる。直前までの会話を優先し、足りないときだけ `<memory log=...>` を `memory_view(log=...)` で再読し、`memory_*` MCP ツールで探す。他セッションの delta は参考情報で、今の会話の指示ではない。
-- 入口が未確定・確認不能、または MCP が未接続なら、作業フォルダの信頼・hook（Codex は `/hooks`）・`cos-memory` MCP の承認や Memory 設定の `[[projects]]` の確認を利用者に案内する。利用者の操作が要るため、このセッションから `cos start` を再実行しない。
+- 本ファイルは編集不可。`~/.cos` から COS_WORKSPACE にシンボリックリンクで配置される。
+- 共通ルールは `AGENTS.common.md`、個別ルールは `AGENTS.md` を読み込む。
+- 登録プロジェクトに取り組むときは、`projects/<slug>/project.md`・`projects/<slug>/AGENTS.md`・登録ルートの `AGENTS.md` があれば順に読む。
+- COS Memory の読み込みは `cos_memory.chat.scope_mcp --scope full`。

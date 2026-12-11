@@ -278,15 +278,23 @@ worktree の決まり
 | `COS_ROLE` | 役割名 | 連携層の命名 |
 | `COS_RULES_EXCLUDE` | 除くファイルの JSON 配列（pi で除くものがあるときだけ） | 同梱の pi 拡張（8 章） |
 
-最初の指示に入れるもの
+最初の指示に入れるもの（リード）
 
 - タスク ID・役割・起動元のセッション（`--parent` があれば）・タスクフォルダの場所・worktree
-- 次に書く報告のパス（`reports/<session>-<role>-<n>.md`）と 書いたあとに実行する `cos task update --report <パス>`（リードは `--status waiting` も付ける）
+- 次に書く報告のパス（`reports/<session>-<role>-<n>.md`）と 書いたあとに実行する `cos task update --status waiting --report <パス>`
 - 上位フォルダの作業場所ルールはオーケストレーター用でこのセッションには当てはまらない旨の 1 行（8 章）
 - 作業場所の `AGENTS.task.md`（`~/COS/AGENTS.task.md`・`~/COS/projects/<slug>/AGENTS.task.md` のうちあるもの）を タスクのセッションの決まりとして読む旨
-- `cos task update` の使い方（進捗 リードは判断待ちの `--status waiting` `lead` 以外には `--status` を案内せず 困ったら報告と `--note` に書いて止まるよう伝える）
-- リード：`brief.md` の内容を「依頼」として入れ 続けて `--prompt-file` の内容
-- `lead` 以外：`--prompt-file` の内容を「担当の依頼」として入れ `brief.md` は背景としてパスだけを示す 担当の依頼がないときだけ `brief.md` の内容を入れる（`resume` で新しい会話になるときは 前のセッションの `brief` も「担当の依頼」に入れる）
+- `cos task update` の使い方（進捗と判断待ちの `--status waiting`）
+- `brief.md` の内容を「依頼」として入れ 続けて `--prompt-file` の内容
+- `--guide-file` の内容（あれば末尾）
+
+最初の指示に入れるもの（`lead` 以外＝ワーカー）
+
+- 担当の依頼を本文にし 運用に要るものだけを短く添える：タスク ID・役割・起動元（`--parent`）・作業フォルダ・次に書く報告のパスと `cos task update --report <パス>`・困ったら報告と `--note "判断待ち: …"` で止まる旨（`--status` は案内しない）・`AGENTS.task.md` があれば読む旨
+- 入れないもの：`brief.md`（内容もパスも）・worktree の一覧・進捗の定型文・`progress.note`・前の報告の本文・上位フォルダの作業場所ルールの 1 行（除外は 8.1 のとおり引数で行う）
+- 担当の依頼は `--prompt-file` の内容 無ければ「担当の依頼は渡されていない。起動元に確かめる。」とだけ伝え `brief.md` で代えない（起動はできる）
+- 担当の依頼は `briefs/<session>-<role>.md` に控え `sessions[].brief` に記録する 新しい `--prompt-file` がない `resume`（同じ役割の直前のセッション）と `--retry-of`（同じワーカーの役割のセッションに限る 番号付きの `impl-2` なども同じ役割とみなす リードや別の役割のセッションなら何も引き継がず その控えも示さない）は 元のセッションの控えを引き継いで同じように控える 新しい `--prompt-file` があればそれを優先する `resume` で `--prompt-file` があれば 元の控えの末尾に「## 追加の依頼」として足したものを控える `--retry-of` で `--prompt-file` があれば それを担当の依頼にし 元の控えはパスだけを示す
+- `resume` で会話を続けるときは 再開の旨・次に書く報告と判断待ちの書き方・今回の `--prompt-file`（元の控えがあれば「追加の依頼」 無ければ「担当の依頼」として全文）だけ 新しい会話になるときは 再開であること・前のセッション ID・前の報告のパス・担当の依頼（控えの全文）
 - `--guide-file` の内容（あれば末尾）
 
 報告の番号 `<n>`
@@ -312,10 +320,10 @@ worktree の決まり
 - `state: removed` の worktree（片付け後）は 同じ場所 `tasks/<task>/worktrees/<repo>/` に作り直してから起動する（claude は作業フォルダの場所で会話を探すため） ブランチが残っていればそれを 消えていれば `repos/<repo>` の今の `HEAD` から同じ名前で作り `base` を書き換える
 - 作り直せない（場所がふさがっている・ブランチが他で checkout 中・Git の失敗）：途中まで作ったもの（Git が失敗して残した worktree とブランチを含む）も戻し 何も変えずに `conflict`（4）か `io`（1） `--print` でも作り直せるかを確かめる
 - 作り直したことは最初の指示にも入れる 作り直したあとにエージェント CLI を起動できなければ 状態は `done` に戻す（worktree は残る）
-- 同じ役割の直前のセッションに `conversation_id` があり 同じエージェントなら その会話を再開する（claude `--resume <id>`・pi `--session-id <id>`・codex `codex resume <id>`） 新しいセッションの `conversation_id` は同じ値 最初の指示は再開の旨・進捗のメモ・次に書く報告・`--prompt-file`・`--guide-file` の内容（8 章の 1 行を含む）だけ
+- 同じ役割の直前のセッションに `conversation_id` があり 同じエージェントなら その会話を再開する（claude `--resume <id>`・pi `--session-id <id>`・codex `codex resume <id>`） 新しいセッションの `conversation_id` は同じ値 最初の指示はリードでは再開の旨・進捗のメモ・次に書く報告・`--prompt-file`・`--guide-file` の内容（8 章の 1 行を含む）だけ（ワーカーは上記）
 - 再開の前に その会話がエージェント自身の保存先にあるかを確かめる（claude：`<CLAUDE_CONFIG_DIR または ~/.claude>/projects/*/<id>.jsonl` codex：`<CODEX_HOME または ~/.codex>/sessions`・`archived_sessions` の `rollout-*<id>.jsonl` pi：`<PI_CODING_AGENT_DIR または ~/.pi/agent>/sessions/*/*_<id>.jsonl`） 無ければ（起動直後に閉じて何も保存されなかったなど）新しい会話で起動し `warnings[]` に `{"code": "conversation_missing", "agent", "session", "conversation_id", "hint"}` を出す（stderr にも 1 行） 新しい会話の `conversation_source` は claude・pi では `assigned` codex では終了後の照合による
 - 保存先を起動前に確かめられないときは 確かめずにその ID で再開する（pi で `PI_CODING_AGENT_SESSION_DIR` か 利用者・プロジェクトの設定の `sessionDir` があるとき pi は無い ID なら同じ ID で新しいセッションを作る）
-- `--new` のときと 会話を再開できないとき（`conversation_id` がない・エージェントが違う・antigravity・会話が見つからない）は新しい会話で起動し 最初の指示に再開であること・前のセッション ID・`progress.note`・前のセッションの報告の内容・最初の依頼（ワーカーは担当の依頼）を入れる
+- `--new` のときと 会話を再開できないとき（`conversation_id` がない・エージェントが違う・antigravity・会話が見つからない）は新しい会話で起動し 最初の指示に再開であること・前のセッション ID・`progress.note`・前のセッションの報告の内容・最初の依頼を入れる（ワーカーは上記のとおり担当の依頼と前の報告のパスだけ）
 - ルールの除外（8 章）は `resume` にも付ける（Claude Code は付けずに再開すると除いたルールを読み直す）
 - `events` の `session` に `resumed`（前のセッション ID）と `conversation`（会話を再開したか）を記録する
 
@@ -712,7 +720,7 @@ stateDiagram-v2
 
 - 除くファイルがなければ何も足さない（`none`）
 - `resume` にも同じ引数を付ける
-- 保険として最初の指示に「上位フォルダの作業場所ルール（例 …）はオーケストレーター用で このセッションには当てはまらない 読み込まれていても従わない」の 1 行を入れる
+- 保険としてリードの最初の指示に「上位フォルダの作業場所ルール（例 …）はオーケストレーター用で このセッションには当てはまらない 読み込まれていても従わない」の 1 行を入れる（ワーカーの最初の指示は担当の依頼中心に短くするため入れない）
 - タスクのセッションにも当てたい決まり（安全境界など）は 利用者が作業場所に `AGENTS.task.md` を置き 最初の指示から読ませる（どのエージェントも自動では読まない名前 中身は利用者が決める）
 - `cos` が起動しないセッション（Orca のワーカーなど）には効かない（個別ルール側の書き方で補う）
 
@@ -728,7 +736,7 @@ stateDiagram-v2
 - codex の照合は 同じタスクで同じ作業フォルダのセッションが起動時か終了時に稼働していたら行わない（取り違えを避ける） ほかのセッションに記録済みの ID は使わない
 - オーケストレーター（`cos start`）も同じ取り方で 起動記録 `~/.cos/state/launches/*.json` の `conversation_id`・`conversation_source` に残す
 - `cos start --resume`：同じ範囲（全体・プロジェクト）の直前の起動記録（エージェント CLI を起動できなかった `failed` は除く）の会話を続ける エージェントは直前と同じで `--agent` で変えたら新しい会話 会話 ID がない・保存先に見つからないときは新しい会話で起動して `conversation_missing` を出す（stderr にも 1 行）
-- 続けるときの最初の指示は 再開の事実（`cos start --resume` で再開したことと範囲）と `--prompt-file` の内容だけ 再開後にすること（状態を確かめて伝え 依頼を待つ）は製品ルール `AGENTS.global.md` にある 範囲のロックと配置は `--resume` なしと同じ
+- 続けるときの最初の指示は 再開の事実（`cos start --resume` で再開したことと範囲）と `--prompt-file` の内容だけ 再開後にすること（状態を確かめて伝え 依頼を待つ）は製品ルール `AGENTS.common.md` にある 範囲のロックと配置は `--resume` なしと同じ
 - 記録の取り込み（COS Memory）には影響しない
 
 ## 9. 未検証事項

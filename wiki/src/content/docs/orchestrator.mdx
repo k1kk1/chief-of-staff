@@ -33,8 +33,9 @@ flowchart TB
 
 | ファイル | 区分 | 編集可否 | 役割 |
 | --- | --- | --- | --- |
-| `~/COS/AGENTS.global.md` | 製品ルール（全体用） | 不可（原本は `~/.cos`、リンク配置） | 個別ルールを読むこと、全体用の Memory 読み込み |
-| `~/COS/projects/<slug>/AGENTS.project.md`・`AGENTS.common.md` | 製品ルール（プロジェクト用・共通） | 不可（原本は `~/.cos`、リンク配置） | 個別ルールと共通ルールを読むこと、プロジェクト用の Memory 読み込み |
+| `~/COS/AGENTS.global.md` | 製品ルール（全体用） | 不可（原本は `~/.cos`、リンク配置） | 共通ルール・個別ルールを読むこと、全体用の Memory 読み込み |
+| `~/COS/projects/<slug>/AGENTS.project.md` | 製品ルール（プロジェクト用） | 不可（原本は `~/.cos`、リンク配置） | 共通ルール・個別ルールを読むこと、プロジェクト用の Memory 読み込み |
+| `~/COS/AGENTS.common.md`・`~/COS/projects/<slug>/AGENTS.common.md` | 製品ルール（共通） | 不可（原本は `~/.cos`、リンク配置） | 起動後の決まり・Memory の使い方・しないこと（委任した実装を引き取らない、ワーカーへ直接指示しない、承認なしに片付けない、`task.json` を直接編集しない） |
 | `~/COS/AGENTS.md` | 個別ルール（共通） | 可（利用者が作成） | 進め方や作業スタイル |
 | `~/COS/projects/<slug>/AGENTS.md` | 個別ルール（プロジェクト固有） | 可（利用者が作成） | プロジェクト固有の進め方や構成 |
 | `<project_root>/AGENTS.md`・`CLAUDE.md` | 対象プロジェクトのルール | 対象側が所有 | 対象の開発ルール（`cos` は作成・改変しない） |
@@ -45,7 +46,7 @@ flowchart TB
 - 個別ルール `AGENTS.md` は各作業場所に置く利用者のルールです。無ければ `cos` が雛形を置き、製品ルールへの参照行が無ければ追加します。利用者の内容は上書きしません。
 - 製品ルールに書くのは COS の機能とルールの読み込みに関することだけです。製品ルールは中立で、特定のエージェントやツールの用途や特定の進め方（4 要素・タブ名付けなど）を強制しません。これらは個別ルールで任意に決めます。
 - Codex など `AGENTS.md` を自動読込する仕組みでは、作業場所の `AGENTS.md` が入口になり、そこから製品ルールを参照します。
-- 製品ルールを `AGENTS.global.md` と `AGENTS.project.md` に分けているのは、COS Memory の読み込み方法（`--scope full` と `--scope project --project <slug>`）が異なるためです。プロジェクト共通の内容は `AGENTS.common.md` にまとめています。
+- 製品ルールを `AGENTS.global.md` と `AGENTS.project.md` に分けているのは、COS Memory の読み込み方法（`--scope full` と `--scope project --project <slug>`）が異なるためです。全体用・プロジェクト用に共通の内容は `AGENTS.common.md` にまとめ、両方の作業場所へ張ります。
 - 製品ルールの原本はパッケージ内の `src/cos_orchestrator/home/AGENTS.{global,project,common}.md` と個別ルールの雛形 `AGENTS.md` であり、リポジトリ直下の `template/` は同じファイルを単独配布用に同期した実ファイルです。
 
 ## プロジェクト登録：`project.md` と `memory.toml`
@@ -103,7 +104,7 @@ flowchart TB
 | Memory 入口 | 確かめた状態だけ（`claude` / `pi` / `codex` / `antigravity` 有効時は作業場所の MCP/hook と可視範囲、`codex` 未信頼時は未確定の理由とスナップショット（`memory_startup_fallback`）、project ID 未登録・未確認時は確認できなかった箇所） |
 | 前回起動 | `~/.cos/state/launches/` から**同じスコープ（`global` / `project`）・同じプロジェクト**の直近記録だけを選び、前回の日時・エージェント・結果を末尾へ付加（`--resume` で会話を続けるときは、再開の事実と `--prompt-file` の内容だけを渡す） |
 
-- **決まりは製品ルールに置く**：ルールの読み順、起動後に準備完了を伝えて依頼を待つこと、推測で補わないこと、前回起動が結果不明のときの確認、Memory の使い方、入口が未確定のときの案内は `AGENTS.global.md`（プロジェクト用は `AGENTS.project.md` から辿る）にあります。最初の指示にはルールファイルを読む指示を入れず、エージェントが規定で読む作業場所の `AGENTS.md` の参照行から辿ります。
+- **決まりは製品ルールに置く**：ルールの読み順、起動後に準備完了を伝えて依頼を待つこと、推測で補わないこと、前回起動が結果不明のときの確認、Memory の使い方、入口が未確定のときの案内は `AGENTS.common.md`（全体用は `AGENTS.global.md`、プロジェクト用は `AGENTS.project.md` から辿る）にあります。オーケストレーターがしないこと（委任した実装を引き取らない、ワーカーへ直接指示しない、承認なしに片付けない、`task.json` を直接編集しない）も同じファイルにあります。最初の指示にはルールファイルを読む指示を入れず、エージェントが規定で読む作業場所の `AGENTS.md` の参照行から辿ります。
 
 - **範囲ごとの二重起動の拒否**：`cos start` はルールや記憶入口を配置する前に、範囲ごとの OS 排他ロック（`~/.cos/state/locks/global.lock` / `project-<slug>.lock`、`flock`）を取り、エージェントの終了と起動記録の確定まで保持します。同じ範囲が起動中なら何も配置・記録せず、起動中の `pid`・`agent` を示して終了コード `3` で止まります。全体用と各プロジェクト用、別のプロジェクト同士は並行して起動できます。異常終了でもロックは OS が解放します。`cos status` はロック保持中の範囲を「稼働中（pid=… agent=…）」と表示します。
 

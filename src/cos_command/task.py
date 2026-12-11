@@ -1078,8 +1078,7 @@ REPORT_USAGE = ("結果は {report} に書き、cos task update {waiting}--repor
 PROGRESS_USAGE = "進んだら cos task update --progress 2/5 --note \"…\"、"
 # waiting means that the lead waits for the orchestrator, so only the lead is told about it.
 LEAD_USAGE = PROGRESS_USAGE + "判断待ちなら cos task update --status waiting --note \"…\"。"
-WORKER_USAGE = PROGRESS_USAGE + ("判断に困ったら、分かったことと聞きたいことを報告に書いて記録し、"
-                                 "cos task update --note \"判断待ち: …\" を実行して止まる（リードが読んで返事をする）。")
+WORKER_WAITING = "判断に困ったら報告に書いて記録し、cos task update --note \"判断待ち: …\" を実行して止まる。"
 
 
 def _workdir(scope: Scope, task: dict, recreate: list[dict] = ()) -> Path:
@@ -1107,10 +1106,79 @@ def rules_line(workspace: Path, scope: Scope) -> str:
             "このセッションには当てはまらない。読み込まれていても従わない。")
 
 
+def _same_assignment(role: str, other: str | None) -> bool:
+    """The same worker role, numbered ones included (impl, impl-2, …): a retry may carry its assignment over."""
+    base = lambda name: re.sub(r"-\d+$", "", name or "")
+    return other != "lead" and base(role) == base(other)
+
+
+def worker_assignment(scope: Scope, task: dict, role: str, extra: str | None, *, previous: dict | None,
+                      retry_of: str | None, continued: bool) -> tuple[str | None, dict]:
+    """(what this worker session is asked, to save as its briefs/ file; facts for its prompt).
+
+    A worker keeps its own assignment across sessions: a resume (same role) or a retry (--retry-of a session of the
+    same worker role, numbered ones included) without a new --prompt-file goes on with the saved brief of the session
+    it follows. A new --prompt-file comes first: on a resume it is added to that brief, on a retry it replaces it (the
+    earlier one is named by path). A retry of the lead or of another role carries nothing over."""
+    source = previous if previous is not None else next(
+        (entry for entry in task.get("sessions", []) if retry_of and entry.get("id") == retry_of), None)
+    own = source is not None and (previous is not None or _same_assignment(role, source.get("role")))
+    earlier_path = (source or {}).get("brief") if own else None
+    earlier = _read_text(scope.task_dir(task["id"]) / earlier_path) if earlier_path else None
+    facts = {"source": source, "earlier_path": earlier_path if earlier is not None else None,
+             "inherited": False, "new": None, "added": False}
+    if extra is None:
+        facts["inherited"] = earlier is not None
+        return earlier, facts
+    # What a continued conversation is told: everything it has not seen yet.
+    facts["new"] = extra if continued else None
+    if previous is not None and earlier is not None:  # a resume with more to do: the brief keeps both
+        facts["added"] = True
+        return earlier.rstrip() + "\n\n## 追加の依頼\n\n" + extra, facts
+    return extra, facts
+
+
+def _worker_prompt(scope: Scope, task: dict, role: str, workdir: Path, brief: str | None, facts: dict, *,
+                   parent: str | None, task_rules: list[str], previous: dict | None, continued: bool,
+                   remade: list[str], reporting: str, session_id: str) -> str:
+    """A worker's first prompt: its own assignment, where to work, and where and how to report."""
+    task_dir = scope.task_dir(task["id"])
+    where = f"プロジェクト {scope.project.name}（{scope.slug}）" if scope.project else "全体"
+    brief_path = task_dir / "briefs" / f"{session_id}-{role}.md"
+    if continued:
+        lines = [f"cos task resume でこの会話を再開した（{where} のタスク {task['id']} のワーカー {role}・"
+                 f"前のセッション {previous['id']}）。担当の続きを進める。", *remade, reporting + WORKER_WAITING]
+        if facts["new"]:  # added to its assignment, or its first assignment
+            title = f"追加の依頼（{brief_path} の末尾）" if facts["added"] else f"担当の依頼（{brief_path}）"
+            lines += ["", f"{title}:", facts["new"].rstrip()]
+        return "\n".join(lines)
+    lines = [f"このセッションは {where} のタスク {task['id']} のワーカー（{role}）。担当の依頼だけを行う。"
+             + (f"起動元は {parent}。" if parent else ""),
+             f"作業フォルダは {workdir}。", reporting + WORKER_WAITING]
+    if task_rules:
+        lines.append(f"タスクのセッションの決まりとして {'・'.join(task_rules)} を読んで従う。")
+    source = facts["source"]
+    if previous is not None:
+        lines.append(f"{previous['id']} の再開（会話は引き継いでいない）。"
+                     + (f"前の報告: {task_dir / previous['report']}" if previous.get("report") else ""))
+        lines += remade
+    elif source is not None:
+        lines.append(f"{source['id']} の再試行。" + ("担当の依頼を引き継いだ。" if facts["inherited"] else
+                                                   f"前の担当の依頼: {task_dir / facts['earlier_path']}"
+                                                   if facts["earlier_path"] else ""))
+    if brief is None:
+        lines += ["", "担当の依頼は渡されていない。起動元に確かめる。"]
+    else:
+        _quoted(lines, "担当の依頼", brief_path, brief)
+    return "\n".join(lines)
+
+
 def session_prompt(scope: Scope, task: dict, role: str, workdir: Path, extra: str | None, *, workspace: Path,
                    parent: str | None, task_rules: list[str], previous: dict | None = None,
-                   continued: bool = False, recreate: list[dict] = (), session_id: str) -> str:
-    """The first prompt. continued: a resumed conversation, which already has the task, so only what changed."""
+                   continued: bool = False, recreate: list[dict] = (), session_id: str,
+                   worker: tuple[str | None, dict] | None = None) -> str:
+    """The first prompt. continued: a resumed conversation, which already has the task, so only what changed.
+    worker: worker_assignment() for a role other than lead."""
     task_dir = scope.task_dir(task["id"])
     reporting = REPORT_USAGE.format(report=next_report(scope, task, session_id, role),
                                     waiting="--status waiting " if role == "lead" else "")
@@ -1118,6 +1186,11 @@ def session_prompt(scope: Scope, task: dict, role: str, workdir: Path, extra: st
     note = (task.get("progress") or {}).get("note")
     remade = [f"片付け済みだった worktree を作り直した（{item['repo']}: {scope.abs(item['path'])}・ブランチ {item['branch']}・"
               + ("残っていたブランチ" if item["from"] == "branch" else "repos/ の今の HEAD から") + "）。" for item in recreate]
+    if role != "lead":
+        brief, facts = worker
+        return _worker_prompt(scope, task, role, workdir, brief, facts, parent=parent, task_rules=task_rules,
+                              previous=previous, continued=continued, remade=remade, reporting=reporting,
+                              session_id=session_id)
     if continued:
         lines = [f"cos task resume でこの会話を再開した（{where} のタスク {task['id']} の {role}・前のセッション "
                  f"{previous['id']}）。前回の続きから進める。", *remade, reporting, rules_line(workspace, scope)]
@@ -1137,33 +1210,20 @@ def session_prompt(scope: Scope, task: dict, role: str, workdir: Path, extra: st
     lines.append(rules_line(workspace, scope))
     if task_rules:
         lines.append(f"タスクのセッションの決まりとして {'・'.join(task_rules)} を読んで従う。")
-    lines.append(LEAD_USAGE if role == "lead" else WORKER_USAGE)
+    lines.append(LEAD_USAGE)
     if previous is not None:
         lines += ["", f"これは再開（同じ役割の前のセッション {previous['id']}・会話は引き継いでいない）。", *remade]
         if note:
             lines.append(f"進捗のメモ: {note}")
-        last = previous.get("report") or (task.get("report") if role == "lead" else None)
+        last = previous.get("report") or task.get("report")
         text = _read_text(task_dir / last) if last else None
         if text:
             _quoted(lines, "前回までの返却", task_dir / last, text)
     brief_path = task_dir / "brief.md"
     text = _read_text(brief_path)
-    # A worker gets its own assignment; the whole task's brief would make it take over the lead's work.
-    assigned = []
-    if role != "lead":
-        earlier = (previous or {}).get("brief")
-        earlier_text = _read_text(task_dir / earlier) if earlier else None
-        if earlier_text:
-            assigned.append((task_dir / earlier, earlier_text))
-        if extra:
-            assigned.append((task_dir / "briefs" / f"{session_id}-{role}.md", extra))
-    for path, content in assigned:
-        _quoted(lines, "担当の依頼", path, content)
-    if assigned and text is not None:
-        lines += ["", f"背景（必要なら読む。全体を進めるのはリードの役目）: {brief_path}"]
-    elif text is not None:
+    if text is not None:
         _quoted(lines, "依頼", brief_path, text)
-    if extra and role == "lead":
+    if extra:
         lines += ["", extra.rstrip()]
     return "\n".join(lines)
 
@@ -1343,12 +1403,15 @@ def start(args, home: Path, scope: Scope, environ, clock, launch, workspace: Pat
         print(f"{PROG}: 注意: {previous['id']} の会話 {previous['conversation_id']} が見つからないため 新しい会話で起動する",
               file=sys.stderr)
     conversation, source = conversations.identify(agent, previous if continued else None)
+    worker = None if args.role == "lead" else worker_assignment(
+        scope, task, args.role, extra, previous=previous, retry_of=args.retry_of, continued=continued)
+    saved = extra if worker is None else worker[0]  # what this session was asked, kept in briefs/
 
     def launch_plan(session_id: str) -> tuple:
         """(prompt, argv plan) for this session ID; the prompt names the report the session writes next."""
         prompt = session_prompt(scope, planned, args.role, workdir, extra, workspace=workspace, parent=args.parent,
                                 task_rules=task_rules, previous=previous, continued=continued, recreate=recreate,
-                                session_id=session_id)
+                                session_id=session_id, worker=worker)
         prompt = "\n\n".join([prompt, *(text.rstrip() for text in guides)])
         try:
             return prompt, agents.session_argv(agent, choice["model"], choice["effort"], prompt, exclude=excluded,
@@ -1369,7 +1432,7 @@ def start(args, home: Path, scope: Scope, environ, clock, launch, workspace: Pat
                 "agent": agent, "model": choice["model"], "cwd": scope.rel(workdir),
                 "started_at": now_text(clock), "ended_at": None, "exit": None, "retry_of": args.retry_of,
                 "conversation_id": conversation, "conversation_source": source, "report": None,
-                "brief": f"briefs/{session_id}-{args.role}.md" if extra is not None else None,
+                "brief": f"briefs/{session_id}-{args.role}.md" if saved is not None else None,
                 "host_env": {key: environ[key] for key in HOST_ENV if environ.get(key)}}
 
     if args.print:  # changes nothing: no lock, no record
@@ -1413,9 +1476,9 @@ def start(args, home: Path, scope: Scope, environ, clock, launch, workspace: Pat
             mark_interrupted(home, task, clock, command_name)
             task_dir = scope.task_dir(task["id"])
             scope.real_dir(task_dir / "reports", create=True)
-            if extra is not None:  # what this session was asked, beside the task's brief.md
+            if saved is not None:  # what this session was asked, beside the task's brief.md
                 scope.real_dir(task_dir / "briefs", create=True)
-                state.write_bytes_atomic(task_dir / record["brief"], extra.encode("utf-8"), 0o644)
+                state.write_bytes_atomic(task_dir / record["brief"], saved.encode("utf-8"), 0o644)
             if resuming and _recreate_plan(run, scope, task) != recreate:
                 raise CommandError("conflict", f"タスク {task['id']} の worktree の状態が変わった", hint="再実行する")
             _recreate(run, scope, recreate)

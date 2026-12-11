@@ -4,9 +4,9 @@
 
 | 配布ファイル | 用途 |
 | --- | --- |
-| `AGENTS.global.md` | 全体用の製品ルール（オーケストレーター共通の決まりを含み プロジェクト用も読む） |
+| `AGENTS.global.md` | 全体用の製品ルール |
 | `AGENTS.project.md` | プロジェクト用の製品ルール |
-| `AGENTS.common.md` | プロジェクト共通の製品ルール |
+| `AGENTS.common.md` | 全体用・プロジェクト用に共通の製品ルール（起動後の決まりとしないこと） |
 | `AGENTS.md` | 個別ルールの雛形（作業場所の `AGENTS.md` の種） |
 
 - 製品原本は `src/cos_orchestrator/home/` の対応ファイル。`template/` は配布用の実ファイル

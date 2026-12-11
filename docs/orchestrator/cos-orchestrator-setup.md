@@ -9,7 +9,7 @@
 | 場所 | 変数（既定） | 内容 |
 | --- | --- | --- |
 | `~/.cos/` | `COS_HOME` | 設定・DB・内部データ（`config.toml`、`memory.toml`、`cos.sqlite3`、`redact.key`、`lock`、`backups/`、`logs/`、`state/`）と、製品ルールの原本（`AGENTS.global.md`・`AGENTS.project.md`・`AGENTS.common.md`）。製品ルールはここから各作業場所へシンボリックリンクで配置される |
-| `~/COS/` | `COS_WORKSPACE` | 全体用作業場所（`AGENTS.md`＝個別ルール、`AGENTS.global.md`＝製品ルールへのリンク） |
+| `~/COS/` | `COS_WORKSPACE` | 全体用作業場所（`AGENTS.md`＝個別ルール、`AGENTS.global.md`・`AGENTS.common.md`＝製品ルールへのリンク） |
 | `~/COS/projects/<slug>/` | — | プロジェクト用作業場所（`project.md`、`AGENTS.md`＝個別ルール、`AGENTS.project.md`・`AGENTS.common.md`＝製品ルールへのリンク、任意の `repos/`、タスク記録と worktree の `tasks/<task>/`） |
 | `~/COS/tasks/<task>/` | — | 全体用タスクの記録（worktree は作らない） |
 
@@ -136,9 +136,9 @@ cos status
 
 | ファイル | 区分 | 編集可否 | 置き場所 |
 | --- | --- | --- | --- |
-| `AGENTS.global.md` | 製品ルール（全体用・オーケストレーター共通。プロジェクト用も `AGENTS.project.md` から読む） | 不可 | 原本は `~/.cos`、全体用作業場所へリンク |
+| `AGENTS.global.md` | 製品ルール（全体用） | 不可 | 原本は `~/.cos`、全体用作業場所へリンク |
 | `AGENTS.project.md` | 製品ルール（プロジェクト用） | 不可 | 原本は `~/.cos`、プロジェクト用作業場所へリンク |
-| `AGENTS.common.md` | 製品ルール（プロジェクト共通） | 不可 | 原本は `~/.cos`、プロジェクト用作業場所へリンク |
+| `AGENTS.common.md` | 製品ルール（全体用・プロジェクト用の共通。起動後の決まりとしないこと） | 不可 | 原本は `~/.cos`、全体用・プロジェクト用の作業場所へリンク |
 | `AGENTS.md` | 個別ルール | 可 | 各作業場所 |
 
 - 配置は `cos start` が行います。製品ルールの原本を `~/.cos` にコピーし（差分があれば更新）、各作業場所へ同名でシンボリックリンクを張ります。個別ルール `AGENTS.md` が無ければ雛形を作成し（上書きしません）、製品ルールへの参照行（`./AGENTS.global.md` または `./AGENTS.project.md` を含む行）が無ければ見出しの次に追加します。エージェントは規定で読む `AGENTS.md` からこの行で製品ルールへ辿ります。`AGENTS.md` がシンボリックリンクの場合は触りません。
@@ -189,7 +189,7 @@ cos task clean fix-login-20261209 --yes                  # 計画を確認・承
 ```
 
 1. **作成**：`cos task new` が `tasks/<task>/task.json` と `tasks/<task>/worktrees/<repo>/`（ブランチ `task/<task>`）を作ります。`repos/<repo>` の checkout は変わりません。同じ引数の再実行は既存を返し、引数が食い違うと終了コード 4 です。`--global` の全体用タスクは `~/COS/tasks/<task>/` に記録だけを作ります。
-2. **起動**：`cos task start` が worktree へ移り、最初の指示を作ってエージェントを起動し、起動と終了を記録します。リードには `brief.md` の内容、ワーカーには `--prompt-file` の内容（担当の依頼）が入り、担当の依頼の控えは `briefs/<セッション>-<役割>.md` に残ります。リードはタスクごとに 1 つで、動いているときは何も記録せず終了コード 3 で止まります。ワーカーは `--role <役割>`（例：`impl`・`review`）で起動し、同じタスクでいくつでも同時に動かせます。`--parent <セッション ID>` で起動元、`--retry-of <セッション ID>` で再試行の元を記録します。
+2. **起動**：`cos task start` が worktree へ移り、最初の指示を作ってエージェントを起動し、起動と終了を記録します。リードには `brief.md` の内容、ワーカーには `--prompt-file` の内容（担当の依頼）が入り、担当の依頼の控えは `briefs/<セッション>-<役割>.md` に残ります。ワーカーの最初の指示は担当の依頼と、作業フォルダ・報告先・判断待ちの書き方だけで、タスク全体の `brief.md` は入りません。担当の依頼がなければその旨だけを伝えます。ワーカーを `cos task resume` や `--retry-of` で起動し直すとき、新しい `--prompt-file` がなければ前の担当の依頼を引き継ぎます（`--retry-of` は同じワーカーの役割のセッションのときだけ。リードや別の役割の依頼は引き継ぎません）。リードはタスクごとに 1 つで、動いているときは何も記録せず終了コード 3 で止まります。ワーカーは `--role <役割>`（例：`impl`・`review`）で起動し、同じタスクでいくつでも同時に動かせます。`--parent <セッション ID>` で起動元、`--retry-of <セッション ID>` で再試行の元を記録します。
 3. **進捗**：起動したエージェントには `COS_TASK`・`COS_PROJECT`・`COS_SESSION`・`COS_ROLE` が渡り、セッションの中では `cos task update --progress 2/5 --note "…"`・`--report <file>`・`--status waiting` をタスク ID なしで実行できます（最初の指示にも使い方が入ります）。状態は `planned`→`active`、`active`⇄`waiting`、どこからでも `abandoned` に移せます。報告は `reports/<セッション>-<役割>-<回数>.md`（例：`reports/s1-lead-1.md`）に、書くたびに分けて残します。次に書くパスは最初の指示に入り、`cos task update` の結果にも出ます。タスクの `report` はリードの最新の報告を指し、ワーカーの報告は `sessions[].report` に残ります。
 4. **再開**：`cos task resume` が状態を `active` に戻し（`done`・`cleaned` からも。`abandoned` は不可）、同じ役割の直前のセッションの会話を続きから開きます（claude は `--resume`、pi は同じ `--session-id`、codex は `codex resume`）。記録した会話が保存先に見つからないとき（起動直後に閉じたなど）は新しい会話で起動し、そのことを警告（`conversation_missing`）に出します。会話 ID がないとき（antigravity など）も新しく起動し、最初の指示に再開であること・進捗のメモ・前の報告の内容を入れます。片付け後は同じ場所に worktree を作り直してから起動します（ブランチが残っていればそれを使い、なければ `repos/` の今の HEAD から作ります。作り直せなければ何も変えません）。タブを閉じたなどで記録を閉じずに終わったセッションは「中断」と表示され、次に記録するコマンドが気づいた時刻で閉じます。`--agent` を省くと前のセッションと同じエージェントを使います。会話が長くなったときなどは `--new` を付けると、同じエージェントの新しい会話に依頼・前の報告・進捗のメモを渡して始めます。
 5. **完了**：`cos task done` が `active`・`waiting` から完了を記録します。リードが動いているときは終了コード 4 で、`--force` で記録だけ完了にできます。

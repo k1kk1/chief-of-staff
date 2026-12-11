@@ -115,7 +115,7 @@ cos backup                                           # DB バックアップ
 
 - **`~/.cos/`（`COS_HOME`）**：内部設定・DB（`config.toml`、`memory.toml`、`cos.sqlite3`、`redact.key`、`lock`、`backups/`、`logs/`、`state/`）と製品ルールの原本（`AGENTS.global.md`・`AGENTS.project.md`・`AGENTS.common.md`）
 - **`~/COS/`（`COS_WORKSPACE`）**：人間向け作業場所とルール
-  - 全体用：`~/COS/AGENTS.md`（個別ルール）・`~/COS/AGENTS.global.md`（製品ルールへのリンク・編集不可）
+  - 全体用：`~/COS/AGENTS.md`（個別ルール）・`~/COS/AGENTS.global.md`・`AGENTS.common.md`（製品ルールへのリンク・編集不可）
   - プロジェクト用：`~/COS/projects/<slug>/AGENTS.md`（個別ルール）・`AGENTS.project.md`・`AGENTS.common.md`（製品ルールへのリンク・編集不可）・`project.md`・任意の `repos/`
 - 個別ルールは各作業場所の `AGENTS.md` です。無ければ雛形が置かれ、製品ルールへの参照行が自動で追加されます。`cos` は利用者の内容を上書きしません。
 
