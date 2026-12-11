@@ -1,4 +1,4 @@
-"""Tests for Memory entry hooks, MCP/scope verification, Codex trust fallback, and Pi extension."""
+"""Tests for Memory entry hooks, MCP/scope verification, Codex trust guidance, and Pi extension."""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
@@ -10,6 +10,7 @@ from pathlib import Path
 import shutil
 import sqlite3
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
@@ -98,6 +99,58 @@ class MemoryEntryUnitTest(unittest.TestCase):
                 entry.main(argv)
             self.assertEqual(raised.exception.code, 1, argv)
             self.assertIn("error:", err.getvalue())
+
+    def _hook_stderr(self) -> tuple[int, str, str]:
+        event = json.dumps({"agent": "codex", "session_id": "s-1", "hook_event_name": "SessionStart",
+                            "source": "startup", "cwd": "/w"})
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = entry.main(["--hook", "--agent", "codex", "--entry-role", "global", "--memory-scope", "full",
+                               "--event", event])
+        return code, out.getvalue(), err.getvalue().strip()
+
+    def test_failed_sync_exits_1_with_a_fixed_reason_and_no_values(self):
+        # The real `chat sync` stops on a memory.toml or DB the current schema rejects; the hook names the kind
+        # of failure in fixed words (and verified version numbers), never the child's text with keys or values.
+        cos_home = Path(os.environ["COS_HOME"])
+        cos_home.mkdir(mode=0o700)
+        (cos_home / "memory.toml").write_text('[legacy]\nsecret = "VALUE-XYZ"\n', encoding="utf-8")
+        self.assertEqual(self._hook_stderr(), (1, "", "cos memory entry: CalledProcessError: "
+                         "COS Memory の設定（memory.toml）が現行の仕様で読めない。`cos status` で確かめる"))
+
+        root = Path(self._home.name) / "src"
+        root.mkdir()
+        (cos_home / "memory.toml").write_text(f'[[projects]]\nid = "alpha"\npaths = ["{root}"]\n', encoding="utf-8")
+        conn = sqlite3.connect(cos_home / "cos.sqlite3")
+        conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+        conn.execute("INSERT INTO meta VALUES ('schema_version', '14')")
+        conn.commit()
+        conn.close()
+        before = (cos_home / "cos.sqlite3").read_bytes()
+        code, out, err = self._hook_stderr()
+        self.assertEqual((code, out), (1, ""))
+        self.assertRegex(err, r"^cos memory entry: CalledProcessError: COS Memory の DB の版がこの cos と違う"
+                              r"（DB 14・cos \d+）。DB は変えていない$")
+        self.assertNotIn(str(cos_home), err)
+        self.assertEqual((cos_home / "cos.sqlite3").read_bytes(), before)
+
+    def test_broken_entry_policy_or_event_fails_instead_of_using_defaults(self):
+        cos_home = Path(os.environ["COS_HOME"])
+        cos_home.mkdir(mode=0o700)
+        (cos_home / "config.toml").write_text('[memory_entry.global]\nhints = true\n', encoding="utf-8")
+        with self.assertRaises(ValueError):
+            entry.entry_policy({"entry_role": "global"})
+        self.assertEqual(self._hook_stderr(), (1, "", "cos memory entry: ValueError"))
+        with self.assertRaises(ValueError):  # `session` is not another name for session_id
+            entry._validate({"agent": "codex", "session": "s-1"})
+
+    def test_unknown_child_failures_show_only_the_exception_type(self):
+        for failed in (subprocess.CalledProcessError(1, ["x"], stderr="想定外のエラー: KeyError\nsecret text"),
+                       subprocess.CalledProcessError(2, ["x"], stderr="指定が見つからない: secret"),
+                       subprocess.CalledProcessError(1, ["x"], stderr=None)):
+            with self.subTest(stderr=failed.stderr):
+                self.assertEqual(entry._known_failure(failed), "")
+        self.assertEqual(entry._known_failure(RuntimeError("memory MCP request failed")), "")
 
     def test_sync_precedes_view_and_settings_generation(self):
         calls = []
@@ -269,6 +322,18 @@ class OrchestratorMemoryWiringTest(unittest.TestCase):
         }), encoding="utf-8")
         with self.assertRaises(ValueError):
             orch_start.verify_project_memory(claude_work, "claude", "memory-alpha", self.env)
+        # Settings written without COS_WORKSPACE (an older install) are not taken as a match.
+        (claude_work / ".claude" / "settings.json").write_text(json.dumps({
+            "hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": f"env COS_HOME={self.cos_home} python3 -m cos_memory.chat.entry --memory-scope project --memory-project memory-alpha"}]}]}
+        }), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            orch_start.verify_project_memory(claude_work, "claude", "memory-alpha", self.env)
+        (claude_work / ".claude" / "settings.json").unlink()
+        (claude_work / ".mcp.json").write_text(json.dumps({"mcpServers": {"cos-memory": {
+            "command": sys.executable, "args": ["-m", "cos_memory.chat.scope_mcp", "--scope", "project", "--project", "memory-alpha"],
+            "env": {"COS_HOME": str(self.cos_home)}}}}), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            orch_start.verify_project_memory(claude_work, "claude", "memory-alpha", self.env)
 
     def test_antigravity_plugin_is_cos_owned_and_scope_verified(self):
         from cos_memory import hook_install
@@ -294,21 +359,23 @@ class OrchestratorMemoryWiringTest(unittest.TestCase):
         self.assertEqual((plugin / "hooks.json").read_text(encoding="utf-8"), '{"mine": {}}')
         self.assertEqual((plugin / "mcp_config.json").read_bytes(), before["mcp_config.json"])
 
-    def test_codex_trust_pending_falls_back_to_prompt_snapshot_until_trusted(self):
+    def test_codex_trust_pending_starts_without_memory_in_prompt_until_trusted(self):
         (self.cos_home / "config.toml").write_text('[default]\nagent = "codex"\n', encoding="utf-8")
         workdir = self.cos_ws / "projects" / "alpha"
         run = Mock(return_value=subprocess.CompletedProcess([], 0))
         out, err = io.StringIO(), io.StringIO()
         probe = Mock(return_value=False)
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
-                patch("cos_orchestrator.start.memory_startup_fallback", return_value="FALLBACK-SNAPSHOT") as fallback:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = cos_start.main(["--project", "alpha"], env=self.env, run=run, trust_probe=probe)
         self.assertEqual(code, 0, err.getvalue())
         probe.assert_called_once()
         self.assertEqual(probe.call_args.args[0], workdir)
-        fallback.assert_called_once()
+        # Only the agent is run: no Memory sync, and no conversation text or list in the prompt.
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(run.call_args.args[0][0], "codex")
         prompt_pending = run.call_args.args[0][-1]
-        self.assertIn("FALLBACK-SNAPSHOT", prompt_pending)
+        self.assertNotIn("fallback", prompt_pending)
+        self.assertNotIn("[COS Memory", prompt_pending)
         self.assertIn("COS Memory 入口: 未確定。Codex の作業フォルダ信頼・hook/MCP 承認は読み取り専用の確認で", prompt_pending)
         self.assertIn("hook は実行していない", prompt_pending)
         self.assertNotIn("cos start", prompt_pending)
@@ -321,12 +388,10 @@ class OrchestratorMemoryWiringTest(unittest.TestCase):
         # Trusted: managed entry only, no snapshot and no approval guidance.
         run.reset_mock()
         err = io.StringIO()
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err), \
-                patch("cos_orchestrator.start.memory_startup_fallback") as fallback:
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
             code = cos_start.main(["--project", "alpha"], env=self.env, run=run,
                                   trust_probe=lambda _w, _cmd: True)
         self.assertEqual(code, 0, err.getvalue())
-        fallback.assert_not_called()
         prompt_trusted = run.call_args.args[0][-1]
         self.assertIn("Codex の project hook", prompt_trusted)
         self.assertIn("COS Memory 入口: この作業フォルダの project 設定", prompt_trusted)
@@ -444,6 +509,25 @@ if (mcpEmpty.length !== 1 || !mcpEmpty[0].includes("memory-alpha")) {{
             )
             self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_pi_extension_fails_when_the_entry_policy_cannot_be_read(self):
+        script = f'''
+import extension from "{EXTENSION}";
+const handlers = new Map();
+extension({{
+  on: (name, handler) => handlers.set(name, handler),
+  exec: async (_command, args) => ({{ code: args.includes("--policy") ? 1 : 0, stdout: "" }}),
+  registerMcpServer: () => {{}},
+}});
+let failed = false;
+try {{ await handlers.get("session_start")({{ reason: "startup" }}, {{}}); }} catch {{ failed = true; }}
+if (!failed) throw new Error("an unreadable policy must not fall back to defaults");
+'''
+        with TemporaryDirectory() as temp:
+            result = subprocess.run(
+                ["node", "--experimental-strip-types", "--input-type=module", "-e", script],
+                cwd=temp, env={**os.environ, "HOME": temp}, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_pi_extension_uses_mcp_command_then_cos_python_then_python3(self):
         script = f'''
 import extension from "{EXTENSION}";
@@ -454,7 +538,8 @@ extension({{
   on: (name, handler) => handlers.set(name, handler),
   exec: async (command, args) => {{
     execs.push([command, ...args]);
-    return {{ code: 0, stdout: args.includes("--policy") ? "{{}}" : JSON.stringify({{context: ""}}) }};
+    return {{ code: 0, stdout: args.includes("--policy")
+      ? JSON.stringify({{view:true,map:false,delta:false,map_limit:20}}) : JSON.stringify({{context: ""}}) }};
   }},
   registerMcpServer: (_name, server) => servers.push(server),
 }});

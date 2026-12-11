@@ -14,7 +14,6 @@ import time
 import tomllib
 from typing import Callable, Mapping
 
-from cos_memory.chat.entry import _mcp_call, _render_map
 from cos_memory.config import resolve_paths as memory_paths
 from cos_memory.hook_install import (ANTIGRAVITY_PLUGIN, CODEX_CONTEXT_LIMIT, CODEX_SESSION_MATCHERS,
                                     antigravity_inherited_plugins, codex_hook_settings,
@@ -33,41 +32,6 @@ ROLE = "依頼を整理してリードに委任し、返ってきた成果を完
 
 def project_title(slug: str) -> str:
     return PROJECT_TITLE.format(project=slug)
-
-
-def memory_startup_fallback(scope: str, project: str | None, *, env: Mapping[str, str] | None = None,
-                            print_mode: bool = False, run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
-                            mcp_call=None) -> str:
-    """Build an ephemeral prompt snapshot for Codex when native hooks cannot supply context."""
-    role = "project" if project else "global"
-    if print_mode:
-        return ("COS Memory hook/prompt fallback: --print は実DBを読まず、通常起動で同期後に設定済みの"
-                "view/mapだけをpromptへ一時的に含める（会話・mapファイルは変更しない）。")
-    try:
-        cfg = config.load(config.config_path(env))
-        policy = config.memory_entry_policy(cfg, role)
-        cli_env = {**(os.environ if env is None else env), "COS_HOME": str(config.cos_home(env))}
-        run([sys.executable, "-m", "cos_memory", "chat", "sync"], check=True,
-            text=True, capture_output=True, env=cli_env)
-        call = mcp_call or (lambda name, args: _mcp_call(
-            name, args, memory_scope=scope, memory_project=project, env=cli_env))
-        need_logs = bool(policy["view"] or (policy["map"] and policy["map_limit"]))
-        limit = min(int(policy["map_limit"]), 20) if policy["map"] and policy["map_limit"] else 20
-        logs = call("memory_logs", {"limit": limit}) if need_logs else []
-        sections = ["COS Memory prompt fallback（この入口はprompt内のみ・非永続）"]
-        if policy["map"]:
-            map_text = _render_map(logs, int(policy["map_limit"]))
-            if map_text:
-                sections.append(map_text)
-        if policy["view"]:
-            latest = next((item for item in logs if isinstance(item.get("total"), int) and item["total"] > 0), None)
-            if latest and isinstance(latest.get("log_id"), str):
-                value = call("memory_view", {"log": latest["log_id"], "budget": 9_000})
-                if value.get("text"):
-                    sections.append(value["text"][:9_000])
-        return "\n\n".join(sections)
-    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, TypeError):
-        return "COS Memory prompt fallback: ローカル記憶を取得できなかった（会話・設定は変更していない）。"
 
 
 def managed_entry_prompt(agent: str, scope: str, project: str | None) -> str:
@@ -234,7 +198,6 @@ def verify_project_memory(workdir: Path, agent: str, memory_id: str | None,
     known_id = memory_id if memory_id and projects.SLUG.fullmatch(memory_id) else None
     paths = {"pi": (".pi/mcp.json", ".pi/settings.json"),
              "claude": (".mcp.json", ".claude/settings.local.json", ".claude/settings.json"),
-             "claude_code": (".mcp.json", ".claude/settings.local.json", ".claude/settings.json"),
              "codex": (".codex/config.toml", ".codex/hooks.json"),
              "antigravity": tuple(str(ANTIGRAVITY_PLUGIN / name) for name in ("mcp_config.json", "hooks.json")),
              }.get(agent, ())
@@ -249,7 +212,7 @@ def verify_project_memory(workdir: Path, agent: str, memory_id: str | None,
                 settings_env = value.get("env")
                 if (args != expected_args or not isinstance(settings_env, dict)
                         or settings_env.get("COS_HOME") != cos_home
-                        or ("COS_WORKSPACE" in settings_env and settings_env.get("COS_WORKSPACE") != cos_workspace)):
+                        or settings_env.get("COS_WORKSPACE") != cos_workspace):
                     raise ValueError(f"既存 MCP の scope が一致しない。{guidance}")
             for key, child in value.items():
                 if key == "cos-memory":
@@ -257,7 +220,7 @@ def verify_project_memory(workdir: Path, agent: str, memory_id: str | None,
                             or child.get("command") != sys.executable
                             or not isinstance(child.get("env"), dict)
                             or child["env"].get("COS_HOME") != cos_home
-                            or ("COS_WORKSPACE" in child["env"] and child["env"].get("COS_WORKSPACE") != cos_workspace)):
+                            or child["env"].get("COS_WORKSPACE") != cos_workspace):
                         raise ValueError(f"既存 MCP の scope が一致しない。{guidance}")
                 inspect(child)
         elif isinstance(value, list):
@@ -273,8 +236,7 @@ def verify_project_memory(workdir: Path, agent: str, memory_id: str | None,
                          and tokens[tokens.index("--memory-scope") + 1] == "project"
                          and tokens[tokens.index("--memory-project") + 1] == known_id
                          and f"COS_HOME={cos_home}" in tokens
-                         and (not any(tok.startswith("COS_WORKSPACE=") for tok in tokens)
-                              or f"COS_WORKSPACE={cos_workspace}" in tokens))
+                         and f"COS_WORKSPACE={cos_workspace}" in tokens)
             except (ValueError, IndexError):
                 valid = False
             if not valid:
@@ -301,7 +263,7 @@ def managed_memory_config(workdir: Path, agent: str, *, project: str | None,
     """Install or inspect only this COS workfolder's project-level agent settings."""
     if project:
         verify_project_memory(workdir, agent, memory_project, env)
-    if (agent not in ("pi", "claude", "claude_code", "codex", "antigravity")
+    if (agent not in ("pi", "claude", "codex", "antigravity")
             or (project and not projects.SLUG.fullmatch(memory_project or ""))):
         return MemoryEntryStatus()
     if not install and not workdir.exists():
@@ -354,7 +316,7 @@ def managed_memory_config(workdir: Path, agent: str, *, project: str | None,
         enabled = status_antigravity(workdir, command=command, args=mcp_args, env=mcp_env, hook_command=hook_command)
         return MemoryEntryStatus(configured=enabled, enabled=enabled)
 
-    kind = "claude" if agent in ("claude", "claude_code") else "pi"
+    kind = agent
     mcp_path = ".mcp.json" if kind == "claude" else ".pi/mcp.json"
     if install:
         install_mcp(workdir, command=command, args=mcp_args, env=mcp_env, mcp_path=mcp_path)

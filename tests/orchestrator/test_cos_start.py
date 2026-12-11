@@ -318,8 +318,7 @@ class RoutingAndDirectorySeparationTest(Base):
             for scope in ("global", "project"):
                 with self.subTest(agent=agent, scope=scope), \
                         mock.patch("cos_command.start.managed_memory_config", return_value=start.MemoryEntryStatus()), \
-                        mock.patch("cos_command.start.orch_start.verify_project_memory"), \
-                        mock.patch("cos_orchestrator.start.memory_startup_fallback", return_value="SNAPSHOT"):
+                        mock.patch("cos_command.start.orch_start.verify_project_memory"):
                     args = ["--agent", agent] + (["--global"] if scope == "global" else ["--project", "alpha"])
                     code, _, err, run = self.run_cos(args)
                     self.assertEqual(code, 0, err)
@@ -351,7 +350,8 @@ class RoutingAndDirectorySeparationTest(Base):
                         self.assertTrue(prompt.startswith("このセッションは全体用の COS Orchestrator。"))
                         self.assertIn("担当範囲: 全体", prompt)
                         self.assertIn("## Alpha App（alpha）", prompt)
-                    self.assertEqual("SNAPSHOT" in prompt, agent == "codex")
+                    self.assertEqual(len(run.started), 1)  # no Memory sync before the agent
+                    self.assertNotIn("fallback", prompt)
                     self.assert_cos_home_pure()
         self.assertEqual((repo / "AGENTS.md").read_text(encoding="utf-8"), "target repo rules")
 
@@ -384,11 +384,6 @@ class RoutingAndDirectorySeparationTest(Base):
                                                managed_entry=False, agent="pi")
         self.assertIn("作業フォルダの COS Memory MCP/hook 設定を確認できない", prompt_other)
         self.assertNotIn("memory.toml", prompt_other)
-
-        # 4. memory_startup_fallback says what failed, and that nothing was changed
-        err_fallback = orch_start.memory_startup_fallback(
-            "project", "alpha", env=env, run=mock.Mock(side_effect=OSError("no db")))
-        self.assertIn("ローカル記憶を取得できなかった（会話・設定は変更していない）", err_fallback)
 
     def test_missing_or_invalid_config_exits_2_with_doc_guidance(self):
         (self.home / "config.toml").unlink()
@@ -428,8 +423,7 @@ class RoutingAndDirectorySeparationTest(Base):
                   '[default]\nagent = "pi"\n[functions.default]\nagent = "antigravity"\n',
                   self.workspace / "projects" / "alpha", "project")]
         for argv, text, workdir, scope in cases:
-            with self.subTest(argv=argv, config=text), \
-                    mock.patch("cos_orchestrator.start.memory_startup_fallback") as fallback:
+            with self.subTest(argv=argv, config=text):
                 if text:
                     (self.home / "config.toml").write_text(text, encoding="utf-8")
                 code, _, err, run = self.run_cos(argv)
@@ -441,7 +435,6 @@ class RoutingAndDirectorySeparationTest(Base):
                 if "--model" in argv:
                     self.assertEqual(command[1:5], ["--model", "m", "--effort", "high"])
                 self.assertIn("Antigravity の workspace plugin", command[-1])
-                fallback.assert_not_called()
                 product = workdir / f"AGENTS.{scope}.md"
                 self.assertTrue(product.is_symlink())
                 self.assertEqual(product.read_bytes(),
@@ -615,8 +608,7 @@ class StateAndLaunchLifecycleTest(Base):
             (logs / "rollout-c-1.jsonl").write_text(json.dumps(meta) + "\n")
             return subprocess.CompletedProcess(command, 0)
 
-        with mock.patch.object(orch_start, "memory_startup_fallback", return_value=""):
-            self.run_cos(["--global", "--agent", "codex"], run=run, trust_probe=lambda *a: True)
+        self.run_cos(["--global", "--agent", "codex"], run=run, trust_probe=lambda *a: True)
         record = state.last(self.home, scope="global")
         self.assertEqual((record["conversation_id"], record["conversation_source"]), ("c-1", "matched"))
         code, out, err, _ = self.run_cos(["--global", "--resume", "--print"])

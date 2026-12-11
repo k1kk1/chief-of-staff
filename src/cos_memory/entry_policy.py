@@ -14,14 +14,21 @@ DEFAULTS = {
 
 
 def normalize(raw: object, where: str = "config") -> dict[str, dict[str, bool | int]]:
-    """Validate [memory_entry.*], fill role defaults, and ignore unrecognized policy keys."""
+    """Validate [memory_entry.*] and fill role defaults; an unknown role or key is an error."""
     if not isinstance(raw, dict):
         raise ValueError(f"{where}: memory_entry must be a table")
+    unknown = sorted(set(raw) - set(DEFAULTS))
+    if unknown:
+        raise ValueError(f"{where}: unknown [memory_entry.{unknown[0]}]; expected only {', '.join(DEFAULTS)}")
     policies = {role: dict(settings) for role, settings in DEFAULTS.items()}
     for role in DEFAULTS:
         settings = raw.get(role, {})
         if not isinstance(settings, dict):
             raise ValueError(f"{where} [memory_entry.{role}] must be a table")
+        extra = sorted(set(settings) - set(DEFAULTS[role]))
+        if extra:
+            raise ValueError(f"{where} [memory_entry.{role}] unknown key {extra[0]}; "
+                             f"expected only {', '.join(DEFAULTS[role])}")
         for key in ("view", "map", "delta"):
             if key in settings and type(settings[key]) is not bool:
                 raise ValueError(f"{where} [memory_entry.{role}] {key} must be true or false")
@@ -34,8 +41,7 @@ def normalize(raw: object, where: str = "config") -> dict[str, dict[str, bool | 
 
 def policy_for(config: Mapping, role: str) -> dict[str, bool | int]:
     """Return the normalized policy for a role from a loaded orchestrator config."""
-    selected = role if role in DEFAULTS else "worker"
-    return normalize(config.get("memory_entry", {}))[selected]
+    return normalize(config.get("memory_entry", {}))[role]
 
 
 def load_policy(role: str, *, path: Path | None = None,
@@ -51,9 +57,9 @@ def load_policy(role: str, *, path: Path | None = None,
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return normalize({})[role if role in DEFAULTS else "worker"]
+        return normalize({})[role]
     except (OSError, tomllib.TOMLDecodeError) as exc:
         raise ValueError(f"could not read {path}: {exc}") from None
     if not isinstance(raw, dict):
         raise ValueError(f"{path}: expected a TOML table")
-    return normalize(raw.get("memory_entry", {}), str(path))[role if role in DEFAULTS else "worker"]
+    return normalize(raw.get("memory_entry", {}), str(path))[role]

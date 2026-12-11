@@ -10,11 +10,6 @@ const MEMORY_MARKER = "[COS Memory view]";
 
 type EntryRole = "global" | "project" | "worker";
 type EntryPolicy = { view: boolean; map: boolean; delta: boolean; map_limit: number };
-const DEFAULTS: Record<EntryRole, EntryPolicy> = {
-  global: { view: true, map: true, delta: true, map_limit: 20 },
-  project: { view: true, map: true, delta: true, map_limit: 20 },
-  worker: { view: true, map: false, delta: false, map_limit: 20 },
-};
 
 type MemoryScope = {
   memory_scope?: string;
@@ -132,15 +127,13 @@ export function projectContext(messages: AgentMessage[], view: string): AgentMes
     ...withoutOldView.slice(lastUser)];
 }
 
-function fallbackPolicy(role: EntryRole): EntryPolicy { return { ...DEFAULTS[role] }; }
-
 export default function (pi: ExtensionAPI) {
   if (hasOtherWorkspaceExtension(resolveDir(process.cwd()))) return;
   let mcpRegistered = false;
   let lifecycle: "startup" | "resume" | "compact" | undefined = "startup";
   // Memory text for the current prompt; reused by every LLM request of that run.
   let runContext = "";
-  let policy = fallbackPolicy("worker");
+  let policy: EntryPolicy | undefined;  // read at session_start from cos_memory
   let role: EntryRole = "worker";
   let scope: MemoryScope = { entry_role: role };
 
@@ -177,16 +170,9 @@ export default function (pi: ExtensionAPI) {
     const result = await execPython(["-m", "cos_memory.chat.entry", "--policy", "--entry-role", role], {
       cwd: process.cwd(), timeout: 5_000, maxBuffer: 16 * 1024,
     });
-    if (result.code !== 0) return fallbackPolicy(role);
-    try {
-      const value = JSON.parse(result.stdout) as Partial<EntryPolicy>;
-      return {
-        view: typeof value.view === "boolean" ? value.view : DEFAULTS[role].view,
-        map: typeof value.map === "boolean" ? value.map : DEFAULTS[role].map,
-        delta: typeof value.delta === "boolean" ? value.delta : DEFAULTS[role].delta,
-        map_limit: typeof value.map_limit === "number" ? Math.max(0, Math.min(20, Math.trunc(value.map_limit))) : DEFAULTS[role].map_limit,
-      };
-    } catch { return fallbackPolicy(role); }
+    // cos_memory prints the whole validated policy; anything else means the COS config is wrong.
+    if (result.code !== 0) throw new Error(`COS Memory: entry policy for ${role} could not be read`);
+    return JSON.parse(result.stdout) as EntryPolicy;
   };
 
   const readEntry = async (ctx: { sessionManager: { getSessionId(): string } }, mode: "full" | "delta" | "refresh",
@@ -221,7 +207,7 @@ export default function (pi: ExtensionAPI) {
     lifecycle = undefined;
     // One entry read per prompt: view/map at startup or resume, otherwise the other-session delta.
     runContext = phase ? await readEntry(ctx, phase === "startup" ? "full" : "refresh", phase)
-      : policy.delta ? await readEntry(ctx, "delta") : "";
+      : policy?.delta ? await readEntry(ctx, "delta") : "";
     return { systemPrompt: `${_event.systemPrompt}\n\n${MEMORY_RULES}` };
   });
 

@@ -258,10 +258,6 @@ def _launch(parser, args, environ, clock, run, trust_probe, home: Path, workspac
     )
     if continued:  # the conversation already has its role, scope and memory entry
         prompt = orch_start.resumed_prompt(project)
-    elif choice["agent"] == "codex" and not memory_status.enabled and (not project or memory_project_id(project, environ)):
-        prompt += "\n\n" + orch_start.memory_startup_fallback(
-            "project" if project else "full", memory_project_id(project, environ),
-            env=environ, print_mode=args.print)
     if last_line and not continued:
         prompt += "\n\n" + last_line
     for text in args.extra_prompt:

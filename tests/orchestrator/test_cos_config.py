@@ -135,7 +135,8 @@ class OrchestratorConfigAndFunctionsTests(unittest.TestCase):
         cfg = config.load(self.write('[memory_entry.worker]\nview = false\nmap = true\ndelta = true\nmap_limit = 5\n'))
         self.assertEqual(config.memory_entry_policy(cfg, "worker"),
                          {"view": False, "map": True, "delta": True, "map_limit": 5})
-        for bad in ('[memory_entry.worker]\nview = "false"\n', '[memory_entry.project]\nmap_limit = 21\n'):
+        for bad in ('[memory_entry.worker]\nview = "false"\n', '[memory_entry.project]\nmap_limit = 21\n',
+                    '[memory_entry.worker]\nhints = true\n', '[memory_entry.lead]\nview = true\n'):
             with self.assertRaises(ValueError):
                 config.load(self.write(bad))
 

@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import sqlite3
 import subprocess
@@ -145,7 +146,7 @@ def has_workspace_entry(cwd: str | None, agent: str, *, home: Path | None = None
     except (OSError, RuntimeError):
         return False
 
-    if agent in ("claude", "claude_code"):
+    if agent == "claude_code":
         globals_set = (home_path / ".claude" / "settings.json", home_path / ".claude.json")
         checks = (
             (cwd_path / ".claude" / "settings.local.json", _json_has_cos_hook),
@@ -211,12 +212,7 @@ def _resolve_event_scope(event: dict, agent: str) -> tuple[bool, str | None, str
 
 
 def entry_policy(event: dict) -> dict[str, bool | int]:
-    role = entry_role(event)
-    try:
-        return memory_entry_policy.load_policy(role)
-    except ValueError:
-        # A malformed optional COS policy must not break the memory entry.
-        return memory_entry_policy.policy_for({}, role)
+    return memory_entry_policy.load_policy(entry_role(event))
 
 
 def _map_event(event: dict, mode: str) -> bool:
@@ -246,7 +242,7 @@ def _render_map(logs: list[dict], limit: int) -> str:
 def _validate(event: dict) -> tuple[str, str, str]:
     if not isinstance(event, dict):
         raise ValueError("event must be an object")
-    session = event.get("session_id", event.get("session"))
+    session = event.get("session_id")
     agent = event.get("agent")
     mode = event.get("mode") or hook_mode(event)
     if not isinstance(session, str) or not session or not isinstance(agent, str) or not agent:
@@ -627,6 +623,22 @@ class _EntryArgumentParser(argparse.ArgumentParser):
         self.exit(1, f"{self.prog}: error: {message}\n")
 
 
+_SCHEMA_VERSIONS = re.compile(r"schema_version (\d{1,6})）が この cos の版（(\d{1,6})）")
+
+
+def _known_failure(exc: BaseException) -> str:
+    """A fixed reason for the child failures COS knows (never the child's own text, which can hold values)."""
+    if not isinstance(exc, subprocess.CalledProcessError) or not isinstance(exc.stderr, str):
+        return ""
+    if exc.returncode == 2 and exc.stderr.startswith("設定の誤り: "):
+        return ": COS Memory の設定（memory.toml）が現行の仕様で読めない。`cos status` で確かめる"
+    if exc.returncode == 1 and exc.stderr.startswith("DB のスキーマ: "):
+        found = _SCHEMA_VERSIONS.search(exc.stderr)
+        versions = f"（DB {int(found[1])}・cos {int(found[2])}）" if found else ""
+        return f": COS Memory の DB の版がこの cos と違う{versions}。DB は変えていない"
+    return ""
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _EntryArgumentParser(description="Read a synthetic memory hook event from stdin")
     parser.add_argument("--hook", action="store_true", help="emit Claude Code hook JSON")
@@ -677,7 +689,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         result = (hook_output(event, deliver=deliver) if args.hook
                   else {"context": get_context(event, deliver=deliver)})
     except (ValueError, OSError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as exc:
-        print(f"cos memory entry: {type(exc).__name__}", file=sys.stderr)
+        print(f"cos memory entry: {type(exc).__name__}{_known_failure(exc)}", file=sys.stderr)
         return 1
     if not emitted and result != "":
         print(result if isinstance(result, str) else json.dumps(result, ensure_ascii=False))
