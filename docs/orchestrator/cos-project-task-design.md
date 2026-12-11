@@ -294,7 +294,7 @@ worktree の決まり
 - 入れないもの：`brief.md`（内容もパスも）・worktree の一覧・進捗の定型文・`progress.note`・前の報告の本文・上位フォルダの作業場所ルールの 1 行（除外は 8.1 のとおり引数で行う）
 - 担当の依頼は `--prompt-file` の内容 無ければ「担当の依頼は渡されていない。起動元に確かめる。」とだけ伝え `brief.md` で代えない（起動はできる）
 - 担当の依頼は `briefs/<session>-<role>.md` に控え `sessions[].brief` に記録する 新しい `--prompt-file` がない `resume`（同じ役割の直前のセッション）と `--retry-of`（同じワーカーの役割のセッションに限る 番号付きの `impl-2` なども同じ役割とみなす リードや別の役割のセッションなら何も引き継がず その控えも示さない）は 元のセッションの控えを引き継いで同じように控える 新しい `--prompt-file` があればそれを優先する `resume` で `--prompt-file` があれば 元の控えの末尾に「## 追加の依頼」として足したものを控える `--retry-of` で `--prompt-file` があれば それを担当の依頼にし 元の控えはパスだけを示す
-- `resume` で会話を続けるときは 再開の旨・次に書く報告と判断待ちの書き方・今回の `--prompt-file`（元の控えがあれば「追加の依頼」 無ければ「担当の依頼」として全文）だけ 新しい会話になるときは 再開であること・前のセッション ID・前の報告のパス・担当の依頼（控えの全文）
+- `resume` で会話を続けるときは 再開の事実・次に書く報告・今回の `--prompt-file`（元の控えがあれば「追加の依頼」 無ければ「担当の依頼」として全文）だけ 新しい会話になるとき（`resume` で会話を続けられない・`--retry-of`）は 役割・作業フォルダ・次に書く報告と判断待ちの書き方・再開または再試行であること・前の報告のパス・担当の依頼の控えのパス（本文は入れない） 新しい `--prompt-file` があれば その本文を全文で入れ 元の控えはパスだけ
 - `--guide-file` の内容（あれば末尾）
 
 報告の番号 `<n>`
@@ -320,10 +320,10 @@ worktree の決まり
 - `state: removed` の worktree（片付け後）は 同じ場所 `tasks/<task>/worktrees/<repo>/` に作り直してから起動する（claude は作業フォルダの場所で会話を探すため） ブランチが残っていればそれを 消えていれば `repos/<repo>` の今の `HEAD` から同じ名前で作り `base` を書き換える
 - 作り直せない（場所がふさがっている・ブランチが他で checkout 中・Git の失敗）：途中まで作ったもの（Git が失敗して残した worktree とブランチを含む）も戻し 何も変えずに `conflict`（4）か `io`（1） `--print` でも作り直せるかを確かめる
 - 作り直したことは最初の指示にも入れる 作り直したあとにエージェント CLI を起動できなければ 状態は `done` に戻す（worktree は残る）
-- 同じ役割の直前のセッションに `conversation_id` があり 同じエージェントなら その会話を再開する（claude `--resume <id>`・pi `--session-id <id>`・codex `codex resume <id>`） 新しいセッションの `conversation_id` は同じ値 最初の指示はリードでは再開の旨・進捗のメモ・次に書く報告・`--prompt-file`・`--guide-file` の内容（8 章の 1 行を含む）だけ（ワーカーは上記）
+- 同じ役割の直前のセッションに `conversation_id` があり 同じエージェントなら その会話を再開する（claude `--resume <id>`・pi `--session-id <id>`・codex `codex resume <id>`） 新しいセッションの `conversation_id` は同じ値 最初の指示は リードもワーカーも 再開の事実（前のセッション ID）・作り直した worktree（あれば）・次に書く報告のパスと記録のコマンド・明示した `--prompt-file` の本文（リードは「新しい依頼」 ワーカーは上記）・`--guide-file` の内容だけ 進捗のメモ・決まりごと（8 章の 1 行を含む）・前の依頼や報告の本文は送り直さない
 - 再開の前に その会話がエージェント自身の保存先にあるかを確かめる（claude：`<CLAUDE_CONFIG_DIR または ~/.claude>/projects/*/<id>.jsonl` codex：`<CODEX_HOME または ~/.codex>/sessions`・`archived_sessions` の `rollout-*<id>.jsonl` pi：`<PI_CODING_AGENT_DIR または ~/.pi/agent>/sessions/*/*_<id>.jsonl`） 無ければ（起動直後に閉じて何も保存されなかったなど）新しい会話で起動し `warnings[]` に `{"code": "conversation_missing", "agent", "session", "conversation_id", "hint"}` を出す（stderr にも 1 行） 新しい会話の `conversation_source` は claude・pi では `assigned` codex では終了後の照合による
 - 保存先を起動前に確かめられないときは 確かめずにその ID で再開する（pi で `PI_CODING_AGENT_SESSION_DIR` か 利用者・プロジェクトの設定の `sessionDir` があるとき pi は無い ID なら同じ ID で新しいセッションを作る）
-- `--new` のときと 会話を再開できないとき（`conversation_id` がない・エージェントが違う・antigravity・会話が見つからない）は新しい会話で起動し 最初の指示に再開であること・前のセッション ID・`progress.note`・前のセッションの報告の内容・最初の依頼を入れる（ワーカーは上記のとおり担当の依頼と前の報告のパスだけ）
+- `--new` のときと 会話を再開できないとき（`conversation_id` がない・エージェントが違う・antigravity・会話が見つからない）は新しい会話で起動し 最初の指示は 役割・作業フォルダ（worktree が複数なら一覧）・タスクフォルダ・次に書く報告のパスと記録のコマンド・`AGENTS.task.md` を読む旨（あれば）と 再開であること・前のセッション ID・依頼 `brief.md` のパス・前のセッションへの追加の依頼（`sessions[].brief`）のパス・前の報告のパス・`progress.note` の 1 行目（200 字まで）・明示した `--prompt-file` の本文（「新しい依頼」）だけ 前の依頼や報告の本文 決まりごとの説明（8 章の 1 行・進捗の定型文）は入れない（ワーカーは上記）
 - ルールの除外（8 章）は `resume` にも付ける（Claude Code は付けずに再開すると除いたルールを読み直す）
 - `events` の `session` に `resumed`（前のセッション ID）と `conversation`（会話を再開したか）を記録する
 

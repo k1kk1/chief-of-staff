@@ -273,10 +273,32 @@ class ResumeTests(Sessions):
         self.assertEqual(argv[argv.index("--resume") + 1], conversation)
         self.assertNotIn("--session-id", argv)
         self.assertIn("--settings", argv)
-        self.assertIn("cos task resume でこの会話を再開した", argv[-1])
+        task_dir = self.directory / "tasks" / "t1"
+        self.assertEqual(argv[-1], "cos task resume でこの会話を再開した（前のセッション s1）。\n"
+                                   f"次の報告は {task_dir / 'reports' / 's2-lead-1.md'}（cos task update --status waiting --report で記録）。")
         second = self.record()["sessions"][1]
         self.assertEqual((second["id"], second["conversation_id"], second["agent"]), ("s2", conversation, "claude"))
         self.assertEqual(self.record()["events"][-2]["resumed"], "s1")
+
+    def test_a_continued_lead_gets_what_changed_and_a_new_request_in_full(self):
+        (self.directory / "tasks" / "t1" / "brief.md").write_text("first request\n")
+        self.finish("start", "--agent", "claude")
+        conversation = self.record()["sessions"][0]["conversation_id"]
+        transcript = self.root / ".claude" / "projects" / "-cwd" / f"{conversation}.jsonl"
+        transcript.parent.mkdir(parents=True)
+        transcript.write_text("{}\n")
+        report = self.directory / "tasks" / "t1" / "reports" / "s1-lead-1.md"
+        report.write_text("half done\n")
+        self.json_call(task, ["update", "t1", "--project", "alpha", "--note", "OLD NOTE", "--report", str(report)])
+        message = self.root / "back.md"
+        message.write_text("SEND BACK: もう 1 点\n")
+        plan = self.plan("--prompt-file", str(message), action="resume")
+        self.assertTrue(plan["resume"]["conversation"])
+        self.assertIn("新しい依頼:\nSEND BACK: もう 1 点", plan["prompt"])
+        self.assertIn("reports/s2-lead-2.md（cos task update --status waiting --report で記録）", plan["prompt"])
+        for absent in ("first request", "half done", "OLD NOTE", "brief.md", "上位フォルダの作業場所ルール",
+                       "--progress", "書き直さず"):
+            self.assertNotIn(absent, plan["prompt"])
 
     def test_resume_new_leaves_the_conversation_and_hands_over_the_work(self):
         (self.directory / "tasks" / "t1" / "brief.md").write_text("first request\n")
@@ -293,8 +315,29 @@ class ResumeTests(Sessions):
         second = self.record()["sessions"][1]
         self.assertEqual((argv[0], argv[argv.index("--session-id") + 1]), ("claude", second["conversation_id"]))
         self.assertNotEqual(second["conversation_id"], conversation)
-        for text in ("first request", "half done", "進捗のメモ: 途中"):
+        # A new conversation: where the request and the last report are, not their text again.
+        task_dir = self.directory / "tasks" / "t1"
+        for text in ("s1 の再開（会話は引き継いでいない）。", f"依頼: {task_dir / 'brief.md'}",
+                     f"前の報告: {report}", "進捗のメモ: 途中"):
             self.assertIn(text, argv[-1])
+        for absent in ("first request", "half done", "cos task update --progress", "上位フォルダの作業場所ルール",
+                       "書き直さず", "直接編集しない"):
+            self.assertNotIn(absent, argv[-1])
+        self.assertIn("reports/s2-lead-2.md（cos task update --status waiting --report で記録）", argv[-1])
+
+    def test_a_new_lead_conversation_names_the_earlier_sessions_added_request(self):
+        task_dir = self.directory / "tasks" / "t1"
+        (task_dir / "brief.md").write_text("first request\n")
+        added, again = self.root / "added.md", self.root / "again.md"
+        added.write_text("EARLIER ADDED\n")
+        again.write_text("THIS TIME\n")
+        self.finish("start", "--agent", "antigravity", "--prompt-file", str(added))  # s1, saved in briefs/
+        prompt = self.plan("--prompt-file", str(again), action="resume", agent="antigravity")["prompt"]
+        self.assertIn(f"依頼: {task_dir / 'brief.md'}", prompt)
+        self.assertIn(f"前のセッションへの追加の依頼: {task_dir / 'briefs' / 's1-lead.md'}", prompt)
+        self.assertIn("新しい依頼:\nTHIS TIME", prompt)
+        for absent in ("first request", "EARLIER ADDED"):
+            self.assertNotIn(absent, prompt)
         self.assertEqual(self.record()["status"], "active")
 
     def test_a_conversation_that_was_never_saved_starts_a_new_one(self):
@@ -307,7 +350,7 @@ class ResumeTests(Sessions):
         self.assertEqual(plan["record"]["conversation_source"], "assigned")
         self.assertNotEqual(plan["record"]["conversation_id"], recorded)
         self.assertNotIn("--resume", plan["argv"])
-        self.assertIn("これは再開（同じ役割の前のセッション s1", plan["prompt"])
+        self.assertIn("s1 の再開（会話は引き継いでいない）。", plan["prompt"])
         seen = {}
 
         def launch(command, cwd=None, env=None):
@@ -350,9 +393,10 @@ class ResumeTests(Sessions):
                               "--report", str(report)])
         plan = self.plan(action="resume", agent="antigravity")
         self.assertEqual((plan["resume"]["from"], plan["resume"]["conversation"]), ("s1", False))
-        self.assertIn("これは再開（同じ役割の前のセッション s1", plan["prompt"])
+        self.assertIn("s1 の再開（会話は引き継いでいない）。", plan["prompt"])
         self.assertIn("進捗のメモ: 途中", plan["prompt"])
-        self.assertIn("half done", plan["prompt"])
+        self.assertIn(f"前の報告: {report}", plan["prompt"])
+        self.assertNotIn("half done", plan["prompt"])
         self.assertIn("reports/s2-lead-2.md", plan["prompt"])  # numbering goes on after a resume
         argv = self.finish("resume")["argv"]
         self.assertEqual(argv[0], "agy")
@@ -423,26 +467,33 @@ class ResumeTests(Sessions):
         for key in ("COS_TASK", "COS_PROJECT", "COS_SESSION"):
             self.env.pop(key)
 
-        # A new conversation (antigravity keeps none): the saved assignment, the earlier report by path only.
+        # A new conversation (antigravity keeps none): its own saved assignment and the earlier report, by path.
         resumed = self.plan("--role", "impl", action="resume", agent="antigravity")
         self.assertFalse(resumed["resume"]["conversation"])
-        self.assertIn("ONLY THE PARSER", resumed["prompt"])
         self.assertIn(f"s1 の再開（会話は引き継いでいない）。前の報告: {report}", resumed["prompt"])
-        for absent in ("HALF OF IT", "LEAD NOTE", "WHOLE TASK"):
+        self.assertNotIn("書き直さず", resumed["prompt"])
+        self.assertIn('--note "判断待ち: …"', resumed["prompt"])
+        self.assertIn(f"担当の依頼は {task_dir / 'briefs' / 's1-impl.md'} にある（読んでから進める）。", resumed["prompt"])
+        for absent in ("ONLY THE PARSER", "HALF OF IT", "LEAD NOTE", "WHOLE TASK", "brief.md"):
             self.assertNotIn(absent, resumed["prompt"])
+        # A new --prompt-file: its text in full, the saved assignment by path; the brief keeps both.
+        added = self.plan("--role", "impl", "--prompt-file", str(more), action="resume", agent="antigravity")["prompt"]
+        self.assertIn(f"これまでの担当の依頼: {task_dir / 'briefs' / 's1-impl.md'}", added)
+        self.assertIn(f"新しい依頼（{task_dir / 'briefs' / 's2-impl.md'}）:\nALSO THE TESTS", added)
+        self.assertNotIn("ONLY THE PARSER", added)
         self.finish("resume", "--role", "impl", "--agent", "antigravity", "--prompt-file", str(more))
         s2 = self.record()["sessions"][1]
         self.assertEqual((task_dir / s2["brief"]).read_text(), "ONLY THE PARSER\n\n## 追加の依頼\n\nALSO THE TESTS\n")
 
-        # A retry without a new assignment goes on with the saved one, and keeps it for the next session.
+        # A retry without a new assignment goes on with the saved one (by path), and keeps it for the next session.
         retried = self.plan("--role", "impl", "--retry-of", "s2")
-        self.assertIn("s2 の再試行。担当の依頼を引き継いだ。", retried["prompt"])
-        self.assertIn("ONLY THE PARSER", retried["prompt"])
-        self.assertIn("ALSO THE TESTS", retried["prompt"])
+        self.assertIn("s2 の再試行。", retried["prompt"])
+        self.assertIn(f"担当の依頼は {task_dir / s2['brief']} にある（読んでから進める）。", retried["prompt"])
+        self.assertNotIn("ONLY THE PARSER", retried["prompt"])
         self.assertEqual(retried["record"]["brief"], "briefs/s3-impl.md")
-        # With one, that is the assignment and the earlier one is named by path.
+        # With one, that is the assignment in full and the earlier one is named by path.
         replaced = self.plan("--role", "impl", "--retry-of", "s2", "--prompt-file", str(rest))
-        self.assertIn(f"s2 の再試行。前の担当の依頼: {task_dir / s2['brief']}", replaced["prompt"])
+        self.assertIn(f"これまでの担当の依頼: {task_dir / s2['brief']}", replaced["prompt"])
         self.assertIn("WHAT IS LEFT", replaced["prompt"])
         self.assertNotIn("ONLY THE PARSER", replaced["prompt"])
 
@@ -500,8 +551,8 @@ class ResumeTests(Sessions):
                 self.assertIsNone(plan["record"]["brief"])
         # A numbered role of the same worker (Herdr's --new: impl-2) carries it over.
         numbered = self.plan("--role", "impl-2", "--retry-of", "s2")
-        self.assertIn("s2 の再試行。担当の依頼を引き継いだ。", numbered["prompt"])
-        self.assertIn("IMPL WORK", numbered["prompt"])
+        self.assertIn(f"担当の依頼は {self.directory / 'tasks' / 't1' / 'briefs' / 's2-impl.md'} にある", numbered["prompt"])
+        self.assertNotIn("IMPL WORK", numbered["prompt"])
         # A new assignment comes first.
         renewed = self.plan("--role", "impl-2", "--retry-of", "s2", "--prompt-file", str(new))
         self.assertIn("NEW WORK", renewed["prompt"])

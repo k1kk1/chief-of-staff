@@ -1078,6 +1078,7 @@ REPORT_USAGE = ("結果は {report} に書き、cos task update {waiting}--repor
 PROGRESS_USAGE = "進んだら cos task update --progress 2/5 --note \"…\"、"
 # waiting means that the lead waits for the orchestrator, so only the lead is told about it.
 LEAD_USAGE = PROGRESS_USAGE + "判断待ちなら cos task update --status waiting --note \"…\"。"
+RESUMED_REPORT = "次の報告は {report}（cos task update {waiting}--report で記録）。"
 WORKER_WAITING = "判断に困ったら報告に書いて記録し、cos task update --note \"判断待ち: …\" を実行して止まる。"
 
 
@@ -1126,7 +1127,7 @@ def worker_assignment(scope: Scope, task: dict, role: str, extra: str | None, *,
     earlier_path = (source or {}).get("brief") if own else None
     earlier = _read_text(scope.task_dir(task["id"]) / earlier_path) if earlier_path else None
     facts = {"source": source, "earlier_path": earlier_path if earlier is not None else None,
-             "inherited": False, "new": None, "added": False}
+             "inherited": False, "new": None, "added": False, "given": extra}
     if extra is None:
         facts["inherited"] = earlier is not None
         return earlier, facts
@@ -1138,38 +1139,50 @@ def worker_assignment(scope: Scope, task: dict, role: str, extra: str | None, *,
     return extra, facts
 
 
+def _first_line(text: str | None, limit: int = 200) -> str | None:
+    line = next((part.strip() for part in (text or "").splitlines() if part.strip()), None)
+    return line if line is None or len(line) <= limit else line[:limit] + "…"
+
+
 def _worker_prompt(scope: Scope, task: dict, role: str, workdir: Path, brief: str | None, facts: dict, *,
                    parent: str | None, task_rules: list[str], previous: dict | None, continued: bool,
-                   remade: list[str], reporting: str, session_id: str) -> str:
-    """A worker's first prompt: its own assignment, where to work, and where and how to report."""
+                   remade: list[str], reporting: str, resumed_report: str, session_id: str) -> str:
+    """A worker's first prompt: its own assignment, where to work, and where and how to report.
+
+    A new worker gets its assignment in full. A resume or retry names the saved assignment by path and gives in full
+    only a new --prompt-file; a continued conversation gets only what changed."""
     task_dir = scope.task_dir(task["id"])
     where = f"プロジェクト {scope.project.name}（{scope.slug}）" if scope.project else "全体"
     brief_path = task_dir / "briefs" / f"{session_id}-{role}.md"
     if continued:
-        lines = [f"cos task resume でこの会話を再開した（{where} のタスク {task['id']} のワーカー {role}・"
-                 f"前のセッション {previous['id']}）。担当の続きを進める。", *remade, reporting + WORKER_WAITING]
+        lines = [f"cos task resume でこの会話を再開した（前のセッション {previous['id']}）。", *remade, resumed_report]
         if facts["new"]:  # added to its assignment, or its first assignment
             title = f"追加の依頼（{brief_path} の末尾）" if facts["added"] else f"担当の依頼（{brief_path}）"
             lines += ["", f"{title}:", facts["new"].rstrip()]
         return "\n".join(lines)
+    source = facts["source"]
+    again = previous is not None or source is not None
     lines = [f"このセッションは {where} のタスク {task['id']} のワーカー（{role}）。担当の依頼だけを行う。"
              + (f"起動元は {parent}。" if parent else ""),
-             f"作業フォルダは {workdir}。", reporting + WORKER_WAITING]
+             f"作業フォルダは {workdir}。", (resumed_report if again else reporting) + WORKER_WAITING]
     if task_rules:
         lines.append(f"タスクのセッションの決まりとして {'・'.join(task_rules)} を読んで従う。")
-    source = facts["source"]
     if previous is not None:
         lines.append(f"{previous['id']} の再開（会話は引き継いでいない）。"
                      + (f"前の報告: {task_dir / previous['report']}" if previous.get("report") else ""))
         lines += remade
     elif source is not None:
-        lines.append(f"{source['id']} の再試行。" + ("担当の依頼を引き継いだ。" if facts["inherited"] else
-                                                   f"前の担当の依頼: {task_dir / facts['earlier_path']}"
-                                                   if facts["earlier_path"] else ""))
+        lines.append(f"{source['id']} の再試行。")
     if brief is None:
         lines += ["", "担当の依頼は渡されていない。起動元に確かめる。"]
-    else:
+    elif not again:
         _quoted(lines, "担当の依頼", brief_path, brief)
+    elif facts["given"] is not None:  # a new --prompt-file: in full; the earlier assignment by path
+        if facts["earlier_path"]:
+            lines.append(f"これまでの担当の依頼: {task_dir / facts['earlier_path']}")
+        _quoted(lines, "新しい依頼" if facts["earlier_path"] else "担当の依頼", brief_path, facts["given"])
+    else:  # the saved assignment, by path only
+        lines.append(f"担当の依頼は {task_dir / facts['earlier_path']} にある（読んでから進める）。")
     return "\n".join(lines)
 
 
@@ -1186,18 +1199,43 @@ def session_prompt(scope: Scope, task: dict, role: str, workdir: Path, extra: st
     note = (task.get("progress") or {}).get("note")
     remade = [f"片付け済みだった worktree を作り直した（{item['repo']}: {scope.abs(item['path'])}・ブランチ {item['branch']}・"
               + ("残っていたブランチ" if item["from"] == "branch" else "repos/ の今の HEAD から") + "）。" for item in recreate]
+    waiting = "--status waiting " if role == "lead" else ""
+    resumed_report = RESUMED_REPORT.format(report=next_report(scope, task, session_id, role), waiting=waiting)
     if role != "lead":
         brief, facts = worker
         return _worker_prompt(scope, task, role, workdir, brief, facts, parent=parent, task_rules=task_rules,
                               previous=previous, continued=continued, remade=remade, reporting=reporting,
-                              session_id=session_id)
-    if continued:
-        lines = [f"cos task resume でこの会話を再開した（{where} のタスク {task['id']} の {role}・前のセッション "
-                 f"{previous['id']}）。前回の続きから進める。", *remade, reporting, rules_line(workspace, scope)]
-        if note:
-            lines.append(f"進捗のメモ: {note}")
+                              resumed_report=resumed_report, session_id=session_id)
+    if continued:  # it has its task, rules and earlier notes already: only what changed
+        lines = [f"cos task resume でこの会話を再開した（前のセッション {previous['id']}）。", *remade, resumed_report]
         if extra:
-            lines += ["", extra.rstrip()]
+            lines += ["", "新しい依頼:", extra.rstrip()]
+        return "\n".join(lines)
+    brief_path = task_dir / "brief.md"
+    if previous is not None:  # a new conversation goes on: where things are, not their text or fixed usage again
+        lines = [f"このセッションは {where} のタスク {task['id']}（{task.get('title')}）の {role}。"
+                 f"{previous['id']} の再開（会話は引き継いでいない）。",
+                 f"作業フォルダは {workdir}。タスクフォルダは {task_dir}。"]
+        trees = [f"- {entry['repo']}: {scope.abs(entry['path'])}（ブランチ {entry['branch']}）"
+                 for entry in task.get("worktrees", []) if entry.get("state") == "present"]
+        if len(trees) > 1:
+            lines += ["worktree:", *trees]
+        lines += [*remade, resumed_report]
+        if task_rules:
+            lines.append(f"タスクのセッションの決まりとして {'・'.join(task_rules)} を読んで従う。")
+        if brief_path.is_file():
+            lines.append(f"依頼: {brief_path}")
+        asked = previous.get("brief")
+        if asked and (task_dir / asked).is_file():
+            lines.append(f"前のセッションへの追加の依頼: {task_dir / asked}")
+        last = previous.get("report") or task.get("report")
+        if last and (task_dir / last).is_file():
+            lines.append(f"前の報告: {task_dir / last}")
+        line = _first_line(note)
+        if line:
+            lines.append(f"進捗のメモ: {line}")
+        if extra:
+            lines += ["", "新しい依頼:", extra.rstrip()]
         return "\n".join(lines)
     lines = [f"このセッションは {where} のタスク {task['id']}（{task.get('title')}）の {role}。"
              + (f"起動元のセッションは {parent}。" if parent else ""),
@@ -1211,15 +1249,6 @@ def session_prompt(scope: Scope, task: dict, role: str, workdir: Path, extra: st
     if task_rules:
         lines.append(f"タスクのセッションの決まりとして {'・'.join(task_rules)} を読んで従う。")
     lines.append(LEAD_USAGE)
-    if previous is not None:
-        lines += ["", f"これは再開（同じ役割の前のセッション {previous['id']}・会話は引き継いでいない）。", *remade]
-        if note:
-            lines.append(f"進捗のメモ: {note}")
-        last = previous.get("report") or task.get("report")
-        text = _read_text(task_dir / last) if last else None
-        if text:
-            _quoted(lines, "前回までの返却", task_dir / last, text)
-    brief_path = task_dir / "brief.md"
     text = _read_text(brief_path)
     if text is not None:
         _quoted(lines, "依頼", brief_path, text)

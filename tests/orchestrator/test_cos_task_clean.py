@@ -253,6 +253,9 @@ class ReopenTests(Clean):
         plan = self.resume("--print")
         self.assertEqual((plan["cwd"], plan["resume"]["worktrees"][0]["from"]), (str(self.tree), "HEAD"))
         self.assertEqual((self.record(), self.tree.exists()), (before, False))
+        # The continued conversation is told the worktree it got back, and nothing it already had.
+        self.assertIn(f"片付け済みだった worktree を作り直した（alpha: {self.tree}", plan["prompt"])
+        self.assertTrue(plan["prompt"].startswith("cos task resume でこの会話を再開した（前のセッション s1）。"))
 
         seen = {}
 
