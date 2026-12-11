@@ -4,7 +4,7 @@
 
 | 配布ファイル | 用途 |
 | --- | --- |
-| `AGENTS.global.md` | 全体用の製品ルール |
+| `AGENTS.global.md` | 全体用の製品ルール（オーケストレーター共通の決まりを含み プロジェクト用も読む） |
 | `AGENTS.project.md` | プロジェクト用の製品ルール |
 | `AGENTS.common.md` | プロジェクト共通の製品ルール |
 | `AGENTS.md` | 個別ルールの雛形（作業場所の `AGENTS.md` の種） |

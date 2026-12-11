@@ -38,14 +38,14 @@
 
 | 場所 | 区分 | 管理 | 役割 |
 | --- | --- | --- | --- |
-| `~/COS/AGENTS.global.md` | 製品ルール（全体用） | 原本は `~/.cos`、`cos` がリンク配置（編集不可） | 個別ルールを読むこと、全体用の Memory 読み込み |
-| `~/COS/projects/<slug>/AGENTS.project.md`・`AGENTS.common.md` | 製品ルール（プロジェクト用・共通） | 原本は `~/.cos`、`cos` がリンク配置（編集不可） | 個別ルールと共通ルールを読むこと、プロジェクト用の Memory 読み込み |
+| `~/COS/AGENTS.global.md` | 製品ルール（全体用・オーケストレーター共通） | 原本は `~/.cos`、`cos` がリンク配置（編集不可） | 個別ルールと登録プロジェクトのルールを読む順、全体用の Memory 読み込み、起動後の待機・推測しない・前回起動が結果不明のときの確認・Memory の使い方・入口が未確定のときの案内（プロジェクト用も `AGENTS.project.md` から読む） |
+| `~/COS/projects/<slug>/AGENTS.project.md`・`AGENTS.common.md` | 製品ルール（プロジェクト用・共通） | 原本は `~/.cos`、`cos` がリンク配置（編集不可） | `../../AGENTS.global.md`・共通ルール・個別ルール・`project.md`・登録ルートの `AGENTS.md` を読む順、プロジェクト用の Memory 読み込み |
 | `~/COS/AGENTS.md` | 個別ルール（共通） | 利用者が作成・編集（雛形と参照行は `cos` が用意） | 進め方や作業スタイル |
 | `~/COS/projects/<slug>/AGENTS.md` | 個別ルール（固有） | 利用者が作成・編集（雛形と参照行は `cos` が用意） | 特定プロジェクト向けの進め方や構成 |
 | `<project_root>/AGENTS.md`・`CLAUDE.md` | 対象ルール | 対象プロジェクト所有 | 対象の開発ルール（`cos` は作成・改変・上書きしない） |
 
 - **単一仕様の配置**：`cos` / `cos start` は製品ルールの原本を `~/.cos` にコピーし（差分があれば更新）、対象作業場所（`~/COS/` または `~/COS/projects/<slug>/`）へ同名でシンボリックリンクを張る。プロジェクト用の起動では全体用にも張る。正しいリンクなら何もせず、違うリンクは一時リンクからの `rename` で置き換え、リンク以外のものは `<名前>.bak`（既にあれば `.bak.2` 以降）に名前を変えて控えてから張り、控えた場所を標準エラーに表示する。作業場所が `COS_WORKSPACE/projects` 直下の実ディレクトリでない（シンボリックリンクなど）プロジェクトは、配置の前に止める。`--print` は何も張らない。
-- 個別ルール `AGENTS.md` は各作業場所に置く利用者のルールで、無ければ `cos` が雛形を置き、製品ルールへの参照行が無ければ追加する。利用者の内容の上書き・削除・Git 管理は行わない。
+- 個別ルール `AGENTS.md` は各作業場所に置く利用者のルールで、無ければ `cos` が雛形を置き、製品ルールへの参照行（`./AGENTS.global.md` または `./AGENTS.project.md` を含む行）が無ければ見出しの次に追加する。エージェントが規定で読む `AGENTS.md` から、この参照行で製品ルールへ辿る。利用者の内容の上書き・削除・Git 管理は行わない。
 - 個別ルールが安全境界（製品ルール）や対象プロジェクトのルールと両立しない場合は、実行を止めて利用者に確認する。
 - 製品ルールは中立を保ち、特定のエージェントやツールの用途制限・禁止や特定ワークフローの強制を含めない。進め方の型（例：Goal・Context・Constraints・Done when、タブ名付け）は個別ルールで任意に選ぶ。
 
@@ -67,6 +67,7 @@
    - Antigravity は `agy [--model <m>] [--effort <e>] --prompt-interactive <最初の指示>` で起動する。記憶入口は作業場所の workspace plugin `.agents/plugins/cos-memory/`（`plugin.json`・`mcp_config.json` の `cos-memory` MCP・`hooks.json` の `SessionStart` で view、各ターン最初の `PreInvocation`（`invocationNum` 0）で delta）に置き、`~/.gemini/` の個人設定は変更しない。作業フォルダの信頼と MCP ツールの許可は Antigravity が初回に利用者へ確認する。Antigravity は作業フォルダから Git ルートまでの上位 `.agents/` も読むため、プロジェクト用の起動で上位に COS Memory plugin があれば範囲を保てないとして何も起動せず終了コード 1 で止める。`--continue` / `--resume` の再開では `SessionStart` が発火しないため view は注入されない。
    - Hermes は「hermes は cos start 非対応（対応: codex, claude, pi, antigravity）」で終了コード 2（会話ログの取込は `cos chat sync` で維持）。
    - 範囲ごとの排他：エージェント検証の直後、ルール配置・Memory 設定配置・起動記録より前に `~/.cos/state/locks/global.lock` または `project-<slug>.lock` へ `flock` の排他ロック（最大2秒待機）を取り、エージェント CLI の終了と記録の確定まで保持する。取得できなければロック使用中と表示し（pid 等は参考情報）、何も配置・記録せず終了コード 3（`cos_memory` のロック中と同じ）で止める。全体とプロジェクト、別のプロジェクト同士は並行して起動できる。ロックの fd は子プロセスへ継承させず（`O_CLOEXEC`）、異常終了時は OS が解放するため残骸のロックは起動を妨げない。`--print` はロックを取らない。
+   - 最初の指示は、役割（依頼を整理してリードに委任し、成果を完了条件と照合して報告する）、全体用かプロジェクト用か、作業場所、担当範囲（全体用は登録済みプロジェクトの一覧、プロジェクト用は project ID・ルート・登録・worktree・管理チェックアウト）、確かめた Memory 入口（hook・MCP の状態と可視範囲）、Codex の fallback スナップショット、前回起動の事実、`--prompt-file` の内容だけで作る。ルールファイルを読む指示や固定のルール本文は入れず、製品ルール側に置く。
    - 起動の記録は `~/.cos/state/launches/` に残す（起動前に starting、終了コード 0 で started、0 以外は結果不明として再起動しない）。会話 ID も同じ記録に残す（取り方は `cos task` と同じ）。
    - `--resume` は同じ範囲の直前の会話を、直前と同じエージェントで続ける。会話 ID がない・会話が見つからないときは警告して新しい会話で起動し、`--agent` で別のエージェントにしたときも新しい会話にする。`--resume` がなければ常に新しい会話で起動する。
    - `--print` は起動や配置を行わず起動指示の内容のみ表示する。`--print --json` は同じ内容を `cos.launch-plan/1`（`argv`・`cwd`・追加の `env`・`prompt`・取得予定のロック・記録予定の内容）で出す。

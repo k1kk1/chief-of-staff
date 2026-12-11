@@ -136,12 +136,12 @@ cos status
 
 | ファイル | 区分 | 編集可否 | 置き場所 |
 | --- | --- | --- | --- |
-| `AGENTS.global.md` | 製品ルール（全体用） | 不可 | 原本は `~/.cos`、全体用作業場所へリンク |
+| `AGENTS.global.md` | 製品ルール（全体用・オーケストレーター共通。プロジェクト用も `AGENTS.project.md` から読む） | 不可 | 原本は `~/.cos`、全体用作業場所へリンク |
 | `AGENTS.project.md` | 製品ルール（プロジェクト用） | 不可 | 原本は `~/.cos`、プロジェクト用作業場所へリンク |
 | `AGENTS.common.md` | 製品ルール（プロジェクト共通） | 不可 | 原本は `~/.cos`、プロジェクト用作業場所へリンク |
 | `AGENTS.md` | 個別ルール | 可 | 各作業場所 |
 
-- 配置は `cos start` が行います。製品ルールの原本を `~/.cos` にコピーし（差分があれば更新）、各作業場所へ同名でシンボリックリンクを張ります。個別ルール `AGENTS.md` が無ければ雛形を作成し（上書きしません）、製品ルールへの参照行が無ければ追加します。`AGENTS.md` がシンボリックリンクの場合は触りません。
+- 配置は `cos start` が行います。製品ルールの原本を `~/.cos` にコピーし（差分があれば更新）、各作業場所へ同名でシンボリックリンクを張ります。個別ルール `AGENTS.md` が無ければ雛形を作成し（上書きしません）、製品ルールへの参照行（`./AGENTS.global.md` または `./AGENTS.project.md` を含む行）が無ければ見出しの次に追加します。エージェントは規定で読む `AGENTS.md` からこの行で製品ルールへ辿ります。`AGENTS.md` がシンボリックリンクの場合は触りません。
 - 製品ルールのリンクは、正しければ何もせず、違う場所を指していれば張り直し、リンク以外のものがあれば `AGENTS.<scope>.md.bak`（既にあれば `.bak.2` 以降）に控えてから張ります。控えた場所は起動時に表示します。対象は全体用と起動するプロジェクトです。`~/COS/projects/` 配下の実ディレクトリでない作業場所（シンボリックリンクなど）には書かず、そのプロジェクトの `cos start` は配置前に止まります。
 - `cos status` は全体用と各登録プロジェクトについて、原本へのリンクでない製品ルール・原本が無い・シンボリックリンクの作業場所・読めない作業場所を「足りないもの」に直し方とともに表示します（読み取り専用）。
 - 製品ルールは作業場所へコピーしません。`~/COS` を `cp -L`・`rsync -L`・同期ツールなどで別の Mac へ移すとリンクが実ファイルになることがあるため、移した後は `cos status` で確認し、出ていれば示された `cos start` を実行します。
@@ -162,6 +162,7 @@ cos start --print           # 起動や配置を行わず、起動コマンド�
 ```
 
 - `cos start` はルールと記憶入口（hook・MCP）を配置し、最初の指示を作り、**いまのターミナル**でエージェントを起動します。起動先を選ぶ設定やオプションはありません。
+- 最初の指示に入るのは、役割・担当範囲（全体用かプロジェクト用か、作業場所、プロジェクト一覧や project ID・ルート・worktree）・今回の状態（確かめた Memory 入口、前回起動の結果、再開したこと）と `--prompt-file` の内容だけです。ルールの読み順・待機・Memory の使い方などの決まりは製品ルール（`AGENTS.global.md`・`AGENTS.project.md`・`AGENTS.common.md`）にあり、エージェントは作業場所の `AGENTS.md` から辿ります。
 - `cos` のコアは Orca・Herdr App などのホストを制御しません。Orca などでは、タブ・ペインを開いてその中で `cos start` を実行します。タブ名を付けたい場合は、任意で個別ルール（`AGENTS.md`）や利用者のスクリプトで行います。
 - Herdr App では cos-herdr-app の連携層 `herdr-cos` を使います。`herdr-cos project open <slug>` がプロジェクトのスペースとオーケストレーターのタブ（中で `cos start --project <slug>`）を開き、名前も自動で付けます。`herdr-cos` の導入と使い方は [cos-herdr-app](https://github.com/k1kk1/cos-herdr-app) の README、手順と Orca との違いは [Herdr App での COS 利用](https://github.com/k1kk1/cos-herdr-app/blob/main/docs/operation.md)、依頼ごとの動きの図解は [cos と Herdr App 連携](https://github.com/k1kk1/cos-herdr-app/blob/main/docs/guide.html) を参照してください。
 - 同じ範囲（全体、または同じプロジェクト）の `cos start` は同時に 1 つだけです。起動中にもう一度実行すると、何も配置・記録せずに範囲ロック使用中と表示して終了コード 3 で止まります（全体と各プロジェクト、別のプロジェクト同士は並行して起動できます）。ロックは `~/.cos/state/locks/` にあり、エージェントが終了すれば（異常終了でも）自動で解放されるため手で消す必要はありません。`cos status` では起動中の範囲が通常起動時は「稼働中（pid=… agent=…、情報は参考）」、その他のロック保持中は「範囲ロック使用中（起動または登録操作）」と表示されます。
@@ -204,7 +205,7 @@ cos task clean fix-login-20261209 --yes                  # 計画を確認・承
 連携層とその他
 
 - `cos task start|resume --print --json` は起動計画（`cos.launch-plan/1`）を返し、リードのロックの状態（`lock_state`）・外すルール（`rules`）・警告（`warnings`）を含みます。`cos start --print --json` も `lock_state` を返します。
-- Herdr App では cos-herdr-app の `herdr-cos` がタブとペインを開いて、その中で上の `cos task` を実行します。完了の待ち合わせ（`herdr-cos task wait`）・完了にして閉じる（`task done --close`）・片付け（`task clean`）もここにあります。役割ごとの手順は `herdr-cos` が `--guide-file`・`--prompt-file` で最初の指示に足すので、端末から直接起動したセッションには入りません。
+- Herdr App では cos-herdr-app の `herdr-cos` がタブとペインを開いて、その中で上の `cos task` を実行します。完了の待ち合わせ（`herdr-cos task wait`）・完了にして閉じる（`task done --close`）・片付け（`task clean`）もここにあります。リード・ワーカーの手順は `herdr-cos` が `--guide-file` で最初の指示に足すので、端末から直接起動したセッションには入りません。オーケストレーターには足さず、`~/COS/AGENTS.md` の「Herdr App での委任」の節から必要なときに `herdr-cos --skill --role orchestrator` で読みます。
 - Orca など別の場所に worktree を置く場合は `--no-worktree` で作ります。
 - `tasks/` の中の `task.json` のないフォルダは、タスクとして扱わず、触りません。
 

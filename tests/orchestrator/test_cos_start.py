@@ -89,6 +89,13 @@ class Base(unittest.TestCase):
             self.assertFalse((self.home / forbidden).exists(), f"COS_HOME must not contain {forbidden}")
 
 
+def seeded(scope: str) -> bytes:
+    """The user rule seed with the scope's product reference line under its heading."""
+    lines = (projects.HOME_TEMPLATE / "AGENTS.md").read_text(encoding="utf-8").splitlines()
+    lines.insert(1, projects._reference_line(scope))
+    return ("\n".join(lines) + "\n").encode()
+
+
 class SingleSpecRulePlacementTest(Base):
     def test_global_places_product_symlink_and_user_rules(self):
         self.assertEqual(projects.place_rules(self.workspace, self.home), [])
@@ -99,7 +106,7 @@ class SingleSpecRulePlacementTest(Base):
         self.assertTrue((self.home / "AGENTS.project.md").is_file())
         self.assertTrue((self.home / "AGENTS.common.md").is_file())
         user_file = self.workspace / "AGENTS.md"
-        self.assertEqual(user_file.read_bytes(), (projects.HOME_TEMPLATE / "AGENTS.md").read_bytes())
+        self.assertEqual(user_file.read_bytes(), seeded("global"))
         # Nothing changes on a second run, and user edits survive; a missing
         # product reference is added once, without touching the rest.
         self.assertEqual(projects.place_rules(self.workspace, self.home), [])
@@ -107,9 +114,17 @@ class SingleSpecRulePlacementTest(Base):
         projects.place_rules(self.workspace, self.home)
         updated = user_file.read_text(encoding="utf-8")
         self.assertTrue(updated.startswith("# owner custom\n"))
-        self.assertIn("AGENTS.global.md", updated)
+        self.assertIn("`./AGENTS.global.md`", updated)
         projects.place_rules(self.workspace, self.home)
         self.assertEqual(user_file.read_text(encoding="utf-8"), updated)
+        # A file that only names the product rules (an earlier seed) still gets the line that leads to them.
+        earlier = ("# COS オーケストレーター — 個別ルール（編集可）\n\n"
+                   "製品ルール（`AGENTS.global.md`／`AGENTS.project.md`）から参照される個別ルール。\n")
+        user_file.write_text(earlier, encoding="utf-8")
+        projects.place_rules(self.workspace, self.home)
+        lines = user_file.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(lines[1], projects._reference_line("global"))
+        self.assertEqual(lines[:1] + lines[2:], earlier.splitlines())
         self.assert_cos_home_pure()
 
     def test_project_first_launch_places_product_symlink_and_user_rules(self):
@@ -128,10 +143,8 @@ class SingleSpecRulePlacementTest(Base):
         common_link = proj_dir / "AGENTS.common.md"
         self.assertTrue(common_link.is_symlink())
         self.assertEqual(common_link.resolve(), (self.home / "AGENTS.common.md").resolve())
-        self.assertEqual((proj_dir / "AGENTS.md").read_bytes(),
-                         (projects.HOME_TEMPLATE / "AGENTS.md").read_bytes())
-        self.assertEqual((self.workspace / "AGENTS.md").read_bytes(),
-                         (projects.HOME_TEMPLATE / "AGENTS.md").read_bytes())
+        self.assertEqual((proj_dir / "AGENTS.md").read_bytes(), seeded("project"))
+        self.assertEqual((self.workspace / "AGENTS.md").read_bytes(), seeded("global"))
         self.assertFalse((repo / "AGENTS.project.md").exists())
         self.assertFalse((repo / "AGENTS.global.md").exists())
         self.assertFalse((repo / "AGENTS.md").exists())
@@ -316,25 +329,26 @@ class RoutingAndDirectorySeparationTest(Base):
                     self.assertEqual(product.read_bytes(),
                                      (projects.HOME_TEMPLATE / f"AGENTS.{scope}.md").read_bytes())
                     self.assertTrue((workdir / "AGENTS.md").is_file())
-                    self.assertIn(str(workdir / "AGENTS.md"), prompt)
-                    self.assertIn(str(self.workspace / "AGENTS.md"), prompt)
+                    # Role, scope and this start's state only: no rule file to read, no fixed rules.
+                    self.assertNotIn("AGENTS", prompt)
+                    self.assertNotIn("読", prompt)
+                    self.assertNotIn("依頼を待つ", prompt)
+                    self.assertNotIn("推測して補わない", prompt)
+                    self.assertNotIn("memory_view", prompt)
+                    self.assertIn(orch_start.ROLE, prompt)
+                    self.assertIn(f"作業場所: {workdir}", prompt)
+                    self.assertIn("COS Memory 入口: 未確定", prompt)
                     if scope == "project":
-                        self.assertIn(str(self.workspace / "projects" / "alpha" / "project.md"), prompt)
-                        self.assertIn(str(self.workspace / "projects" / "alpha" / "AGENTS.md"), prompt)
-                        self.assertIn(str(repo / "AGENTS.md"), prompt)
-                        self.assertIn(str(ws_repos), prompt)
+                        self.assertTrue(prompt.startswith("このセッションは Alpha App（alpha）用の COS Orchestrator。"))
+                        self.assertIn("担当範囲（project ID: alpha）:", prompt)
+                        self.assertEqual(prompt.count(str(repo)), 2)  # its root, and its worktree list
+                        self.assertIn(f"- 登録: {self.workspace / 'projects' / 'alpha' / 'project.md'}", prompt)
+                        self.assertIn(f"- 管理チェックアウト: {ws_repos}", prompt)
                     else:
-                        self.assertIn(str(self.workspace / "projects" / "<slug>" / "AGENTS.md"), prompt)
-                    self.assertNotIn("AGENTS.cos.md", prompt)
-                    self.assertNotIn("RECOMMENDED.md", prompt)
-                    self.assertNotIn("index.md", prompt)
-                    self.assertIn("読込と確認を終えたら、未確認の作業を勝手に開始せず、簡潔に準備完了を伝えて利用者の依頼を待つ。", prompt)
-                    if scope == "global":
                         self.assertTrue(prompt.startswith("このセッションは全体用の COS Orchestrator。"))
-                        self.assertIn("欠落や設定外の内容を推測して補わない。対象プロジェクトの AGENTS.md・CLAUDE.md は改変しない。", prompt)
-                    for tool_name in ("memory_view", "memory_logs", "memory_search",
-                                      "memory_zoom", "memory_date", "memory_origin"):
-                        self.assertIn(tool_name, prompt)
+                        self.assertIn("担当範囲: 全体", prompt)
+                        self.assertIn("## Alpha App（alpha）", prompt)
+                    self.assertEqual("SNAPSHOT" in prompt, agent == "codex")
                     self.assert_cos_home_pure()
         self.assertEqual((repo / "AGENTS.md").read_text(encoding="utf-8"), "target repo rules")
 
@@ -358,22 +372,20 @@ class RoutingAndDirectorySeparationTest(Base):
         # 2. Codex trust pending -> does not blame memory.toml, forbids recursive cos start
         _, _, prompt_codex = orch_start.target(self.home, self.workspace, proj, env,
                                                managed_entry=False, trust_pending=True, agent="codex")
-        self.assertIn("Codex の作業フォルダ信頼・hook/MCP 承認が未確認のため project 設定からの記憶入口は未確定", prompt_codex)
-        self.assertIn("このセッション内から `cos start` を再実行せず", prompt_codex)
+        self.assertIn("COS Memory 入口: 未確定。Codex の作業フォルダ信頼・hook/MCP 承認は読み取り専用の確認で", prompt_codex)
+        self.assertNotIn("cos start", prompt_codex)
         self.assertNotIn("memory.toml", prompt_codex)
 
         # 3. Other unmanaged (e.g. pi/claude without installed hooks) -> working folder MCP/hook unconfirmed
         _, _, prompt_other = orch_start.target(self.home, self.workspace, proj, env,
                                                managed_entry=False, agent="pi")
-        self.assertIn("作業フォルダの COS Memory MCP/hook 設定が未確認", prompt_other)
+        self.assertIn("作業フォルダの COS Memory MCP/hook 設定を確認できない", prompt_other)
         self.assertNotIn("memory.toml", prompt_other)
 
-        # 4. memory_startup_fallback includes all 6 tool names even on error fallback
+        # 4. memory_startup_fallback says what failed, and that nothing was changed
         err_fallback = orch_start.memory_startup_fallback(
             "project", "alpha", env=env, run=mock.Mock(side_effect=OSError("no db")))
-        for tool_name in ("memory_view", "memory_logs", "memory_search",
-                          "memory_zoom", "memory_date", "memory_origin"):
-            self.assertIn(tool_name, err_fallback)
+        self.assertIn("ローカル記憶を取得できなかった（会話・設定は変更していない）", err_fallback)
 
     def test_missing_or_invalid_config_exits_2_with_doc_guidance(self):
         (self.home / "config.toml").unlink()
@@ -525,6 +537,13 @@ class StateAndLaunchLifecycleTest(Base):
         record = state.last(self.home, scope="global")
         self.assertEqual(record["result"], state.UNKNOWN)
         self.assertEqual(record["command"], ["pi", "--session-id", record["conversation_id"], "--"])  # the prompt is not recorded
+        # The next start: the terminal line says what to do; the first prompt only says what happened.
+        run = FakeRun()
+        code, out, err, _ = self.run_cos(["--global"], run=run, clock=lambda: NOW + timedelta(seconds=1))
+        self.assertEqual(code, 0, err)
+        self.assertIn("（結果不明: 前回のセッションを確認する。自動では再起動しない）", out)
+        self.assertIn("結果 unknown（結果不明）", run.started[0][0][-1])
+        self.assertNotIn("再起動", run.started[0][0][-1])
 
         code, _, _, _ = self.run_cos(["--global"], run=FakeRun(error=FileNotFoundError("pi")),
                                      clock=lambda: NOW + timedelta(seconds=2))
@@ -571,6 +590,7 @@ class StateAndLaunchLifecycleTest(Base):
         self.assertEqual(argv[:3], ["claude", "--resume", conversation])
         self.assertTrue(argv[-1].startswith("cos start --resume でこの会話を再開した"))
         self.assertIn("latest guide", argv[-1])
+        self.assertNotIn("依頼を待つ", argv[-1])
         self.assertNotIn("前回起動:", argv[-1])
         again = plan(*alpha, "--resume")
         self.assertEqual((again["resume"]["conversation"], again["record"]["conversation_id"], again["warnings"]),

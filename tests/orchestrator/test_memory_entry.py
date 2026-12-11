@@ -309,8 +309,9 @@ class OrchestratorMemoryWiringTest(unittest.TestCase):
         fallback.assert_called_once()
         prompt_pending = run.call_args.args[0][-1]
         self.assertIn("FALLBACK-SNAPSHOT", prompt_pending)
-        self.assertIn("Codex の作業フォルダ信頼・hook/MCP 承認が未確認のため project 設定からの記憶入口は未確定", prompt_pending)
-        self.assertIn("このセッション内から `cos start` を再実行せず", prompt_pending)
+        self.assertIn("COS Memory 入口: 未確定。Codex の作業フォルダ信頼・hook/MCP 承認は読み取り専用の確認で", prompt_pending)
+        self.assertIn("hook は実行していない", prompt_pending)
+        self.assertNotIn("cos start", prompt_pending)
         self.assertNotIn("memory.toml", prompt_pending)
         self.assertIn("/hooks", err.getvalue())
         self.assertIn("再度 `cos start` を実行する", err.getvalue())
@@ -328,11 +329,10 @@ class OrchestratorMemoryWiringTest(unittest.TestCase):
         fallback.assert_not_called()
         prompt_trusted = run.call_args.args[0][-1]
         self.assertIn("Codex の project hook", prompt_trusted)
-        self.assertIn("MCP が未接続の場合は利用者に作業フォルダの信頼と `cos-memory` MCP 承認を案内する", prompt_trusted)
-        self.assertNotIn("未確認のため", prompt_trusted)
+        self.assertIn("COS Memory 入口: この作業フォルダの project 設定", prompt_trusted)
+        self.assertNotIn("未確定", prompt_trusted)
         self.assertNotIn("/hooks", err.getvalue())
-        for tool_name in ("memory_view", "memory_logs", "memory_search", "memory_zoom", "memory_date", "memory_origin"):
-            self.assertIn(tool_name, prompt_trusted)
+        self.assertNotIn("memory_view", prompt_trusted)  # how to use Memory is in the product rules
 
         # --print never probes; trust stays unconfirmed.
         probe = Mock(side_effect=AssertionError("--print must not probe"))
@@ -340,7 +340,7 @@ class OrchestratorMemoryWiringTest(unittest.TestCase):
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = cos_start.main(["--project", "alpha", "--print"], env=self.env, run=run, trust_probe=probe)
         self.assertEqual(code, 0, err.getvalue())
-        self.assertIn("--print では Codex の信頼状態を確認していない", json.loads(out.getvalue())["prompt"])
+        self.assertIn("Codex の作業フォルダ信頼・hook/MCP 承認は--print のため確認していない", json.loads(out.getvalue())["prompt"])
         self.assertIn("--print では Codex の信頼状態を確認していない", err.getvalue())
 
 

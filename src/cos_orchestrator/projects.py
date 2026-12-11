@@ -210,7 +210,7 @@ def _ensure_user_rules(directory: Path, scope: str) -> None:
     if user_file.is_symlink() or not user_file.is_file():
         return
     text = user_file.read_text(encoding="utf-8")
-    if _product_name(scope) in text:
+    if f"./{_product_name(scope)}" in text:  # the reference line, not a mere mention of the name
         return
     lines = text.splitlines()
     insert_at = 1 if lines and lines[0].startswith("#") else 0
@@ -359,20 +359,18 @@ def _listing(label: str, values: list[str] | None, empty: str) -> list[str]:
     return [f"- {label}:"] + shown
 
 
-def scope_prompt(home: Path, workspace: Path, project: Project) -> str:
+def scope_prompt(home: Path, workspace: Path, project: Project, role: str) -> str:
+    """Role, workfolder and scope of the project's orchestrator."""
     home = Path(os.path.abspath(home))
     workspace = Path(os.path.abspath(workspace))
     proj_dir = workspace_dir(workspace, project.slug)
     lines = [
-        f"このセッションは {project.name}（{project.slug}）用の COS Orchestrator。",
-        f"COS_HOME は {home}、COS_WORKSPACE は {workspace}。作業ディレクトリは {proj_dir}、登録 project root は {project.root}。",
-        f"最初に {proj_dir / 'AGENTS.md'} を読み、その指示に従う。",
-        f"次に {Path(os.path.abspath(project.registration))}、{workspace / 'AGENTS.md'}、"
-        f"{project.root / 'AGENTS.md'} があれば順に読む。",
-        "欠落や設定外の内容を推測して補わない。対象プロジェクトの AGENTS.md・CLAUDE.md は改変しない。",
+        f"このセッションは {project.name}（{project.slug}）用の COS Orchestrator。{role}",
+        f"作業場所: {proj_dir}（COS_WORKSPACE: {workspace}、COS_HOME: {home}）。",
         "",
-        "担当範囲:",
+        f"担当範囲（project ID: {project.slug}）:",
         f"- ルート: {project.root}",
+        f"- 登録: {Path(os.path.abspath(project.registration))}",
         *_listing("worktree", worktrees(project.root), "なし"),
     ]
     repos_dir = proj_dir / "repos"

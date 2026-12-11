@@ -728,7 +728,7 @@ stateDiagram-v2
 - codex の照合は 同じタスクで同じ作業フォルダのセッションが起動時か終了時に稼働していたら行わない（取り違えを避ける） ほかのセッションに記録済みの ID は使わない
 - オーケストレーター（`cos start`）も同じ取り方で 起動記録 `~/.cos/state/launches/*.json` の `conversation_id`・`conversation_source` に残す
 - `cos start --resume`：同じ範囲（全体・プロジェクト）の直前の起動記録（エージェント CLI を起動できなかった `failed` は除く）の会話を続ける エージェントは直前と同じで `--agent` で変えたら新しい会話 会話 ID がない・保存先に見つからないときは新しい会話で起動して `conversation_missing` を出す（stderr にも 1 行）
-- 続けるときの最初の指示は 再開の旨と `--prompt-file` の内容だけ 範囲のロックと配置は `--resume` なしと同じ
+- 続けるときの最初の指示は 再開の事実（`cos start --resume` で再開したことと範囲）と `--prompt-file` の内容だけ 再開後にすること（状態を確かめて伝え 依頼を待つ）は製品ルール `AGENTS.global.md` にある 範囲のロックと配置は `--resume` なしと同じ
 - 記録の取り込み（COS Memory）には影響しない
 
 ## 9. 未検証事項

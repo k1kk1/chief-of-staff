@@ -141,8 +141,9 @@ def last(home: Path, *, scope: str | None = None, project: str | None = None, ra
     return None
 
 
-def describe(record: dict, now: datetime | None = None) -> str:
-    """One line for the previous launch; an uncertain result tells the reader to check that session."""
+def describe(record: dict, now: datetime | None = None, *, advice: bool = True) -> str:
+    """One line for the previous launch. advice: an uncertain result tells the reader to check that session
+    (the orchestrator's first prompt gets the fact only: what to do is in the product rules)."""
     now = now or datetime.now(timezone.utc)
     try:
         started = datetime.fromisoformat(record["started_at"])
@@ -153,7 +154,7 @@ def describe(record: dict, now: datetime | None = None) -> str:
     parts = [record.get("agent", "?"), f"結果 {result or '不明'}"]
     line = f"前回起動: {when} " + " ".join(parts)
     if result in UNCERTAIN or result is None:
-        line += "（結果不明: 前回のセッションを確認する。自動では再起動しない）"
+        line += "（結果不明: 前回のセッションを確認する。自動では再起動しない）" if advice else "（結果不明）"
     return line
 
 

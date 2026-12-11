@@ -211,9 +211,10 @@ def _launch(parser, args, environ, clock, run, trust_probe, home: Path, workspac
     slug = project.slug if project else None
     launch_scope = "project" if project else "global"
     previous = state.last(home, scope=launch_scope, project=slug)
-    last_line = state.describe(previous, clock()) if previous else None
-    if last_line and not args.print:  # --print keeps stdout pure JSON; the line is in its prompt
-        print(last_line)
+    now = clock()
+    if previous and not args.print:  # --print keeps stdout pure JSON; the line is in its prompt
+        print(state.describe(previous, now))
+    last_line = state.describe(previous, now, advice=False) if previous else None
 
     workdir = projects.workspace_dir(workspace, slug) if slug else workspace
     if project:
@@ -255,7 +256,7 @@ def _launch(parser, args, environ, clock, run, trust_probe, home: Path, workspac
         trust_pending=memory_status.trust_pending,
         print_mode=args.print, agent=choice["agent"],
     )
-    if continued:  # the conversation already has the rules and the memory entry
+    if continued:  # the conversation already has its role, scope and memory entry
         prompt = orch_start.resumed_prompt(project)
     elif choice["agent"] == "codex" and not memory_status.enabled and (not project or memory_project_id(project, environ)):
         prompt += "\n\n" + orch_start.memory_startup_fallback(

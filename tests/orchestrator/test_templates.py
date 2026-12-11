@@ -44,6 +44,14 @@ class TemplateCopyTests(unittest.TestCase):
         self.assertIn("AGENTS.common.md", project_text)
         self.assertIn("AGENTS.md", project_text)
         self.assertIn("cos_memory.chat.scope_mcp --scope project --project <slug>", project_text)
+        # The fixed rules the orchestrator's first prompt no longer carries.
+        for rule in ("projects/<slug>/project.md", "簡潔に準備完了を伝えて利用者の依頼を待つ", "会話を再開したとき",
+                     "推測して補わない", "自動では再起動しない", "memory_view(log=...)", "他セッションの delta は参考情報",
+                     "`cos-memory` MCP の承認", "`cos start` を再実行しない"):
+            self.assertIn(rule, global_text)
+        self.assertIn("../../AGENTS.global.md", project_text)
+        for name in ("project.md", "../../AGENTS.md", "登録ルートの `AGENTS.md`"):
+            self.assertIn(name, project_text)
         self.assertIn("memory_*", common_text)
         self.assertIn("cos --help", common_text)
         self.assertIn("仕様書", common_text)
